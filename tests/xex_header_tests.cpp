@@ -7,7 +7,7 @@
 namespace {
 int failures = 0;
 void check(bool value, const char* message) {
-    if (!value) { std::cerr << "FAIL: " << message << '\\n'; ++failures; }
+    if (!value) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
 }
 void put_be32(std::array<std::uint8_t, 128>& bytes, std::size_t at, std::uint32_t value) {
     bytes[at] = static_cast<std::uint8_t>(value >> 24U);
@@ -103,6 +103,6 @@ int main() {
               FormatParseResult::InvalidSizes,
           "reject Basic block table whose output size does not match image");
 
-    if (failures == 0) std::cout << "Onix360 XEX header tests passed\\n";
+    if (failures == 0) std::cout << "Onix360 XEX header tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
