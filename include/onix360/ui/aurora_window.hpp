@@ -60,6 +60,8 @@ public:
 
 private:
  static constexpr UINT_PTR kClockTimerId = 0x3601;
+ static constexpr int kNavCount = 6;
+ static constexpr int kSettingsPageCount = 9;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   AuroraWindow* self = reinterpret_cast<AuroraWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
@@ -99,10 +101,10 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_DOWN || w == VK_RIGHT) {
-     self->selected_nav_ = (self->selected_nav_ + 1) % 5;
+     self->selected_nav_ = (self->selected_nav_ + 1) % kNavCount;
      InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_UP || w == VK_LEFT) {
-     self->selected_nav_ = (self->selected_nav_ + 4) % 5;
+     self->selected_nav_ = (self->selected_nav_ + kNavCount - 1) % kNavCount;
      InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->selected_slot_ >= 0) {
      std::string error;
@@ -113,17 +115,30 @@ private:
       self->slot_message_ = std::wstring(error.begin(), error.end());
      }
      InvalidateRect(h, nullptr, FALSE);
+    } else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
+     self->selected_settings_page_ = (self->selected_settings_page_ +
+         (w == VK_RIGHT ? 1 : kSettingsPageCount - 1)) % kSettingsPageCount;
+     InvalidateRect(h, nullptr, FALSE);
+    } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
+     self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
+     InvalidateRect(h, nullptr, FALSE);
     }
     return 0;
    case WM_LBUTTONDOWN: {
     const int x = static_cast<short>(LOWORD(l));
     const int y = static_cast<short>(HIWORD(l));
-    if (x < 210 && y >= 105 && y < 345) {
+    if (x < 210 && y >= 105 && y < 393) {
      const int index = (y - 105) / 48;
-     if (index >= 0 && index < 5) {
+     if (index >= 0 && index < kNavCount) {
       self->selected_nav_ = index;
       InvalidateRect(h, nullptr, FALSE);
      }
+    } else if (self->selected_nav_ == 5 && y >= 270 && y < 318) {
+     self->selected_settings_page_ = std::clamp((x - 245) / 96, 0, kSettingsPageCount - 1);
+     InvalidateRect(h, nullptr, FALSE);
+    } else if (self->selected_nav_ == 5 && y >= 335 && y < 385) {
+     self->adjust_setting(1);
+     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
      for (std::size_t i = 0; i < self->games_.size() && i < 8; ++i) {
       const int row_y = 280 + static_cast<int>(i) * 34;
@@ -162,6 +177,48 @@ private:
    }
   }
   return DefWindowProcW(h, m, w, l);
+ }
+
+ void adjust_setting(int direction) {
+  auto cycle = [direction](int& value, int count) { value = (value + direction + count) % count; };
+  switch (selected_settings_page_) {
+   case 0: cycle(compatibility_profile_, 4); break;
+   case 1: cycle(performance_preset_, 4); break;
+   case 2: cycle(renderer_, 3); break;
+   case 3: cycle(cpu_mode_, 3); break;
+   case 4: cycle(controller_deadzone_, 5); break;
+   case 5: cycle(audio_latency_, 4); break;
+   case 6: cycle(resolution_scale_, 5); break;
+   case 7: vsync_ = !vsync_; break;
+   case 8: logging_enabled_ = !logging_enabled_; break;
+  }
+ }
+ std::wstring setting_description() const {
+  static const wchar_t* descriptions[] = {
+   L"Perfil por jogo: seguro / padrao / experimental / personalizado",
+   L"Perfil de desempenho: economia / equilibrado / rapido / ilimitado",
+   L"Renderer: automatico / Direct3D 11 / software",
+   L"CPU: interpretador / interpretador instrumentado / experimental",
+   L"Zona morta do controle: 0% a 40%",
+   L"Latencia de audio: muito baixa / baixa / normal / alta",
+   L"Escala de resolucao: 50% / 75% / 100% / 125% / 150%",
+   L"Sincronizacao vertical (VSync)",
+   L"Registro detalhado (logs)"
+  };
+  return descriptions[selected_settings_page_];
+ }
+ std::wstring setting_value() const {
+  switch (selected_settings_page_) {
+   case 0: { const wchar_t* v[]={L"Seguro",L"Padrao",L"Experimental",L"Personalizado"}; return v[compatibility_profile_]; }
+   case 1: { const wchar_t* v[]={L"Economia",L"Equilibrado",L"Rapido",L"Sem limite"}; return v[performance_preset_]; }
+   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software"}; return v[renderer_]; }
+   case 3: { const wchar_t* v[]={L"Interpretador",L"Instrumentado",L"Experimental"}; return v[cpu_mode_]; }
+   case 4: return std::to_wstring(controller_deadzone_ * 10) + L"%";
+   case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
+   case 6: { const wchar_t* v[]={L"50%",L"75%",L"100%",L"125%",L"150%"}; return v[resolution_scale_]; }
+   case 7: return vsync_ ? L"Ativado" : L"Desativado";
+   default: return logging_enabled_ ? L"Ativado" : L"Desativado";
+  }
  }
 
  void refresh_library() {
@@ -243,12 +300,12 @@ private:
   HGDIOBJ old = SelectObject(dc, title);
   draw_text(dc, 28, 28, L"Onix360", RGB(235, 244, 255));
   SelectObject(dc, normal);
-  const wchar_t* nav[] = {L"INICIO", L"BIBLIOTECA", L"ARQUIVOS", L"SAVE STATES", L"CONFIGURACOES"};
-  for (int i = 0; i < 5; ++i) {
+  const wchar_t* nav[] = {L"INICIO", L"BIBLIOTECA", L"ARQUIVOS", L"SAVE STATES", L"FAVORITOS", L"CONFIGURACOES"};
+  for (int i = 0; i < kNavCount; ++i) {
    if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(0, 116, 153));
    draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
   }
-  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"CONFIGURACOES"};
+  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES"};
   draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
   SelectObject(dc, small);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
@@ -315,11 +372,23 @@ private:
    }
    if (!slot_message_.empty()) draw_text(dc, 252, 540, slot_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, 570, L"Selecione um slot para verificar checksum e snapshot; Delete apaga o slot.", RGB(140, 165, 188));
+  } else if (selected_nav_ == 4) {
+   draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
+   draw_text(dc, 280, 205, L"Area reservada para sua lista de jogos favoritos.", RGB(174, 197, 215));
+   draw_text(dc, 252, 300, L"Favoritar/remover jogos e salvar a lista por perfil sera conectado a biblioteca.", RGB(190, 205, 220));
   } else {
-   draw_text(dc, 278, 155, L"COMPATIBILIDADE E DESEMPENHO", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Baseline x86-64 / SSE2; AVX2 nao e obrigatorio.", RGB(174, 197, 215));
-   draw_text(dc, 252, 300, L"Perfil de memoria, renderer grafico e configuracoes por jogo ainda pendentes.", RGB(190, 205, 220));
-   draw_text(dc, 252, 340, L"Meta: PCs Windows 10/11 com ate 4 GB RAM (sem garantia de jogos completos).", RGB(140, 165, 188));
+   static const wchar_t* pages[] = {L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"EMULACAO", L"CONTROLES", L"AUDIO", L"BIBLIOTECA", L"SISTEMA", L"AVANCADO"};
+   draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
+   for (int i = 0; i < kSettingsPageCount; ++i) {
+    const int x = 250 + i * 96;
+    if (i == selected_settings_page_) panel(dc, x, 270, 90, 42, RGB(0, 116, 153));
+    draw_text(dc, x + 4, 282, pages[i], RGB(235, 244, 255));
+   }
+   draw_text(dc, 280, 205, L"Use ←/→ para escolher a categoria e + / - ou ESPACO para alterar.", RGB(174, 197, 215));
+   draw_text(dc, 280, 350, setting_description().c_str(), RGB(240, 247, 255));
+   draw_text(dc, 280, 395, setting_value().c_str(), RGB(105, 225, 245));
+   draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
+   draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 v0.7b | CPU Xenon em desenvolvimento | ESC para sair", RGB(110, 135, 158));
   SelectObject(dc, old);
@@ -330,6 +399,16 @@ private:
  }
 
  int selected_nav_ = 0;
+ int selected_settings_page_ = 0;
+ int performance_preset_ = 1;
+ int resolution_scale_ = 1;
+ int vsync_ = 1;
+ int renderer_ = 0;
+ int cpu_mode_ = 0;
+ int audio_latency_ = 1;
+ int compatibility_profile_ = 0;
+ int controller_deadzone_ = 2;
+ bool logging_enabled_ = false;
  int selected_slot_ = -1;
  std::array<std::wstring, state::StateSlots::kSlotCount> slot_labels_{};
  std::wstring slot_message_;
