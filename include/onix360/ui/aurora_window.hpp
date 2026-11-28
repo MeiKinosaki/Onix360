@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commdlg.h>
 #include <dbt.h>
 #include <algorithm>
 #include <array>
@@ -38,14 +39,14 @@ public:
   WNDCLASSW wc{};
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = L"Onix360AuroraWindow";
+  wc.lpszClassName = L"Onix360XBasedWindow";
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
   wc.hbrBackground = nullptr;
   RegisterClassW(&wc);
   instance_ = instance;
   std::wstring window_title = L"Onix360 ";
   window_title += version::display;
-  window_title += L" | Aurora-style Dashboard";
+  window_title += L" | XBased-style Dashboard";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
       nullptr, nullptr, instance, this);
@@ -62,7 +63,7 @@ public:
 
 private:
  static constexpr UINT_PTR kClockTimerId = 0x3601;
- static constexpr int kNavCount = 6;
+ static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 9;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   AuroraWindow* self = reinterpret_cast<AuroraWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -98,6 +99,8 @@ private:
     return 0;
    case WM_KEYDOWN:
     if (w == VK_ESCAPE) DestroyWindow(h);
+    else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F5) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
@@ -130,7 +133,10 @@ private:
    case WM_LBUTTONDOWN: {
     const int x = static_cast<short>(LOWORD(l));
     const int y = static_cast<short>(HIWORD(l));
-    if (x < 210 && y >= 105 && y < 393) {
+    if (y >= 82 && y < 126 && x >= 245 && x < 410) { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
+    else if (y >= 82 && y < 126 && x >= 420 && x < 590) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
+    else if (y >= 82 && y < 126 && x >= 600 && x < 760) { DestroyWindow(h); }
+    else if (x < 210 && y >= 105 && y < 105 + kNavCount * 48) {
      const int index = (y - 105) / 48;
      if (index >= 0 && index < kNavCount) {
       self->selected_nav_ = index;
@@ -181,6 +187,42 @@ private:
    }
   }
   return DefWindowProcW(h, m, w, l);
+ }
+
+ void open_game_dialog(HWND owner) {
+  std::array<wchar_t, 32768> filename{};
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"Jogos Xbox 360 (*.xex;*.iso)\0*.xex;*.iso\0Executaveis XEX (*.xex)\0*.xex\0Imagens ISO (*.iso)\0*.iso\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+  dialog.lpstrTitle = L"Selecionar jogo - Onix360";
+  if (!GetOpenFileNameW(&dialog)) return;
+  const std::filesystem::path selected(filename.data());
+  auto extension = selected.extension().wstring();
+  std::transform(extension.begin(), extension.end(), extension.begin(),
+      [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+  if (extension == L".xex") {
+   xex::FullXexImage image;
+   const auto status = xex::XexImageLoader::read_complete(selected, image);
+   if (status == xex::LoadError::None) {
+    xex_message_ = L"XEX selecionado e validado; execucao ainda nao conectada. Entry point: 0x" + hex_value(image.header.entry_point);
+   } else {
+    xex_message_ = L"Falha ao validar XEX selecionado. Codigo: " + std::to_wstring(static_cast<unsigned>(status));
+   }
+  } else if (extension == L".iso") {
+   xex_message_ = L"ISO selecionado: " + selected.filename().wstring() + L". Montagem e execucao ainda nao conectadas.";
+  } else {
+   xex_message_ = L"Formato selecionado ainda nao suportado.";
+  }
+  selected_game_path_ = selected;
+  selected_nav_ = 1;
+ }
+ void stop_emulation() {
+  emulation_status_ = L"Nenhuma sessao de jogo esta em execucao.";
+  xex_message_ = emulation_status_;
  }
 
  void load_settings() {
@@ -338,16 +380,22 @@ private:
    if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(0, 116, 153));
    draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
   }
-  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES"};
+  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
   draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
   SelectObject(dc, small);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
-  draw_text(dc, 252, 78, L"Dashboard inspirado no Aurora | Onix360", RGB(130, 205, 225));
+  draw_text(dc, 252, 78, L"XBased-style | Onix360", RGB(130, 205, 225));
+  panel(dc, 250, 82, 155, 40, RGB(0, 105, 145)); draw_text(dc, 263, 94, L"ABRIR JOGO", RGB(255,255,255));
+  panel(dc, 420, 82, 165, 40, RGB(115, 75, 35)); draw_text(dc, 432, 94, L"ENCERRAR JOGO", RGB(255,255,255));
+  panel(dc, 600, 82, 145, 40, RGB(105, 45, 55)); draw_text(dc, 612, 94, L"SAIR", RGB(255,255,255));
   panel(dc, 250, 125, r.right - 280, 135, RGB(23, 43, 62));
 
-  if (selected_nav_ == 0) {
+  if (selected_nav_ == 6) {
+   draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
+   draw_text(dc, 280, 205, L"Pressione ENTER ou clique em SAIR para fechar o emulador.", RGB(174,197,215));
+  } else if (selected_nav_ == 0) {
    draw_text(dc, 278, 155, L"BEM-VINDO AO Onix360", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Emulador experimental Xbox 360 para Windows x64", RGB(174, 197, 215));
    const wchar_t* cards[] = {L"BIBLIOTECA", L"FORMATOS", L"SAVE STATES"};
@@ -423,7 +471,7 @@ private:
    draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
    draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
   }
-  draw_text(dc, 252, r.bottom - 38, L"Onix360 v0.7b | CPU Xenon em desenvolvimento | ESC para sair", RGB(110, 135, 158));
+  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir jogo | F6 encerrar emulacao | ESC sair", RGB(110, 135, 158));
   SelectObject(dc, old);
   DeleteObject(title);
   DeleteObject(normal);
@@ -446,6 +494,8 @@ private:
  std::array<std::wstring, state::StateSlots::kSlotCount> slot_labels_{};
  std::wstring slot_message_;
  std::wstring xex_message_;
+ std::wstring emulation_status_;
+ std::filesystem::path selected_game_path_;
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
