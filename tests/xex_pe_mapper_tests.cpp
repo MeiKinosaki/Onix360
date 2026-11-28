@@ -134,5 +134,38 @@ int main() {
         std::cerr << "PE rebasing without relocation directory was not rejected atomically\n";
         return EXIT_FAILURE;
     }
+
+    // Section-level protection: .text is RX, .data is RW and not executable.
+    auto section_pe = pe;
+    put16(section_pe, 0x86, 2);
+    put32(section_pe, opt + 56, 0x3000);
+    const auto data_sh = sh + 40;
+    section_pe[data_sh] = '.'; section_pe[data_sh + 1] = 'd';
+    section_pe[data_sh + 2] = 'a'; section_pe[data_sh + 3] = 't';
+    section_pe[data_sh + 4] = 'a';
+    put32(section_pe, data_sh + 8, 0x100);
+    put32(section_pe, data_sh + 12, 0x2000);
+    put32(section_pe, data_sh + 16, 0x100);
+    put32(section_pe, data_sh + 20, 0x300);
+    put32(section_pe, data_sh + 36, 0xC0000040); // initialized, read/write data
+    section_pe[0x300] = 0xDE; section_pe[0x301] = 0xAD;
+    section_pe[0x302] = 0xBE; section_pe[0x303] = 0xEF;
+    onix360::memory::PhysicalMemory section_ram(0x10000);
+    const auto section_result = onix360::xex::XexPeMapper::map(
+        section_pe, section_ram, 0x2000, 0x82000000);
+    const std::array<std::uint8_t, 1> data_write{{0x44}};
+    std::array<std::uint8_t, 1> data_read{};
+    std::uint32_t data_instruction = 0;
+    if (!section_result ||
+        section_ram.write(0x4000, data_write) != onix360::memory::MemoryResult::Ok ||
+        section_ram.read(0x4000, data_read) != onix360::memory::MemoryResult::Ok ||
+        data_read[0] != 0x44 ||
+        section_ram.fetch_u32(0x4000, data_instruction) !=
+            onix360::memory::MemoryResult::PermissionDenied ||
+        section_ram.write(0x3000, data_write) !=
+            onix360::memory::MemoryResult::PermissionDenied) {
+        std::cerr << "PE section-specific page permissions were not enforced\n";
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }
