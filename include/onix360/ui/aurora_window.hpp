@@ -13,6 +13,7 @@
 #include <vector>
 #include "onix360/storage/data_directories.hpp"
 #include "onix360/storage/game_library.hpp"
+#include "onix360/storage/removable_storage.hpp"
 #include "onix360/storage/content_library.hpp"
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
@@ -26,7 +27,7 @@ public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
   if (rom_root_.empty()) rom_root_ = storage::DataDirectories::default_root() / "roms";
-  games_ = storage::GameLibrary::scan(rom_root_);
+  refresh_library();
   content_entries_ = storage::ContentLibrary::scan(rom_root_);
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
@@ -71,6 +72,12 @@ private:
     self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
     return 0;
+   case WM_DEVICECHANGE:
+    if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
+     self->refresh_library();
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    return 0;
    case WM_TIMER:
     if (w == kClockTimerId) {
      self->update_clock();
@@ -86,6 +93,10 @@ private:
     return 0;
    case WM_KEYDOWN:
     if (w == VK_ESCAPE) DestroyWindow(h);
+    else if (w == VK_F5) {
+     self->refresh_library();
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_DOWN || w == VK_RIGHT) {
      self->selected_nav_ = (self->selected_nav_ + 1) % 5;
      InvalidateRect(h, nullptr, FALSE);
@@ -150,6 +161,14 @@ private:
    }
   }
   return DefWindowProcW(h, m, w, l);
+ }
+
+ void refresh_library() {
+  std::vector<std::filesystem::path> roots{rom_root_};
+  usb_roots_ = storage::RemovableStorage::mounted_roots();
+  roots.insert(roots.end(), usb_roots_.begin(), usb_roots_.end());
+  games_ = storage::GameLibrary::scan_roots(roots);
+  content_entries_ = storage::ContentLibrary::scan(rom_root_);
  }
 
  void update_clock() {
@@ -251,9 +270,9 @@ private:
    }
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"SUA BIBLIOTECA", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Arquivos ISO/XEX encontrados (clique em um XEX para ler):", RGB(174, 197, 215));
+   draw_text(dc, 280, 205, L"ISO/XEX: pasta ROMs + unidades USB removiveis (F5 atualiza):", RGB(174, 197, 215));
    if (games_.empty()) {
-    draw_text(dc, 252, 300, L"Nenhum ISO ou XEX encontrado na pasta Onix360-data/roms.", RGB(190, 205, 220));
+    draw_text(dc, 252, 300, L"Nenhum ISO/XEX encontrado em ROMs ou nas unidades USB removiveis.", RGB(190, 205, 220));
    } else {
     const int visible = std::min<int>(static_cast<int>(games_.size()), 8);
     for (int i = 0; i < visible; ++i) {
@@ -264,7 +283,7 @@ private:
      draw_text(dc, 252, 570, L"Mais jogos encontrados. Lista limitada a 8 itens nesta tela.", RGB(140, 165, 188));
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 610, xex_message_.c_str(), RGB(120, 220, 190));
-   draw_text(dc, 252, r.bottom - 68, rom_root_.wstring().c_str(), RGB(110, 135, 158));
+   draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
   } else if (selected_nav_ == 2) {
    draw_text(dc, 278, 155, L"FORMATOS CONTENT DETECTADOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Pastas GOD/XBLA/DLC/TU e candidatos STFS identificados:", RGB(174, 197, 215));
@@ -318,6 +337,7 @@ private:
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
  std::vector<storage::GameFile> games_;
+ std::vector<std::filesystem::path> usb_roots_;
  std::vector<storage::ContentEntry> content_entries_;
  state::StateSlots state_slots_{std::filesystem::path{}};
  HINSTANCE instance_{};
