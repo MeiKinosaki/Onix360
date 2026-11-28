@@ -100,7 +100,14 @@ private:
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (w == VK_DOWN || w == VK_RIGHT) {
+    else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
+     self->selected_settings_page_ = (self->selected_settings_page_ +
+         (w == VK_RIGHT ? 1 : kSettingsPageCount - 1)) % kSettingsPageCount;
+     InvalidateRect(h, nullptr, FALSE);
+    } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
+     self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
+     InvalidateRect(h, nullptr, FALSE);
+    } else if (w == VK_DOWN || w == VK_RIGHT) {
      self->selected_nav_ = (self->selected_nav_ + 1) % kNavCount;
      InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_UP || w == VK_LEFT) {
@@ -114,13 +121,6 @@ private:
      } else {
       self->slot_message_ = std::wstring(error.begin(), error.end());
      }
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
-     self->selected_settings_page_ = (self->selected_settings_page_ +
-         (w == VK_RIGHT ? 1 : kSettingsPageCount - 1)) % kSettingsPageCount;
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
-     self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
      InvalidateRect(h, nullptr, FALSE);
     }
     return 0;
