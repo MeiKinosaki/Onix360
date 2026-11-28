@@ -18,6 +18,7 @@
 #include "onix360/storage/content_library.hpp"
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
+#include "onix360/ui/settings_store.hpp"
 #include "onix360/ui/clock_display.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
@@ -28,6 +29,7 @@ public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
   if (rom_root_.empty()) rom_root_ = storage::DataDirectories::default_root() / "roms";
+  load_settings();
   refresh_library();
   content_entries_ = storage::ContentLibrary::scan(rom_root_);
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
@@ -106,6 +108,7 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
      self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
+     self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_DOWN || w == VK_RIGHT) {
      self->selected_nav_ = (self->selected_nav_ + 1) % kNavCount;
@@ -138,6 +141,7 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 5 && y >= 335 && y < 385) {
      self->adjust_setting(1);
+     self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
      for (std::size_t i = 0; i < self->games_.size() && i < 8; ++i) {
@@ -177,6 +181,35 @@ private:
    }
   }
   return DefWindowProcW(h, m, w, l);
+ }
+
+ void load_settings() {
+  settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
+  Settings saved;
+  if (SettingsStore::load(settings_path_, saved)) {
+   compatibility_profile_ = saved.compatibility_profile;
+   performance_preset_ = saved.performance_preset;
+   renderer_ = saved.renderer;
+   cpu_mode_ = saved.cpu_mode;
+   controller_deadzone_ = saved.controller_deadzone;
+   audio_latency_ = saved.audio_latency;
+   resolution_scale_ = saved.resolution_scale;
+   vsync_ = saved.vsync;
+   logging_enabled_ = saved.logging_enabled;
+  }
+ }
+ void save_settings() const {
+  Settings saved;
+  saved.compatibility_profile = compatibility_profile_;
+  saved.performance_preset = performance_preset_;
+  saved.renderer = renderer_;
+  saved.cpu_mode = cpu_mode_;
+  saved.controller_deadzone = controller_deadzone_;
+  saved.audio_latency = audio_latency_;
+  saved.resolution_scale = resolution_scale_;
+  saved.vsync = vsync_;
+  saved.logging_enabled = logging_enabled_;
+  (void)SettingsStore::save(settings_path_, saved);
  }
 
  void adjust_setting(int direction) {
@@ -416,6 +449,7 @@ private:
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
+ std::filesystem::path settings_path_;
  std::vector<storage::GameFile> games_;
  std::vector<std::filesystem::path> usb_roots_;
  std::vector<storage::ContentEntry> content_entries_;
