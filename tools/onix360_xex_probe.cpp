@@ -31,10 +31,23 @@ int main(int argc, char** argv) {
 
     const std::filesystem::path path = std::filesystem::u8path(argv[1]);
     xex::FullXexImage image{};
-    const auto read_result = xex::XexImageLoader::read_complete(path, image);
+    xex::LoadDiagnostics diagnostics{};
+    const auto read_result = xex::XexImageLoader::read_complete_diagnostic(
+        path, image, diagnostics);
     if (read_result != xex::LoadError::None) {
-        std::cerr << "XEX read/metadata parse failed (code "
-                  << static_cast<unsigned>(read_result) << ").\n";
+        std::cerr << "XEX read/metadata parse failed (load code "
+                  << static_cast<unsigned>(read_result) << ").\n"
+                  << "File size: " << diagnostics.file_size << " bytes\n"
+                  << "Header parser: " << static_cast<unsigned>(diagnostics.header_result) << "\n"
+                  << "Security parser: " << static_cast<unsigned>(diagnostics.security_result) << "\n"
+                  << "FileFormatInfo parser: " << static_cast<unsigned>(diagnostics.format_result) << "\n"
+                  << "FileFormatInfo offset: 0x" << std::hex
+                  << diagnostics.format_info_offset << std::dec << "\n"
+                  << "FileFormatInfo size: " << diagnostics.format_info_size << " bytes\n"
+                  << "Image size: " << diagnostics.image_size << " bytes\n"
+                  << "Encryption type: " << static_cast<unsigned>(diagnostics.encryption) << "\n"
+                  << "Compression type: " << static_cast<unsigned>(diagnostics.compression) << "\n"
+                  << "Import parser: " << static_cast<unsigned>(diagnostics.import_result) << "\n";
         return 3;
     }
 
