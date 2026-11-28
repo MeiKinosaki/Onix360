@@ -14,7 +14,7 @@ namespace onix360::xex {
 enum class PeMapError : std::uint8_t {
     None, TooSmall, BadDosSignature, BadPeSignature, WrongMachine,
     InvalidOptionalHeader, InvalidSectionTable, InvalidImageRange,
-    InvalidRelocations, UnsupportedRelocation, MemoryFailure
+    InvalidRelocations, UnsupportedRelocation, MemoryFailure, MissingRelocations
 };
 
 struct PeMapResult {
@@ -122,17 +122,28 @@ public:
                 page_access[page] |= access;
         }
 
+        // A moved PE image without a relocation directory cannot safely
+        // execute at the requested guest base. Never silently keep preferred
+        // absolute addresses when the loader had to relocate the image.
+        const std::int64_t relocation_delta =
+            static_cast<std::int64_t>(guest_image_base) -
+            static_cast<std::int64_t>(preferred_base);
+        const bool has_relocation_directory =
+            directory_count > 5 && optional_size >= 96 + 6 * 8;
+        if (!has_relocation_directory && relocation_delta != 0)
+            return fail(PeMapError::MissingRelocations);
         // Apply PE32 HIGHLOW relocations only; all other non-ABSOLUTE forms
         // are rejected instead of silently producing a corrupt image.
-        if (directory_count > 5 && optional_size >= 96 + 6 * 8) {
+        if (has_relocation_directory) {
             const auto reloc_rva = le32(image, optional + 96 + 5 * 8);
             const auto reloc_size = le32(image, optional + 96 + 5 * 8 + 4);
+            if (!reloc_rva && !reloc_size && relocation_delta != 0)
+                return fail(PeMapError::MissingRelocations);
             if (reloc_rva || reloc_size) {
                 if (!reloc_rva || reloc_size < 8 ||
                     reloc_rva > mapped.size() || reloc_size > mapped.size() - reloc_rva)
                     return fail(PeMapError::InvalidRelocations);
-                const std::int64_t delta = static_cast<std::int64_t>(guest_image_base) -
-                                           static_cast<std::int64_t>(preferred_base);
+                const std::int64_t delta = relocation_delta;
                 std::size_t cursor = reloc_rva;
                 const std::size_t end = cursor + reloc_size;
                 while (cursor < end) {
