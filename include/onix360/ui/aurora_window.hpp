@@ -164,8 +164,7 @@ private:
             hex_value(image.header.entry_point) + L", imagem: " +
             std::to_wstring(image.format.image_size) + L" bytes.";
        } else {
-        self->xex_message_ = L"Falha ao ler/validar XEX. Codigo: " +
-            std::to_wstring(static_cast<unsigned>(status));
+        self->xex_message_ = L"Falha ao ler/validar XEX. " + load_error_description(status);
        }
       } else {
        self->xex_message_ = L"ISO detectado; abertura ISO ainda nao conectada.";
@@ -212,7 +211,7 @@ private:
    if (status == xex::LoadError::None) {
     xex_message_ = L"XEX selecionado e validado; execucao ainda nao conectada. Entry point: 0x" + hex_value(image.header.entry_point);
    } else {
-    xex_message_ = L"Falha ao validar XEX selecionado. Codigo: " + std::to_wstring(static_cast<unsigned>(status));
+    xex_message_ = L"Falha ao validar XEX selecionado. " + load_error_description(status);
    }
   } else if (extension == L".iso") {
    xex_message_ = L"ISO selecionado: " + selected.filename().wstring() + L". Montagem e execucao ainda nao conectadas.";
@@ -315,6 +314,22 @@ private:
   clock_date_ = formatted.date;
  }
 
+ static std::wstring load_error_description(xex::LoadError error) {
+  switch (error) {
+   case xex::LoadError::None: return L"OK";
+   case xex::LoadError::CannotOpen: return L"Nao foi possivel abrir o arquivo.";
+   case xex::LoadError::InvalidFileSize: return L"Tamanho do arquivo invalido ou acima do limite.";
+   case xex::LoadError::HeaderReadFailure: return L"Falha ao ler o cabecalho do arquivo.";
+   case xex::LoadError::InvalidHeader: return L"Cabecalho XEX2 invalido ou incompleto.";
+   case xex::LoadError::ImageNotMapped: return L"Imagem ainda nao foi mapeada.";
+   case xex::LoadError::TransformIncomplete: return L"Descriptografia/descompressao ainda nao concluida.";
+   case xex::LoadError::PeMappingFailed: return L"Falha ao mapear as secoes PE.";
+   case xex::LoadError::SecurityInfoInvalid: return L"Metadados SecurityInfo invalidos.";
+   case xex::LoadError::FileFormatInfoInvalid: return L"Codigo 9: metadados FileFormatInfo invalidos, ausentes ou nao suportados (compressao/tamanho).";
+   case xex::LoadError::ImportTableInvalid: return L"Tabela de imports do XEX invalida.";
+  }
+  return L"Erro XEX desconhecido.";
+ }
  static std::wstring hex_value(std::uint32_t value) {
   static constexpr wchar_t digits[] = L"0123456789ABCDEF";
   std::wstring result(8, L'0');
