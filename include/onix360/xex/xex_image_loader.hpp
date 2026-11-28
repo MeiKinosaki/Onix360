@@ -80,6 +80,22 @@ struct LoadResult {
     }
 };
 
+// Retains the precise parser stage behind the legacy LoadError value. This is
+// diagnostic metadata only; it never relaxes validation or authorizes launch.
+struct LoadDiagnostics {
+    LoadError error{LoadError::None};
+    ParseResult header_result{ParseResult::TooSmall};
+    SecurityParseError security_result{SecurityParseError::Truncated};
+    FormatParseResult format_result{FormatParseResult::MissingInfo};
+    ImportTableError import_result{ImportTableError::Ok};
+    std::uint64_t file_size{};
+    std::uint32_t format_info_offset{};
+    std::uint32_t format_info_size{};
+    std::uint32_t image_size{};
+    XexEncryption encryption{XexEncryption::None};
+    XexCompression compression{XexCompression::None};
+};
+
 enum class NormalDecompressError : std::uint8_t {
     Ok, WrongCompression, InvalidWindow, InvalidBlockStream, LzxFailure
 };
@@ -345,37 +361,61 @@ public:
     // Reads the complete bounded XEX2 file and parses both SecurityInfo
     // and FileFormatInfo. This is metadata acquisition only: it does not
     // claim RSA signature verification or payload decryption.
-    [[nodiscard]] static LoadError read_complete(
-        const std::filesystem::path& path, FullXexImage& output) {
+    [[nodiscard]] static LoadError read_complete_diagnostic(
+        const std::filesystem::path& path, FullXexImage& output,
+        LoadDiagnostics& diagnostics) {
+        diagnostics = {};
+        const auto fail = [&](LoadError error) {
+            diagnostics.error = error;
+            return error;
+        };
         std::ifstream file(path, std::ios::binary);
-        if (!file) return LoadError::CannotOpen;
+        if (!file) return fail(LoadError::CannotOpen);
         file.seekg(0, std::ios::end);
         const auto end = file.tellg();
         if (end < 24 || static_cast<std::uint64_t>(end) > kMaximumImageSize)
-            return LoadError::InvalidFileSize;
+            return fail(LoadError::InvalidFileSize);
+        diagnostics.file_size = static_cast<std::uint64_t>(end);
         FullXexImage parsed{};
         parsed.bytes.resize(static_cast<std::size_t>(end));
         file.seekg(0, std::ios::beg);
         file.read(reinterpret_cast<char*>(parsed.bytes.data()),
                   static_cast<std::streamsize>(parsed.bytes.size()));
         if (static_cast<std::size_t>(file.gcount()) != parsed.bytes.size())
-            return LoadError::HeaderReadFailure;
-        if (parse_header(parsed.bytes, parsed.header, parsed.bytes.size()) != ParseResult::Ok)
-            return LoadError::InvalidHeader;
-        if (parse_security_info(parsed.bytes, parsed.header.security_info_offset,
-                                parsed.security) != SecurityParseError::Ok)
-            return LoadError::SecurityInfoInvalid;
-        if (parse_file_format_info(parsed.bytes, parsed.header, parsed.format) !=
-            FormatParseResult::Ok)
-            return LoadError::FileFormatInfoInvalid;
+            return fail(LoadError::HeaderReadFailure);
+        diagnostics.header_result = parse_header(
+            parsed.bytes, parsed.header, parsed.bytes.size());
+        if (diagnostics.header_result != ParseResult::Ok)
+            return fail(LoadError::InvalidHeader);
+        diagnostics.security_result = parse_security_info(
+            parsed.bytes, parsed.header.security_info_offset, parsed.security);
+        if (diagnostics.security_result != SecurityParseError::Ok)
+            return fail(LoadError::SecurityInfoInvalid);
+        diagnostics.format_info_offset = parsed.header.file_format_info_offset;
+        diagnostics.format_result = parse_file_format_info(
+            parsed.bytes, parsed.header, parsed.format);
+        if (diagnostics.format_result != FormatParseResult::Ok)
+            return fail(LoadError::FileFormatInfoInvalid);
+        diagnostics.format_info_size = parsed.format.info_size;
+        diagnostics.image_size = parsed.format.image_size;
+        diagnostics.encryption = parsed.format.encryption;
+        diagnostics.compression = parsed.format.compression;
         if (parsed.security.image_size != parsed.format.image_size)
-            return LoadError::SecurityInfoInvalid;
-        if (parsed.header.has_import_libraries &&
-            parse_import_table(parsed.bytes, parsed.header, parsed.imports) !=
-                ImportTableError::Ok)
-            return LoadError::ImportTableInvalid;
+            return fail(LoadError::SecurityInfoInvalid);
+        if (parsed.header.has_import_libraries) {
+            diagnostics.import_result = parse_import_table(
+                parsed.bytes, parsed.header, parsed.imports);
+            if (diagnostics.import_result != ImportTableError::Ok)
+                return fail(LoadError::ImportTableInvalid);
+        }
         output = std::move(parsed);
-        return LoadError::None;
+        return fail(LoadError::None);
+    }
+
+    [[nodiscard]] static LoadError read_complete(
+        const std::filesystem::path& path, FullXexImage& output) {
+        LoadDiagnostics diagnostics{};
+        return read_complete_diagnostic(path, output, diagnostics);
     }
 
     // Normal/LZX transformation followed by mandatory page-hash verification.
