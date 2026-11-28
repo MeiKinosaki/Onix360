@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cwctype>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -101,6 +102,7 @@ private:
     if (w == VK_ESCAPE) DestroyWindow(h);
     else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_RETURN && self->selected_nav_ == 6) DestroyWindow(h);
     else if (w == VK_F5) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
