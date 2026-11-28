@@ -52,7 +52,47 @@ int main() {
     if (rejected_import_image ||
         guarded_ram.read(0x1000, after_guard) != onix360::memory::MemoryResult::Ok ||
         after_guard != guard || guarded_as.translate(0x82000000, onix360::memory::Access::Read, guarded_ram).result != onix360::memory::MemoryResult::Unmapped) {
-        std::cerr << "XEX loader accepted unresolved imports or mutated guest state\\n";
+        std::cerr << "XEX loader accepted unresolved imports or mutated guest state\n";
+        return EXIT_FAILURE;
+    }
+
+    // Detailed diagnostics preserve the exact parser stage while the legacy
+    // LoadError API remains unchanged. No real game image is used.
+    const auto diagnostic_path = std::filesystem::temp_directory_path() /
+        "onix360_xex_diagnostic_test.xex";
+    {
+        std::ofstream out(diagnostic_path, std::ios::binary);
+        const std::array<std::uint8_t, 24> malformed{{
+            'X','E','X','2', 0,0,0,0, 0,0,0,24,
+            0,0,0,0, 0,0,0,24, 0,0,0,0
+        }};
+        out.write(reinterpret_cast<const char*>(malformed.data()),
+                  static_cast<std::streamsize>(malformed.size()));
+    }
+    onix360::xex::FullXexImage untouched{};
+    untouched.bytes = {0xA5, 0x5A};
+    onix360::xex::LoadDiagnostics diagnostics{};
+    const auto diagnostic_error =
+        onix360::xex::XexImageLoader::read_complete_diagnostic(
+            diagnostic_path, untouched, diagnostics);
+    std::filesystem::remove(diagnostic_path, ec);
+    if (diagnostic_error != onix360::xex::LoadError::InvalidHeader ||
+        diagnostics.error != onix360::xex::LoadError::InvalidHeader ||
+        diagnostics.header_result != onix360::xex::ParseResult::MissingEntryPoint ||
+        diagnostics.file_size != 24 ||
+        untouched.bytes != std::vector<std::uint8_t>{0xA5, 0x5A}) {
+        std::cerr << "XEX detailed diagnostic or failure atomicity failed\n";
+        return EXIT_FAILURE;
+    }
+
+    const auto missing_path = std::filesystem::temp_directory_path() /
+        "onix360_xex_missing_diagnostic_test.xex";
+    diagnostics = {};
+    if (onix360::xex::XexImageLoader::read_complete_diagnostic(
+            missing_path, untouched, diagnostics) !=
+            onix360::xex::LoadError::CannotOpen ||
+        diagnostics.error != onix360::xex::LoadError::CannotOpen) {
+        std::cerr << "XEX missing-file diagnostic failed\n";
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
