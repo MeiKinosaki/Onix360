@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dbt.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
