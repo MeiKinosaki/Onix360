@@ -114,5 +114,23 @@ int main() {
         std::cerr << "Unsupported relocation was not rejected atomically\n";
         return EXIT_FAILURE;
     }
+
+    // Rebasing a PE without a relocation directory is unsafe: reject before
+    // committing any bytes to guest memory.
+    onix360::memory::PhysicalMemory missing_reloc_ram(0x10000);
+    const std::array<std::uint8_t, 4> missing_reloc_sentinel{{0xCA, 0xFE, 0xBA, 0xBE}};
+    if (missing_reloc_ram.write(0x2000, missing_reloc_sentinel) !=
+        onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+    const auto missing_reloc = onix360::xex::XexPeMapper::map(
+        pe, missing_reloc_ram, 0x2000, 0x83000000);
+    std::array<std::uint8_t, 4> missing_reloc_after{};
+    if (missing_reloc ||
+        missing_reloc.error != onix360::xex::PeMapError::MissingRelocations ||
+        missing_reloc_ram.read(0x2000, missing_reloc_after) !=
+            onix360::memory::MemoryResult::Ok ||
+        missing_reloc_after != missing_reloc_sentinel) {
+        std::cerr << "PE rebasing without relocation directory was not rejected atomically\n";
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }
