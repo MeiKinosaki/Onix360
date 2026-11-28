@@ -63,7 +63,7 @@ int main() {
         protected_ram.set_page_permissions(0x3000, onix360::memory::PhysicalMemory::page_size,
             static_cast<std::uint8_t>(onix360::memory::Access::Read)) !=
                 onix360::memory::MemoryResult::Ok) {
-        std::cerr << "Could not prepare protected PE destination fixture\\n";
+        std::cerr << "Could not prepare protected PE destination fixture\n";
         return EXIT_FAILURE;
     }
     const auto rejected = onix360::xex::XexPeMapper::map(
@@ -72,7 +72,46 @@ int main() {
     if (rejected ||
         protected_ram.read(0x2000, unchanged) != onix360::memory::MemoryResult::Ok ||
         unchanged != sentinel) {
-        std::cerr << "PE mapper partially modified memory after permission preflight failure\\n";
+        std::cerr << "PE mapper partially modified memory after permission preflight failure\n";
+        return EXIT_FAILURE;
+    }
+
+    // HIGHLOW relocation is applied to the staged image before it is committed.
+    auto reloc_pe = pe;
+    put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
+    put32(reloc_pe, opt + 96 + 5 * 8 + 4, 10);
+    put32(reloc_pe, 0x220, 0x82000123); // pointer at RVA 0x1020
+    put32(reloc_pe, 0x300, 0x1000);    // relocation block page RVA
+    put32(reloc_pe, 0x304, 10);        // header + one 16-bit entry
+    put16(reloc_pe, 0x308, 0x3020);    // HIGHLOW at RVA 0x1020
+    onix360::memory::PhysicalMemory relocated_ram(0x10000);
+    const auto relocated = onix360::xex::XexPeMapper::map(
+        reloc_pe, relocated_ram, 0x2000, 0x83000000);
+    std::uint32_t relocated_pointer = 0;
+    if (!relocated ||
+        relocated_ram.read_u32(0x3020, relocated_pointer) !=
+            onix360::memory::MemoryResult::Ok ||
+        relocated_pointer != 0x83000123) {
+        std::cerr << "PE HIGHLOW relocation was not applied correctly\n";
+        return EXIT_FAILURE;
+    }
+
+    // Unknown relocation types are rejected and must not commit the staged PE.
+    auto unsupported_reloc_pe = reloc_pe;
+    put16(unsupported_reloc_pe, 0x308, 0x5020);
+    onix360::memory::PhysicalMemory unsupported_ram(0x10000);
+    const std::array<std::uint8_t, 4> unsupported_sentinel{{9, 8, 7, 6}};
+    if (unsupported_ram.write(0x2000, unsupported_sentinel) !=
+        onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+    const auto unsupported_result = onix360::xex::XexPeMapper::map(
+        unsupported_reloc_pe, unsupported_ram, 0x2000, 0x83000000);
+    std::array<std::uint8_t, 4> unsupported_after{};
+    if (unsupported_result ||
+        unsupported_result.error != onix360::xex::PeMapError::UnsupportedRelocation ||
+        unsupported_ram.read(0x2000, unsupported_after) !=
+            onix360::memory::MemoryResult::Ok ||
+        unsupported_after != unsupported_sentinel) {
+        std::cerr << "Unsupported relocation was not rejected atomically\n";
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
