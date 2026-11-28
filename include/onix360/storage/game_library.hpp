@@ -31,9 +31,18 @@ public:
 
     [[nodiscard]] static std::vector<GameFile> scan(
         const std::filesystem::path& root) {
+        return scan_roots({root});
+    }
+
+    // Scans the portable ROM directory and any additional mounted game roots.
+    // Canonical paths are used to avoid duplicate entries when roots overlap.
+    [[nodiscard]] static std::vector<GameFile> scan_roots(
+        const std::vector<std::filesystem::path>& roots) {
         std::vector<GameFile> games;
+        std::vector<std::filesystem::path> visited;
+        for (const auto& root : roots) {
         std::error_code ec;
-        if (!std::filesystem::is_directory(root, ec) || ec) return games;
+        if (!std::filesystem::is_directory(root, ec) || ec) continue;
 
         std::filesystem::recursive_directory_iterator it(
             root, std::filesystem::directory_options::skip_permission_denied, ec);
@@ -50,10 +59,17 @@ public:
                 std::transform(extension.begin(), extension.end(), extension.begin(),
                     [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
                 if (extension == ".iso" || extension == ".xex") {
-                    games.push_back({it->path(), extension == ".iso" ? "ISO" : "XEX"});
+                    std::error_code canonical_error;
+                    auto identity = std::filesystem::weakly_canonical(it->path(), canonical_error);
+                    if (canonical_error) identity = it->path().lexically_normal();
+                    if (std::find(visited.begin(), visited.end(), identity) == visited.end()) {
+                        visited.push_back(std::move(identity));
+                        games.push_back({it->path(), extension == ".iso" ? "ISO" : "XEX"});
+                    }
                 }
             }
             it.increment(ec);
+        }
         }
         std::sort(games.begin(), games.end(),
             [](const GameFile& a, const GameFile& b) {
