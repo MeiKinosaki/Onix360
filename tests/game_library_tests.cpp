@@ -9,6 +9,7 @@ int main() {
     int failures = 0;
     const auto root = std::filesystem::temp_directory_path() / "onix360_library_test";
     std::error_code ec;
+    const auto usb = root.parent_path() / "onix360_usb_library_test";
     std::filesystem::remove_all(root, ec);
     std::filesystem::remove_all(usb, ec);
     std::filesystem::create_directories(root / "nested", ec);
@@ -19,7 +20,6 @@ int main() {
     touch(root / "alpha.iso");
     touch(root / "nested" / "beta.XEX");
     touch(root / "ignore.txt");
-    const auto usb = root.parent_path() / "onix360_usb_library_test";
     std::filesystem::create_directories(usb / "Games", ec);
     touch(usb / "Games" / "gamma.iso");
 
@@ -38,5 +38,6 @@ int main() {
         std::cerr << "Missing folder should produce an empty library\n"; ++failures;
     }
     std::filesystem::remove_all(root, ec);
+    std::filesystem::remove_all(usb, ec);
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
