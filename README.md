@@ -20,6 +20,14 @@
 - Meta de otimização para computadores com até 4 GB de RAM; isso não garante que jogos completos rodem nessa capacidade.
 - Arquitetura modular para CPU Xenon, memória, GPU Xenos, áudio e kernel.
 
+## Biblioteca de jogos em unidades USB
+
+- A biblioteca pesquisa arquivos `.iso` e `.xex` na pasta portátil `Onix360-data/roms` e também nas raízes de unidades removíveis montadas pelo Windows (incluindo pendrives USB).
+- A lista combina várias raízes, evita entradas duplicadas e ignora diretórios sem permissão.
+- A biblioteca é atualizada ao conectar/remover uma unidade removível e manualmente com **F5** na tela Biblioteca.
+- A detecção automática cobre unidades que o Windows classifica como removíveis; discos USB classificados como fixos e compartilhamentos de rede não são varridos automaticamente.
+- Importante: encontrar um arquivo no USB não significa que o jogo já possa ser executado. Nesta versão, XEX pode ser lido/inspecionado; execução real de XEX e inicialização de jogos ainda não estão implementadas/validadas.
+
 ## Interface e relógio em tempo real
 
 - O dashboard Win32 mantém o tema escuro azul/ciano e agora exibe no cabeçalho a hora local do Windows em formato 24 horas (`HH:MM:SS`) e a data (`DD/MM/AAAA`).
