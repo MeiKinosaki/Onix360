@@ -88,10 +88,12 @@ int main() {
     const auto relocated = onix360::xex::XexPeMapper::map(
         reloc_pe, relocated_ram, 0x2000, 0x83000000);
     std::uint32_t relocated_pointer = 0;
-    if (!relocated ||
-        relocated_ram.read_u32(0x3020, relocated_pointer) !=
-            onix360::memory::MemoryResult::Ok ||
-        relocated_pointer != 0x83000123) {
+    const auto relocated_bytes = relocated_ram.raw_bytes();
+    relocated_pointer = static_cast<std::uint32_t>(relocated_bytes[0x3020]) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3021]) << 8U) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3022]) << 16U) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3023]) << 24U);
+    if (!relocated || relocated_pointer != 0x83000123) {
         std::cerr << "PE HIGHLOW relocation was not applied correctly\n";
         return EXIT_FAILURE;
     }
