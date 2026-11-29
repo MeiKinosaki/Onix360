@@ -614,6 +614,10 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         }
         // XL-form privileged return from interrupt (RFI), XO=50.
         if (d.xo != 50U) return StepResult::UnsupportedInstruction;
+        // RFI is privileged: problem-state execution raises a program
+        // exception and must not restore SRR0/SRR1.
+        if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+            return StepResult::ProgramException;
         branch_target = state.srr0;
         state.msr = state.srr1;
         state.clear_exception();
