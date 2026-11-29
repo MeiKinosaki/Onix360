@@ -1816,6 +1816,55 @@ int main() {
           s.segment_registers[15] == 0,
           "MTSRIN is privileged and leaves SR unchanged in problem state");
 
+    // Decrementer SPR access and timer interrupt edge behavior.
+    s.reset(0x62B0);
+    s.decrementer = 0x12345678U;
+    check(execute(s, xfx_spr(27, 22, 339)) == StepResult::Executed &&
+          s.gpr[27] == 0x12345678U && s.pc == 0x62B4U,
+          "MFSPR reads DEC in supervisor state");
+    s.reset(0x62C0);
+    s.gpr[28] = 0x87654321U;
+    check(execute(s, xfx_spr(28, 22, 467)) == StepResult::Executed &&
+          s.decrementer == 0x87654321U && s.pc == 0x62C4U,
+          "MTSPR writes DEC in supervisor state");
+    s.reset(0x62D0);
+    s.msr = 0x4000U;
+    s.gpr[27] = 0xCAFEBABEU;
+    check(execute(s, xfx_spr(27, 22, 339)) == StepResult::ProgramException &&
+          s.gpr[27] == 0xCAFEBABEU && s.pc == 0x62D0U,
+          "MFSPR DEC is rejected in problem state without changing destination");
+    s.reset(0x62E0);
+    s.msr = 0x4000U;
+    s.gpr[28] = 0xCAFEBABEU;
+    check(execute(s, xfx_spr(28, 22, 467)) == StepResult::ProgramException &&
+          s.decrementer == 0xFFFFFFFFU && s.pc == 0x62E0U,
+          "MTSPR DEC is rejected in problem state without changing DEC");
+
+    s.reset(0x62F0);
+    s.write_decrementer(2U);
+    s.advance_decrementer(1U);
+    check(s.decrementer == 1U && !s.decrementer_interrupt_pending,
+          "DEC does not request an interrupt before crossing below zero");
+    s.advance_decrementer(1U);
+    check(s.decrementer == 0U && !s.decrementer_interrupt_pending,
+          "DEC reaching zero does not yet request the decrementer interrupt");
+    s.advance_decrementer(1U);
+    check(s.decrementer == 0xFFFFFFFFU && s.decrementer_interrupt_pending,
+          "DEC requests an interrupt on the nonnegative-to-negative transition");
+    check(!s.take_decrementer_interrupt() && s.decrementer_interrupt_pending &&
+          s.pc == 0x62F0U,
+          "DEC interrupt remains pending while MSR external-interrupt enable is clear");
+    s.msr = 0x8000U;
+    check(s.take_decrementer_interrupt() && !s.decrementer_interrupt_pending &&
+          s.exception_pending && s.exception_vector == 0x900U &&
+          s.srr0 == 0x62F0U && s.srr1 == 0x8000U && s.pc == 0x900U,
+          "enabled DEC interrupt enters vector 0x900 and saves machine state");
+    s.reset(0x6300);
+    s.write_decrementer(0xFFFFFFFFU);
+    s.advance_decrementer(5U);
+    check(s.decrementer == 0xFFFFFFFAU && !s.decrementer_interrupt_pending,
+          "DEC already negative does not generate a duplicate edge-triggered request");
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
