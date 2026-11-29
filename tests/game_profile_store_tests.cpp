@@ -23,6 +23,10 @@ int main() {
     if (!store.load(loaded) || loaded.size() != 2) return EXIT_FAILURE;
     if (!(loaded.at("D:/Games/Forza/default.xex") == first)) return EXIT_FAILURE;
     if (!(loaded.at("E:/Games/Racing/game.iso") == second)) return EXIT_FAILURE;
+    Settings global;
+    global.performance_preset = 3;
+    if (!(GameProfileStore::resolve(loaded, "D:/Games/Forza/default.xex", global) == first)) return EXIT_FAILURE;
+    if (!(GameProfileStore::resolve(loaded, "Z:/Unknown/game.xex", global) == global)) return EXIT_FAILURE;
     Settings invalid;
     invalid.renderer = 99;
     if (GameProfileStore::set(loaded, "F:/bad.xex", invalid)) return EXIT_FAILURE;
