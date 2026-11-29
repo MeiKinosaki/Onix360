@@ -52,8 +52,8 @@ int main() {
           s.pc == 0xC00U && s.srr0 == 0x1004U && s.srr1 == 0x8000U &&
           s.msr == 0,
           "SC saves guest context and enters system-call exception vector");
-    const std::uint32_t rfi = (19U << 26U) | (50U << 1U);
-    check(execute(s, rfi) == StepResult::Executed &&
+    const std::uint32_t sc_rfi = (19U << 26U) | (50U << 1U);
+    check(execute(s, sc_rfi) == StepResult::Executed &&
           !s.exception_pending && s.pc == 0x1004U && s.msr == 0x8000U,
           "RFI returns from system-call exception to the next instruction");
     s.reset(0x1000U);
