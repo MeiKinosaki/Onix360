@@ -19,6 +19,14 @@ int main() {
     if (!GameProfileStore::set(profiles, "D:/Games/Forza/default.xex", first)) return EXIT_FAILURE;
     if (!GameProfileStore::set(profiles, "E:/Games/Racing/game.iso", second)) return EXIT_FAILURE;
     if (!store.save(profiles)) return EXIT_FAILURE;
+
+    // Saving again to an existing destination must replace it successfully.
+    first.renderer = 2;
+    first.resolution_scale = 3;
+    if (!GameProfileStore::set(profiles, "D:/Games/Forza/default.xex", first))
+        return EXIT_FAILURE;
+    if (!store.save(profiles)) return EXIT_FAILURE;
+
     GameProfileStore::Profiles loaded;
     if (!store.load(loaded) || loaded.size() != 2) return EXIT_FAILURE;
     if (!(loaded.at("D:/Games/Forza/default.xex") == first)) return EXIT_FAILURE;
