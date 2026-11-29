@@ -64,5 +64,39 @@ int main() {
           !sync.semaphore_count(*semaphore) &&
           !sync.close_semaphore(*semaphore),
           "closes semaphore objects exactly once");
+
+    KernelSynchronization snapshot_source;
+    const auto snap_event = snapshot_source.create_event(true, false);
+    const auto snap_sem = snapshot_source.create_semaphore(0, 4);
+    check(snap_event && snap_sem, "creates objects for synchronization snapshot");
+    check(snapshot_source.wait_event(*snap_event, 41) == WaitResult::Blocked &&
+          snapshot_source.wait_semaphore(*snap_sem, 42) == WaitResult::Blocked,
+          "records blocked guest waiters before snapshot");
+    const auto saved = snapshot_source.capture_snapshot();
+    KernelSynchronization snapshot_restored;
+    check(snapshot_restored.restore_snapshot(saved),
+          "restores event and semaphore snapshot");
+    check(snapshot_restored.event_waiter_count(*snap_event) == 1U &&
+          snapshot_restored.semaphore_waiter_count(*snap_sem) == 1U &&
+          snapshot_restored.event_signaled(*snap_event) == false &&
+          snapshot_restored.semaphore_count(*snap_sem) == 0U,
+          "restores signal, count and waiter queues");
+    const auto restored_wake = snapshot_restored.set_event(*snap_event);
+    const auto restored_release = snapshot_restored.release_semaphore(*snap_sem);
+    check(restored_wake.size() == 1 && restored_wake[0] == 41 &&
+          restored_release && restored_release->size() == 1 &&
+          (*restored_release)[0] == 42,
+          "restored synchronization objects resume waiter release");
+    auto invalid_snapshot = saved;
+    invalid_snapshot.events[0].waiters.push_back(41);
+    const auto before_invalid = snapshot_restored.capture_snapshot();
+    check(!snapshot_restored.restore_snapshot(invalid_snapshot),
+          "rejects duplicate waiter IDs in snapshot");
+    check(snapshot_restored.capture_snapshot().events.size() ==
+              before_invalid.events.size() &&
+          snapshot_restored.capture_snapshot().semaphores.size() ==
+              before_invalid.semaphores.size(),
+          "invalid synchronization snapshot leaves live objects unchanged");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
