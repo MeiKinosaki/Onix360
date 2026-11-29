@@ -45,5 +45,30 @@ int main() {
           "terminates unblocked thread and dispatches remaining ready thread");
     check(scheduler.find(*id_a)->status == kernel::ThreadStatus::Running,
           "remaining guest thread returns to running state");
+
+    // Snapshot round-trip preserves dispatch order, current context and IDs.
+    const auto saved = scheduler.capture_snapshot();
+    kernel::KernelThreadScheduler restored(1);
+    check(restored.restore_snapshot(saved), "restores validated scheduler snapshot");
+    check(restored.current_id() == scheduler.current_id() &&
+          restored.thread_count() == scheduler.thread_count() &&
+          restored.ready_count() == scheduler.ready_count(),
+          "restores scheduler current and ready queues");
+    check(restored.find(*id_a) &&
+          restored.find(*id_a)->context.pc == scheduler.find(*id_a)->context.pc,
+          "restores complete guest thread context");
+    cpu::XenonThreadState restored_live{};
+    check(restored.yield(restored_live) && restored_live.pc == 0x2000,
+          "restored scheduler continues deterministic FIFO/priority dispatch");
+
+    auto invalid = saved;
+    invalid.ready_order.push_back(0xFFFFFFFEU);
+    const auto before_invalid_restore = restored.capture_snapshot();
+    check(!restored.restore_snapshot(invalid),
+          "rejects scheduler snapshot with unknown ready thread");
+    check(restored.current_id() == before_invalid_restore.current &&
+          restored.thread_count() == before_invalid_restore.threads.size(),
+          "invalid scheduler snapshot leaves live scheduler unchanged");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
