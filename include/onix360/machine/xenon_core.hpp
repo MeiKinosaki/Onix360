@@ -240,14 +240,17 @@ struct XenonCore {
         bool mmu_enabled{false};
         bool hashed_mmu_enabled{false};
         bool execution_paused{false};
+        std::optional<kernel::KernelRuntime::Snapshot> kernel;
     };
 
     [[nodiscard]] Snapshot capture_snapshot(
         const memory::PhysicalMemory& ram) const {
-        return Snapshot{state, ram.capture_snapshot(),
-                        address_space.capture_snapshot(),
-                        hashed_page_table.capture_snapshot(),
-                        mmu_enabled, hashed_mmu_enabled, execution_paused};
+        Snapshot snapshot{state, ram.capture_snapshot(),
+                          address_space.capture_snapshot(),
+                          hashed_page_table.capture_snapshot(),
+                          mmu_enabled, hashed_mmu_enabled, execution_paused};
+        if (kernel_runtime) snapshot.kernel = kernel_runtime->capture_snapshot();
+        return snapshot;
     }
 
     // Validate all components against temporary subsystem instances before
@@ -264,8 +267,16 @@ struct XenonCore {
         if (!validated_hashed_table.restore_snapshot(
                 snapshot.hashed_page_table, validated_ram))
             return false;
+        if (snapshot.kernel) {
+            if (!kernel_runtime) return false;
+            kernel::KernelRuntime validated_kernel;
+            if (!validated_kernel.restore_snapshot(*snapshot.kernel))
+                return false;
+        }
 
         if (!ram.restore_snapshot(snapshot.physical_memory))
+            return false;
+        if (snapshot.kernel && !kernel_runtime->restore_snapshot(*snapshot.kernel))
             return false;
         address_space = std::move(validated_address_space);
         hashed_page_table = validated_hashed_table;
