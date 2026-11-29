@@ -119,8 +119,13 @@ int main() {
               !irq_state.external_interrupt_pending &&
               irq_state.decrementer_interrupt_pending,
           "external interrupt wins and DEC remains pending");
+    // Model the external handler's RFI: restore the interrupted PC
+    // and enable external interrupts before sampling the retained DEC request.
+    const auto external_return_pc=irq_state.srr0;
+    const auto external_return_msr=irq_state.srr1;
     irq_state.clear_exception();
-    irq_state.msr=0x8000U;
+    irq_state.pc=external_return_pc;
+    irq_state.msr=external_return_msr | 0x8000U;
     check(fetch_and_execute_with_exception_delivery(irq_state,irq_callbacks)==
               StepResult::InterruptDelivered,
           "next instruction boundary delivers retained DEC interrupt");
