@@ -15,6 +15,77 @@ enum class WaitResult : std::uint8_t { Acquired, Blocked, InvalidObject };
 // IDs only; they do not create host mutexes, events, or OS scheduler threads.
 class KernelSynchronization {
 public:
+    struct EventSnapshot {
+        std::uint32_t id{};
+        bool manual_reset{};
+        bool signaled{};
+        std::vector<std::uint32_t> waiters;
+    };
+    struct SemaphoreSnapshot {
+        std::uint32_t id{};
+        std::uint32_t count{};
+        std::uint32_t maximum_count{};
+        std::vector<std::uint32_t> waiters;
+    };
+    struct Snapshot {
+        std::uint32_t next_id{1};
+        std::vector<EventSnapshot> events;
+        std::vector<SemaphoreSnapshot> semaphores;
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        Snapshot snapshot;
+        snapshot.next_id = next_id_;
+        for (const auto& [id, event] : events_)
+            snapshot.events.push_back({id, event.manual_reset, event.signaled,
+                {event.waiters.begin(), event.waiters.end()}});
+        for (const auto& [id, semaphore] : semaphores_)
+            snapshot.semaphores.push_back({id, semaphore.count,
+                semaphore.maximum_count,
+                {semaphore.waiters.begin(), semaphore.waiters.end()}});
+        return snapshot;
+    }
+
+    // Restores both object types atomically after validating IDs, counters,
+    // and waiter uniqueness. Cross-check waiter IDs against the scheduler
+    // when restoring the enclosing kernel snapshot.
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.next_id == 0) return false;
+        std::map<std::uint32_t, Event> restored_events;
+        std::map<std::uint32_t, Semaphore> restored_semaphores;
+        std::uint32_t max_id = 0;
+        for (const auto& item : snapshot.events) {
+            if (item.id == 0 || item.id >= snapshot.next_id ||
+                restored_semaphores.contains(item.id)) return false;
+            std::map<std::uint32_t, bool> seen;
+            Event event{item.manual_reset, item.signaled, {}};
+            for (const auto waiter : item.waiters) {
+                if (waiter == 0 || !seen.emplace(waiter, true).second) return false;
+                event.waiters.push_back(waiter);
+            }
+            if (!restored_events.emplace(item.id, std::move(event)).second) return false;
+            if (item.id > max_id) max_id = item.id;
+        }
+        for (const auto& item : snapshot.semaphores) {
+            if (item.id == 0 || item.id >= snapshot.next_id ||
+                item.maximum_count == 0 || item.count > item.maximum_count ||
+                restored_events.contains(item.id)) return false;
+            std::map<std::uint32_t, bool> seen;
+            Semaphore semaphore{item.count, item.maximum_count, {}};
+            for (const auto waiter : item.waiters) {
+                if (waiter == 0 || !seen.emplace(waiter, true).second) return false;
+                semaphore.waiters.push_back(waiter);
+            }
+            if (!restored_semaphores.emplace(item.id, std::move(semaphore)).second)
+                return false;
+            if (item.id > max_id) max_id = item.id;
+        }
+        if (max_id >= snapshot.next_id) return false;
+        next_id_ = snapshot.next_id;
+        events_.swap(restored_events);
+        semaphores_.swap(restored_semaphores);
+        return true;
+    }
     [[nodiscard]] std::optional<std::uint32_t> create_event(
         bool manual_reset, bool initially_signaled = false) {
         if (next_id_ == 0xFFFFFFFFU) return std::nullopt;
