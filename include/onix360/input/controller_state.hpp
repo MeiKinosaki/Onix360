@@ -43,6 +43,15 @@ struct ControllerState {
         return raw < 0 ? -scaled : scaled;
     }
 
+    [[nodiscard]] static int navigation_direction(std::int16_t value, int preset,
+                                                   float threshold = 0.55F) noexcept {
+        const float normalized = normalize_axis(value, deadzone_for_preset(preset));
+        const float limit = std::clamp(threshold, 0.0F, 1.0F);
+        if (normalized >= limit) return 1;
+        if (normalized <= -limit) return -1;
+        return 0;
+    }
+
     [[nodiscard]] float left_x_normalized_for_preset(int preset) const noexcept {
         return normalize_axis(left_x, deadzone_for_preset(preset));
     }
