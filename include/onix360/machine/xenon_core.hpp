@@ -58,6 +58,9 @@ struct XenonCore {
 
     input::ControllerMapping controller_mapping{};
     GuestControllerInput guest_controller_input{};
+    struct GuestInputContext { XenonCore* core{}; memory::PhysicalMemory* ram{}; };
+    GuestInputContext guest_input_context{};
+    std::uint32_t guest_input_packet_number{0};
 
     [[nodiscard]] bool poll_controller(unsigned user_index = 0) noexcept {
         const bool connected = xinput.poll(controller, user_index);
@@ -88,6 +91,76 @@ struct XenonCore {
         guest_controller_input.right_trigger = raw.right_trigger;
         guest_controller_input.connected = true;
         return true;
+    }
+
+    // Register the source-listed XAM input export as a guest-callable
+    // service. The XEX import thunk is linked by KernelRuntime's resolver.
+    [[nodiscard]] bool register_guest_xam_input_get_state(
+        std::uint32_t host_trampoline_address, memory::PhysicalMemory& ram,
+        std::uint16_t service_id = 0x0191U) {
+        if (!kernel_runtime || guest_input_context.core) return false;
+        guest_input_context = {this, &ram};
+        if (!kernel_runtime->register_context_function_export(
+                "xam.xex", 0x0191U, service_id, host_trampoline_address,
+                &XenonCore::xam_input_get_state_service, &guest_input_context, ram)) {
+            guest_input_context = {};
+            return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] static std::array<std::uint8_t, 16> encode_xam_input_state(
+        const GuestControllerInput& input, std::uint32_t packet_number) noexcept {
+        const auto be16 = [](std::uint16_t value, std::size_t offset,
+                             std::array<std::uint8_t,16>& bytes) {
+            bytes[offset] = static_cast<std::uint8_t>(value >> 8U);
+            bytes[offset + 1U] = static_cast<std::uint8_t>(value);
+        };
+        const auto axis = [](float value) {
+            const auto scaled = value <= -1.0F ? -32768.0F :
+                (value >= 1.0F ? 32767.0F : value * 32767.0F);
+            return static_cast<std::uint16_t>(static_cast<std::int16_t>(scaled));
+        };
+        std::array<std::uint8_t,16> bytes{};
+        bytes[0] = static_cast<std::uint8_t>(packet_number >> 24U);
+        bytes[1] = static_cast<std::uint8_t>(packet_number >> 16U);
+        bytes[2] = static_cast<std::uint8_t>(packet_number >> 8U);
+        bytes[3] = static_cast<std::uint8_t>(packet_number);
+        const auto buttons = static_cast<std::uint16_t>(
+            input.actions[static_cast<std::size_t>(input::GameAction::Confirm)] ? input::A : 0U) |
+            static_cast<std::uint16_t>(
+            input.actions[static_cast<std::size_t>(input::GameAction::Cancel)] ? input::B : 0U);
+        be16(buttons, 4, bytes);
+        bytes[6] = input.left_trigger;
+        bytes[7] = input.right_trigger;
+        be16(axis(input.left_x), 8, bytes);
+        be16(axis(input.left_y), 10, bytes);
+        be16(axis(input.right_x), 12, bytes);
+        be16(axis(input.right_y), 14, bytes);
+        return bytes;
+    }
+
+    static void xam_input_get_state_service(
+        cpu::XenonThreadState& guest, void* opaque) noexcept {
+        auto& context = *static_cast<GuestInputContext*>(opaque);
+        if (!context.core || !context.ram || guest.gpr[3] >= 4U ||
+            guest.gpr[4] == 0U) {
+            guest.gpr[3] = 87U; // ERROR_INVALID_PARAMETER
+            return;
+        }
+        auto& core = *context.core;
+        if (!core.poll_guest_controller(2, static_cast<unsigned>(guest.gpr[3]))) {
+            guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED
+            return;
+        }
+        const auto snapshot = encode_xam_input_state(
+            core.guest_controller_input, ++core.guest_input_packet_number);
+        if (core.write_guest(*context.ram, guest.gpr[4], snapshot) !=
+            memory::MemoryResult::Ok) {
+            guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
+            return;
+        }
+        guest.gpr[3] = 0U; // ERROR_SUCCESS
     }
 
     // Explicit subsystem bridges used by the machine scheduler and tests.
