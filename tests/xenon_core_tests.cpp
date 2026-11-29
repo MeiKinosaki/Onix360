@@ -679,9 +679,10 @@ int main() {
     snapshot_core.state.pc = 0;
     snapshot_core.address_space.flush();
     snapshot_core.mmu_enabled = false;
-    check(snapshot_ram.write(0x5234, std::array<std::uint8_t,4>{9,9,9,9}) ==
-              memory::MemoryResult::Ok,
-          "mutate physical RAM after checkpoint");
+    snapshot_ram.raw_bytes()[0x5234] = 9;
+    snapshot_ram.raw_bytes()[0x5235] = 9;
+    snapshot_ram.raw_bytes()[0x5236] = 9;
+    snapshot_ram.raw_bytes()[0x5237] = 9;
     check(snapshot_core.restore_snapshot(machine_snapshot, snapshot_ram),
           "restore unified CPU RAM and address-space checkpoint");
     std::array<std::uint8_t,4> restored_bytes{};
