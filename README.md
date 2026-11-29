@@ -2,11 +2,20 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.6b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.7b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
+## Marco v1.0.7b
+
+- Progresso global registrado: **68%**.
+- O dispatch de serviços do kernel agora aceita handlers com contexto, permitindo que APIs convidadas acessem o núcleo Xenon e a memória física.
+- Foi adicionada a metadata de export XAM para `XamInputGetState` (ordinal `0x0191`) e um serviço convidado que valida índice/controlador e ponteiro de memória, serializa o estado de entrada em big-endian e grava o snapshot no espaço de memória convidado.
+- Testes cobrem a codificação do estado, registro/resolução do thunk e despacho da chamada guest, incluindo erros de controlador desconectado, índice inválido e endereço inválido.
+- CI #46220478694: build e testes passaram em Windows e Ubuntu; diagnóstico de integração Xenon passou no Windows; pacote portátil Windows x64 foi gerado e enviado como artefato.
+- Limite: isso valida o caminho sintético/headless e o pipeline, não comprova leitura de controle físico dentro de um jogo comercial nem execução de jogos.
+ 
 ## Marco v1.0.6b
 
 - Progresso global registrado: **67%**.
