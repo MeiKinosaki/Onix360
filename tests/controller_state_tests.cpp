@@ -37,6 +37,25 @@ int main() {
     if (std::fabs(pad.right_x_normalized_for_preset(2) - 1.0F) > 0.0001F ||
         std::fabs(pad.right_y_normalized_for_preset(2) + 1.0F) > 0.0001F)
         return EXIT_FAILURE;
+    // Directional navigation uses the same deadzone and threshold helper as the UI.
+    pad.left_x = 10000;
+    if (ControllerState::navigation_direction(pad.left_x, 0) != 1 ||
+        ControllerState::navigation_direction(pad.left_x, 1) != 1 ||
+        ControllerState::navigation_direction(pad.left_x, 2) != 0 ||
+        ControllerState::navigation_direction(pad.left_x, 3) != 0 ||
+        ControllerState::navigation_direction(pad.left_x, 4) != 0)
+        return EXIT_FAILURE;
+    pad.left_x = -32768;
+    if (ControllerState::navigation_direction(pad.left_x, 4) != -1)
+        return EXIT_FAILURE;
+    pad.left_x = 16000;
+    if (ControllerState::navigation_direction(pad.left_x, 2, 0.55F) != 1 ||
+        ControllerState::navigation_direction(pad.left_x, 2, 1.0F) != 0)
+        return EXIT_FAILURE;
+    pad.left_x = 7849;
+    if (ControllerState::navigation_direction(pad.left_x, 2) != 0)
+        return EXIT_FAILURE;
+
     onix360::input::XInputBackend backend;
 #ifndef _WIN32
     if (backend.poll(pad)) return EXIT_FAILURE;
