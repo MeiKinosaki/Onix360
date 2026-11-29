@@ -229,6 +229,56 @@ struct XenonCore {
     bool hashed_mmu_enabled{false};
     bool execution_paused{false};
 
+    // First unified machine checkpoint: CPU architectural context, physical
+    // RAM/permissions, software address translations and hashed-HTAB config.
+    // GPU/audio/kernel/device state is deliberately a later extension.
+    struct Snapshot {
+        cpu::XenonThreadState cpu;
+        memory::PhysicalMemory::Snapshot physical_memory;
+        memory::AddressSpace::Snapshot address_space;
+        memory::PowerPcHashedPageTable::Snapshot hashed_page_table;
+        bool mmu_enabled{false};
+        bool hashed_mmu_enabled{false};
+        bool execution_paused{false};
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot(
+        const memory::PhysicalMemory& ram) const {
+        return Snapshot{state, ram.capture_snapshot(),
+                        address_space.capture_snapshot(),
+                        hashed_page_table.capture_snapshot(),
+                        mmu_enabled, hashed_mmu_enabled, execution_paused};
+    }
+
+    // Validate all components against temporary subsystem instances before
+    // committing any live state. A malformed snapshot leaves the machine intact.
+    [[nodiscard]] bool restore_snapshot(
+        const Snapshot& snapshot, memory::PhysicalMemory& ram) {
+        memory::PhysicalMemory validated_ram(ram.size());
+        if (!validated_ram.restore_snapshot(snapshot.physical_memory))
+            return false;
+        memory::AddressSpace validated_address_space;
+        if (!validated_address_space.restore_snapshot(snapshot.address_space))
+            return false;
+        memory::PowerPcHashedPageTable validated_hashed_table;
+        if (snapshot.hashed_mmu_enabled &&
+            !validated_hashed_table.restore_snapshot(
+                snapshot.hashed_page_table, validated_ram))
+            return false;
+        if (!snapshot.hashed_mmu_enabled && snapshot.hashed_page_table.configured)
+            return false;
+
+        if (!ram.restore_snapshot(snapshot.physical_memory))
+            return false;
+        address_space = std::move(validated_address_space);
+        hashed_page_table = validated_hashed_table;
+        state = snapshot.cpu;
+        mmu_enabled = snapshot.mmu_enabled;
+        hashed_mmu_enabled = snapshot.hashed_mmu_enabled;
+        execution_paused = snapshot.execution_paused;
+        return true;
+    }
+
     void pause() noexcept { execution_paused = true; }
     void resume() noexcept { execution_paused = false; }
     [[nodiscard]] bool is_paused() const noexcept { return execution_paused; }
