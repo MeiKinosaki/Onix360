@@ -60,9 +60,10 @@ public:
   if(!read32(in,version)||!read64(in,ram_size)||!read64(in,payload_size)||!read64(in,expected))return fail(error,"truncated save-state header");
   if(version!=1U&&version!=2U&&version!=kVersion)return fail(error,"unsupported save-state version");
   const std::uint64_t cpu_bytes=version==1U?kCpuV1Bytes:kCpuV2Bytes;
+  if(ram_size>kMaxRamBytes)return fail(error,"RAM snapshot exceeds safety limit");
   const std::uint64_t page_count=(ram_size+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
   const std::uint64_t expected_size=cpu_bytes+ram_size+(version>=3U?page_count:0U);
-  if(ram_size>kMaxRamBytes||payload_size!=expected_size)return fail(error,"invalid save-state payload size");
+  if(payload_size!=expected_size)return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
   if(in.gcount()!=static_cast<std::streamsize>(payload.size()))return fail(error,"truncated save-state payload");
