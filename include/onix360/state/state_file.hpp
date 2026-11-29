@@ -3,6 +3,7 @@
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/memory/address_space.hpp"
 #include "onix360/memory/powerpc_hashed_page_table.hpp"
+#include "onix360/machine/xenon_core.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -154,6 +155,50 @@ public:
   }
   if(p!=payload.size())return fail(error,"unexpected save-state payload fields");
   destination=std::move(candidate);if(error)error->clear();return true;
+ }
+
+ // Capture the live machine and persist it using the versioned state format.
+ // Kernel, GPU, audio and device internals remain outside this checkpoint.
+ static bool save_machine(const std::string& path,
+                          const machine::XenonCore& core,
+                          const memory::PhysicalMemory& ram,
+                          std::string* error=nullptr) {
+  const auto machine_snapshot=core.capture_snapshot(ram);
+  Snapshot file_snapshot;
+  file_snapshot.cpu=machine_snapshot.cpu;
+  file_snapshot.ram=machine_snapshot.physical_memory.bytes;
+  file_snapshot.page_permissions=machine_snapshot.physical_memory.page_permissions;
+  file_snapshot.address_space=machine_snapshot.address_space;
+  file_snapshot.hashed_page_table=machine_snapshot.hashed_page_table;
+  file_snapshot.mmu_enabled=machine_snapshot.mmu_enabled;
+  file_snapshot.hashed_mmu_enabled=machine_snapshot.hashed_mmu_enabled;
+  file_snapshot.execution_paused=machine_snapshot.execution_paused;
+  return save(path,file_snapshot,error);
+ }
+
+ // Load into a temporary file snapshot, then let XenonCore validate all
+ // subsystem state before committing it to the live machine.
+ static bool load_machine(const std::string& path,
+                          machine::XenonCore& core,
+                          memory::PhysicalMemory& ram,
+                          std::string* error=nullptr) {
+  Snapshot file_snapshot;
+  if(!load(path,file_snapshot,error))return false;
+  if(file_snapshot.ram.size()!=ram.size())
+   return fail(error,"save-state RAM size does not match live machine");
+  machine::XenonCore::Snapshot machine_snapshot;
+  machine_snapshot.cpu=file_snapshot.cpu;
+  machine_snapshot.physical_memory.bytes=std::move(file_snapshot.ram);
+  machine_snapshot.physical_memory.page_permissions=std::move(file_snapshot.page_permissions);
+  machine_snapshot.address_space=std::move(file_snapshot.address_space);
+  machine_snapshot.hashed_page_table=file_snapshot.hashed_page_table;
+  machine_snapshot.mmu_enabled=file_snapshot.mmu_enabled;
+  machine_snapshot.hashed_mmu_enabled=file_snapshot.hashed_mmu_enabled;
+  machine_snapshot.execution_paused=file_snapshot.execution_paused;
+  if(!core.restore_snapshot(machine_snapshot,ram))
+   return fail(error,"machine rejected save-state snapshot");
+  if(error)error->clear();
+  return true;
  }
 private:
  static constexpr std::uint64_t kCpuV1Bytes=32ULL*8+5ULL*8+4+4;
