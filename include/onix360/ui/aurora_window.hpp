@@ -99,7 +99,16 @@ private:
     PostQuitMessage(0);
     return 0;
    case WM_KEYDOWN:
-    if (w == VK_ESCAPE) DestroyWindow(h);
+    if (w == VK_ESCAPE) {
+     self->session_menu_open_ = !self->session_menu_open_;
+     self->session_menu_index_ = 0;
+     InvalidateRect(h, nullptr, FALSE);
+    } else if (self->session_menu_open_ && (w == VK_UP || w == VK_DOWN)) {
+     self->session_menu_index_ = (self->session_menu_index_ + (w == VK_DOWN ? 1 : 10)) % 11;
+     InvalidateRect(h, nullptr, FALSE);
+    } else if (self->session_menu_open_ && w == VK_RETURN) {
+     self->activate_session_menu(h);
+    }
     else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_RETURN && self->selected_nav_ == 6) DestroyWindow(h);
@@ -184,6 +193,38 @@ private:
    }
   }
   return DefWindowProcW(h, m, w, l);
+ }
+
+ void activate_session_menu(HWND h) {
+  switch (session_menu_index_) {
+   case 0:
+    session_menu_open_ = false;
+    break;
+   case 1:
+    slot_message_ = L"Save State indisponivel: ainda nao existe contexto de jogo ativo para capturar.";
+    selected_nav_ = 3;
+    session_menu_open_ = false;
+    break;
+   case 2:
+    selected_nav_ = 3;
+    session_menu_open_ = false;
+    slot_message_ = L"Selecione um slot para inspecionar. Restauracao no contexto Xenon ainda nao conectada.";
+    break;
+   case 3: selected_settings_page_ = 4; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 4: selected_settings_page_ = 2; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 5: selected_settings_page_ = 1; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 6: selected_settings_page_ = 0; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 7: selected_settings_page_ = 5; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 8: selected_settings_page_ = 3; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 9:
+    stop_emulation();
+    session_menu_open_ = false;
+    break;
+   case 10:
+    DestroyWindow(h);
+    return;
+  }
+  InvalidateRect(h, nullptr, FALSE);
  }
 
  void open_game_dialog(HWND owner) {
@@ -490,7 +531,22 @@ private:
    draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
    draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
   }
-  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir jogo | F6 encerrar emulacao | ESC sair", RGB(110, 135, 158));
+  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir jogo | F6 encerrar emulacao | ESC menu da sessao", RGB(110, 135, 158));
+  if (session_menu_open_) {
+   panel(dc, 0, 0, r.right, r.bottom, RGB(5, 9, 16));
+   panel(dc, 260, 70, 620, r.bottom - 140, RGB(19, 31, 47));
+   panel(dc, 260, 70, 620, 6, RGB(0, 166, 204));
+   draw_text(dc, 300, 105, L"MENU DA SESSAO | ONIX360", RGB(245, 250, 255));
+   draw_text(dc, 300, 145, L"ESC: voltar | SETAS: navegar | ENTER: selecionar", RGB(135, 190, 215));
+   const wchar_t* session_items[] = {L"CONTINUAR", L"SALVAR ESTADO", L"CARREGAR ESTADO", L"CONTROLES", L"GRAFICOS", L"DESEMPENHO", L"COMPATIBILIDADE", L"AUDIO", L"CONFIGURACOES DE EMULACAO", L"ENCERRAR JOGO", L"SAIR DO EMULADOR"};
+   for (int i = 0; i < 11; ++i) {
+    const int y = 190 + i * 37;
+    if (i == session_menu_index_) panel(dc, 290, y - 5, 555, 31, RGB(0, 105, 145));
+    draw_text(dc, 315, y, session_items[i], RGB(238, 245, 255));
+   }
+   const wchar_t* note = L"Sem sessao de jogo ativa: salvar/carregar e encerrar jogo ficam indisponiveis.";
+   draw_text(dc, 300, r.bottom - 105, note, RGB(245, 190, 125));
+  }
   SelectObject(dc, old);
   DeleteObject(title);
   DeleteObject(normal);
@@ -498,7 +554,7 @@ private:
   EndPaint(h, &ps);
  }
 
- int selected_nav_ = 0;
+ bool session_menu_open_ = false;\n int session_menu_index_ = 0;\n int selected_nav_ = 0;
  int selected_settings_page_ = 0;
  int performance_preset_ = 1;
  int resolution_scale_ = 1;
