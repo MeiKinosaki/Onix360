@@ -33,8 +33,6 @@ public:
   const std::size_t page_count=(snapshot.ram.size()+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
   if(!snapshot.page_permissions.empty()&&snapshot.page_permissions.size()!=page_count)return fail(error,"RAM page-permission count does not match RAM size");
   for(const auto permission:snapshot.page_permissions)if((permission&0xF8U)!=0U)return fail(error,"invalid RAM page permissions");
-  std::ofstream out(path,std::ios::binary|std::ios::trunc);
-  if(!out)return fail(error,"cannot create save-state file");
   std::vector<std::uint8_t> payload;
   payload.reserve(kCpuV2Bytes+snapshot.ram.size()+page_count);
   for(auto v:snapshot.cpu.gpr)put64(payload,v);
@@ -73,6 +71,8 @@ public:
   for(const auto& bat:snapshot.address_space.bats){put64(payload,bat.virtual_base);put64(payload,bat.physical_base);put64(payload,bat.size);put8(payload,bat.permissions);put8(payload,bat.valid);}
   put32(payload,hpt.physical_base);put64(payload,hpt.group_count);put8(payload,hpt.configured);
   put8(payload,snapshot.mmu_enabled);put8(payload,snapshot.hashed_mmu_enabled);put8(payload,snapshot.execution_paused);
+  std::ofstream out(path,std::ios::binary|std::ios::trunc);
+  if(!out)return fail(error,"cannot create save-state file");
   out.write("Onix360ST\0",8); write32(out,kVersion);write64(out,snapshot.ram.size());write64(out,payload.size());
   write64(out,checksum(payload));
   out.write(reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
@@ -160,7 +160,7 @@ private:
  static constexpr std::uint64_t kCpuV2Bytes=32ULL*8+32ULL*8+128ULL*16+
      10ULL*8+4+4+16ULL*4+4+4+4;
  static bool fail(std::string* e,const char* m){if(e)*e=m;return false;}
- static void put8(std::vector<std::uint8_t>& b,std::uint8_t v){b.push_back(v?1U:0U);}
+ static void put8(std::vector<std::uint8_t>& b,std::uint8_t v){b.push_back(v);}
  static void put32(std::vector<std::uint8_t>& b,std::uint32_t v){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(v>>(8*i)));}
  static void put64(std::vector<std::uint8_t>& b,std::uint64_t v){for(unsigned i=0;i<8;++i)b.push_back(static_cast<std::uint8_t>(v>>(8*i)));}
  static std::uint8_t get8(const std::vector<std::uint8_t>&b,std::size_t&p){return b[p++];}
