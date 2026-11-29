@@ -2,10 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.5b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.6b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
+
+## Marco v1.0.6b
+
+- Progresso global registrado: **67%**.
+- O XenonCore agora possui um snapshot de entrada de controle do host, com ações mapeadas, eixos analógicos normalizados, gatilhos e indicador de conexão.
+- A leitura limpa o snapshot quando o controle não está disponível; foi adicionado teste para esse cenário.
+- CI do commit `2b749f30ec4c0ed1eacfa2ea96282f7eaecb9f8d`: compilação e testes passaram em Windows e Ubuntu; o pacote portátil Windows x64 foi gerado e enviado como artefato.
+- Limite: o snapshot ainda não está ligado às imports da API XInput do kernel convidado. Portanto, não comprova controle dentro de jogos nem execução de jogos comerciais.
+- O marco v1.0.6b registra um avanço incremental de infraestrutura, não uma versão estável.
 
 ## Marco v1.0.5b
 
@@ -58,7 +67,7 @@
 - O interpretador recebeu operações PowerPC de controle do FPSCR: `MCRFS`, `MTFSB0`, `MTFSB1` e `MTFSFI`.
 - O subconjunto VMX recebeu comparações vetoriais por igualdade e maior que, para elementos de 8, 16 e 32 bits, com variantes assinadas e não assinadas.
 - Foram adicionados testes sintéticos para essas instruções e corrigidos vetores de regressão de FPU/exceções.
-- Esses incrementos estão submetidos à CI. Até a conclusão da execução, não são declarados como validados; a versão permanece v1.0.3b.
+- Esses incrementos estão submetidos à CI. Até a conclusão da execução, não são declarados como validados; esse registro descreve uma etapa histórica e não a versão atual.
 
 ## VMX: estado de condição das comparações
 
@@ -91,13 +100,13 @@ Configure com CMake 3.20+ e execute o conjunto CTest. A CI deve validar o build/
 - `EXTSW` estende o sinal do word de 32 bits para 64 bits.
 - `POPCNTB` conta bits por byte; `POPCNTW` e `POPCNTD` contam bits em word e doubleword.
 - `ISEL` seleciona um registrador ou zero conforme um bit do CR.
-- Testes sintéticos foram adicionados para os resultados, seleção de CR e atualização do XER. A CI desta revisão ainda precisa executar; não declarar esses testes aprovados antes do resultado.
+- Testes sintéticos foram adicionados para os resultados, seleção de CR e atualização do XER. A anotação é histórica; consultar a execução de CI vinculada ao commit correspondente.
 
 ## Marco v1.0.3b — CNTLZW
 
 - O interpretador PowerPC implementa `CNTLZW`, contando zeros à esquerda nos 32 bits inferiores do registrador de origem.
 - Testes sintéticos cobrem um valor com três zeros à esquerda e o caso de word igual a zero (resultado 32).
-- A implementação e os testes foram enviados ao repositório; a aprovação da CI desta revisão ainda precisa ser confirmada.
+- A implementação e os testes foram enviados ao repositório; esta anotação é histórica e não substitui a CI dos commits atuais.
 
 ## Cobertura adicional do registrador de condição PowerPC
 
@@ -109,4 +118,4 @@ Configure com CMake 3.20+ e execute o conjunto CTest. A CI deve validar o build/
 ## Histórico técnico de marcos anteriores
 
 - Os incrementos históricos do interpretador PowerPC incluem ISEL, MCRXR, EXTSW, POPCNTB/W/D, RLWIMI, RLWNM, MCRF e operações lógicas do CR.
-- A versão corrente documentada neste repositório é v1.0.3b; os registros históricos não substituem a validação da revisão atual.
+- Os registros de v1.0.3b acima são históricos; a versão corrente documentada é v1.0.6b.
