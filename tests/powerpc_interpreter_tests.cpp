@@ -1865,6 +1865,23 @@ int main() {
     check(s.decrementer == 0xFFFFFFFAU && !s.decrementer_interrupt_pending,
           "DEC already negative does not generate a duplicate edge-triggered request");
 
+    // Pending interrupt arbitration: external input precedes DEC and the
+    // lower-priority request remains latched until the next boundary.
+    s.reset(0x6310);
+    s.msr = 0x8000U;
+    s.request_decrementer_interrupt();
+    s.request_external_interrupt();
+    check(s.take_pending_interrupt() && s.exception_vector == 0x500U &&
+          s.srr0 == 0x6310U && !s.external_interrupt_pending &&
+          s.decrementer_interrupt_pending,
+          "pending external interrupt is delivered before DEC");
+    s.clear_exception();
+    s.pc = 0x6320U;
+    s.msr = 0x8000U;
+    check(s.take_pending_interrupt() && s.exception_vector == 0x900U &&
+          s.srr0 == 0x6320U && !s.decrementer_interrupt_pending,
+          "latched DEC interrupt is delivered after external interrupt");
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
