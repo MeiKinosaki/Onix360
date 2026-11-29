@@ -129,6 +129,8 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_F2 && self->selected_nav_ == 1) { self->library_sort_ = (self->library_sort_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F4 && self->selected_nav_ == 1) { self->favorites_only_ = !self->favorites_only_; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F5) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
@@ -380,6 +382,17 @@ private:
     return lower(game.path.filename().string()).find(needle) == std::string::npos;
    }), result.end());
   }
+  if (library_format_filter_ != 0) {
+   const std::string wanted = library_format_filter_ == 1 ? "XEX" : "ISO";
+   result.erase(std::remove_if(result.begin(), result.end(), [&](const auto& game) {
+    return game.format != wanted;
+   }), result.end());
+  }
+  if (favorites_only_) {
+   result.erase(std::remove_if(result.begin(), result.end(), [&](const auto& game) {
+    return std::find(favorites_.begin(), favorites_.end(), game.path) == favorites_.end();
+   }), result.end());
+  }
   std::sort(result.begin(), result.end(), [&](const auto& a, const auto& b) {
    const auto an = lower(a.path.filename().string()), bn = lower(b.path.filename().string());
    if (library_sort_ == 2 && a.format != b.format) return a.format < b.format;
@@ -524,10 +537,13 @@ private:
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir jogo | F5 atualizar | ESC menu da sessao | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Digite para buscar | F2 altera ordem | Backspace apaga | ROMs + USB | Ctrl+O abre arquivo", RGB(174, 197, 215));
+   draw_text(dc, 280, 205, L"Buscar | F2 ordenar | F3 formato | F4 favoritos | Backspace apagar | ROMs + USB", RGB(174, 197, 215));
    const auto filter_label = std::wstring(L"Busca: ") + std::wstring(library_filter_.begin(), library_filter_.end());
    draw_text(dc, 280, 232, filter_label.c_str(), RGB(105, 225, 245));
    const auto sort_label = library_sort_ == 0 ? L"Ordem: nome A-Z" : library_sort_ == 1 ? L"Ordem: nome Z-A" : L"Ordem: formato";
+   const wchar_t* format_label = library_format_filter_ == 0 ? L"Formato: todos" : library_format_filter_ == 1 ? L"Somente XEX" : L"Somente ISO";
+   draw_text(dc, 680, 255, format_label, RGB(170, 195, 215));
+   draw_text(dc, 280, 255, favorites_only_ ? L"Filtro: somente favoritos" : L"Filtro: todos os jogos", RGB(170, 195, 215));
    draw_text(dc, 680, 232, sort_label, RGB(170, 195, 215));
    if (games_.empty()) {
     draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use ABRIR JOGO para selecionar um arquivo XEX ou ISO.", RGB(190, 205, 220));
@@ -540,8 +556,8 @@ private:
      const bool selected = !selected_game_path_.empty() && filtered_games[static_cast<std::size_t>(i)].path == selected_game_path_;
      panel(dc, x, y, 176, 150, selected ? RGB(0, 105, 145) : RGB(27, 39, 56));
      panel(dc, x + 8, y + 8, 160, 104, RGB(38 + (i * 11) % 28, 58 + (i * 7) % 30, 78 + (i * 13) % 35));
-     draw_text(dc, x + 18, y + 34, games_[static_cast<std::size_t>(i)].format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
-     const auto label = games_[static_cast<std::size_t>(i)].path.stem().wstring();
+     draw_text(dc, x + 18, y + 34, filtered_games[static_cast<std::size_t>(i)].format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
+     const auto label = filtered_games[static_cast<std::size_t>(i)].path.stem().wstring();
      const auto clipped = label.size() > 21 ? label.substr(0, 18) + L"..." : label;
      draw_text(dc, x + 12, y + 122, clipped.c_str(), RGB(240, 247, 255));
     }
@@ -647,6 +663,8 @@ private:
  std::vector<std::filesystem::path> favorites_;
  std::string library_filter_;
  int library_sort_ = 0;
+ int library_format_filter_ = 0;
+ bool favorites_only_ = false;
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
