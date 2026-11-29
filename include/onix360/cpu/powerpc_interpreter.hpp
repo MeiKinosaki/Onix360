@@ -291,6 +291,21 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     std::uint64_t updated_address = 0;
 
     switch (d.primary_opcode) {
+    case 17: { // sc: system-call exception (canonical LEV=0 encoding).
+        if (instruction != 0x44000002U)
+            return StepResult::UnsupportedInstruction;
+        // SRR0 points past the trapping instruction so RFI resumes at
+        // the following guest instruction.
+        state.srr0 = state.pc + 4U;
+        state.srr1 = state.msr;
+        state.dar = 0;
+        state.exception_vector = 0xC00U;
+        state.exception_pending = true;
+        state.msr = 0;
+        branch_target = 0xC00U;
+        branch_taken = true;
+        break;
+    }
     case 18: { // b
         std::int32_t displacement = static_cast<std::int32_t>(instruction & 0x03FFFFFCU);
         if ((displacement & 0x02000000) != 0) displacement |= static_cast<std::int32_t>(0xFC000000U);
