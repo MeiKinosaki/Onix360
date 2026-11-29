@@ -1,6 +1,8 @@
 #pragma once
 #include "onix360/cpu/xenon_state.hpp"
 #include "onix360/memory/physical_memory.hpp"
+#include "onix360/memory/address_space.hpp"
+#include "onix360/memory/powerpc_hashed_page_table.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -15,10 +17,16 @@ struct Snapshot {
  cpu::XenonThreadState cpu;
  std::vector<std::uint8_t> ram;
  std::vector<std::uint8_t> page_permissions;
+ memory::AddressSpace::Snapshot address_space;
+ memory::PowerPcHashedPageTable::Snapshot hashed_page_table;
+ bool mmu_enabled{false};
+ bool hashed_mmu_enabled{false};
+ bool execution_paused{false};
 };
 class StateFile {
 public:
- static constexpr std::uint32_t kVersion=3;
+ static constexpr std::uint32_t kVersion=4;
+ static constexpr std::uint32_t kMaxAddressMappings=1U<<20U;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
   if(snapshot.ram.size()>kMaxRamBytes)return fail(error,"RAM snapshot exceeds safety limit");
@@ -47,6 +55,24 @@ public:
   put8(payload,snapshot.cpu.reservation_valid);
   payload.insert(payload.end(),snapshot.ram.begin(),snapshot.ram.end());
   for(std::size_t page=0;page<page_count;++page)payload.push_back(snapshot.page_permissions.empty()?0x07U:snapshot.page_permissions[page]);
+  if(snapshot.address_space.pages.size()>kMaxAddressMappings)return fail(error,"too many address-space mappings");
+  for(std::size_t i=0;i<snapshot.address_space.pages.size();++i){
+   const auto& page=snapshot.address_space.pages[i];
+   if((page.virtual_address&(memory::AddressSpace::page_size-1U))!=0U||(page.physical_address&(memory::AddressSpace::page_size-1U))!=0U||(page.permissions&7U)==0U||(page.permissions&~7U)!=0U)return fail(error,"invalid address-space page mapping");
+   for(std::size_t j=0;j<i;++j)if(snapshot.address_space.pages[j].virtual_address==page.virtual_address)return fail(error,"duplicate address-space virtual page");
+  }
+  for(const auto& bat:snapshot.address_space.bats)if(bat.valid&&(bat.size<memory::AddressSpace::minimum_bat_size||bat.size>memory::AddressSpace::maximum_bat_size||(bat.size&(bat.size-1U))!=0U||(bat.virtual_base&(bat.size-1U))!=0U||(bat.physical_base&(bat.size-1U))!=0U||(bat.permissions&7U)==0U||(bat.permissions&~7U)!=0U))return fail(error,"invalid address-space BAT mapping");
+  const auto& hpt=snapshot.hashed_page_table;
+  if(hpt.configured){
+   if(hpt.group_count<memory::PowerPcHashedPageTable::minimum_group_count||hpt.group_count>memory::PowerPcHashedPageTable::maximum_group_count||(hpt.group_count&(hpt.group_count-1U))!=0U)return fail(error,"invalid hashed page table group count");
+   const std::uint64_t table_bytes=hpt.group_count*memory::PowerPcHashedPageTable::entries_per_group*memory::PowerPcHashedPageTable::pte_size;
+   if((hpt.physical_base%table_bytes)!=0U||hpt.physical_base>snapshot.ram.size()||table_bytes>snapshot.ram.size()-hpt.physical_base)return fail(error,"hashed page table is outside guest RAM");
+  }
+  put32(payload,static_cast<std::uint32_t>(snapshot.address_space.pages.size()));
+  for(const auto& page:snapshot.address_space.pages){put64(payload,page.virtual_address);put64(payload,page.physical_address);put8(payload,page.permissions);}
+  for(const auto& bat:snapshot.address_space.bats){put64(payload,bat.virtual_base);put64(payload,bat.physical_base);put64(payload,bat.size);put8(payload,bat.permissions);put8(payload,bat.valid);}
+  put32(payload,hpt.physical_base);put64(payload,hpt.group_count);put8(payload,hpt.configured);
+  put8(payload,snapshot.mmu_enabled);put8(payload,snapshot.hashed_mmu_enabled);put8(payload,snapshot.execution_paused);
   out.write("Onix360ST\0",8); write32(out,kVersion);write64(out,snapshot.ram.size());write64(out,payload.size());
   write64(out,checksum(payload));
   out.write(reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
@@ -58,12 +84,13 @@ public:
   char magic[8]{};in.read(magic,8);if(!in||std::string(magic,8)!=std::string("Onix360ST\0",8))return fail(error,"invalid save-state signature");
   std::uint32_t version=0;std::uint64_t ram_size=0,payload_size=0,expected=0;
   if(!read32(in,version)||!read64(in,ram_size)||!read64(in,payload_size)||!read64(in,expected))return fail(error,"truncated save-state header");
-  if(version!=1U&&version!=2U&&version!=kVersion)return fail(error,"unsupported save-state version");
+  if(version<1U||version>kVersion)return fail(error,"unsupported save-state version");
   const std::uint64_t cpu_bytes=version==1U?kCpuV1Bytes:kCpuV2Bytes;
   if(ram_size>kMaxRamBytes)return fail(error,"RAM snapshot exceeds safety limit");
   const std::uint64_t page_count=(ram_size+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
-  const std::uint64_t expected_size=cpu_bytes+ram_size+(version>=3U?page_count:0U);
-  if(payload_size!=expected_size)return fail(error,"invalid save-state payload size");
+  const std::uint64_t legacy_size=cpu_bytes+ram_size+(version>=3U?page_count:0U);
+  const std::uint64_t max_v4_size=legacy_size+4ULL+static_cast<std::uint64_t>(kMaxAddressMappings)*17ULL+8ULL*26ULL+4ULL+8ULL+4ULL;
+  if((version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size)))return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
   if(in.gcount()!=static_cast<std::streamsize>(payload.size()))return fail(error,"truncated save-state payload");
@@ -96,8 +123,36 @@ public:
   }
   candidate.ram.assign(payload.begin()+static_cast<std::ptrdiff_t>(p),payload.begin()+static_cast<std::ptrdiff_t>(p+ram_size));
   p+=static_cast<std::size_t>(ram_size);
-  if(version>=3U){candidate.page_permissions.assign(payload.begin()+static_cast<std::ptrdiff_t>(p),payload.end());for(const auto permission:candidate.page_permissions)if((permission&0xF8U)!=0U)return fail(error,"invalid RAM page permissions");}
+  if(version>=3U){candidate.page_permissions.assign(payload.begin()+static_cast<std::ptrdiff_t>(p),payload.begin()+static_cast<std::ptrdiff_t>(p+page_count));for(const auto permission:candidate.page_permissions)if((permission&0xF8U)!=0U)return fail(error,"invalid RAM page permissions");p+=static_cast<std::size_t>(page_count);}
   else candidate.page_permissions.assign(static_cast<std::size_t>(page_count),0x07U);
+  if(version>=4U){
+   if(p+4U>payload.size())return fail(error,"truncated address-space mapping count");
+   const auto mapping_count=get32(payload,p);
+   if(mapping_count>kMaxAddressMappings||static_cast<std::uint64_t>(mapping_count)*17ULL>payload.size()-p)return fail(error,"invalid address-space mapping count");
+   candidate.address_space.pages.reserve(mapping_count);
+   for(std::uint32_t i=0;i<mapping_count;++i){
+    memory::AddressSpace::PageMapping page{get64(payload,p),get64(payload,p),get8(payload,p)};
+    if((page.virtual_address&(memory::AddressSpace::page_size-1U))!=0U||(page.physical_address&(memory::AddressSpace::page_size-1U))!=0U||(page.permissions&7U)==0U||(page.permissions&~7U)!=0U)return fail(error,"invalid address-space page mapping");
+    for(const auto& prior:candidate.address_space.pages)if(prior.virtual_address==page.virtual_address)return fail(error,"duplicate address-space virtual page");
+    candidate.address_space.pages.push_back(page);
+   }
+   for(auto& bat:candidate.address_space.bats){
+    if(p+26U>payload.size())return fail(error,"truncated BAT snapshot");
+    bat.virtual_base=get64(payload,p);bat.physical_base=get64(payload,p);bat.size=get64(payload,p);bat.permissions=get8(payload,p);bat.valid=get8(payload,p)!=0U;
+    if(bat.valid&&(bat.size<memory::AddressSpace::minimum_bat_size||bat.size>memory::AddressSpace::maximum_bat_size||(bat.size&(bat.size-1U))!=0U||(bat.virtual_base&(bat.size-1U))!=0U||(bat.physical_base&(bat.size-1U))!=0U||(bat.permissions&7U)==0U||(bat.permissions&~7U)!=0U))return fail(error,"invalid BAT snapshot");
+   }
+   if(p+16U>payload.size())return fail(error,"truncated hashed page table snapshot");
+   candidate.hashed_page_table.physical_base=get32(payload,p);candidate.hashed_page_table.group_count=static_cast<std::size_t>(get64(payload,p));candidate.hashed_page_table.configured=get8(payload,p)!=0U;
+   candidate.mmu_enabled=get8(payload,p)!=0U;candidate.hashed_mmu_enabled=get8(payload,p)!=0U;candidate.execution_paused=get8(payload,p)!=0U;
+   if(candidate.hashed_page_table.configured){
+    const auto groups=candidate.hashed_page_table.group_count;
+    if(groups<memory::PowerPcHashedPageTable::minimum_group_count||groups>memory::PowerPcHashedPageTable::maximum_group_count||(groups&(groups-1U))!=0U)return fail(error,"invalid hashed page table group count");
+    const std::uint64_t table_bytes=groups*memory::PowerPcHashedPageTable::entries_per_group*memory::PowerPcHashedPageTable::pte_size;
+    if((candidate.hashed_page_table.physical_base%table_bytes)!=0U||candidate.hashed_page_table.physical_base>candidate.ram.size()||table_bytes>candidate.ram.size()-candidate.hashed_page_table.physical_base)return fail(error,"hashed page table is outside guest RAM");
+   }
+   if(candidate.hashed_mmu_enabled&&!candidate.hashed_page_table.configured)return fail(error,"hashed MMU enabled without a configured page table");
+  }
+  if(p!=payload.size())return fail(error,"unexpected save-state payload fields");
   destination=std::move(candidate);if(error)error->clear();return true;
  }
 private:
