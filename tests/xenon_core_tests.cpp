@@ -173,6 +173,54 @@ int main() {
           subsystem_core.guest_controller_input.left_y == 0.0F &&
           !subsystem_core.guest_controller_input.actions[static_cast<std::size_t>(input::GameAction::Confirm)],
           "disconnected host controller cannot leave stale guest input active");
+    // XAM input ABI: XINPUT_STATE is 16 bytes, big-endian guest memory.
+    machine::GuestControllerInput encoded_input{};
+    encoded_input.buttons = static_cast<std::uint16_t>(input::A | input::B | input::DPAD_UP);
+    encoded_input.left_trigger = 17;
+    encoded_input.right_trigger = 231;
+    encoded_input.left_x = -1.0F;
+    encoded_input.left_y = 0.5F;
+    encoded_input.right_x = 1.0F;
+    encoded_input.right_y = -0.5F;
+    const auto encoded_state = machine::XenonCore::encode_xam_input_state(
+        encoded_input, 0x12345678U);
+    check(encoded_state[0] == 0x12 && encoded_state[1] == 0x34 &&
+          encoded_state[2] == 0x56 && encoded_state[3] == 0x78 &&
+          encoded_state[4] == 0 && encoded_state[5] == encoded_input.buttons &&
+          encoded_state[6] == 17 && encoded_state[7] == 231 &&
+          encoded_state[8] == 0x80 && encoded_state[9] == 0x00 &&
+          encoded_state[10] == 0x3F && encoded_state[11] == 0xFF &&
+          encoded_state[12] == 0x7F && encoded_state[13] == 0xFF &&
+          encoded_state[14] == 0xC0 && encoded_state[15] == 0x01,
+          "XAM input encoder writes packet, buttons, triggers and signed axes in guest byte order");
+
+    // Exercise an imported XamInputGetState thunk through the actual Xenon
+    // instruction dispatcher. The non-Windows CI backend reports disconnected.
+    memory::PhysicalMemory xam_ram(0x4000);
+    kernel::KernelRuntime xam_runtime;
+    machine::XenonCore xam_core;
+    xam_core.attach_kernel_runtime(xam_runtime);
+    check(xam_core.register_guest_xam_input_get_state(0x800, xam_ram),
+          "register source-listed XamInputGetState guest service and trampoline");
+    const std::array xam_imports{
+        kernel::XexImport{"xam.xex", 0x0191, 0x220,
+            kernel::ImportKind::Function, 0x200}
+    };
+    check(xam_runtime.resolve_imports(xam_imports, xam_ram) ==
+              kernel::ImportResolveError::None,
+          "resolve XamInputGetState XEX import to guest thunk");
+    xam_core.state.reset(0x220);
+    xam_core.state.gpr[3] = 0;      // controller index
+    xam_core.state.gpr[4] = 0x300;  // guest XINPUT_STATE pointer
+    check(xam_core.step(xam_ram) == machine::RunResult::Executed &&
+          xam_core.state.gpr[3] == 1167U && xam_core.state.pc == 0x224,
+          "guest XamInputGetState dispatch reports disconnected controller in headless CI");
+    xam_core.state.gpr[3] = 4;
+    xam_core.state.gpr[4] = 0x300;
+    check(xam_core.step(xam_ram) == machine::RunResult::Executed &&
+          xam_core.state.gpr[3] == 87U,
+          "guest XamInputGetState rejects invalid controller index");
+
     check(subsystem_core.audio.submit_pcm16({100, -100}),
           "machine-owned PCM queue accepts a stereo frame");
     check(subsystem_core.audio.frames() == 1,
