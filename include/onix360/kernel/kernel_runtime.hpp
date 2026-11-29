@@ -23,9 +23,15 @@ namespace onix360::kernel {
 class KernelRuntime {
 public:
     using Handler = void (*)(cpu::XenonThreadState&) noexcept;
+    using ContextHandler = void (*)(cpu::XenonThreadState&, void*) noexcept;
 
     [[nodiscard]] bool register_service(std::uint16_t id, Handler handler) {
         return handler && services_.emplace(id, handler).second;
+    }
+    [[nodiscard]] bool register_context_service(std::uint16_t id, ContextHandler handler,
+                                                void* context) {
+        return handler && context && context_services_.emplace(
+            id, ContextService{handler, context}).second;
     }
     [[nodiscard]] bool dispatch(cpu::XenonThreadState& state) const noexcept {
         const auto id = static_cast<std::uint16_t>(state.gpr[0] & 0xFFFFU);
@@ -147,6 +153,28 @@ public:
             return true;
         }
         services_.erase(service_id);
+        return false;
+    }
+
+    // Context-aware variant for guest APIs that need access to the owning
+    // machine and guest memory. Context lifetime must exceed the runtime binding.
+    [[nodiscard]] bool register_context_function_export(
+        std::string_view library, std::uint16_t ordinal,
+        std::uint16_t service_id, std::uint32_t guest_address,
+        ContextHandler handler, void* context, memory::PhysicalMemory& ram) {
+        const auto* metadata = find_export_metadata(library, ordinal);
+        if (!metadata || metadata->kind != ExportMetadataKind::Function ||
+            !handler || !context || service_id > 0x7FFFU ||
+            services_.contains(service_id) || context_services_.contains(service_id) ||
+            imports_.has_export(library, ordinal) ||
+            !register_context_service(service_id, handler, context))
+            return false;
+        if (emit_trampoline(std::string(metadata->library), ordinal,
+                            service_id, guest_address, ram)) {
+            export_services_.emplace(make_export_key(library, ordinal), service_id);
+            return true;
+        }
+        context_services_.erase(service_id);
         return false;
     }
 
@@ -331,6 +359,11 @@ private:
             if (heap_->release(address)) tagged_allocations_.erase(address);
             return true;
         }
+        const auto context_it = context_services_.find(id);
+        if (context_it != context_services_.end()) {
+            context_it->second.handler(state, context_it->second.context);
+            return true;
+        }
         const auto it = services_.find(id);
         if (it == services_.end()) return false;
         it->second(state);
@@ -349,6 +382,7 @@ private:
         return key;
     }
 
+    struct ContextService { ContextHandler handler{}; void* context{}; };
     KernelHeap* heap_{};
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
@@ -359,6 +393,7 @@ private:
     // address -> (allocation size, caller-supplied pool tag)
     mutable std::map<std::uint32_t,std::pair<std::uint32_t,std::uint32_t>> tagged_allocations_;
     std::map<std::uint16_t,Handler> services_;
+    std::map<std::uint16_t,ContextService> context_services_;
     std::map<std::string,std::uint16_t> export_services_;
     std::map<std::uint32_t,std::uint16_t> thunk_services_;
     XexImportResolver imports_;
