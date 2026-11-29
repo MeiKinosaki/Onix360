@@ -20,6 +20,8 @@ int main() {
     expected.resolution_scale = 4;
     expected.vsync = false;
     expected.logging_enabled = true;
+    if (!expected.controller_mapping.set(onix360::input::GameAction::Action1, {0, true, 47})) return EXIT_FAILURE;
+    if (!expected.controller_mapping.set(onix360::input::GameAction::Action4, {onix360::input::RightShoulder, false, 30})) return EXIT_FAILURE;
     if (!SettingsStore::save(file, expected)) return EXIT_FAILURE;
 
     Settings loaded;
@@ -32,6 +34,8 @@ int main() {
     Settings defaults;
     if (!SettingsStore::load(file, defaults)) return EXIT_FAILURE;
     if (defaults.compatibility_profile != 0 || defaults.renderer != 0 || !defaults.vsync)
+        return EXIT_FAILURE;
+    if (!(defaults.controller_mapping == onix360::input::ControllerMapping{}))
         return EXIT_FAILURE;
 
     Settings out_of_range;
