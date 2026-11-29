@@ -77,5 +77,21 @@ int main() {
     check(!state.exception_pending && state.exception_vector == 0,
           "RFI clears pending exception state");
 
+    // RFI is privileged. In problem state it must deliver a program
+    // exception without consuming or restoring the saved exception context.
+    state.reset(0x900U);
+    state.msr = std::uint64_t{1} << 14U;
+    state.srr0 = 0x12345678U;
+    state.srr1 = 0x0000000000009030ULL;
+    state.exception_pending = true;
+    state.exception_vector = 0x300U;
+    check(execute_with_exception_delivery(state, 0x4C000064U) ==
+              StepResult::ProgramException,
+          "problem-state RFI raises a program exception");
+    check(state.pc == 0x700U && state.srr0 == 0x900U &&
+          state.srr1 == (std::uint64_t{1} << 14U) &&
+          state.exception_vector == 0x700U && state.exception_pending,
+          "unprivileged RFI preserves old context and enters program vector");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
