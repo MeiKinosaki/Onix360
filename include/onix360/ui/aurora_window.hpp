@@ -152,25 +152,21 @@ private:
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
-     for (std::size_t i = 0; i < self->games_.size() && i < 8; ++i) {
-      const int row_y = 280 + static_cast<int>(i) * 34;
-      if (y < row_y - 4 || y >= row_y + 28) continue;
-      const auto& game = self->games_[i];
-      if (game.format == "XEX") {
-       xex::FullXexImage image;
-       const auto status = xex::XexImageLoader::read_complete(game.path, image);
-       if (status == xex::LoadError::None) {
-        self->xex_message_ = L"XEX lido e metadados validados; nenhum jogo foi iniciado. Entry point: 0x" +
-            hex_value(image.header.entry_point) + L", imagem: " +
-            std::to_wstring(image.format.image_size) + L" bytes.";
-       } else {
-        self->xex_message_ = L"Falha ao ler/validar XEX. " + load_error_description(status);
-       }
-      } else {
-       self->xex_message_ = L"ISO detectado; abertura ISO ainda nao conectada.";
+     const int col = (x - 245) / 190;
+     const int row = (y - 275) / 170;
+     if (x >= 245 && col >= 0 && col < 3 && y >= 275 && row >= 0) {
+      const std::size_t index = static_cast<std::size_t>(row * 3 + col);
+      if (index < self->games_.size()) {
+       const auto& game = self->games_[index];
+       self->selected_game_path_ = game.path;
+       if (game.format == "XEX") {
+        xex::FullXexImage image;
+        const auto status = xex::XexImageLoader::read_complete(game.path, image);
+        if (status == xex::LoadError::None) self->xex_message_ = L"XEX validado; jogo ainda nao iniciado. Entry point: 0x" + hex_value(image.header.entry_point) + L".";
+        else self->xex_message_ = L"Falha ao validar XEX. " + load_error_description(status);
+       } else self->xex_message_ = L"ISO selecionado; montagem e execucao ainda nao conectadas.";
+       InvalidateRect(h, nullptr, FALSE);
       }
-      InvalidateRect(h, nullptr, FALSE);
-      break;
      }
     } else if (self->selected_nav_ == 3) {
      for (int i = 0; i < 10; ++i) {
@@ -392,7 +388,7 @@ private:
   HGDIOBJ old = SelectObject(dc, title);
   draw_text(dc, 28, 28, L"Onix360", RGB(235, 244, 255));
   SelectObject(dc, normal);
-  const wchar_t* nav[] = {L"INICIO", L"BIBLIOTECA", L"ARQUIVOS", L"SAVE STATES", L"FAVORITOS", L"CONFIGURACOES"};
+  const wchar_t* nav[] = {L"INICIO", L"JOGOS", L"ARQUIVOS", L"SAVE STATES", L"FAVORITOS", L"CONFIGURACOES", L"SAIR"};
   for (int i = 0; i < kNavCount; ++i) {
    if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(0, 116, 153));
    draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
@@ -425,20 +421,26 @@ private:
     draw_text(dc, x + 18, 385, details[i], RGB(140, 165, 188));
    }
   } else if (selected_nav_ == 1) {
-   draw_text(dc, 278, 155, L"SUA BIBLIOTECA", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"ISO/XEX: pasta ROMs + unidades USB removiveis (F5 atualiza):", RGB(174, 197, 215));
+   draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
+   draw_text(dc, 280, 205, L"Selecione um jogo | ROMs + unidades USB | F5 atualiza | Ctrl+O procura em qualquer pasta", RGB(174, 197, 215));
    if (games_.empty()) {
-    draw_text(dc, 252, 300, L"Nenhum ISO/XEX encontrado em ROMs ou nas unidades USB removiveis.", RGB(190, 205, 220));
+    draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use ABRIR JOGO para selecionar um arquivo XEX ou ISO.", RGB(190, 205, 220));
    } else {
-    const int visible = std::min<int>(static_cast<int>(games_.size()), 8);
+    const int visible = std::min<int>(static_cast<int>(games_.size()), 12);
     for (int i = 0; i < visible; ++i) {
-     const auto label = games_[static_cast<std::size_t>(i)].path.filename().wstring();
-     draw_text(dc, 252, 280 + i * 34, label.c_str(), RGB(220, 232, 245));
+     const int col = i % 3, row = i / 3;
+     const int x = 250 + col * 190, y = 270 + row * 170;
+     const bool selected = !selected_game_path_.empty() && games_[static_cast<std::size_t>(i)].path == selected_game_path_;
+     panel(dc, x, y, 176, 150, selected ? RGB(0, 105, 145) : RGB(27, 39, 56));
+     panel(dc, x + 8, y + 8, 160, 104, RGB(38 + (i * 11) % 28, 58 + (i * 7) % 30, 78 + (i * 13) % 35));
+     draw_text(dc, x + 18, y + 34, games_[static_cast<std::size_t>(i)].format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
+     const auto label = games_[static_cast<std::size_t>(i)].path.stem().wstring();
+     const auto clipped = label.size() > 21 ? label.substr(0, 18) + L"..." : label;
+     draw_text(dc, x + 12, y + 122, clipped.c_str(), RGB(240, 247, 255));
     }
-    if (games_.size() > 8)
-     draw_text(dc, 252, 570, L"Mais jogos encontrados. Lista limitada a 8 itens nesta tela.", RGB(140, 165, 188));
+    if (games_.size() > 12) draw_text(dc, 252, 620, L"Mostrando os primeiros 12 jogos.", RGB(140, 165, 188));
    }
-   if (!xex_message_.empty()) draw_text(dc, 252, 610, xex_message_.c_str(), RGB(120, 220, 190));
+   if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
   } else if (selected_nav_ == 2) {
    draw_text(dc, 278, 155, L"FORMATOS CONTENT DETECTADOS", RGB(255, 255, 255));
