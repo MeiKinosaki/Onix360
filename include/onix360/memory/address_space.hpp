@@ -21,6 +21,65 @@ public:
     static constexpr std::uint64_t maximum_bat_size = 256U * 1024U * 1024U;
     struct Translation { MemoryResult result{MemoryResult::Unmapped}; std::uint64_t physical_address{}; };
     struct PageMapping { std::uint64_t virtual_address{}; std::uint64_t physical_address{}; std::uint8_t permissions{}; };
+    struct BatMapping { std::uint64_t virtual_base{}, physical_base{}, size{};
+        std::uint8_t permissions{}; bool valid{}; };
+    // Guest-visible translation state. Host caches and pointers are excluded.
+    struct Snapshot {
+        std::vector<PageMapping> pages;
+        std::array<BatMapping, bat_entries> bats{};
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        Snapshot snapshot;
+        snapshot.pages.reserve(entries_.size());
+        for (const auto& entry : entries_)
+            snapshot.pages.push_back({entry.vpn * page_size,
+                                      entry.ppn * page_size,
+                                      entry.permissions});
+        for (std::size_t i = 0; i < bats_.size(); ++i) {
+            const auto& bat = bats_[i];
+            snapshot.bats[i] = {bat.virtual_base, bat.physical_base, bat.size,
+                                bat.permissions, bat.valid};
+        }
+        return snapshot;
+    }
+
+    // Validate into temporary storage first so a bad snapshot never partially
+    // changes the live address space.
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) noexcept {
+        std::vector<Entry> restored_entries;
+        try { restored_entries.reserve(snapshot.pages.size()); }
+        catch (...) { return false; }
+        for (std::size_t i = 0; i < snapshot.pages.size(); ++i) {
+            const auto& page = snapshot.pages[i];
+            if ((page.virtual_address & (page_size - 1U)) != 0U ||
+                (page.physical_address & (page_size - 1U)) != 0U ||
+                (page.permissions & 7U) == 0U || (page.permissions & ~7U) != 0U)
+                return false;
+            for (std::size_t j = 0; j < i; ++j)
+                if (snapshot.pages[j].virtual_address == page.virtual_address)
+                    return false;
+            restored_entries.push_back({page.virtual_address / page_size,
+                                         page.physical_address / page_size,
+                                         page.permissions});
+        }
+        for (const auto& bat : snapshot.bats) {
+            if (!bat.valid) continue;
+            if (bat.size < minimum_bat_size || bat.size > maximum_bat_size ||
+                (bat.size & (bat.size - 1U)) != 0U ||
+                (bat.virtual_base & (bat.size - 1U)) != 0U ||
+                (bat.physical_base & (bat.size - 1U)) != 0U ||
+                (bat.permissions & 7U) == 0U || (bat.permissions & ~7U) != 0U)
+                return false;
+        }
+        entries_.swap(restored_entries);
+        for (std::size_t i = 0; i < bats_.size(); ++i) {
+            const auto& source = snapshot.bats[i];
+            bats_[i] = {source.virtual_base, source.physical_base, source.size,
+                        source.permissions, source.valid};
+        }
+        return true;
+    }
 
     [[nodiscard]] MemoryResult map_page(std::uint64_t va, std::uint64_t pa,
                                         std::uint8_t permissions) noexcept {
