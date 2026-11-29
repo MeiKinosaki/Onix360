@@ -175,7 +175,7 @@ int main() {
           "disconnected host controller cannot leave stale guest input active");
     // XAM input ABI: XINPUT_STATE is 16 bytes, big-endian guest memory.
     machine::GuestControllerInput encoded_input{};
-    encoded_input.buttons = static_cast<std::uint16_t>(input::A | input::B | input::DPAD_UP);
+    encoded_input.buttons = static_cast<std::uint16_t>(input::A | input::B | input::DpadUp);
     encoded_input.left_trigger = 17;
     encoded_input.right_trigger = 231;
     encoded_input.left_x = -1.0F;
@@ -186,7 +186,8 @@ int main() {
         encoded_input, 0x12345678U);
     check(encoded_state[0] == 0x12 && encoded_state[1] == 0x34 &&
           encoded_state[2] == 0x56 && encoded_state[3] == 0x78 &&
-          encoded_state[4] == 0 && encoded_state[5] == encoded_input.buttons &&
+          encoded_state[4] == static_cast<std::uint8_t>(encoded_input.buttons >> 8U) &&
+          encoded_state[5] == static_cast<std::uint8_t>(encoded_input.buttons) &&
           encoded_state[6] == 17 && encoded_state[7] == 231 &&
           encoded_state[8] == 0x80 && encoded_state[9] == 0x00 &&
           encoded_state[10] == 0x3F && encoded_state[11] == 0xFF &&
@@ -215,6 +216,7 @@ int main() {
     check(xam_core.step(xam_ram) == machine::RunResult::Executed &&
           xam_core.state.gpr[3] == 1167U && xam_core.state.pc == 0x224,
           "guest XamInputGetState dispatch reports disconnected controller in headless CI");
+    xam_core.state.pc = 0x220;
     xam_core.state.gpr[3] = 4;
     xam_core.state.gpr[4] = 0x300;
     check(xam_core.step(xam_ram) == machine::RunResult::Executed &&
