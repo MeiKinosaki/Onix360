@@ -55,7 +55,12 @@ struct XenonThreadState {
   if (ticks == 0) return;
   const std::uint32_t previous = decrementer;
   decrementer -= ticks;
-  if (ticks > previous) decrementer_interrupt_pending = true;
+  // DEC raises its request when the signed counter crosses from
+  // nonnegative to negative. A large decrement while already negative
+  // must not manufacture a second edge-triggered request.
+  const bool was_nonnegative = (previous & 0x80000000U) == 0;
+  const bool is_negative = (decrementer & 0x80000000U) != 0;
+  if (was_nonnegative && is_negative) decrementer_interrupt_pending = true;
  }
  [[nodiscard]] bool take_decrementer_interrupt() noexcept {
   if (!decrementer_interrupt_pending || !external_interrupt_enabled()) return false;
