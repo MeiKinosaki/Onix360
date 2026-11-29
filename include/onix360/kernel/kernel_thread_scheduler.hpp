@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace onix360::kernel {
 
@@ -25,8 +26,79 @@ struct KernelThread {
 // host threads or claim preemptive Xbox scheduling.
 class KernelThreadScheduler {
 public:
+    struct Snapshot {
+        std::size_t capacity{};
+        std::uint32_t next_id{1};
+        std::vector<KernelThread> threads;
+        std::vector<std::uint32_t> ready_order;
+        std::optional<std::uint32_t> current;
+    };
+
     explicit KernelThreadScheduler(std::size_t capacity = 256) noexcept
         : capacity_(capacity) {}
+
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        Snapshot snapshot;
+        snapshot.capacity = capacity_;
+        snapshot.next_id = next_id_;
+        snapshot.threads.reserve(threads_.size());
+        for (const auto& [id, thread] : threads_) {
+            (void)id;
+            snapshot.threads.push_back(thread);
+        }
+        snapshot.ready_order.assign(ready_.begin(), ready_.end());
+        snapshot.current = current_;
+        return snapshot;
+    }
+
+    // Validate the complete scheduler graph before replacing live state.
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.next_id == 0 || snapshot.threads.size() > snapshot.capacity ||
+            snapshot.ready_order.size() > snapshot.threads.size())
+            return false;
+
+        std::map<std::uint32_t, KernelThread> restored_threads;
+        std::size_t running_count = 0;
+        for (const auto& thread : snapshot.threads) {
+            if (thread.id == 0 || thread.id >= snapshot.next_id ||
+                static_cast<std::uint8_t>(thread.status) >
+                    static_cast<std::uint8_t>(ThreadStatus::Terminated) ||
+                !restored_threads.emplace(thread.id, thread).second)
+                return false;
+            if (thread.status == ThreadStatus::Running) ++running_count;
+        }
+
+        std::deque<std::uint32_t> restored_ready;
+        std::map<std::uint32_t, bool> seen_ready;
+        for (const auto id : snapshot.ready_order) {
+            const auto it = restored_threads.find(id);
+            if (it == restored_threads.end() ||
+                it->second.status != ThreadStatus::Ready ||
+                !seen_ready.emplace(id, true).second)
+                return false;
+            restored_ready.push_back(id);
+        }
+        for (const auto& [id, thread] : restored_threads) {
+            if ((thread.status == ThreadStatus::Ready) != seen_ready.contains(id))
+                return false;
+        }
+
+        if (snapshot.current) {
+            const auto it = restored_threads.find(*snapshot.current);
+            if (it == restored_threads.end() ||
+                it->second.status != ThreadStatus::Running || running_count != 1)
+                return false;
+        } else if (running_count != 0) {
+            return false;
+        }
+
+        capacity_ = snapshot.capacity;
+        next_id_ = snapshot.next_id;
+        threads_.swap(restored_threads);
+        ready_.swap(restored_ready);
+        current_ = snapshot.current;
+        return true;
+    }
 
     [[nodiscard]] std::optional<std::uint32_t> create(
         const cpu::XenonThreadState& initial, std::uint8_t priority = 16) {
@@ -44,7 +116,6 @@ public:
         return id;
     }
 
-    // Save the outgoing guest state before rotating to the next ready thread.
     [[nodiscard]] bool yield(cpu::XenonThreadState& live_context) noexcept {
         if (current_) {
             auto it = threads_.find(*current_);
