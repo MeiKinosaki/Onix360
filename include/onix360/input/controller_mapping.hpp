@@ -19,6 +19,9 @@ struct ActionBinding {
 class ControllerMapping {
 public:
     static constexpr std::size_t action_count = static_cast<std::size_t>(GameAction::Count);
+    static constexpr std::uint16_t valid_button_mask =
+        DpadUp | DpadDown | DpadLeft | DpadRight | Start | Back |
+        LeftStick | RightStick | LeftShoulder | RightShoulder | A | B | X | Y;
     using Bindings = std::array<ActionBinding, action_count>;
 
     constexpr ControllerMapping() : bindings_{{
@@ -34,8 +37,11 @@ public:
     [[nodiscard]] constexpr bool set(GameAction action, ActionBinding binding) noexcept {
         const auto index = static_cast<std::size_t>(action);
         if (index >= action_count) return false;
-        if (binding.button != 0 && (binding.button & (binding.button - 1U)) != 0) return false;
+        if (binding.button != 0 &&
+            ((binding.button & (binding.button - 1U)) != 0 ||
+             (binding.button & static_cast<std::uint16_t>(~valid_button_mask)) != 0)) return false;
         if (binding.button == 0 && !binding.use_left_trigger) return false;
+        if (binding.use_left_trigger && binding.trigger_threshold == 0) return false;
         bindings_[index] = binding;
         return true;
     }
