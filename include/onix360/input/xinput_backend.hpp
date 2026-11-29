@@ -1,6 +1,8 @@
 #pragma once
 
 #include "onix360/input/controller_state.hpp"
+#include "onix360/input/controller_mapping.hpp"
+#include <array>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -19,6 +21,26 @@ namespace onix360::input {
 // On non-Windows hosts this backend is deliberately inert so CI remains portable.
 class XInputBackend {
 public:
+    using ActionStates = std::array<bool, ControllerMapping::action_count>;
+
+    // Polls XInput and translates the snapshot through the supplied mapping.
+    // On failure every action is cleared to prevent stuck buttons.
+    [[nodiscard]] bool poll_mapped(const ControllerMapping& mapping,
+                                   ActionStates& actions,
+                                   ControllerState* raw_state = nullptr,
+                                   unsigned user_index = 0) const noexcept {
+        ControllerState snapshot{};
+        if (!poll(snapshot, user_index)) {
+            actions.fill(false);
+            if (raw_state) *raw_state = {};
+            return false;
+        }
+        for (std::size_t i = 0; i < actions.size(); ++i)
+            actions[i] = mapping.active(static_cast<GameAction>(i), snapshot);
+        if (raw_state) *raw_state = snapshot;
+        return true;
+    }
+
     [[nodiscard]] bool poll(ControllerState& output, unsigned user_index = 0) const noexcept {
 #ifdef _WIN32
         if (user_index >= XUSER_MAX_COUNT) return false;
