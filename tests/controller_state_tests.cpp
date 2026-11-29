@@ -2,6 +2,7 @@
 #include "onix360/input/xinput_backend.hpp"
 #include <cmath>
 #include <cstdlib>
+#include <array>
 int main() {
     using onix360::input::ControllerState;
     ControllerState pad{};
@@ -36,9 +37,15 @@ int main() {
     if (std::fabs(pad.right_x_normalized_for_preset(2) - 1.0F) > 0.0001F ||
         std::fabs(pad.right_y_normalized_for_preset(2) + 1.0F) > 0.0001F)
         return EXIT_FAILURE;
-#ifndef _WIN32
     onix360::input::XInputBackend backend;
+#ifndef _WIN32
     if (backend.poll(pad)) return EXIT_FAILURE;
+    onix360::input::ControllerMapping mapping;
+    onix360::input::XInputBackend::ActionStates actions{};
+    actions.fill(true);
+    if (backend.poll_mapped(mapping, actions, &pad)) return EXIT_FAILURE;
+    for (bool active : actions) if (active) return EXIT_FAILURE;
+    if (pad.buttons != 0 || pad.left_trigger != 0) return EXIT_FAILURE;
 #endif
     return EXIT_SUCCESS;
 }
