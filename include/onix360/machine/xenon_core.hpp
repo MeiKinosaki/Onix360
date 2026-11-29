@@ -35,6 +35,7 @@ enum class LaunchResult : std::uint8_t { Started, EntryPointNotExecutable };
 
 struct GuestControllerInput {
     input::XInputBackend::ActionStates actions{};
+    std::uint16_t buttons{};
     float left_x{};
     float left_y{};
     float right_x{};
@@ -83,6 +84,7 @@ struct XenonCore {
         const auto clamp_preset = deadzone_preset < 0 || deadzone_preset > 4
             ? 2 : deadzone_preset;
         guest_controller_input.actions = actions;
+        guest_controller_input.buttons = raw.buttons;
         guest_controller_input.left_x = raw.left_x_normalized_for_preset(clamp_preset);
         guest_controller_input.left_y = raw.left_y_normalized_for_preset(clamp_preset);
         guest_controller_input.right_x = raw.right_x_normalized_for_preset(clamp_preset);
@@ -126,11 +128,7 @@ struct XenonCore {
         bytes[1] = static_cast<std::uint8_t>(packet_number >> 16U);
         bytes[2] = static_cast<std::uint8_t>(packet_number >> 8U);
         bytes[3] = static_cast<std::uint8_t>(packet_number);
-        const auto buttons = static_cast<std::uint16_t>(
-            input.actions[static_cast<std::size_t>(input::GameAction::Confirm)] ? input::A : 0U) |
-            static_cast<std::uint16_t>(
-            input.actions[static_cast<std::size_t>(input::GameAction::Cancel)] ? input::B : 0U);
-        be16(buttons, 4, bytes);
+        be16(input.buttons, 4, bytes);
         bytes[6] = input.left_trigger;
         bytes[7] = input.right_trigger;
         be16(axis(input.left_x), 8, bytes);
