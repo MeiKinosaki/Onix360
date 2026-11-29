@@ -1322,6 +1322,12 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: result = state.xer; break; // XER
             case 8: result = state.lr; break;  // LR
             case 9: result = state.ctr; break; // CTR
+            case 22: { // DEC is supervisor-readable on PowerPC.
+                constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+                if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
+                result = state.decrementer;
+                break;
+            }
             default: return StepResult::UnsupportedInstruction;
             }
             writes_result = true;
@@ -1360,6 +1366,12 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: state.xer = source; break; // XER
             case 8: state.lr = source; break;  // LR
             case 9: state.ctr = source; break; // CTR
+            case 22: { // DEC is supervisor-writable on PowerPC.
+                constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+                if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
+                state.write_decrementer(static_cast<std::uint32_t>(source));
+                break;
+            }
             case 284: // TBL (write alias)
             case 285: { // TBU (write alias)
                 constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
