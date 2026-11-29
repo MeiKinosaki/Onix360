@@ -695,6 +695,37 @@ int main() {
           restored_bytes == std::array<std::uint8_t,4>{1,2,3,4} &&
           snapshot_ram.page_permissions(0x5000).value_or(0) == 5U,
           "unified checkpoint restores CPU registers, mappings, RAM and permissions");
+    // The machine snapshot also carries the attached guest kernel runtime.
+    kernel::KernelRuntime snapshot_kernel;
+    machine::XenonCore kernel_snapshot_core;
+    kernel_snapshot_core.attach_kernel_runtime(snapshot_kernel);
+    cpu::XenonThreadState kernel_thread_context{};
+    kernel_thread_context.reset(0xA000);
+    const auto kernel_thread_id = snapshot_kernel.create_guest_thread(kernel_thread_context, 9);
+    const auto kernel_event_id = snapshot_kernel.create_guest_event(true, false);
+    check(kernel_thread_id && kernel_event_id &&
+          kernel_snapshot_core.schedule_guest_thread(),
+          "prepare attached kernel runtime for machine snapshot");
+    check(snapshot_kernel.wait_guest_event(*kernel_event_id,
+              kernel_snapshot_core.state) == kernel::WaitResult::Blocked,
+          "block guest thread before machine snapshot");
+    const auto full_kernel_machine_snapshot =
+        kernel_snapshot_core.capture_snapshot(snapshot_ram);
+    check(full_kernel_machine_snapshot.kernel.has_value() &&
+          full_kernel_machine_snapshot.kernel->threads.threads.size() == 1 &&
+          full_kernel_machine_snapshot.kernel->synchronization.events.size() == 1,
+          "machine snapshot includes attached scheduler and synchronization state");
+    check(snapshot_kernel.set_guest_event(*kernel_event_id),
+          "mutate live kernel after machine snapshot");
+    check(kernel_snapshot_core.restore_snapshot(full_kernel_machine_snapshot, snapshot_ram) &&
+          snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->status ==
+              kernel::ThreadStatus::Blocked,
+          "machine restore reinstates blocked guest thread and kernel wait state");
+    check(snapshot_kernel.set_guest_event(*kernel_event_id) &&
+          snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->status ==
+              kernel::ThreadStatus::Ready,
+          "restored event can release restored guest thread");
+
     auto corrupt_machine_snapshot = machine_snapshot;
     corrupt_machine_snapshot.address_space.pages[0].permissions = 0x80U;
     snapshot_core.state.gpr[7] = 0x55U;
