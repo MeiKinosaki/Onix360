@@ -254,13 +254,14 @@ private:
    const auto index = static_cast<std::size_t>(action);
    return current[index] && !previous_controller_actions_[index];
   };
-  constexpr float kAnalogNavigationThreshold = 0.55F;
-  const float analog_x = raw.left_x_normalized_for_preset(controller_deadzone_);
-  const float analog_y = raw.left_y_normalized_for_preset(controller_deadzone_);
-  const bool analog_left = analog_x < -kAnalogNavigationThreshold;
-  const bool analog_right = analog_x > kAnalogNavigationThreshold;
-  const bool analog_up = analog_y > kAnalogNavigationThreshold;
-  const bool analog_down = analog_y < -kAnalogNavigationThreshold;
+  const int analog_x = input::ControllerState::navigation_direction(
+      raw.left_x, controller_deadzone_);
+  const int analog_y = input::ControllerState::navigation_direction(
+      raw.left_y, controller_deadzone_);
+  const bool analog_left = analog_x < 0;
+  const bool analog_right = analog_x > 0;
+  const bool analog_up = analog_y > 0;
+  const bool analog_down = analog_y < 0;
   const bool move_left = pressed(input::GameAction::MoveLeft) ||
                          (analog_left && !previous_analog_left_);
   const bool move_right = pressed(input::GameAction::MoveRight) ||
