@@ -43,6 +43,20 @@ int main() {
     using namespace onix360::cpu;
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
+
+    // System call enters the 0xC00 vector and RFI resumes after SC.
+    s.reset(0x1000U);
+    s.msr = 0x8000U;
+    check(execute(s, 0x44000002U) == StepResult::Executed &&
+          s.exception_pending && s.exception_vector == 0xC00U &&
+          s.pc == 0xC00U && s.srr0 == 0x1004U && s.srr1 == 0x8000U &&
+          s.msr == 0,
+          "SC saves guest context and enters system-call exception vector");
+    const std::uint32_t rfi = (19U << 26U) | (50U << 1U);
+    check(execute(s, rfi) == StepResult::Executed &&
+          !s.exception_pending && s.pc == 0x1004U && s.msr == 0x8000U,
+          "RFI returns from system-call exception to the next instruction");
+    s.reset(0x1000U);
     s.set_condition_field(1, 0xAU);
     const std::uint32_t mcrf = (19U << 26U) | (3U << 23U) | (1U << 18U);
     check(execute(s, mcrf) == StepResult::Executed &&
