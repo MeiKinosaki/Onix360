@@ -656,5 +656,50 @@ int main() {
           protected_spr_core.state.exception_vector == 0x700U,
           "problem-state mfspr DEC raises a program exception");
 
+    // Unified checkpoint restores CPU, RAM permissions and both software
+    // translation layers as one validated machine state.
+    memory::PhysicalMemory snapshot_ram(0x40000);
+    machine::XenonCore snapshot_core;
+    snapshot_core.state.reset(0x81234U);
+    snapshot_core.state.gpr[7] = 0xAABBCCDDEEFF0011ULL;
+    snapshot_core.state.msr = 0x8000U;
+    check(snapshot_ram.write(0x5234, std::array<std::uint8_t,4>{1,2,3,4}) ==
+              memory::MemoryResult::Ok,
+          "write RAM bytes before unified machine checkpoint");
+    check(snapshot_ram.set_page_permissions(0x5000, memory::PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(memory::Access::Read) |
+              static_cast<std::uint8_t>(memory::Access::Execute)) ==
+              memory::MemoryResult::Ok,
+          "set guest RAM permissions before unified machine checkpoint");
+    check(snapshot_core.map_guest_page(0x80000, 0x5000, 5U) ==
+              memory::MemoryResult::Ok,
+          "map guest virtual page before unified machine checkpoint");
+    const auto machine_snapshot = snapshot_core.capture_snapshot(snapshot_ram);
+    snapshot_core.state.gpr[7] = 0;
+    snapshot_core.state.pc = 0;
+    snapshot_core.address_space.flush();
+    snapshot_core.mmu_enabled = false;
+    check(snapshot_ram.write(0x5234, std::array<std::uint8_t,4>{9,9,9,9}) ==
+              memory::MemoryResult::Ok,
+          "mutate physical RAM after checkpoint");
+    check(snapshot_core.restore_snapshot(machine_snapshot, snapshot_ram),
+          "restore unified CPU RAM and address-space checkpoint");
+    std::array<std::uint8_t,4> restored_bytes{};
+    check(snapshot_core.state.pc == 0x81234U &&
+          snapshot_core.state.gpr[7] == 0xAABBCCDDEEFF0011ULL &&
+          snapshot_core.mmu_enabled &&
+          snapshot_core.address_space.translate(0x80000, memory::Access::Read,
+              snapshot_ram).result == memory::MemoryResult::Ok &&
+          snapshot_ram.read(0x5234, restored_bytes) == memory::MemoryResult::Ok &&
+          restored_bytes == std::array<std::uint8_t,4>{1,2,3,4} &&
+          snapshot_ram.page_permissions(0x5000).value_or(0) == 5U,
+          "unified checkpoint restores CPU registers, mappings, RAM and permissions");
+    auto corrupt_machine_snapshot = machine_snapshot;
+    corrupt_machine_snapshot.address_space.pages[0].permissions = 0x80U;
+    snapshot_core.state.gpr[7] = 0x55U;
+    check(!snapshot_core.restore_snapshot(corrupt_machine_snapshot, snapshot_ram) &&
+          snapshot_core.state.gpr[7] == 0x55U,
+          "invalid unified checkpoint is rejected without changing live CPU state");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
