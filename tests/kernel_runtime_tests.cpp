@@ -77,6 +77,23 @@ int main() {
  check(sem_id && runtime.wait_guest_semaphore(*sem_id,live)==kernel::WaitResult::Blocked,
        "semaphore wait queues current guest thread");
  check(runtime.release_guest_semaphore(*sem_id),"semaphore release wakes guest waiter");
+ const auto kernel_snapshot = runtime.capture_snapshot();
+ kernel::KernelRuntime restored_runtime;
+ check(restored_runtime.restore_snapshot(kernel_snapshot),
+       "restores scheduler and synchronization as one kernel snapshot");
+ check(restored_runtime.release_guest_semaphore(*sem_id) &&
+       restored_runtime.thread_scheduler().find(*waiter_id) &&
+       restored_runtime.thread_scheduler().find(*waiter_id)->status==
+           kernel::ThreadStatus::Ready,
+       "restored semaphore releases its blocked guest thread");
+ auto invalid_kernel_snapshot = kernel_snapshot;
+ invalid_kernel_snapshot.synchronization.semaphores[0].waiters[0]=0xFFFFFFFEU;
+ const auto runtime_before_invalid = restored_runtime.capture_snapshot();
+ check(!restored_runtime.restore_snapshot(invalid_kernel_snapshot),
+       "rejects kernel snapshot whose waiter has no blocked guest thread");
+ check(restored_runtime.thread_scheduler().thread_count()==
+           runtime_before_invalid.threads.threads.size(),
+       "invalid kernel snapshot leaves scheduler unchanged");
  const std::array<std::uint8_t,4> guest_file_data{0xDE,0xAD,0xBE,0xEF};
  // ExAllocatePoolWithTag is registered separately and consumes the guest
  // POOL_TYPE/size/tag argument registers without invoking a real XEX.
