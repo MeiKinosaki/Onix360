@@ -41,6 +41,26 @@ int main() {
           "reject read crossing physical RAM boundary");
     check(ram.write(ram.size(), instruction) == MemoryResult::OutOfRange,
           "reject write at end of physical RAM");
+    // Full physical-memory snapshot round trip: bytes and page permissions.
+    const auto before_snapshot = ram.capture_snapshot();
+    ram.raw_bytes()[0x100] = 0xAAU;
+    check(ram.set_page_permissions(PhysicalMemory::page_size,
+          PhysicalMemory::page_size,
+          static_cast<std::uint8_t>(Access::Read)) == MemoryResult::Ok,
+          "change second-page permissions before restore");
+    check(ram.restore_snapshot(before_snapshot),
+          "restore physical-memory snapshot with matching layout");
+    check(ram.raw_bytes()[0x100] == instruction[0],
+          "restore original physical RAM bytes");
+    const auto restored_permissions = ram.page_permissions(PhysicalMemory::page_size);
+    check(restored_permissions.has_value() &&
+          *restored_permissions == (static_cast<std::uint8_t>(Access::Read) |
+                                    static_cast<std::uint8_t>(Access::Write) |
+                                    static_cast<std::uint8_t>(Access::Execute)),
+          "restore original page permissions");
+    PhysicalMemory different_layout(PhysicalMemory::page_size);
+    check(!different_layout.restore_snapshot(before_snapshot),
+          "reject snapshot from a different physical-memory layout");
     if (failures == 0) std::cout << "Onix360 physical memory tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
