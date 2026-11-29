@@ -43,6 +43,18 @@ int main() {
  mmu.unmap_page(0x1000);
  check(mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Unmapped,"unmap invalidates");
  check(mmu.map_page(0x1000,0x5000,3)==MemoryResult::Ok,"remaps page");
+ auto snapshot = mmu.capture_snapshot();
+ AddressSpace restored_mmu;
+ check(restored_mmu.restore_snapshot(snapshot), "restores address-space snapshot");
+ check(restored_mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Ok &&
+       restored_mmu.translate(0x1234,Access::Read,ram).physical_address==0x5234,
+       "restores guest page translations");
+ auto invalid_snapshot = snapshot;
+ invalid_snapshot.pages[0].permissions = 0x80U;
+ check(!restored_mmu.restore_snapshot(invalid_snapshot),
+       "rejects invalid page permissions in snapshot");
+ check(restored_mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Ok,
+       "invalid restore leaves live address space unchanged");
  mmu.flush();
  check(mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Unmapped,"flush invalidates TLB");
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
