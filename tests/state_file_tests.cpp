@@ -28,6 +28,42 @@ int main(){
  check(restored.cpu.reservation_valid&&restored.cpu.reservation_address==source.cpu.reservation_address,"restores reservation state");
  check(restored.cpu.decrementer==source.cpu.decrementer&&restored.cpu.timebase_ticks==source.cpu.timebase_ticks&&restored.cpu.exception_vector==source.cpu.exception_vector,"restores timebase and decrementer state");
  check(restored.ram==source.ram,"restores RAM bytes");
+
+ // Version 5 persists the complete guest scheduler and synchronization graph.
+ kernel::KernelRuntime runtime;
+ cpu::XenonThreadState blocked_context;blocked_context.reset(0x8200);
+ blocked_context.gpr[6]=0x12345678U;
+ const auto thread_id=runtime.create_guest_thread(blocked_context,7);
+ const auto event_id=runtime.create_guest_event(true,false);
+ cpu::XenonThreadState live_context;
+ check(thread_id.has_value()&&event_id.has_value()&&runtime.schedule_guest_thread(live_context),
+       "creates and schedules guest thread for v5 persistence");
+ check(runtime.wait_guest_event(*event_id,live_context)==kernel::WaitResult::Blocked,
+       "blocks guest thread on event before v5 save");
+ source.kernel=runtime.capture_snapshot();
+ check(state::StateFile::save(path,source,&error),"saves v5 kernel runtime snapshot");
+ state::Snapshot kernel_restored;
+ check(state::StateFile::load(path,kernel_restored,&error)&&kernel_restored.kernel.has_value(),
+       "loads v5 kernel runtime snapshot");
+ kernel::KernelRuntime restored_runtime;
+ check(kernel_restored.kernel&&restored_runtime.restore_snapshot(*kernel_restored.kernel),
+       "restores deserialized kernel runtime graph");
+ if(thread_id&&event_id){
+  const auto* blocked=restored_runtime.thread_scheduler().find(*thread_id);
+  check(blocked&&blocked->status==kernel::ThreadStatus::Blocked&&
+        blocked->context.gpr[6]==0x12345678U,
+        "v5 preserves blocked guest thread status and CPU context");
+  check(restored_runtime.set_guest_event(*event_id),
+        "restored event signals after disk round trip");
+  const auto* released=restored_runtime.thread_scheduler().find(*thread_id);
+  check(released&&released->status==kernel::ThreadStatus::Ready,
+        "restored event releases the restored blocked thread");
+ }
+ auto invalid_kernel=source;
+ if(invalid_kernel.kernel&&!invalid_kernel.kernel->threads.ready_order.empty())
+  invalid_kernel.kernel->threads.ready_order.push_back(invalid_kernel.kernel->threads.ready_order.front());
+ check(!state::StateFile::save(path,invalid_kernel,&error),
+       "rejects invalid kernel snapshot before writing state file");
  check(restored.page_permissions.size()==1&&restored.page_permissions[0]==0x07U,
        "v3 defaults omitted page permissions to read/write/execute");
  state::Snapshot permissions_source=source;
