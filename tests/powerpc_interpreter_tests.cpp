@@ -1752,6 +1752,35 @@ int main() {
               "direct-store segment is rejected instead of treated as hashed-page translation");
     }
 
+    // Indexed segment-register operations select SR from EA[0:3] in RB.
+    s.reset(0x6270);
+    s.segment_registers[10] = 0xD2345678U;
+    s.gpr[23] = 0xA0000000U;
+    check(execute(s, x_form(24, 0, 23, 659)) == StepResult::Executed &&
+          s.gpr[24] == 0xD2345678U && s.pc == 0x6274U,
+          "MFSRIN reads the segment register selected by RB effective address");
+    s.reset(0x6280);
+    s.gpr[25] = 0xE7654321U;
+    s.gpr[26] = 0xF0000000U;
+    check(execute(s, x_form(25, 0, 26, 242)) == StepResult::Executed &&
+          s.segment_registers[15] == 0xE7654321U,
+          "MTSRIN writes the segment register selected by RB effective address");
+    s.reset(0x6290);
+    s.msr = 0x4000U;
+    s.gpr[23] = 0xA0000000U;
+    check(execute_with_exception_delivery(s, x_form(24, 0, 23, 659)) ==
+              StepResult::ProgramException && s.pc == 0x700U &&
+          s.gpr[24] == 0,
+          "MFSRIN is privileged and traps in problem state");
+    s.reset(0x62A0);
+    s.msr = 0x4000U;
+    s.gpr[25] = 0xFFFFFFFFU;
+    s.gpr[26] = 0xF0000000U;
+    check(execute_with_exception_delivery(s, x_form(25, 0, 26, 242)) ==
+              StepResult::ProgramException && s.pc == 0x700U &&
+          s.segment_registers[15] == 0,
+          "MTSRIN is privileged and leaves SR unchanged in problem state");
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
