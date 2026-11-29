@@ -147,6 +147,21 @@ private:
     if (y >= 82 && y < 126 && x >= 245 && x < 410) { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
     else if (y >= 82 && y < 126 && x >= 420 && x < 590) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
     else if (y >= 82 && y < 126 && x >= 600 && x < 760) { DestroyWindow(h); }
+    else if (self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
+     const int col = (x - 245) / 220;
+     const int row = (y - 270) / 95;
+     const int tile = row * 3 + col;
+     static constexpr int destinations[] = {1, 2, 3, 4, 5, 5, 5, 5, 5};
+     if (tile >= 0 && tile < 9) {
+      self->selected_nav_ = destinations[tile];
+      if (tile == 4) self->selected_settings_page_ = 0;
+      else if (tile == 5) self->selected_settings_page_ = 1;
+      else if (tile == 6) self->selected_settings_page_ = 2;
+      else if (tile == 7) self->selected_settings_page_ = 4;
+      else if (tile == 8) self->selected_settings_page_ = 5;
+     }
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (x < 210 && y >= 105 && y < 105 + kNavCount * 48) {
      const int index = (y - 105) / 48;
      if (index >= 0 && index < kNavCount) {
@@ -450,17 +465,24 @@ private:
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
    draw_text(dc, 280, 205, L"Pressione ENTER ou clique em SAIR para fechar o emulador.", RGB(174,197,215));
   } else if (selected_nav_ == 0) {
-   draw_text(dc, 278, 155, L"BEM-VINDO AO Onix360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Emulador experimental Xbox 360 para Windows x64", RGB(174, 197, 215));
-   const wchar_t* cards[] = {L"BIBLIOTECA", L"FORMATOS", L"SAVE STATES"};
-   const wchar_t* details[] = {L"Gerencie sua colecao", L"ISO e XEX em desenvolvimento", L"10 slots CPU/RAM"};
-   for (int i = 0; i < 3; ++i) {
-    const int x = 250 + i * 250;
-    panel(dc, x, 300, 225, 170, RGB(27, 39, 56));
-    panel(dc, x, 300, 225, 7, RGB(0, 166, 204));
-    draw_text(dc, x + 18, 340, cards[i], RGB(240, 247, 255));
-    draw_text(dc, x + 18, 385, details[i], RGB(140, 165, 188));
+   draw_text(dc, 278, 155, L"BEM-VINDO AO ONIX360", RGB(255, 255, 255));
+   draw_text(dc, 280, 205, L"Dashboard Xbox 360 | Biblioteca, perfis e configuracoes", RGB(174, 197, 215));
+   const wchar_t* cards[] = {L"BIBLIOTECA DE JOGOS", L"ARQUIVOS E PASTAS", L"SAVE STATES",
+     L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"CONTROLES", L"AUDIO", L"EMULACAO / AVANCADO"};
+   const wchar_t* details[] = {L"Capas, busca, filtros e favoritos", L"ROMs, USB e selecionar arquivo", L"10 slots por jogo (CPU/RAM)",
+     L"Perfil global e por jogo", L"Perfis de desempenho", L"Renderer, escala e VSync", L"Mapeamento e zona morta", L"Saida e latencia", L"CPU, logs e opcoes experimentais"};
+   for (int i = 0; i < 9; ++i) {
+    const int col = i % 3, row = i / 3;
+    const int x = 250 + col * 220, y = 270 + row * 95;
+    panel(dc, x, y, 205, 82, RGB(27, 39, 56));
+    panel(dc, x, y, 205, 5, RGB(0, 166, 204));
+    draw_text(dc, x + 12, y + 19, cards[i], RGB(240, 247, 255));
+    draw_text(dc, x + 12, y + 49, details[i], RGB(140, 165, 188));
    }
+   draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
+       L" | USB: " + std::to_wstring(usb_roots_.size()) +
+       L" | Estados salvos: 10 slots CPU/RAM").c_str(), RGB(105, 225, 245));
+   draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir jogo | F5 atualizar | ESC menu da sessao | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Selecione um jogo | ROMs + unidades USB | F5 atualiza | Ctrl+O procura em qualquer pasta", RGB(174, 197, 215));
@@ -554,7 +576,9 @@ private:
   EndPaint(h, &ps);
  }
 
- bool session_menu_open_ = false;\n int session_menu_index_ = 0;\n int selected_nav_ = 0;
+ bool session_menu_open_ = false;
+ int session_menu_index_ = 0;
+ int selected_nav_ = 0;
  int selected_settings_page_ = 0;
  int performance_preset_ = 1;
  int resolution_scale_ = 1;
