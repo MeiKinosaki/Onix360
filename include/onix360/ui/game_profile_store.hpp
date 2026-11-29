@@ -3,6 +3,7 @@
 #include "onix360/ui/settings_store.hpp"
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <string>
 #include <system_error>
@@ -83,6 +84,14 @@ public:
         if (game.empty() || !SettingsStore::valid(settings)) return false;
         profiles[game] = settings;
         return true;
+    }
+
+    [[nodiscard]] static Settings resolve(const Profiles& profiles,
+                                          const std::filesystem::path& game,
+                                          const Settings& global_settings) {
+        const auto found = profiles.find(game);
+        return found != profiles.end() && SettingsStore::valid(found->second)
+            ? found->second : global_settings;
     }
 
 private:
