@@ -103,6 +103,27 @@ int main() {
           batch_core.state.pc == 0x108,
           "run loop resumes at the next guest instruction");
 
+    // ESC pause/resume bridge: a paused machine must not advance CPU or timers.
+    memory::PhysicalMemory pause_ram(0x4000);
+    check(pause_ram.write(0x100, addi_r3_1) == memory::MemoryResult::Ok,
+          "place synthetic instruction for pause/resume test");
+    machine::XenonCore pause_core;
+    pause_core.state.reset(0x100);
+    pause_core.pause();
+    const auto paused_batch = pause_core.run(pause_ram, 8);
+    check(pause_core.is_paused() && paused_batch.instructions_executed == 0 &&
+          paused_batch.stop_reason == machine::RunResult::Paused &&
+          pause_core.state.pc == 0x100 && pause_core.state.timebase_ticks == 0,
+          "paused XenonCore does not execute instructions or advance timebase");
+    check(pause_core.step(pause_ram) == machine::RunResult::Paused &&
+          pause_core.state.pc == 0x100,
+          "single-step also respects pause state");
+    pause_core.resume();
+    const auto resumed_batch = pause_core.run(pause_ram, 1);
+    check(!pause_core.is_paused() && resumed_batch.instructions_executed == 1 &&
+          pause_core.state.gpr[3] == 1 && pause_core.state.pc == 0x104,
+          "resume continues execution at the saved guest PC");
+
     std::cerr << "CHECKPOINT 2\n";
     // A bounded batch must stop at the first guest exception and report
     // the reason without counting the faulting instruction as executed.
