@@ -34,6 +34,29 @@ public:
         std::uint64_t pte_address{};
     };
 
+    struct Snapshot {
+        std::uint32_t physical_base{};
+        std::size_t group_count{};
+        bool configured{};
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot() const noexcept {
+        return {base_, groups_, configured_};
+    }
+
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot,
+                                        const PhysicalMemory& ram) noexcept {
+        if (!snapshot.configured) {
+            base_ = 0;
+            groups_ = 0;
+            configured_ = false;
+            return true;
+        }
+        const auto result = configure(snapshot.physical_base,
+                                      snapshot.group_count, ram);
+        return result == MemoryResult::Ok;
+    }
+
     [[nodiscard]] MemoryResult configure(std::uint32_t physical_base,
                                          std::size_t group_count,
                                          const PhysicalMemory& ram) noexcept {
