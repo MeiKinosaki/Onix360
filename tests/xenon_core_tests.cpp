@@ -620,5 +620,41 @@ int main() {
           timed_core.state.decrementer_interrupt_pending == false,
           "DEC underflow is delivered before the next instruction executes");
 
+    // DEC is exposed through the privileged mfspr/mtspr instruction path.
+    const auto encode_spr = [](unsigned rs, unsigned spr, unsigned xo) {
+        return (31U << 26U) | (rs << 21U) |
+            ((spr & 0x1FU) << 16U) | ((spr >> 5U) << 11U) | (xo << 1U);
+    };
+    const auto encode_be_word = [](std::uint32_t word) {
+        return std::array<std::uint8_t, 4>{
+            static_cast<std::uint8_t>(word >> 24U),
+            static_cast<std::uint8_t>(word >> 16U),
+            static_cast<std::uint8_t>(word >> 8U),
+            static_cast<std::uint8_t>(word)};
+    };
+    memory::PhysicalMemory spr_ram(0x4000);
+    const auto mfspr_dec = encode_be_word(encode_spr(4U, 22U, 339U));
+    const auto mtspr_dec = encode_be_word(encode_spr(5U, 22U, 467U));
+    check(spr_ram.write(0x700, mfspr_dec) == memory::MemoryResult::Ok &&
+          spr_ram.write(0x704, mtspr_dec) == memory::MemoryResult::Ok,
+          "write mfspr DEC and mtspr DEC instructions");
+    machine::XenonCore spr_core;
+    spr_core.state.reset(0x700);
+    spr_core.state.write_decrementer(0x12345679U);
+    check(spr_core.step(spr_ram) == machine::RunResult::Executed &&
+          spr_core.state.gpr[4] == 0x12345678U,
+          "mfspr reads the DEC value after the machine timer tick");
+    spr_core.state.gpr[5] = 0xCAFEBABEU;
+    spr_core.state.pc = 0x704;
+    check(spr_core.step(spr_ram) == machine::RunResult::Executed &&
+          spr_core.state.decrementer == 0xCAFEBABEU,
+          "mtspr writes the DEC register from a guest GPR");
+    machine::XenonCore protected_spr_core;
+    protected_spr_core.state.reset(0x700);
+    protected_spr_core.state.msr = std::uint64_t{1} << 14U;
+    check(protected_spr_core.step(spr_ram) == machine::RunResult::ExceptionTaken &&
+          protected_spr_core.state.exception_vector == 0x700U,
+          "problem-state mfspr DEC raises a program exception");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
