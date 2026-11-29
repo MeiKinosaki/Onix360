@@ -58,8 +58,9 @@ int main() {
           restored.find(*id_a)->context.pc == scheduler.find(*id_a)->context.pc,
           "restores complete guest thread context");
     cpu::XenonThreadState restored_live{};
-    check(restored.yield(restored_live) && restored_live.pc == 0x2000,
-          "restored scheduler continues deterministic FIFO/priority dispatch");
+    check(restored.yield(restored_live) && restored_live.pc == 0x1000 &&
+          restored.current_id() == id_a,
+          "restored scheduler re-dispatches its only runnable thread");
 
     auto invalid = saved;
     invalid.ready_order.push_back(0xFFFFFFFEU);
