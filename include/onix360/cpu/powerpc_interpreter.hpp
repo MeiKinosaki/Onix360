@@ -1321,6 +1321,21 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             state.segment_registers[sr] = static_cast<std::uint32_t>(state.gpr[d.rt]);
             break;
         }
+        case 659: { // mfsrin: read SR selected by EA[0:3] in RB.
+            constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
+            const unsigned sr = static_cast<unsigned>((state.gpr[d.rb] >> 28U) & 0xFU);
+            result = state.segment_registers[sr];
+            writes_result = true;
+            break;
+        }
+        case 242: { // mtsrin: write SR selected by EA[0:3] in RB.
+            constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
+            const unsigned sr = static_cast<unsigned>((state.gpr[d.rb] >> 28U) & 0xFU);
+            state.segment_registers[sr] = static_cast<std::uint32_t>(state.gpr[d.rt]);
+            break;
+        }
         case 83: { // mfmsr: privileged read of the machine state register.
             constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
             if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
