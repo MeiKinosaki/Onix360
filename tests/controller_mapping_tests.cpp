@@ -4,7 +4,7 @@ int main() {
     using namespace onix360::input;
     ControllerMapping mapping;
     ControllerState pad{};
-    if (!mapping.active(GameAction::Confirm, pad) == false) return EXIT_FAILURE;
+    if (mapping.active(GameAction::Confirm, pad)) return EXIT_FAILURE;
     pad.buttons = A;
     if (!mapping.active(GameAction::Confirm, pad)) return EXIT_FAILURE;
     if (mapping.active(GameAction::Cancel, pad)) return EXIT_FAILURE;
