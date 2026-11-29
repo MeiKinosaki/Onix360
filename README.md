@@ -127,4 +127,4 @@ Configure com CMake 3.20+ e execute o conjunto CTest. A CI deve validar o build/
 ## Histórico técnico de marcos anteriores
 
 - Os incrementos históricos do interpretador PowerPC incluem ISEL, MCRXR, EXTSW, POPCNTB/W/D, RLWIMI, RLWNM, MCRF e operações lógicas do CR.
-- Os registros de v1.0.3b acima são históricos; a versão corrente documentada é v1.0.6b.
+- Os registros de v1.0.3b acima são históricos; a versão corrente documentada é v1.0.7b.
