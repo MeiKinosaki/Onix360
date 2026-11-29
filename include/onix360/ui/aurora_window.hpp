@@ -243,20 +243,38 @@ private:
 
  void poll_controller(HWND h) {
   input::XInputBackend::ActionStates current{};
-  if (!controller_backend_.poll_mapped(controller_mapping_, current, nullptr, 0)) {
+  input::ControllerState raw{};
+  if (!controller_backend_.poll_mapped(controller_mapping_, current, &raw, 0)) {
    previous_controller_actions_.fill(false);
+   previous_analog_left_ = previous_analog_right_ = false;
+   previous_analog_up_ = previous_analog_down_ = false;
    return;
   }
   const auto pressed = [&](input::GameAction action) {
    const auto index = static_cast<std::size_t>(action);
    return current[index] && !previous_controller_actions_[index];
   };
+  constexpr float kAnalogNavigationThreshold = 0.55F;
+  const float analog_x = raw.left_x_normalized_for_preset(controller_deadzone_);
+  const float analog_y = raw.left_y_normalized_for_preset(controller_deadzone_);
+  const bool analog_left = analog_x < -kAnalogNavigationThreshold;
+  const bool analog_right = analog_x > kAnalogNavigationThreshold;
+  const bool analog_up = analog_y > kAnalogNavigationThreshold;
+  const bool analog_down = analog_y < -kAnalogNavigationThreshold;
+  const bool move_left = pressed(input::GameAction::MoveLeft) ||
+                         (analog_left && !previous_analog_left_);
+  const bool move_right = pressed(input::GameAction::MoveRight) ||
+                          (analog_right && !previous_analog_right_);
+  const bool move_up = pressed(input::GameAction::MoveUp) ||
+                       (analog_up && !previous_analog_up_);
+  const bool move_down = pressed(input::GameAction::MoveDown) ||
+                         (analog_down && !previous_analog_down_);
   if (pressed(input::GameAction::Cancel) && session_menu_open_) session_menu_open_ = false;
   if (pressed(input::GameAction::Menu) || pressed(input::GameAction::Pause)) {
    session_menu_open_ = !session_menu_open_;
    InvalidateRect(h, nullptr, FALSE);
   }
-  if (pressed(input::GameAction::MoveUp)) {
+  if (move_up) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 10) % 11;
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ +
@@ -265,7 +283,7 @@ private:
    else selected_nav_ = (selected_nav_ + kNavCount - 1) % kNavCount;
    InvalidateRect(h, nullptr, FALSE);
   }
-  if (pressed(input::GameAction::MoveDown)) {
+  if (move_down) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 1) % 11;
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ + 1) %
@@ -274,8 +292,8 @@ private:
    InvalidateRect(h, nullptr, FALSE);
   }
   if (!session_menu_open_ && selected_nav_ == 5 &&
-      (pressed(input::GameAction::MoveLeft) || pressed(input::GameAction::MoveRight))) {
-   const int delta = pressed(input::GameAction::MoveRight) ? 1 : kSettingsPageCount - 1;
+      (move_left || move_right)) {
+   const int delta = move_right ? 1 : kSettingsPageCount - 1;
    selected_settings_page_ = (selected_settings_page_ + delta) % kSettingsPageCount;
    InvalidateRect(h, nullptr, FALSE);
   }
@@ -286,6 +304,10 @@ private:
    InvalidateRect(h, nullptr, FALSE);
   }
   previous_controller_actions_ = current;
+  previous_analog_left_ = analog_left;
+  previous_analog_right_ = analog_right;
+  previous_analog_up_ = analog_up;
+  previous_analog_down_ = analog_down;
  }
 
  void activate_session_menu(HWND h) {
@@ -750,6 +772,10 @@ private:
  input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
  input::XInputBackend::ActionStates previous_controller_actions_{};
+ bool previous_analog_left_ = false;
+ bool previous_analog_right_ = false;
+ bool previous_analog_up_ = false;
+ bool previous_analog_down_ = false;
  bool session_menu_open_ = false;
  int session_menu_index_ = 0;
  int selected_nav_ = 0;
