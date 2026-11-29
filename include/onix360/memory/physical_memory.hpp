@@ -29,6 +29,30 @@ class PhysicalMemory {
 public:
     static constexpr std::size_t page_size = 4096;
 
+    // Captures guest-visible physical bytes and per-page access permissions.
+    // Host pointers and allocator internals are deliberately excluded.
+    struct Snapshot {
+        std::vector<std::uint8_t> bytes;
+        std::vector<std::uint8_t> page_permissions;
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        return Snapshot{bytes_, page_permissions_};
+    }
+
+    // Restore only into a memory object with the same physical size and page
+    // layout. Validate completely before changing live memory.
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.bytes.size() != bytes_.size() ||
+            snapshot.page_permissions.size() != page_permissions_.size())
+            return false;
+        for (const auto permissions : snapshot.page_permissions)
+            if ((permissions & 0xF8U) != 0U) return false;
+        bytes_ = snapshot.bytes;
+        page_permissions_ = snapshot.page_permissions;
+        return true;
+    }
+
     explicit PhysicalMemory(std::size_t size_bytes)
         : bytes_(size_bytes, 0), page_permissions_(
               (size_bytes + page_size - 1U) / page_size,
