@@ -1,5 +1,6 @@
 #pragma once
 #include "onix360/cpu/xenon_state.hpp"
+#include "onix360/memory/physical_memory.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -13,17 +14,21 @@ namespace onix360::state {
 struct Snapshot {
  cpu::XenonThreadState cpu;
  std::vector<std::uint8_t> ram;
+ std::vector<std::uint8_t> page_permissions;
 };
 class StateFile {
 public:
- static constexpr std::uint32_t kVersion=2;
+ static constexpr std::uint32_t kVersion=3;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
   if(snapshot.ram.size()>kMaxRamBytes)return fail(error,"RAM snapshot exceeds safety limit");
+  const std::size_t page_count=(snapshot.ram.size()+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
+  if(!snapshot.page_permissions.empty()&&snapshot.page_permissions.size()!=page_count)return fail(error,"RAM page-permission count does not match RAM size");
+  for(const auto permission:snapshot.page_permissions)if((permission&0xF8U)!=0U)return fail(error,"invalid RAM page permissions");
   std::ofstream out(path,std::ios::binary|std::ios::trunc);
   if(!out)return fail(error,"cannot create save-state file");
   std::vector<std::uint8_t> payload;
-  payload.reserve(kCpuV2Bytes+snapshot.ram.size());
+  payload.reserve(kCpuV2Bytes+snapshot.ram.size()+page_count);
   for(auto v:snapshot.cpu.gpr)put64(payload,v);
   for(auto v:snapshot.cpu.fpr)put64(payload,v);
   for(const auto& reg:snapshot.cpu.vr)for(auto lane:reg.lane)put32(payload,lane);
@@ -41,6 +46,7 @@ public:
   put8(payload,snapshot.cpu.decrementer_interrupt_pending);
   put8(payload,snapshot.cpu.reservation_valid);
   payload.insert(payload.end(),snapshot.ram.begin(),snapshot.ram.end());
+  for(std::size_t page=0;page<page_count;++page)payload.push_back(snapshot.page_permissions.empty()?0x07U:snapshot.page_permissions[page]);
   out.write("Onix360ST\0",8); write32(out,kVersion);write64(out,snapshot.ram.size());write64(out,payload.size());
   write64(out,checksum(payload));
   out.write(reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
@@ -52,9 +58,11 @@ public:
   char magic[8]{};in.read(magic,8);if(!in||std::string(magic,8)!=std::string("Onix360ST\0",8))return fail(error,"invalid save-state signature");
   std::uint32_t version=0;std::uint64_t ram_size=0,payload_size=0,expected=0;
   if(!read32(in,version)||!read64(in,ram_size)||!read64(in,payload_size)||!read64(in,expected))return fail(error,"truncated save-state header");
-  if(version!=1U&&version!=kVersion)return fail(error,"unsupported save-state version");
+  if(version!=1U&&version!=2U&&version!=kVersion)return fail(error,"unsupported save-state version");
   const std::uint64_t cpu_bytes=version==1U?kCpuV1Bytes:kCpuV2Bytes;
-  if(ram_size>kMaxRamBytes||payload_size!=cpu_bytes+ram_size)return fail(error,"invalid save-state payload size");
+  const std::uint64_t page_count=(ram_size+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
+  const std::uint64_t expected_size=cpu_bytes+ram_size+(version>=3U?page_count:0U);
+  if(ram_size>kMaxRamBytes||payload_size!=expected_size)return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
   if(in.gcount()!=static_cast<std::streamsize>(payload.size()))return fail(error,"truncated save-state payload");
@@ -85,7 +93,10 @@ public:
    candidate.cpu.decrementer_interrupt_pending=get8(payload,p)!=0;
    candidate.cpu.reservation_valid=get8(payload,p)!=0;
   }
-  candidate.ram.assign(payload.begin()+static_cast<std::ptrdiff_t>(p),payload.end());
+  candidate.ram.assign(payload.begin()+static_cast<std::ptrdiff_t>(p),payload.begin()+static_cast<std::ptrdiff_t>(p+ram_size));
+  p+=static_cast<std::size_t>(ram_size);
+  if(version>=3U){candidate.page_permissions.assign(payload.begin()+static_cast<std::ptrdiff_t>(p),payload.end());for(const auto permission:candidate.page_permissions)if((permission&0xF8U)!=0U)return fail(error,"invalid RAM page permissions");}
+  else candidate.page_permissions.assign(static_cast<std::size_t>(page_count),0x07U);
   destination=std::move(candidate);if(error)error->clear();return true;
  }
 private:
