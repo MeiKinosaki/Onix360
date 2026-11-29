@@ -101,6 +101,13 @@ private:
     KillTimer(h, kClockTimerId);
     PostQuitMessage(0);
     return 0;
+   case WM_CHAR:
+    if (self->selected_nav_ == 1 && !self->session_menu_open_) {
+     if (w == 8) { if (!self->library_filter_.empty()) self->library_filter_.pop_back(); }
+     else if (w >= 32 && w < 127 && self->library_filter_.size() < 64) self->library_filter_.push_back(static_cast<char>(w));
+     InvalidateRect(h, nullptr, FALSE); return 0;
+    }
+    break;
    case WM_KEYDOWN:
     if (w == VK_ESCAPE) {
      self->session_menu_open_ = !self->session_menu_open_;
@@ -121,6 +128,7 @@ private:
      self->xex_message_ = L"Lista de favoritos atualizada.";
      InvalidateRect(h, nullptr, FALSE);
     }
+    else if (w == VK_F2 && self->selected_nav_ == 1) { self->library_sort_ = (self->library_sort_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F5) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
@@ -189,8 +197,9 @@ private:
      const int row = (y - 275) / 170;
      if (x >= 245 && col >= 0 && col < 3 && y >= 275 && row >= 0) {
       const std::size_t index = static_cast<std::size_t>(row * 3 + col);
-      if (index < self->games_.size()) {
-       const auto& game = self->games_[index];
+      const auto visible_games = self->visible_games();
+      if (index < visible_games.size()) {
+       const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
        if (game.format == "XEX") {
         xex::FullXexImage image;
@@ -358,6 +367,27 @@ private:
   }
  }
 
+ std::vector<storage::GameFile> visible_games() const {
+  auto result = games_;
+  const auto lower = [](std::string value) {
+   std::transform(value.begin(), value.end(), value.begin(),
+       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+   return value;
+  };
+  if (!library_filter_.empty()) {
+   const auto needle = lower(library_filter_);
+   result.erase(std::remove_if(result.begin(), result.end(), [&](const auto& game) {
+    return lower(game.path.filename().string()).find(needle) == std::string::npos;
+   }), result.end());
+  }
+  std::sort(result.begin(), result.end(), [&](const auto& a, const auto& b) {
+   const auto an = lower(a.path.filename().string()), bn = lower(b.path.filename().string());
+   if (library_sort_ == 2 && a.format != b.format) return a.format < b.format;
+   return library_sort_ == 1 ? an > bn : an < bn;
+  });
+  return result;
+ }
+
  void refresh_library() {
   std::vector<std::filesystem::path> roots{rom_root_};
   usb_roots_ = storage::RemovableStorage::mounted_roots();
@@ -494,15 +524,20 @@ private:
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir jogo | F5 atualizar | ESC menu da sessao | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Selecione um jogo | ROMs + unidades USB | F5 atualiza | Ctrl+O procura em qualquer pasta", RGB(174, 197, 215));
+   draw_text(dc, 280, 205, L"Digite para buscar | F2 altera ordem | Backspace apaga | ROMs + USB | Ctrl+O abre arquivo", RGB(174, 197, 215));
+   const auto filter_label = std::wstring(L"Busca: ") + std::wstring(library_filter_.begin(), library_filter_.end());
+   draw_text(dc, 280, 232, filter_label.c_str(), RGB(105, 225, 245));
+   const auto sort_label = library_sort_ == 0 ? L"Ordem: nome A-Z" : library_sort_ == 1 ? L"Ordem: nome Z-A" : L"Ordem: formato";
+   draw_text(dc, 680, 232, sort_label, RGB(170, 195, 215));
    if (games_.empty()) {
     draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use ABRIR JOGO para selecionar um arquivo XEX ou ISO.", RGB(190, 205, 220));
    } else {
-    const int visible = std::min<int>(static_cast<int>(games_.size()), 12);
+    const auto filtered_games = visible_games();
+    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 12);
     for (int i = 0; i < visible; ++i) {
      const int col = i % 3, row = i / 3;
      const int x = 250 + col * 190, y = 270 + row * 170;
-     const bool selected = !selected_game_path_.empty() && games_[static_cast<std::size_t>(i)].path == selected_game_path_;
+     const bool selected = !selected_game_path_.empty() && filtered_games[static_cast<std::size_t>(i)].path == selected_game_path_;
      panel(dc, x, y, 176, 150, selected ? RGB(0, 105, 145) : RGB(27, 39, 56));
      panel(dc, x + 8, y + 8, 160, 104, RGB(38 + (i * 11) % 28, 58 + (i * 7) % 30, 78 + (i * 13) % 35));
      draw_text(dc, x + 18, y + 34, games_[static_cast<std::size_t>(i)].format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
@@ -510,7 +545,7 @@ private:
      const auto clipped = label.size() > 21 ? label.substr(0, 18) + L"..." : label;
      draw_text(dc, x + 12, y + 122, clipped.c_str(), RGB(240, 247, 255));
     }
-    if (games_.size() > 12) draw_text(dc, 252, 620, L"Mostrando os primeiros 12 jogos.", RGB(140, 165, 188));
+    if (filtered_games.size() > 12) draw_text(dc, 252, 620, L"Mostrando os primeiros 12 resultados.", RGB(140, 165, 188));
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
@@ -610,6 +645,8 @@ private:
  std::filesystem::path selected_game_path_;
  FavoritesStore favorites_store_{std::filesystem::path{}};
  std::vector<std::filesystem::path> favorites_;
+ std::string library_filter_;
+ int library_sort_ = 0;
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
