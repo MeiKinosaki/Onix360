@@ -962,6 +962,41 @@ int main() {
     s.gpr[7] = 0x123456789ABCDEF0ULL;
     check(execute(s, encode_spr(7, 9, 467)) == StepResult::Executed, "MTSPR writes CTR");
     check(s.ctr == s.gpr[7], "MTSPR copies RS to CTR");
+    // DAR/SRR0/SRR1 are privileged Xenon-visible SPRs.
+    s.dar = 0x12345678ABCDEF00ULL;
+    s.srr0 = 0x0000000087654321ULL;
+    s.srr1 = 0x0000000000009030ULL;
+    check(execute(s, encode_spr(10, 19, 339)) == StepResult::Executed &&
+          s.gpr[10] == s.dar, "MFSPR reads DAR");
+    check(execute(s, encode_spr(11, 26, 339)) == StepResult::Executed &&
+          s.gpr[11] == s.srr0, "MFSPR reads SRR0");
+    check(execute(s, encode_spr(12, 27, 339)) == StepResult::Executed &&
+          s.gpr[12] == s.srr1, "MFSPR reads SRR1");
+    s.gpr[13] = 0xAABBCCDDEEFF0011ULL;
+    s.gpr[14] = 0x1122334455667788ULL;
+    s.gpr[15] = 0x8877665544332211ULL;
+    check(execute(s, encode_spr(13, 19, 467)) == StepResult::Executed &&
+          s.dar == s.gpr[13], "MTSPR writes DAR");
+    check(execute(s, encode_spr(14, 26, 467)) == StepResult::Executed &&
+          s.srr0 == s.gpr[14], "MTSPR writes SRR0");
+    check(execute(s, encode_spr(15, 27, 467)) == StepResult::Executed &&
+          s.srr1 == s.gpr[15], "MTSPR writes SRR1");
+    s.msr = 0x4000U; // Problem state.
+    s.gpr[10] = 0xCAFEBABEU;
+    const auto protected_dar = s.dar;
+    check(execute(s, encode_spr(10, 19, 339)) == StepResult::ProgramException &&
+          s.gpr[10] == 0xCAFEBABEU,
+          "MFSPR DAR is privileged and does not write RT in problem state");
+    check(execute(s, encode_spr(10, 26, 339)) == StepResult::ProgramException &&
+          execute(s, encode_spr(10, 27, 339)) == StepResult::ProgramException,
+          "MFSPR SRR0 and SRR1 are privileged in problem state");
+    check(execute(s, encode_spr(10, 19, 467)) == StepResult::ProgramException &&
+          s.dar == protected_dar,
+          "MTSPR DAR is privileged and leaves DAR unchanged in problem state");
+    check(execute(s, encode_spr(10, 26, 467)) == StepResult::ProgramException &&
+          execute(s, encode_spr(10, 27, 467)) == StepResult::ProgramException,
+          "MTSPR SRR0 and SRR1 are privileged in problem state");
+    s.msr = 0;
     s.cr = 0x12345678U;
     check(execute(s, (31U << 26U) | (8U << 21U) | (19U << 1U)) == StepResult::Executed,
           "MFCR executes");
