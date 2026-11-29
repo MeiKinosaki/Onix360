@@ -21,6 +21,7 @@
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
 #include "onix360/ui/settings_store.hpp"
+#include "onix360/ui/favorites_store.hpp"
 #include "onix360/ui/clock_display.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
@@ -32,6 +33,8 @@ public:
   rom_root_ = std::move(rom_root);
   if (rom_root_.empty()) rom_root_ = storage::DataDirectories::default_root() / "roms";
   load_settings();
+  favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
+  (void)favorites_store_.load(favorites_);
   refresh_library();
   content_entries_ = storage::ContentLibrary::scan(rom_root_);
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
@@ -112,6 +115,12 @@ private:
     else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_RETURN && self->selected_nav_ == 6) DestroyWindow(h);
+    else if (w == VK_F && !self->selected_game_path_.empty()) {
+     (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
+     (void)self->favorites_store_.save(self->favorites_);
+     self->xex_message_ = L"Lista de favoritos atualizada.";
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_F5) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
@@ -537,8 +546,12 @@ private:
    draw_text(dc, 252, 570, L"Selecione um slot para verificar checksum e snapshot; Delete apaga o slot.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Area reservada para sua lista de jogos favoritos.", RGB(174, 197, 215));
-   draw_text(dc, 252, 300, L"Favoritar/remover jogos e salvar a lista por perfil sera conectado a biblioteca.", RGB(190, 205, 220));
+   draw_text(dc, 280, 205, L"Pressione F na biblioteca para adicionar/remover o jogo selecionado.", RGB(174, 197, 215));
+   if (favorites_.empty()) draw_text(dc, 252, 300, L"Nenhum favorito salvo.", RGB(190, 205, 220));
+   for (std::size_t i = 0; i < favorites_.size() && i < 10; ++i) {
+    const auto label = favorites_[i].stem().wstring();
+    draw_text(dc, 252, 280 + static_cast<int>(i) * 34, label.c_str(), RGB(220, 232, 245));
+   }
   } else {
    static const wchar_t* pages[] = {L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"EMULACAO", L"CONTROLES", L"AUDIO", L"BIBLIOTECA", L"SISTEMA", L"AVANCADO"};
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
@@ -595,6 +608,8 @@ private:
  std::wstring xex_message_;
  std::wstring emulation_status_;
  std::filesystem::path selected_game_path_;
+ FavoritesStore favorites_store_{std::filesystem::path{}};
+ std::vector<std::filesystem::path> favorites_;
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
