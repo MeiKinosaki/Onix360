@@ -8,6 +8,16 @@
 #include <string>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
+
 namespace onix360::ui {
 
 // Stores independent settings for each game path. This is configuration only;
@@ -68,14 +78,24 @@ public:
             output.flush();
             if (!output) return false;
         }
+#ifdef _WIN32
+        // Replace atomically on Windows without deleting the previous profile
+        // first. MOVEFILE_REPLACE_EXISTING preserves the old file on failure.
+        if (!MoveFileExW(temporary.c_str(), path_.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            return false;
+        }
+#else
+        // POSIX rename replaces an existing destination atomically.
         std::filesystem::rename(temporary, path_, ec);
         if (ec) {
             std::error_code ignored;
-            std::filesystem::remove(path_, ignored);
-            ec.clear();
-            std::filesystem::rename(temporary, path_, ec);
+            std::filesystem::remove(temporary, ignored);
+            return false;
         }
-        if (ec) { std::filesystem::remove(temporary, ec); return false; }
+#endif
         return true;
     }
 
