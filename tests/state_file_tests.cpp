@@ -28,6 +28,22 @@ int main(){
  check(restored.cpu.reservation_valid&&restored.cpu.reservation_address==source.cpu.reservation_address,"restores reservation state");
  check(restored.cpu.decrementer==source.cpu.decrementer&&restored.cpu.timebase_ticks==source.cpu.timebase_ticks&&restored.cpu.exception_vector==source.cpu.exception_vector,"restores timebase and decrementer state");
  check(restored.ram==source.ram,"restores RAM bytes");
+ check(restored.page_permissions.size()==1&&restored.page_permissions[0]==0x07U,
+       "v3 defaults omitted page permissions to read/write/execute");
+ state::Snapshot permissions_source=source;
+ permissions_source.page_permissions={0x05U};
+ check(state::StateFile::save(path,permissions_source,&error),"saves page permissions in v3 snapshot");
+ state::Snapshot permissions_restored;
+ check(state::StateFile::load(path,permissions_restored,&error),"loads v3 page permissions");
+ check(permissions_restored.page_permissions==permissions_source.page_permissions,
+       "round-trips page permissions");
+ permissions_source.page_permissions={0xFFU};
+ check(!state::StateFile::save(path,permissions_source,&error),
+       "rejects invalid page permission bits");
+ permissions_source.page_permissions={0x01U,0x02U};
+ check(!state::StateFile::save(path,permissions_source,&error),
+       "rejects page permission count inconsistent with RAM size");
+
  // Build a minimal legacy v1 file to preserve backward compatibility.
  std::vector<std::uint8_t> legacy_payload;
  auto put32=[](std::vector<std::uint8_t>& b,std::uint32_t v){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
