@@ -2,14 +2,18 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.3b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.4b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
-## Marco v1.0.3b
+## Marco v1.0.4b
 
-- A numeração de versões beta segue o formato `v1.0.3b`, `v1.0.4b`, `v1.0.5b` e assim sucessivamente.
+- Incremento validado: integração do XInput ao dashboard, persistência e edição dos mapeamentos, navegação analógica e testes dos limites de zona morta.
+- A correção dos vetores de teste foi validada em Windows e Ubuntu; o pacote portátil Windows foi gerado na CI.
+- O avanço não comprova entrada de controle dentro de jogos, save state integral ou compatibilidade com jogos comerciais.
+
+- A numeração de versões beta segue o formato `v1.0.4b`, `v1.0.5b`, `v1.0.6b` e assim sucessivamente.
 - Este marco é uma prévia de desenvolvimento, não uma declaração de estabilidade ou compatibilidade com jogos.
 - A promoção para 1.0.0 estável depende de CI verde em Windows e Linux, pacote portátil Windows gerado, regressões corrigidas e documentação das limitações remanescentes.
 
