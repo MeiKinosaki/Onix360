@@ -167,5 +167,28 @@ int main() {
         std::cerr << "PE section-specific page permissions were not enforced\n";
         return EXIT_FAILURE;
     }
+
+    // Connect mapper-emitted guest virtual pages to the software MMU and
+    // verify that virtual translation preserves section-level R/W/X policy.
+    onix360::memory::AddressSpace section_mmu;
+    const auto map_result = section_mmu.map_pages(section_result.page_mappings);
+    const auto text_fetch = section_mmu.translate(
+        0x82001000, onix360::memory::Access::Execute, section_ram);
+    const auto text_write = section_mmu.translate(
+        0x82001000, onix360::memory::Access::Write, section_ram);
+    const auto data_write_translation = section_mmu.translate(
+        0x82002000, onix360::memory::Access::Write, section_ram);
+    const auto data_execute = section_mmu.translate(
+        0x82002000, onix360::memory::Access::Execute, section_ram);
+    if (map_result != onix360::memory::MemoryResult::Ok ||
+        text_fetch.result != onix360::memory::MemoryResult::Ok ||
+        text_fetch.physical_address != 0x3000 ||
+        text_write.result != onix360::memory::MemoryResult::PermissionDenied ||
+        data_write_translation.result != onix360::memory::MemoryResult::Ok ||
+        data_write_translation.physical_address != 0x4000 ||
+        data_execute.result != onix360::memory::MemoryResult::PermissionDenied) {
+        std::cerr << "PE section permissions were not preserved by virtual MMU mappings\n";
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }
