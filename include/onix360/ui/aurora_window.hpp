@@ -356,6 +356,7 @@ private:
    resolution_scale_ = saved.resolution_scale;
    vsync_ = saved.vsync;
    logging_enabled_ = saved.logging_enabled;
+   controller_mapping_ = saved.controller_mapping;
   }
  }
  void save_settings() const {
@@ -369,6 +370,7 @@ private:
   saved.resolution_scale = resolution_scale_;
   saved.vsync = vsync_;
   saved.logging_enabled = logging_enabled_;
+  saved.controller_mapping = controller_mapping_;
   (void)SettingsStore::save(settings_path_, saved);
  }
 
