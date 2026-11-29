@@ -28,6 +28,7 @@ enum class RunResult : std::uint8_t {
     InstructionAlignmentFault,
     DataAlignmentFault,
     ExceptionTaken,
+    Paused,
 };
 
 enum class LaunchResult : std::uint8_t { Started, EntryPointNotExecutable };
@@ -114,6 +115,11 @@ struct XenonCore {
     // the Xbox 360's custom hypervisor/L2 address-translation mechanism.
     memory::PowerPcHashedPageTable hashed_page_table{};
     bool hashed_mmu_enabled{false};
+    bool execution_paused{false};
+
+    void pause() noexcept { execution_paused = true; }
+    void resume() noexcept { execution_paused = false; }
+    [[nodiscard]] bool is_paused() const noexcept { return execution_paused; }
 
     [[nodiscard]] memory::MemoryResult configure_hashed_mmu(
         std::uint32_t sdr1, memory::PhysicalMemory& ram) noexcept {
@@ -293,6 +299,7 @@ struct XenonCore {
     }
 
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
+        if (execution_paused) return RunResult::Paused;
         // Interim timing model: one DEC tick per interpreted instruction.
         // Replace with core-cycle accounting when instruction latency is modeled.
         state.advance_decrementer(1U);
@@ -361,6 +368,10 @@ struct XenonCore {
     [[nodiscard]] RunBatchResult run(
         memory::PhysicalMemory& ram, std::size_t instruction_budget) noexcept {
         RunBatchResult batch{};
+        if (execution_paused) {
+            batch.stop_reason = RunResult::Paused;
+            return batch;
+        }
         if (instruction_budget == 0) {
             batch.instruction_limit_reached = true;
             return batch;
