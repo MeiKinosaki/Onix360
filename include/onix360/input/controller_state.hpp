@@ -13,6 +13,13 @@ enum ControllerButton : std::uint16_t {
     A = 1U << 12U, B = 1U << 13U, X = 1U << 14U, Y = 1U << 15U
 };
 
+// Maps the UI deadzone preset (0..4) to XInput thumbstick thresholds.
+// Presets are deterministic and platform-independent for reproducible tests.
+[[nodiscard]] constexpr std::int16_t deadzone_for_preset(int preset) noexcept {
+    constexpr std::int16_t values[] = {0, 4000, 7849, 12000, 16000};
+    return preset >= 0 && preset < 5 ? values[preset] : values[2];
+}
+
 struct ControllerState {
     std::uint16_t buttons{};
     std::int16_t left_x{}, left_y{}, right_x{}, right_y{};
@@ -34,6 +41,19 @@ struct ControllerState {
         const float scaled = std::clamp(
             static_cast<float>(magnitude - bounded_deadzone) / range, 0.0F, 1.0F);
         return raw < 0 ? -scaled : scaled;
+    }
+
+    [[nodiscard]] float left_x_normalized_for_preset(int preset) const noexcept {
+        return normalize_axis(left_x, deadzone_for_preset(preset));
+    }
+    [[nodiscard]] float left_y_normalized_for_preset(int preset) const noexcept {
+        return normalize_axis(left_y, deadzone_for_preset(preset));
+    }
+    [[nodiscard]] float right_x_normalized_for_preset(int preset) const noexcept {
+        return normalize_axis(right_x, deadzone_for_preset(preset));
+    }
+    [[nodiscard]] float right_y_normalized_for_preset(int preset) const noexcept {
+        return normalize_axis(right_y, deadzone_for_preset(preset));
     }
 
     [[nodiscard]] float left_x_normalized(std::int16_t deadzone = 7849) const noexcept {
