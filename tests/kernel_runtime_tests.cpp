@@ -76,8 +76,10 @@ int main() {
  const auto sem_id=runtime.create_guest_semaphore(0,2);
  check(sem_id && runtime.wait_guest_semaphore(*sem_id,live)==kernel::WaitResult::Blocked,
        "semaphore wait queues current guest thread");
- check(runtime.release_guest_semaphore(*sem_id),"semaphore release wakes guest waiter");
  const auto kernel_snapshot = runtime.capture_snapshot();
+ check(kernel_snapshot.synchronization.semaphores.size()==1 &&
+       kernel_snapshot.synchronization.semaphores[0].waiters.size()==1,
+       "kernel snapshot preserves blocked semaphore waiter");
  kernel::KernelRuntime restored_runtime;
  check(restored_runtime.restore_snapshot(kernel_snapshot),
        "restores scheduler and synchronization as one kernel snapshot");
