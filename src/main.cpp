@@ -1,6 +1,7 @@
 #include "onix360/cpu/powerpc_interpreter.hpp"
 #include "onix360/ui/aurora_window.hpp"
 #include "onix360/storage/data_directories.hpp"
+#include "onix360/version.hpp"
 #if defined(_WIN32)
 #include <windows.h>
 #endif
@@ -11,7 +12,7 @@
 #include <string_view>
 
 namespace {
-constexpr std::string_view kVersion = "0.7b";
+constexpr std::string_view kVersion = onix360::version::string;
 bool has_sse2() noexcept {
 #if defined(_M_X64) || defined(__x86_64__)
     return true;
