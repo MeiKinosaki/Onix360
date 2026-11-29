@@ -20,6 +20,7 @@ enum class StepResult {
     MemoryFault,
     AlignmentFault,
     ProgramException,
+    InterruptDelivered,
 };
 
 struct MemoryAccess {
@@ -1898,6 +1899,12 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
 
 [[nodiscard]] inline StepResult fetch_and_execute_with_exception_delivery(
     XenonThreadState& state, const MemoryAccess& bus) noexcept {
+    // Interrupts are sampled at the instruction boundary, before the next
+    // guest fetch. Do not nest an asynchronous interrupt while an exception
+    // handler is active; RFI clears exception_pending after restoring context.
+    if (!state.exception_pending && state.take_pending_interrupt())
+        return StepResult::InterruptDelivered;
+
     std::uint32_t instruction=0;
     const auto fetched=fetch_virtual_instruction(state.pc,bus,instruction);
     if (fetched!=StepResult::Executed) {
