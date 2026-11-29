@@ -70,7 +70,7 @@ private:
  static constexpr UINT_PTR kClockTimerId = 0x3601;
  static constexpr UINT_PTR kControllerTimerId = 0x3602;
  static constexpr int kNavCount = 7;
- static constexpr int kSettingsPageCount = 9;
+ static constexpr int kSettingsPageCount = 10;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   AuroraWindow* self = reinterpret_cast<AuroraWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
@@ -144,6 +144,12 @@ private:
      self->selected_settings_page_ = (self->selected_settings_page_ +
          (w == VK_RIGHT ? 1 : kSettingsPageCount - 1)) % kSettingsPageCount;
      InvalidateRect(h, nullptr, FALSE);
+    } else if (self->selected_nav_ == 5 && self->selected_settings_page_ == 9 &&
+               (w == VK_UP || w == VK_DOWN)) {
+     self->selected_controller_action_ = (self->selected_controller_action_ +
+         (w == VK_DOWN ? 1 : static_cast<int>(input::ControllerMapping::action_count) - 1)) %
+         static_cast<int>(input::ControllerMapping::action_count);
+     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
      self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
      self->save_settings();
@@ -193,7 +199,7 @@ private:
       InvalidateRect(h, nullptr, FALSE);
      }
     } else if (self->selected_nav_ == 5 && y >= 270 && y < 318) {
-     self->selected_settings_page_ = std::clamp((x - 245) / 96, 0, kSettingsPageCount - 1);
+     self->selected_settings_page_ = std::clamp((x - 245) / 88, 0, kSettingsPageCount - 1);
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 5 && y >= 335 && y < 385) {
      self->adjust_setting(1);
@@ -252,11 +258,18 @@ private:
   }
   if (pressed(input::GameAction::MoveUp)) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 10) % 11;
+   else if (selected_nav_ == 5 && selected_settings_page_ == 9)
+    selected_controller_action_ = (selected_controller_action_ +
+        static_cast<int>(input::ControllerMapping::action_count) - 1) %
+        static_cast<int>(input::ControllerMapping::action_count);
    else selected_nav_ = (selected_nav_ + kNavCount - 1) % kNavCount;
    InvalidateRect(h, nullptr, FALSE);
   }
   if (pressed(input::GameAction::MoveDown)) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 1) % 11;
+   else if (selected_nav_ == 5 && selected_settings_page_ == 9)
+    selected_controller_action_ = (selected_controller_action_ + 1) %
+        static_cast<int>(input::ControllerMapping::action_count);
    else selected_nav_ = (selected_nav_ + 1) % kNavCount;
    InvalidateRect(h, nullptr, FALSE);
   }
@@ -386,6 +399,7 @@ private:
    case 6: cycle(resolution_scale_, 5); break;
    case 7: vsync_ = !vsync_; break;
    case 8: logging_enabled_ = !logging_enabled_; break;
+   case 9: cycle_controller_binding(direction); break;
   }
  }
  std::wstring setting_description() const {
@@ -398,7 +412,8 @@ private:
    L"Latencia de audio: muito baixa / baixa / normal / alta",
    L"Escala de resolucao: 50% / 75% / 100% / 125% / 150%",
    L"Sincronizacao vertical (VSync)",
-   L"Registro detalhado (logs)"
+   L"Registro detalhado (logs)",
+   L"Mapeamento dos botoes do controle"
   };
   return descriptions[selected_settings_page_];
  }
@@ -412,10 +427,50 @@ private:
    case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
    case 6: { const wchar_t* v[]={L"50%",L"75%",L"100%",L"125%",L"150%"}; return v[resolution_scale_]; }
    case 7: return vsync_ ? L"Ativado" : L"Desativado";
-   default: return logging_enabled_ ? L"Ativado" : L"Desativado";
+   case 8: return logging_enabled_ ? L"Ativado" : L"Desativado";
+   default: return controller_action_name() + L": " + controller_binding_name();
   }
  }
 
+ std::wstring controller_action_name() const {
+  static const wchar_t* names[] = {L"Confirmar", L"Cancelar", L"Menu", L"Pausa",
+   L"Cima", L"Baixo", L"Esquerda", L"Direita", L"Acao 1", L"Acao 2", L"Acao 3", L"Acao 4"};
+  return names[selected_controller_action_];
+ }
+ std::wstring controller_binding_name() const {
+  static constexpr std::array<std::uint16_t, 14> buttons = {
+   input::A, input::B, input::X, input::Y, input::Start, input::Back,
+   input::LeftShoulder, input::RightShoulder, input::LeftStick, input::RightStick,
+   input::DpadUp, input::DpadDown, input::DpadLeft, input::DpadRight
+  };
+  static const wchar_t* names[] = {L"A", L"B", L"X", L"Y", L"START", L"BACK",
+   L"LB", L"RB", L"L3", L"R3", L"DPAD UP", L"DPAD DOWN", L"DPAD LEFT", L"DPAD RIGHT"};
+  const auto& binding = controller_mapping_.bindings()[static_cast<std::size_t>(selected_controller_action_)];
+  if (binding.use_left_trigger && binding.button == 0) return L"LT";
+  for (std::size_t i = 0; i < buttons.size(); ++i)
+   if (binding.button == buttons[i] && !binding.use_left_trigger) return names[i];
+  return L"Personalizado";
+ }
+ void cycle_controller_binding(int direction) {
+  static constexpr std::array<input::ActionBinding, 15> choices = {{
+   {input::A, false, 30}, {input::B, false, 30}, {input::X, false, 30},
+   {input::Y, false, 30}, {input::Start, false, 30}, {input::Back, false, 30},
+   {input::LeftShoulder, false, 30}, {input::RightShoulder, false, 30},
+   {input::LeftStick, false, 30}, {input::RightStick, false, 30},
+   {input::DpadUp, false, 30}, {input::DpadDown, false, 30},
+   {input::DpadLeft, false, 30}, {input::DpadRight, false, 30}, {0, true, 30}
+  }};
+  const auto index = static_cast<std::size_t>(selected_controller_action_);
+  const auto& current = controller_mapping_.bindings()[index];
+  int choice = 0;
+  for (std::size_t i = 0; i < choices.size(); ++i)
+   if (choices[i] == current) { choice = static_cast<int>(i); break; }
+  choice = (choice + direction + static_cast<int>(choices.size())) %
+           static_cast<int>(choices.size());
+  (void)controller_mapping_.set(static_cast<input::GameAction>(index),
+                                choices[static_cast<std::size_t>(choice)]);
+  previous_controller_actions_.fill(false);
+ }
  std::vector<storage::GameFile> visible_games() const {
   auto result = games_;
   const auto lower = [](std::string value) {
@@ -651,17 +706,22 @@ private:
     draw_text(dc, 252, 280 + static_cast<int>(i) * 34, label.c_str(), RGB(220, 232, 245));
    }
   } else {
-   static const wchar_t* pages[] = {L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"EMULACAO", L"CONTROLES", L"AUDIO", L"BIBLIOTECA", L"SISTEMA", L"AVANCADO"};
+   static const wchar_t* pages[] = {L"COMPAT.", L"DESEMP.", L"GRAF.", L"EMUL.", L"CONTROLE", L"AUDIO", L"BIBLIO.", L"SISTEMA", L"AVANC.", L"MAPA CTRL"};
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
    for (int i = 0; i < kSettingsPageCount; ++i) {
-    const int x = 250 + i * 96;
-    if (i == selected_settings_page_) panel(dc, x, 270, 90, 42, RGB(0, 116, 153));
+    const int x = 250 + i * 88;
+    if (i == selected_settings_page_) panel(dc, x, 270, 84, 42, RGB(0, 116, 153));
     draw_text(dc, x + 4, 282, pages[i], RGB(235, 244, 255));
    }
-   draw_text(dc, 280, 205, L"Use ←/→ para escolher a categoria e + / - ou ESPACO para alterar.", RGB(174, 197, 215));
+   draw_text(dc, 280, 205, selected_settings_page_ == 9 ?
+       L"CONTROLES: ↑/↓ escolhe a acao; + / - alterna o botao." :
+       L"Use ←/→ para escolher a categoria e + / - ou ESPACO para alterar.", RGB(174, 197, 215));
    draw_text(dc, 280, 350, setting_description().c_str(), RGB(240, 247, 255));
    draw_text(dc, 280, 395, setting_value().c_str(), RGB(105, 225, 245));
-   draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
+   if (selected_settings_page_ == 9)
+    draw_text(dc, 280, 470, L"Mapeamento usado na navegacao do dashboard; entrada dentro dos jogos ainda pendente.", RGB(190, 205, 220));
+   else
+    draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
    draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir jogo | F6 encerrar emulacao | ESC menu da sessao", RGB(110, 135, 158));
@@ -694,6 +754,7 @@ private:
  int session_menu_index_ = 0;
  int selected_nav_ = 0;
  int selected_settings_page_ = 0;
+ int selected_controller_action_ = 0;
  int performance_preset_ = 1;
  int resolution_scale_ = 1;
  int vsync_ = 1;
