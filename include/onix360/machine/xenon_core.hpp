@@ -261,11 +261,8 @@ struct XenonCore {
         if (!validated_address_space.restore_snapshot(snapshot.address_space))
             return false;
         memory::PowerPcHashedPageTable validated_hashed_table;
-        if (snapshot.hashed_mmu_enabled &&
-            !validated_hashed_table.restore_snapshot(
+        if (!validated_hashed_table.restore_snapshot(
                 snapshot.hashed_page_table, validated_ram))
-            return false;
-        if (!snapshot.hashed_mmu_enabled && snapshot.hashed_page_table.configured)
             return false;
 
         if (!ram.restore_snapshot(snapshot.physical_memory))
