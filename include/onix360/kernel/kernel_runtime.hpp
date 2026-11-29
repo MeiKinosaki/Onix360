@@ -84,6 +84,40 @@ public:
         return threads_;
     }
 
+    struct Snapshot {
+        KernelThreadScheduler::Snapshot threads;
+        KernelSynchronization::Snapshot synchronization;
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        return Snapshot{threads_.capture_snapshot(),
+                        synchronization_.capture_snapshot()};
+    }
+
+    // Restore scheduler and synchronization as one transaction. Every waiter
+    // must reference an existing blocked guest thread before either subsystem
+    // is replaced.
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        KernelThreadScheduler restored_threads;
+        KernelSynchronization restored_synchronization;
+        if (!restored_threads.restore_snapshot(snapshot.threads) ||
+            !restored_synchronization.restore_snapshot(snapshot.synchronization))
+            return false;
+        const auto is_blocked_thread = [&](std::uint32_t id) {
+            const auto* thread = restored_threads.find(id);
+            return thread && thread->status == ThreadStatus::Blocked;
+        };
+        for (const auto& event : snapshot.synchronization.events)
+            for (const auto waiter : event.waiters)
+                if (!is_blocked_thread(waiter)) return false;
+        for (const auto& semaphore : snapshot.synchronization.semaphores)
+            for (const auto waiter : semaphore.waiters)
+                if (!is_blocked_thread(waiter)) return false;
+        threads_ = std::move(restored_threads);
+        synchronization_ = std::move(restored_synchronization);
+        return true;
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> create_guest_event(
         bool manual_reset, bool initially_signaled = false) {
         return synchronization_.create_event(manual_reset, initially_signaled);
