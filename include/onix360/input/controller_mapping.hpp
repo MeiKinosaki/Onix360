@@ -14,6 +14,7 @@ struct ActionBinding {
     std::uint16_t button{};
     bool use_left_trigger{};
     std::uint8_t trigger_threshold{30};
+    friend constexpr bool operator==(const ActionBinding&, const ActionBinding&) = default;
 };
 
 class ControllerMapping {
@@ -33,6 +34,7 @@ public:
     }} {}
 
     [[nodiscard]] constexpr const Bindings& bindings() const noexcept { return bindings_; }
+    friend constexpr bool operator==(const ControllerMapping&, const ControllerMapping&) = default;
 
     [[nodiscard]] constexpr bool set(GameAction action, ActionBinding binding) noexcept {
         const auto index = static_cast<std::size_t>(action);
