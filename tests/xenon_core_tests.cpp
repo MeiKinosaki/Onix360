@@ -166,6 +166,13 @@ int main() {
     subsystem_core.controller.buttons = input::A;
     check(subsystem_core.controller.pressed(input::A),
           "machine-owned controller state is accessible");
+    check(!subsystem_core.poll_guest_controller(2) &&
+          !subsystem_core.guest_controller_input.connected,
+          "machine input bridge clears guest snapshot when host XInput is unavailable");
+    check(subsystem_core.guest_controller_input.left_x == 0.0F &&
+          subsystem_core.guest_controller_input.left_y == 0.0F &&
+          !subsystem_core.guest_controller_input.actions[static_cast<std::size_t>(input::GameAction::Confirm)],
+          "disconnected host controller cannot leave stale guest input active");
     check(subsystem_core.audio.submit_pcm16({100, -100}),
           "machine-owned PCM queue accepts a stereo frame");
     check(subsystem_core.audio.frames() == 1,
