@@ -38,11 +38,11 @@ public:
         snapshot.next_id = next_id_;
         for (const auto& [id, event] : events_)
             snapshot.events.push_back({id, event.manual_reset, event.signaled,
-                {event.waiters.begin(), event.waiters.end()}});
+                std::vector<std::uint32_t>(event.waiters.begin(), event.waiters.end())});
         for (const auto& [id, semaphore] : semaphores_)
             snapshot.semaphores.push_back({id, semaphore.count,
                 semaphore.maximum_count,
-                {semaphore.waiters.begin(), semaphore.waiters.end()}});
+                std::vector<std::uint32_t>(semaphore.waiters.begin(), semaphore.waiters.end())});
         return snapshot;
     }
 
