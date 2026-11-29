@@ -93,5 +93,40 @@ int main() {
           state.exception_vector == 0x700U && state.exception_pending,
           "unprivileged RFI preserves old context and enters program vector");
 
+    // Asynchronous external/DEC requests are sampled at the guest
+    // instruction boundary before fetching the next instruction.
+    onix360::memory::PhysicalMemory irq_physical(0x10000);
+    onix360::memory::AddressSpace irq_space;
+    check(irq_space.map_page(0x80000000,0x2000,5U)==
+              onix360::memory::MemoryResult::Ok,
+          "maps executable page for interrupt-boundary test");
+    const std::array<std::uint8_t,4> irq_nop{0x60,0x00,0x00,0x00};
+    check(irq_physical.write(0x2000,irq_nop)==
+              onix360::memory::MemoryResult::Ok,
+          "writes NOP for interrupt-boundary test");
+    XenonThreadState irq_state{};
+    irq_state.reset(0x80000000U);
+    irq_state.msr=0x8000U; // MSR[EE]
+    onix360::cpu::AddressSpaceMemoryBus irq_bus{
+        &irq_space,&irq_physical,&irq_state};
+    const auto irq_callbacks=irq_bus.callbacks();
+    irq_state.request_external_interrupt();
+    irq_state.request_decrementer_interrupt();
+    check(fetch_and_execute_with_exception_delivery(irq_state,irq_callbacks)==
+              StepResult::InterruptDelivered,
+          "instruction boundary delivers pending external interrupt");
+    check(irq_state.pc==0x500U && irq_state.srr0==0x80000000U &&
+              !irq_state.external_interrupt_pending &&
+              irq_state.decrementer_interrupt_pending,
+          "external interrupt wins and DEC remains pending");
+    irq_state.clear_exception();
+    irq_state.msr=0x8000U;
+    check(fetch_and_execute_with_exception_delivery(irq_state,irq_callbacks)==
+              StepResult::InterruptDelivered,
+          "next instruction boundary delivers retained DEC interrupt");
+    check(irq_state.pc==0x900U && irq_state.srr0==0x80000000U &&
+              !irq_state.decrementer_interrupt_pending,
+          "DEC is delivered after external interrupt at next boundary");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
