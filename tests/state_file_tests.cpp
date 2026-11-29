@@ -60,8 +60,7 @@ int main(){
         "restored event releases the restored blocked thread");
  }
  auto invalid_kernel=source;
- if(invalid_kernel.kernel&&!invalid_kernel.kernel->threads.ready_order.empty())
-  invalid_kernel.kernel->threads.ready_order.push_back(invalid_kernel.kernel->threads.ready_order.front());
+ if(invalid_kernel.kernel)invalid_kernel.kernel->threads.next_id=0;
  check(!state::StateFile::save(path,invalid_kernel,&error),
        "rejects invalid kernel snapshot before writing state file");
  check(restored.page_permissions.size()==1&&restored.page_permissions[0]==0x07U,
