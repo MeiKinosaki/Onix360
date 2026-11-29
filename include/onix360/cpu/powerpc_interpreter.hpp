@@ -1356,6 +1356,13 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: result = state.xer; break; // XER
             case 8: result = state.lr; break;  // LR
             case 9: result = state.ctr; break; // CTR
+            case 19: // DAR: data address of the last storage exception.
+            case 26: // SRR0: saved instruction address.
+            case 27: // SRR1: saved machine state.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                result = spr == 19U ? state.dar : (spr == 26U ? state.srr0 : state.srr1);
+                break;
             case 22: { // DEC is supervisor-readable on PowerPC.
                 constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
                 if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
@@ -1400,6 +1407,16 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: state.xer = source; break; // XER
             case 8: state.lr = source; break;  // LR
             case 9: state.ctr = source; break; // CTR
+            case 19: // DAR
+            case 26: // SRR0
+            case 27: { // SRR1
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                if (spr == 19U) state.dar = source;
+                else if (spr == 26U) state.srr0 = source;
+                else state.srr1 = source;
+                break;
+            }
             case 22: { // DEC is supervisor-writable on PowerPC.
                 constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
                 if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
