@@ -14,6 +14,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "onix360/input/xinput_backend.hpp"
 #include "onix360/storage/data_directories.hpp"
 #include "onix360/storage/game_library.hpp"
 #include "onix360/storage/removable_storage.hpp"
@@ -67,6 +68,7 @@ public:
 
 private:
  static constexpr UINT_PTR kClockTimerId = 0x3601;
+ static constexpr UINT_PTR kControllerTimerId = 0x3602;
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 9;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -81,6 +83,7 @@ private:
    case WM_CREATE:
     self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
+    SetTimer(h, kControllerTimerId, 50, nullptr);
     return 0;
    case WM_DEVICECHANGE:
     if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
@@ -89,6 +92,7 @@ private:
     }
     return 0;
    case WM_TIMER:
+    if (w == kControllerTimerId) { self->poll_controller(h); return 0; }
     if (w == kClockTimerId) {
      self->update_clock();
      InvalidateRect(h, nullptr, FALSE);
@@ -99,6 +103,7 @@ private:
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
     KillTimer(h, kClockTimerId);
+    KillTimer(h, kControllerTimerId);
     PostQuitMessage(0);
     return 0;
    case WM_CHAR:
@@ -228,6 +233,46 @@ private:
    }
   }
   return DefWindowProcW(h, m, w, l);
+ }
+
+ void poll_controller(HWND h) {
+  input::XInputBackend::ActionStates current{};
+  if (!controller_backend_.poll_mapped(controller_mapping_, current, nullptr, 0)) {
+   previous_controller_actions_.fill(false);
+   return;
+  }
+  const auto pressed = [&](input::GameAction action) {
+   const auto index = static_cast<std::size_t>(action);
+   return current[index] && !previous_controller_actions_[index];
+  };
+  if (pressed(input::GameAction::Cancel) && session_menu_open_) session_menu_open_ = false;
+  if (pressed(input::GameAction::Menu) || pressed(input::GameAction::Pause)) {
+   session_menu_open_ = !session_menu_open_;
+   InvalidateRect(h, nullptr, FALSE);
+  }
+  if (pressed(input::GameAction::MoveUp)) {
+   if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 10) % 11;
+   else selected_nav_ = (selected_nav_ + kNavCount - 1) % kNavCount;
+   InvalidateRect(h, nullptr, FALSE);
+  }
+  if (pressed(input::GameAction::MoveDown)) {
+   if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 1) % 11;
+   else selected_nav_ = (selected_nav_ + 1) % kNavCount;
+   InvalidateRect(h, nullptr, FALSE);
+  }
+  if (!session_menu_open_ && selected_nav_ == 5 &&
+      (pressed(input::GameAction::MoveLeft) || pressed(input::GameAction::MoveRight))) {
+   const int delta = pressed(input::GameAction::MoveRight) ? 1 : kSettingsPageCount - 1;
+   selected_settings_page_ = (selected_settings_page_ + delta) % kSettingsPageCount;
+   InvalidateRect(h, nullptr, FALSE);
+  }
+  if (pressed(input::GameAction::Confirm)) {
+   if (session_menu_open_) activate_session_menu(h);
+   else if (selected_nav_ == 6) DestroyWindow(h);
+   else if (selected_nav_ == 1) open_game_dialog(h);
+   InvalidateRect(h, nullptr, FALSE);
+  }
+  previous_controller_actions_ = current;
  }
 
  void activate_session_menu(HWND h) {
@@ -640,6 +685,9 @@ private:
   EndPaint(h, &ps);
  }
 
+ input::XInputBackend controller_backend_{};
+ input::ControllerMapping controller_mapping_{};
+ input::XInputBackend::ActionStates previous_controller_actions_{};
  bool session_menu_open_ = false;
  int session_menu_index_ = 0;
  int selected_nav_ = 0;
