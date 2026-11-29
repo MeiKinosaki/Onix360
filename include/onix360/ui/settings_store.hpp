@@ -5,6 +5,8 @@
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <sstream>
+#include "onix360/input/controller_mapping.hpp"
 
 namespace onix360::ui {
 
@@ -18,6 +20,7 @@ struct Settings {
     int resolution_scale = 1;
     bool vsync = true;
     bool logging_enabled = false;
+    input::ControllerMapping controller_mapping{};
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };
@@ -51,6 +54,16 @@ public:
                 candidate.resolution_scale = number;
             else if (key == "vsync") candidate.vsync = raw == "1";
             else if (key == "logging_enabled") candidate.logging_enabled = raw == "1";
+            else if (key.rfind("controller_binding_", 0) == 0) {
+                int index = -1;
+                if (parse_int(key.substr(19), index) && index >= 0 &&
+                    index < static_cast<int>(input::ControllerMapping::action_count)) {
+                    input::ActionBinding binding{};
+                    if (parse_binding(raw, binding))
+                        (void)candidate.controller_mapping.set(
+                            static_cast<input::GameAction>(index), binding);
+                }
+            }
         }
         if (input.bad()) return false;
         value = candidate;
@@ -78,6 +91,14 @@ public:
                    << "resolution_scale=" << value.resolution_scale << '\n'
                    << "vsync=" << (value.vsync ? 1 : 0) << '\n'
                    << "logging_enabled=" << (value.logging_enabled ? 1 : 0) << '\n';
+            const auto& bindings = value.controller_mapping.bindings();
+            for (std::size_t i = 0; i < bindings.size(); ++i) {
+                const auto& binding = bindings[i];
+                output << "controller_binding_" << i << '='
+                       << binding.button << ','
+                       << (binding.use_left_trigger ? 1 : 0) << ','
+                       << static_cast<unsigned>(binding.trigger_threshold) << '\n';
+            }
             output.flush();
             if (!output) {
                 output.close();
@@ -107,10 +128,33 @@ public:
                value.cpu_mode >= 0 && value.cpu_mode < 3 &&
                value.controller_deadzone >= 0 && value.controller_deadzone < 5 &&
                value.audio_latency >= 0 && value.audio_latency < 4 &&
-               value.resolution_scale >= 0 && value.resolution_scale < 5;
+               value.resolution_scale >= 0 && value.resolution_scale < 5 &&
+               valid_mapping(value.controller_mapping);
     }
 
 private:
+    static bool valid_mapping(const input::ControllerMapping& mapping) noexcept {
+        input::ControllerMapping checked;
+        const auto& bindings = mapping.bindings();
+        for (std::size_t i = 0; i < bindings.size(); ++i) {
+            if (!checked.set(static_cast<input::GameAction>(i), bindings[i])) return false;
+        }
+        return true;
+    }
+
+    static bool parse_binding(const std::string& raw, input::ActionBinding& binding) {
+        std::istringstream stream(raw);
+        int button = -1, trigger = -1, threshold = -1;
+        char first = 0, second = 0;
+        if (!(stream >> button >> first >> trigger >> second >> threshold) ||
+            first != ',' || second != ',' || stream.peek() != std::char_traits<char>::eof() ||
+            button < 0 || button > 0xffff || (trigger != 0 && trigger != 1) ||
+            threshold < 0 || threshold > 255) return false;
+        binding = {static_cast<std::uint16_t>(button), trigger != 0,
+                   static_cast<std::uint8_t>(threshold)};
+        return true;
+    }
+
     static bool parse_int(const std::string& raw, int& value) {
         if (raw.empty()) return false;
         try {
