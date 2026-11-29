@@ -33,6 +33,17 @@ enum class RunResult : std::uint8_t {
 
 enum class LaunchResult : std::uint8_t { Started, EntryPointNotExecutable };
 
+struct GuestControllerInput {
+    input::XInputBackend::ActionStates actions{};
+    float left_x{};
+    float left_y{};
+    float right_x{};
+    float right_y{};
+    std::uint8_t left_trigger{};
+    std::uint8_t right_trigger{};
+    bool connected{false};
+};
+
 struct XenonCore {
     cpu::XenonThreadState state{};
     kernel::KernelRuntime* kernel_runtime{nullptr};
@@ -45,8 +56,38 @@ struct XenonCore {
         return memory::classify_xenon_address(address);
     }
 
+    input::ControllerMapping controller_mapping{};
+    GuestControllerInput guest_controller_input{};
+
     [[nodiscard]] bool poll_controller(unsigned user_index = 0) noexcept {
-        return xinput.poll(controller, user_index);
+        const bool connected = xinput.poll(controller, user_index);
+        if (!connected) guest_controller_input = {};
+        return connected;
+    }
+
+    // Samples the host controller and publishes a normalized, mapped snapshot
+    // for the machine/input layer. This is not yet an emulated XInput kernel API.
+    [[nodiscard]] bool poll_guest_controller(int deadzone_preset = 2,
+                                              unsigned user_index = 0) noexcept {
+        input::XInputBackend::ActionStates actions{};
+        input::ControllerState raw{};
+        if (!xinput.poll_mapped(controller_mapping, actions, &raw, user_index)) {
+            controller = {};
+            guest_controller_input = {};
+            return false;
+        }
+        controller = raw;
+        const auto clamp_preset = deadzone_preset < 0 || deadzone_preset > 4
+            ? 2 : deadzone_preset;
+        guest_controller_input.actions = actions;
+        guest_controller_input.left_x = raw.left_x_normalized_for_preset(clamp_preset);
+        guest_controller_input.left_y = raw.left_y_normalized_for_preset(clamp_preset);
+        guest_controller_input.right_x = raw.right_x_normalized_for_preset(clamp_preset);
+        guest_controller_input.right_y = raw.right_y_normalized_for_preset(clamp_preset);
+        guest_controller_input.left_trigger = raw.left_trigger;
+        guest_controller_input.right_trigger = raw.right_trigger;
+        guest_controller_input.connected = true;
+        return true;
     }
 
     // Explicit subsystem bridges used by the machine scheduler and tests.
