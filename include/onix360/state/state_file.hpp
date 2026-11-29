@@ -78,6 +78,7 @@ public:
   put8(payload,snapshot.kernel.has_value());
   if(snapshot.kernel){
    const auto& k=*snapshot.kernel;
+   kernel::KernelRuntime kernel_validator;if(!kernel_validator.restore_snapshot(k))return fail(error,"invalid kernel runtime snapshot");
    const auto& sch=k.threads;
    if(sch.capacity>65536U||sch.threads.size()>sch.capacity||sch.ready_order.size()>sch.threads.size()||k.synchronization.events.size()>65536U||k.synchronization.semaphores.size()>65536U)return fail(error,"kernel snapshot exceeds safety limits");
    put64(payload,sch.capacity);put32(payload,sch.next_id);put32(payload,static_cast<std::uint32_t>(sch.threads.size()));
@@ -109,7 +110,7 @@ public:
   const std::uint64_t page_count=(ram_size+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
   const std::uint64_t legacy_size=cpu_bytes+ram_size+(version>=3U?page_count:0U);
   const std::uint64_t max_v4_size=legacy_size+4ULL+static_cast<std::uint64_t>(kMaxAddressMappings)*17ULL+8ULL*26ULL+4ULL+8ULL+4ULL;
-  const std::uint64_t max_v5_size=max_v4_size+64ULL*1024ULL*1024ULL;
+  const std::uint64_t max_v5_size=max_v4_size+256ULL*1024ULL*1024ULL;
   if((version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size)))return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
