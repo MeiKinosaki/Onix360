@@ -2,10 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.7b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.8b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
+
+## Marco v1.0.8b
+
+- Progresso global registrado: **69%**.
+- Corrigida a detecção da interrupção do DEC: o pedido ocorre na transição do contador PowerPC de não negativo para negativo, sem repetir o pedido enquanto o contador já está negativo.
+- O pedido permanece pendente enquanto MSR[EE] está desabilitado e é entregue no vetor `0x900` quando habilitado, com salvamento do contexto em SRR0/SRR1.
+- Testes adicionais cobrem transição, entrega, retenção pendente e ausência de falso re-disparo.
+- CI #46221353497: build e testes passaram em Windows e Ubuntu; diagnóstico de integração Xenon passou no Windows; pacote portátil Windows x64 foi gerado e enviado como artefato.
+- Limite: validação de comportamento sintético do DEC; não comprova execução de jogos comerciais nem temporização integral do hardware Xenon.
 
 ## Marco v1.0.7b
 
@@ -127,4 +136,4 @@ Configure com CMake 3.20+ e execute o conjunto CTest. A CI deve validar o build/
 ## Histórico técnico de marcos anteriores
 
 - Os incrementos históricos do interpretador PowerPC incluem ISEL, MCRXR, EXTSW, POPCNTB/W/D, RLWIMI, RLWNM, MCRF e operações lógicas do CR.
-- Os registros de v1.0.3b acima são históricos; a versão corrente documentada é v1.0.7b.
+- Os registros de v1.0.3b acima são históricos; a versão corrente documentada é v1.0.8b.
