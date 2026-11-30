@@ -232,10 +232,7 @@ private:
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
        if (game.format == "XEX") {
-        xex::FullXexImage image;
-        const auto status = xex::XexImageLoader::read_complete(game.path, image);
-        if (status == xex::LoadError::None) self->xex_message_ = L"XEX validado; jogo ainda nao iniciado. Entry point: 0x" + hex_value(image.header.entry_point) + L".";
-        else self->xex_message_ = L"Falha ao validar XEX. " + load_error_description(status);
+        self->xex_message_ = xex_diagnostic_message(game.path);
        } else self->xex_message_ = L"ISO selecionado; montagem e execucao ainda nao conectadas.";
        InvalidateRect(h, nullptr, FALSE);
       }
@@ -394,13 +391,7 @@ private:
   std::transform(extension.begin(), extension.end(), extension.begin(),
       [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
   if (extension == L".xex") {
-   xex::FullXexImage image;
-   const auto status = xex::XexImageLoader::read_complete(selected, image);
-   if (status == xex::LoadError::None) {
-    xex_message_ = L"XEX selecionado e validado; execucao ainda nao conectada. Entry point: 0x" + hex_value(image.header.entry_point);
-   } else {
-    xex_message_ = L"Falha ao validar XEX selecionado. " + load_error_description(status);
-   }
+   xex_message_ = xex_diagnostic_message(selected);
   } else if (extension == L".iso") {
    xex_message_ = L"ISO selecionado: " + selected.filename().wstring() + L". Montagem e execucao ainda nao conectadas.";
   } else {
@@ -578,6 +569,33 @@ private:
   clock_date_ = formatted.date;
  }
 
+ static std::wstring format_parse_description(xex::FormatParseResult result) {
+  switch (result) {
+   case xex::FormatParseResult::Ok: return L"OK";
+   case xex::FormatParseResult::MissingInfo: return L"campo ausente";
+   case xex::FormatParseResult::Truncated: return L"estrutura truncada ou offset fora do arquivo";
+   case xex::FormatParseResult::UnsupportedType: return L"tipo de criptografia/compressao nao suportado";
+   case xex::FormatParseResult::InvalidSizes: return L"tamanho da estrutura, imagem ou blocos inconsistente";
+  }
+  return L"resultado desconhecido";
+ }
+ static std::wstring xex_diagnostic_message(const std::filesystem::path& path) {
+  xex::FullXexImage image;
+  xex::LoadDiagnostics details{};
+  const auto status = xex::XexImageLoader::read_complete_diagnostic(path, image, details);
+  if (status == xex::LoadError::None)
+   return L"XEX validado; execucao ainda nao conectada. Entry point: 0x" + hex_value(image.header.entry_point);
+  std::wstring message = L"Falha ao validar XEX. " + load_error_description(status);
+  if (status == xex::LoadError::FileFormatInfoInvalid) {
+   message += L" Detalhe: " + format_parse_description(details.format_result);
+   message += L" | offset=0x" + hex_value(details.format_info_offset);
+   message += L" | tamanho=" + std::to_wstring(details.format_info_size);
+   message += L" | imagem=" + std::to_wstring(details.image_size);
+   message += L" | compressao=" + std::to_wstring(static_cast<unsigned>(details.compression));
+   message += L" | criptografia=" + std::to_wstring(static_cast<unsigned>(details.encryption));
+  }
+  return message;
+ }
  static std::wstring load_error_description(xex::LoadError error) {
   switch (error) {
    case xex::LoadError::None: return L"OK";
