@@ -46,7 +46,9 @@ int main() {
     }
 
     std::array<std::uint8_t, 16> thunk{};
-    if (core.read_guest(ram, 0x82000100U, thunk) != memory::MemoryResult::Ok ||
+    // Inspect the translated physical backing directly: 0x82... is also a
+    // Xenon physical-alias range in the generic guest accessor.
+    if (ram.read(0x1100U, thunk) != memory::MemoryResult::Ok ||
         thunk != std::array<std::uint8_t,16>{
             0x44,0x00,0x00,0x42, 0x4E,0x80,0x00,0x20,
             0x60,0x00,0x00,0x00, 0x60,0x00,0x00,0x00}) {
