@@ -233,6 +233,24 @@ private:
        InvalidateRect(h, nullptr, FALSE);
       }
      }
+    } else if (self->selected_nav_ == 4) {
+     if (y >= 230 && y < 266) {
+      if (x >= 800 && x < 930 && self->selected_favorite_ >= 0 &&
+          static_cast<std::size_t>(self->selected_favorite_) < self->favorites_.size()) {
+       const auto path = self->favorites_[static_cast<std::size_t>(self->selected_favorite_)];
+       (void)FavoritesStore::toggle(self->favorites_, path);
+       (void)self->favorites_store_.save(self->favorites_);
+       self->selected_favorite_ = -1;
+       self->xex_message_ = L"Favorito removido da lista.";
+      } else if (x >= 945 && x < 1055) self->selected_nav_ = 1;
+     } else if (x >= 250 && x < 1055 && y >= 280) {
+      const int index = (y - 280) / 38;
+      if (index >= 0 && index < 10 && static_cast<std::size_t>(index) < self->favorites_.size()) {
+       self->selected_favorite_ = index;
+       self->selected_game_path_ = self->favorites_[static_cast<std::size_t>(index)];
+      }
+     }
+     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 3) {
      for (int i = 0; i < 10; ++i) {
       const int col = i % 5, row = i / 5;
@@ -736,12 +754,19 @@ private:
    draw_text(dc, 252, 570, L"Selecione um slot para verificar checksum e snapshot; Delete apaga o slot.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Pressione F na biblioteca para adicionar/remover o jogo selecionado.", RGB(174, 197, 215));
-   if (favorites_.empty()) draw_text(dc, 252, 300, L"Nenhum favorito salvo.", RGB(190, 205, 220));
+   draw_text(dc, 280, 205, L"Selecione um jogo e use as acoes; a lista e salva automaticamente.", RGB(174, 197, 215));
+   panel(dc, 800, 230, 130, 34, RGB(115, 75, 35));
+   draw_text(dc, 808, 239, L"REMOVER", RGB(255, 255, 255));
+   panel(dc, 945, 230, 110, 34, RGB(0, 92, 125));
+   draw_text(dc, 953, 239, L"BIBLIOTECA", RGB(245, 250, 255));
+   if (favorites_.empty()) draw_text(dc, 252, 300, L"Nenhum favorito salvo. Adicione jogos pela biblioteca.", RGB(190, 205, 220));
    for (std::size_t i = 0; i < favorites_.size() && i < 10; ++i) {
+    const int y = 280 + static_cast<int>(i) * 38;
+    panel(dc, 250, y - 4, 805, 32, static_cast<int>(i) == selected_favorite_ ? RGB(0, 105, 145) : RGB(27, 39, 56));
     const auto label = favorites_[i].stem().wstring();
-    draw_text(dc, 252, 280 + static_cast<int>(i) * 34, label.c_str(), RGB(220, 232, 245));
+    draw_text(dc, 265, y + 3, label.c_str(), RGB(220, 232, 245));
    }
+   if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
    static const wchar_t* pages[] = {L"COMPAT.", L"DESEMP.", L"GRAF.", L"EMUL.", L"CONTROLE", L"AUDIO", L"BIBLIO.", L"SISTEMA", L"AVANC.", L"MAPA CTRL"};
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
@@ -813,6 +838,7 @@ private:
  std::filesystem::path selected_game_path_;
  FavoritesStore favorites_store_{std::filesystem::path{}};
  std::vector<std::filesystem::path> favorites_;
+ int selected_favorite_ = -1;
  std::string library_filter_;
  int library_sort_ = 0;
  int library_format_filter_ = 0;
