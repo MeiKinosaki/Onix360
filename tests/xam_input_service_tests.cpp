@@ -9,8 +9,11 @@ int main() {
     using namespace onix360;
     memory::PhysicalMemory ram(0x10000);
     kernel::KernelRuntime runtime;
+    memory::AddressSpace address_space;
+    (void)address_space.map_page(0x4000, 0x400, 2U);
     kernel::XamInputGetStateContext context{};
     context.ram = &ram;
+    context.address_space = &address_space;
     context.controllers[0].connected = true;
     context.controllers[0].packet_number = 0x12345678;
     context.controllers[0].state.buttons = input::A | input::Start;
@@ -34,7 +37,7 @@ int main() {
     cpu::XenonThreadState call{};
     call.gpr[0] = 0x220;
     call.gpr[3] = 0;
-    call.gpr[4] = 0x400;
+    call.gpr[4] = 0x4000;
     check(runtime.dispatch(call) && call.gpr[3] == kernel::kErrorSuccess,
           "connected controller returns success");
 
@@ -47,14 +50,14 @@ int main() {
 
     call.gpr[0] = 0x220;
     call.gpr[3] = 1;
-    call.gpr[4] = 0x400;
+    call.gpr[4] = 0x4000;
     check(runtime.dispatch(call) &&
           call.gpr[3] == kernel::kErrorDeviceNotConnected,
           "disconnected controller returns ERROR_DEVICE_NOT_CONNECTED");
 
     call.gpr[0] = 0x220;
     call.gpr[3] = 4;
-    call.gpr[4] = 0x400;
+    call.gpr[4] = 0x4000;
     check(runtime.dispatch(call) &&
           call.gpr[3] == kernel::kErrorInvalidParameter,
           "out-of-range controller index returns ERROR_INVALID_PARAMETER");
@@ -64,7 +67,7 @@ int main() {
     call.gpr[4] = 0xFFFF;
     check(runtime.dispatch(call) &&
           call.gpr[3] == kernel::kErrorInvalidParameter,
-          "invalid guest output range is rejected");
+          "unmapped guest virtual output range is rejected");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
