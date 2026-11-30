@@ -60,11 +60,6 @@ int main(int argc, char** argv) {
                      "export registry is attached; launch refused safely.\\n";
         return 4;
     }
-    if (image.format.compression == xex::XexCompression::Basic) {
-        std::cerr << "XEX Basic compression is not yet connected to load_validated.\n";
-        return 5;
-    }
-
     std::uint32_t guest_base = image.security.load_address;
     if (guest_base == 0) {
         const auto pe = static_cast<std::size_t>(image.header.pe_data_offset);
