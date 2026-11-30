@@ -41,7 +41,8 @@ public:
         return true;
     }
 
-    [[nodiscard]] bool poll(ControllerState& output, unsigned user_index = 0) const noexcept {
+    [[nodiscard]] bool poll(ControllerState& output, unsigned user_index = 0,
+                            std::uint32_t* packet_number = nullptr) const noexcept {
 #ifdef _WIN32
         if (user_index >= XUSER_MAX_COUNT) return false;
         XINPUT_STATE native_state{};
@@ -60,10 +61,12 @@ public:
         next.left_trigger = pad.bLeftTrigger;
         next.right_trigger = pad.bRightTrigger;
         output = next;
+        if (packet_number) *packet_number = native_state.dwPacketNumber;
         return true;
 #else
         (void)output;
         (void)user_index;
+        if (packet_number) *packet_number = 0;
         return false;
 #endif
     }
