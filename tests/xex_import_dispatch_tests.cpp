@@ -20,7 +20,7 @@ int main() {
     core.attach_kernel_runtime(runtime);
 
     // The same address space is used by import resolution and CPU execution.
-    if (core.address_space.map_page(0x82000000U, 0x1000U, 7U) !=
+    if (core.map_guest_page(0x82000000U, 0x1000U, 7U) !=
         memory::MemoryResult::Ok) {
         std::cerr << "Could not map executable guest import page\n";
         return EXIT_FAILURE;
