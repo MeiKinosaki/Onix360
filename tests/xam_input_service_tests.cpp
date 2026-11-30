@@ -10,7 +10,7 @@ int main() {
     memory::PhysicalMemory ram(0x10000);
     kernel::KernelRuntime runtime;
     memory::AddressSpace address_space;
-    (void)address_space.map_page(0x4000, 0x400, 2U);
+    (void)address_space.map_page(0x4000, 0x4000, 2U);
     kernel::XamInputGetStateContext context{};
     context.ram = &ram;
     context.address_space = &address_space;
@@ -42,7 +42,7 @@ int main() {
           "connected controller returns success");
 
     std::array<std::uint8_t, 16> output{};
-    check(ram.read(0x400, output) == memory::MemoryResult::Ok &&
+    check(ram.read(0x4000, output) == memory::MemoryResult::Ok &&
           output == std::array<std::uint8_t,16>{
               0x12,0x34,0x56,0x78, 0x10,0x10,0x40,0xC0,
               0x80,0x00,0x7F,0xFF, 0xFF,0xFF,0x00,0x01},
