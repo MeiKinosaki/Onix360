@@ -2,6 +2,7 @@
 
 #include "onix360/input/controller_state.hpp"
 #include "onix360/memory/physical_memory.hpp"
+#include "onix360/memory/address_space.hpp"
 #include "onix360/cpu/xenon_state.hpp"
 
 #include <array>
@@ -21,6 +22,7 @@ struct XamInputControllerSlot {
 
 struct XamInputGetStateContext {
     memory::PhysicalMemory* ram{};
+    const memory::AddressSpace* address_space{};
     std::array<XamInputControllerSlot, 4> controllers{};
 };
 
@@ -35,7 +37,8 @@ inline constexpr std::uint32_t kErrorDeviceNotConnected = 1167;
     auto* context = static_cast<XamInputGetStateContext*>(opaque);
     const auto user_index = thread.gpr[3];
     const auto output_address = thread.gpr[4];
-    if (!context || !context->ram || user_index >= context->controllers.size() ||
+    if (!context || !context->ram || !context->address_space ||
+        user_index >= context->controllers.size() ||
         output_address == 0 || output_address > UINT32_MAX) {
         thread.gpr[3] = kErrorInvalidParameter;
         return;
@@ -47,9 +50,9 @@ inline constexpr std::uint32_t kErrorDeviceNotConnected = 1167;
         return;
     }
 
-    const auto address = static_cast<std::uint32_t>(output_address);
-    if (context->ram->check_access(address, 16, memory::Access::Write) !=
-        memory::MemoryResult::Ok) {
+    const auto translated = context->address_space->translate_range(
+        output_address, 16, memory::Access::Write, *context->ram);
+    if (translated.result != memory::MemoryResult::Ok) {
         thread.gpr[3] = kErrorInvalidParameter;
         return;
     }
@@ -77,7 +80,7 @@ inline constexpr std::uint32_t kErrorDeviceNotConnected = 1167;
     put_u16(bytes, 12, static_cast<std::uint16_t>(slot.state.right_x));
     put_u16(bytes, 14, static_cast<std::uint16_t>(slot.state.right_y));
 
-    if (context->ram->write(address, bytes) != memory::MemoryResult::Ok) {
+    if (context->ram->write(translated.physical_address, bytes) != memory::MemoryResult::Ok) {
         thread.gpr[3] = kErrorInvalidParameter;
         return;
     }
