@@ -28,9 +28,10 @@ public:
     [[nodiscard]] bool poll_mapped(const ControllerMapping& mapping,
                                    ActionStates& actions,
                                    ControllerState* raw_state = nullptr,
-                                   unsigned user_index = 0) const noexcept {
+                                   unsigned user_index = 0,
+                                   std::uint32_t* packet_number = nullptr) const noexcept {
         ControllerState snapshot{};
-        if (!poll(snapshot, user_index)) {
+        if (!poll(snapshot, user_index, packet_number)) {
             actions.fill(false);
             if (raw_state) *raw_state = {};
             return false;
