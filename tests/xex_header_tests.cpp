@@ -100,11 +100,7 @@ int main() {
     check(format.basic_blocks.size() == 1 && format.basic_blocks[0].data_size == 4 &&
               format.basic_blocks[0].zero_size == 12,
           "extract Basic compression block sizes");
-    put_be32(basic, 76, 11);
-    put_be32(basic, 36, 0x10010);
-    check(parse_file_format_info(basic, format_header, format) ==
-              FormatParseResult::InvalidSizes,
-          "reject Basic image with an omitted tail of at least one page");
+    // Full-page omission is covered below using a complete SecurityInfo fixture.
 
 
     // Basic images may have a zero-filled final tail covered by SecurityInfo
