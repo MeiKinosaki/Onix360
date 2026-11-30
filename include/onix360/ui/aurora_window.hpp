@@ -23,6 +23,7 @@
 #include "onix360/ui/slot_visual_state.hpp"
 #include "onix360/ui/settings_store.hpp"
 #include "onix360/ui/favorites_store.hpp"
+#include "onix360/library/cover_library.hpp"
 #include "onix360/ui/clock_display.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
@@ -33,6 +34,7 @@ public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
   if (rom_root_.empty()) rom_root_ = storage::DataDirectories::default_root() / "roms";
+  cover_library_ = covers::CoverLibrary(rom_root_.parent_path() / "covers");
   load_settings();
   favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
   (void)favorites_store_.load(favorites_);
@@ -597,6 +599,10 @@ private:
   return result;
  }
 
+ std::filesystem::path cover_library_directory() const {
+  return rom_root_.parent_path() / "covers";
+ }
+
  void refresh_slots() {
   for (unsigned i = 0; i < state::StateSlots::kSlotCount; ++i) {
    const auto status = slot_visual_state(state_slots_, i);
@@ -700,8 +706,11 @@ private:
           ? std::to_wstring(bytes / (1024ull * 1024ull)) + L" MB"
           : std::to_wstring(bytes / 1024ull) + L" KB");
     const auto format_label = selected_game_path_.extension().wstring();
+    const auto game_id = selected_game_path_.stem().string();
+    const bool cached_cover = cover_library_.has_cover(game_id);
     draw_text(dc, 650, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
     draw_text(dc, 650, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
+    draw_text(dc, 650, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
    } else {
     draw_text(dc, 650, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
    }
@@ -737,6 +746,7 @@ private:
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
+   draw_text(dc, 252, r.bottom - 48, (L"Capas em cache: " + std::to_wstring(cover_library_.cached_covers().size()) + L" | Pasta: " + cover_library_directory().wstring()).c_str(), RGB(110, 135, 158));
   } else if (selected_nav_ == 2) {
    draw_text(dc, 278, 155, L"FORMATOS CONTENT DETECTADOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Pastas GOD/XBLA/DLC/TU e candidatos STFS identificados:", RGB(174, 197, 215));
@@ -852,6 +862,7 @@ private:
  std::wstring emulation_status_;
  std::filesystem::path selected_game_path_;
  FavoritesStore favorites_store_{std::filesystem::path{}};
+ covers::CoverLibrary cover_library_{std::filesystem::path{}};
  std::vector<std::filesystem::path> favorites_;
  int selected_favorite_ = -1;
  std::string library_filter_;
