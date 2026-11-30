@@ -281,5 +281,5 @@ endif()
 
 if(WIN32)
   target_compile_definitions(onix360 PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-  target_link_libraries(onix360 PRIVATE winhttp user32 gdi32 comdlg32)
+  target_link_libraries(onix360 PRIVATE winhttp user32 gdi32 gdiplus comdlg32)
 endif()
