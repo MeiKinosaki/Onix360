@@ -1,6 +1,7 @@
 #include "onix360/kernel/kernel_runtime.hpp"
 #include "onix360/machine/xenon_core.hpp"
 #include "onix360/memory/physical_memory.hpp"
+#include "onix360/memory/address_space.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 
 #include <algorithm>
@@ -25,7 +26,7 @@ std::uint32_t read_le32(const std::vector<std::uint8_t>& bytes, std::size_t at) 
 int main(int argc, char** argv) {
     using namespace onix360;
     if (argc != 2) {
-        std::cerr << "Usage: Onix360-XEX-Probe <homebrew.xex>\n";
+        std::cerr << "Usage: Onix360-XEX-Probe <game-or-homebrew.xex>\n";
         return 2;
     }
 
@@ -51,8 +52,8 @@ int main(int argc, char** argv) {
         return 3;
     }
 
+    std::size_t total_import_records = 0;
     if (image.header.has_import_libraries) {
-        std::size_t total_import_records = 0;
         std::cout << "XEX import-library diagnostic\n"
                   << "Import libraries parsed: " << image.imports.libraries.size() << "\n";
         for (const auto& library : image.imports.libraries) {
@@ -64,10 +65,8 @@ int main(int argc, char** argv) {
                       << " | records=" << library.import_count << "\n";
         }
         std::cout << "Total import records: " << total_import_records << "\n";
-        std::cerr << "Import metadata parsed, but no version-matched real kernel/XAM "
-                     "export registry is attached; launch refused safely.\n";
-        return 4;
     }
+
     std::uint32_t guest_base = image.security.load_address;
     if (guest_base == 0) {
         const auto pe = static_cast<std::size_t>(image.header.pe_data_offset);
@@ -92,15 +91,25 @@ int main(int argc, char** argv) {
     if (required > std::numeric_limits<std::size_t>::max()) return 7;
     const auto ram_size = static_cast<std::size_t>((required + 0xFFFU) & ~0xFFFULL);
     memory::PhysicalMemory ram(ram_size);
+
+    // Exercise the production import path instead of rejecting every XEX
+    // that contains imports. KernelRuntime only has the exports implemented
+    // by this emulator; unknown ordinals still fail closed in the resolver.
+    kernel::KernelRuntime kernel;
+    memory::AddressSpace guest_address_space;
     const auto validated = xex::XexImageLoader::load_validated(
-        image, ram, kPhysicalBase, guest_base);
+        image, ram, kPhysicalBase, guest_base, crypto::XexKeySet::Retail,
+        &kernel, &guest_address_space);
     if (!validated) {
-        std::cerr << "XEX validation/mapping failed. RSA signature verification and "
-                     "real import resolution are not implemented by this loader.\n";
+        std::cerr << "XEX validation/load failed. Possible causes: unsupported "
+                     "encryption/compression, page-hash mismatch, PE mapping failure, "
+                     "or an unresolved/unsupported kernel/XAM import.\n"
+                  << "Imports present: " << (image.header.has_import_libraries ? "yes" : "no")
+                  << "; registered exports are a partial compatibility set.\n"
+                  << "RSA signature verification is not performed by this probe.\n";
         return 8;
     }
 
-    kernel::KernelRuntime kernel;
     machine::XenonCore core;
     core.attach_kernel_runtime(kernel);
     const auto map_result = core.map_validated_xex(*validated);
@@ -119,7 +128,7 @@ int main(int argc, char** argv) {
               << "Entry: 0x" << std::hex << core.state.pc << std::dec << "\n"
               << "RAM: " << ram.size() / (1024U * 1024U) << " MiB\n"
               << "RSA signature: NOT VERIFIED\n"
-              << "Kernel exports: no real xboxkrnl/xam catalog attached\n"
+              << "Kernel/XAM exports: partial implementation; unresolved imports stop loading\n"
               << "GPU: software PM4 scaffold only; native Xenos shaders unavailable\n"
               << "Executing at most " << kInstructionBudget << " Xenon instructions...\n";
 
