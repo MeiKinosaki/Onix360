@@ -56,13 +56,23 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    constexpr std::uint64_t caller_return_address = 0x82000200U;
     core.state.reset(0x82000100U);
+    core.state.lr = caller_return_address;
     if (core.step(ram) != machine::RunResult::Executed ||
         core.state.gpr[3] != 0xC0DEU || core.state.pc != 0x82000104U) {
-        std::cerr << "XenonCore did not dispatch the imported sc 2 service\n";
+        std::cerr << "XenonCore did not dispatch the imported sc 2 service\\n";
         return EXIT_FAILURE;
     }
 
-    std::cout << "Onix360 virtual XEX import thunk dispatch test passed\n";
+    // Execute the blr emitted immediately after sc 2 and verify that the
+    // guest returns to the caller's link-register address.
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != caller_return_address) {
+        std::cerr << "Imported function thunk did not return through LR\\n";
+        return EXIT_FAILURE;
+    }
+
+    std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
     return EXIT_SUCCESS;
 }
