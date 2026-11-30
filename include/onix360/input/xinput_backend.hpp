@@ -44,7 +44,11 @@ public:
     [[nodiscard]] bool poll(ControllerState& output, unsigned user_index = 0,
                             std::uint32_t* packet_number = nullptr) const noexcept {
 #ifdef _WIN32
-        if (user_index >= XUSER_MAX_COUNT) return false;
+        if (user_index >= XUSER_MAX_COUNT) {
+            output = {};
+            if (packet_number) *packet_number = 0;
+            return false;
+        }
         XINPUT_STATE native_state{};
         if (XInputGetState(user_index, &native_state) != ERROR_SUCCESS) {
             output = {};
