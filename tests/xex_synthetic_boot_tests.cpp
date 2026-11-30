@@ -42,6 +42,11 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe() {
     put32(image, section + 8, 0x100); put32(image, section + 12, 0x1000);
     put32(image, section + 16, 0x200); put32(image, section + 20, static_cast<std::uint32_t>(raw));
     put32(image, section + 36, 0x60000020);
+    // XEX import records used by the loader-to-kernel integration test.
+    // They are included before page hashing so the synthetic image remains
+    // integrity-valid when loaded through the production path.
+    put_be32(image, raw + 0x40, 0x00000123U); // type 0: descriptor, ordinal 0x123
+    put_be32(image, raw + 0x44, 0x01000123U); // type 1: callable thunk, same ordinal
     // Synthetic PPC payload: ADDI r3,0,42; ADDI r4,0,7; STW r3,0x20(0); LWZ r5,0x20(0).
     put_be32(image, raw, 0x3860002AU);
     put_be32(image, raw + 4U, 0x38800007U);
@@ -200,6 +205,62 @@ int main() {
         std::cerr << "MMU-backed guest PM4 clear/present bridge failed\\n";
         return EXIT_FAILURE;
     }
+    // End-to-end production loader integration: XEX type-0/type-1
+    // records are decoded through the guest MMU, resolved against a real
+    // KernelRuntime service, patched transactionally, then dispatched by
+    // XenonCore at the guest thunk PC.
+    memory::PhysicalMemory import_ram(0x10000);
+    kernel::KernelRuntime import_kernel;
+    memory::AddressSpace import_address_space;
+    constexpr std::uint16_t import_ordinal = 0x0123U;
+    constexpr std::uint16_t import_service_id = 0x0043U;
+    if (!import_kernel.register_function_export("xboxkrnl.exe", import_ordinal,
+            import_service_id, 0x1000U, &synthetic_kernel_service, import_ram)) {
+        std::cerr << "Could not register synthetic production kernel export\\n";
+        return EXIT_FAILURE;
+    }
+    auto import_image = complete_image;
+    import_image.header.has_import_libraries = true;
+    xex::ImportLibraryRecord import_library{};
+    import_library.name = "xboxkrnl";
+    import_library.import_count = 2;
+    import_library.import_thunks = {0x82001040U, 0x82001044U};
+    import_image.imports.libraries.push_back(std::move(import_library));
+    const auto import_validated = xex::XexImageLoader::load_validated(
+        import_image, import_ram, 0x2000U, 0x82000000U,
+        crypto::XexKeySet::Retail, &import_kernel, &import_address_space);
+    if (!import_validated) {
+        std::cerr << "Production XEX loader failed to resolve synthetic imports\\n";
+        return EXIT_FAILURE;
+    }
+    machine::XenonCore import_core;
+    import_core.attach_kernel_runtime(import_kernel);
+    if (import_core.map_validated_xex(*import_validated) != memory::MemoryResult::Ok ||
+        import_core.start_xex(*import_validated, import_ram) != machine::LaunchResult::Started) {
+        std::cerr << "Validated import-bearing XEX could not be installed\\n";
+        return EXIT_FAILURE;
+    }
+    std::array<std::uint8_t, 4> patched_descriptor{};
+    std::array<std::uint8_t, 8> patched_thunk{};
+    if (import_ram.read(0x3040U, patched_descriptor) != memory::MemoryResult::Ok ||
+        import_ram.read(0x3044U, patched_thunk) != memory::MemoryResult::Ok ||
+        patched_descriptor != std::array<std::uint8_t,4>{0xDE,0xAD,0xC0,0xDE} ||
+        patched_thunk != std::array<std::uint8_t,8>{
+            0x44,0x00,0x00,0x42, 0x4E,0x80,0x00,0x20}) {
+        std::cerr << "Production loader did not patch the XEX import descriptor/thunk\\n";
+        return EXIT_FAILURE;
+    }
+    import_core.state.reset(0x82001044U);
+    import_core.state.lr = 0x82000200U;
+    if (import_core.step(import_ram) != machine::RunResult::Executed ||
+        import_core.state.gpr[3] != 0xBEEFU ||
+        import_core.state.pc != 0x82001048U ||
+        import_core.step(import_ram) != machine::RunResult::Executed ||
+        import_core.state.pc != 0x82000200U) {
+        std::cerr << "Loader-resolved XEX import did not dispatch and return\\n";
+        return EXIT_FAILURE;
+    }
+
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;
 }
