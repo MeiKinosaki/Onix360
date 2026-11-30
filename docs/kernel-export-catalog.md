@@ -1,36 +1,41 @@
 # Kernel export catalog (reference metadata)
 
-This file records ordinal/name/kind metadata only. It is **not** an implementation
-of the corresponding kernel routines and does not assign guest addresses.
+This document mirrors the exact metadata subset currently compiled in
+`include/onix360/kernel/xbox360_export_metadata.hpp`. It records names,
+ordinals and kinds only. It is **not** an implementation of the corresponding
+kernel routines and does not assign guest addresses.
+
+The entries are partial subsets transcribed from Xenia's public export tables:
+`xboxkrnl_table.inc` and `xam_table.inc` (BSD-3-Clause project). They are
+useful for cross-checking import records, but are not proof that every title or
+every kernel revision uses an identical export table.
 
 ## xboxkrnl.exe
-
-The entries below are transcribed from the Xenia research project's
-`src/xenia/kernel/xboxkrnl/xboxkrnl_table.inc` (BSD-3-Clause project).
-They are useful for cross-checking import records, but are not proof that every
-title or every kernel revision uses an identical export table.
 
 | Ordinal (hex) | Export | Kind |
 |---:|---|---|
 | 0001 | DbgBreakPoint | function |
 | 0002 | DbgBreakPointWithStatus | function |
 | 0003 | DbgPrint | function |
+| 0004 | DbgPrompt | function |
 | 0009 | ExAllocatePool | function |
 | 000A | ExAllocatePoolWithTag | function |
 | 000C | ExConsoleGameRegion | variable |
 | 000D | ExCreateThread | function |
-| 000E | ExEventObjectType | variable |
 | 000F | ExFreePool | function |
 | 0010 | ExGetXConfigSetting | function |
-| 0012 | ExMutantObjectType | variable |
-| 0017 | ExSemaphoreObjectType | variable |
-| 001B | ExThreadObjectType | variable |
-| 001C | ExTimerObjectType | variable |
-| 0036 | IoCompletionObjectType | variable |
-| 003A | IoDeviceObjectType | variable |
-| 003E | IoFileObjectType | variable |
-| 0059 | KeDebugMonitorData | variable |
-| 00AD | KeTimeStampBundle | variable |
+
+## xam.xex
+
+| Ordinal (hex) | Export | Kind |
+|---:|---|---|
+| 0001 | NetDll_WSAStartup | function |
+| 0002 | NetDll_WSACleanup | function |
+| 0003 | NetDll_socket | function |
+| 0004 | NetDll_closesocket | function |
+| 0005 | NetDll_shutdown | function |
+| 0006 | NetDll_ioctlsocket | function |
+| 0191 | XamInputGetState | function |
 
 ## Resolution contract
 
@@ -42,11 +47,13 @@ title or every kernel revision uses an identical export table.
 * Unknown ordinals, unsupported libraries, duplicate metadata and unresolved
   function implementations must fail closed. Do not synthesize addresses.
 * A metadata entry does not imply that its implementation exists.
+* The current list is intentionally small; do not infer support for other
+  exports from a matching library name or nearby ordinal.
 
-The current Onix360 resolver is still a minimal address patcher. It does not yet
-provide a complete function-trampoline registry or variable-storage allocator.
-Consequently this catalog is preparatory and must not be described as complete
-kernel import support.
+The current Onix360 resolver supports only explicitly registered exports and
+does not yet provide a complete function-trampoline registry or
+variable-storage allocator. Consequently this catalog is preparatory and must
+not be described as complete kernel import support.
 
 ## RSA trust boundary
 
@@ -61,8 +68,10 @@ require that verification.
 
 ## References
 
-* Xenia export table:
+* Xenia xboxkrnl export table:
   https://github.com/xenia-project/xenia/blob/master/src/xenia/kernel/xboxkrnl/xboxkrnl_table.inc
+* Xenia xam export table:
+  https://github.com/xenia-project/xenia/blob/master/src/xenia/kernel/xam/xam_table.inc
 * Xenia kernel export registration and variable mappings:
   https://github.com/xenia-project/xenia/blob/master/src/xenia/kernel/xboxkrnl/xboxkrnl_module.cc
 * Xenia kernel shim model:
