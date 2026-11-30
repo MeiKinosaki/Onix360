@@ -75,12 +75,16 @@ struct XenonCore {
                                               unsigned user_index = 0) noexcept {
         input::XInputBackend::ActionStates actions{};
         input::ControllerState raw{};
-        if (!xinput.poll_mapped(controller_mapping, actions, &raw, user_index)) {
+        std::uint32_t packet_number = 0;
+        if (!xinput.poll_mapped(controller_mapping, actions, &raw, user_index,
+                                &packet_number)) {
+            guest_input_packet_number = 0;
             controller = {};
             guest_controller_input = {};
             return false;
         }
         controller = raw;
+        guest_input_packet_number = packet_number;
         const auto clamp_preset = deadzone_preset < 0 || deadzone_preset > 4
             ? 2 : deadzone_preset;
         guest_controller_input.actions = actions;
@@ -152,7 +156,7 @@ struct XenonCore {
             return;
         }
         const auto snapshot = encode_xam_input_state(
-            core.guest_controller_input, ++core.guest_input_packet_number);
+            core.guest_controller_input, core.guest_input_packet_number);
         if (core.write_guest(*context.ram, guest.gpr[4], snapshot) !=
             memory::MemoryResult::Ok) {
             guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
