@@ -52,12 +52,20 @@ int main(int argc, char** argv) {
     }
 
     if (image.header.has_import_libraries) {
-        std::cout << "Import libraries parsed: " << image.imports.libraries.size() << "\n";
-        for (const auto& library : image.imports.libraries)
-            std::cout << "  " << library.name << ": " << library.import_count
-                      << " import records\n";
+        std::size_t total_import_records = 0;
+        std::cout << "XEX import-library diagnostic\\n"
+                  << "Import libraries parsed: " << image.imports.libraries.size() << "\\n";
+        for (const auto& library : image.imports.libraries) {
+            total_import_records += library.import_count;
+            std::cout << "  " << library.name
+                      << " | id=0x" << std::hex << library.library_id
+                      << " | version=0x" << library.version
+                      << " | minimum=0x" << library.minimum_version << std::dec
+                      << " | records=" << library.import_count << "\\n";
+        }
+        std::cout << "Total import records: " << total_import_records << "\\n";
         std::cerr << "Import metadata parsed, but no version-matched real kernel/XAM "
-                     "export registry is attached; launch refused safely.\n";
+                     "export registry is attached; launch refused safely.\\n";
         return 4;
     }
     std::uint32_t guest_base = image.security.load_address;
