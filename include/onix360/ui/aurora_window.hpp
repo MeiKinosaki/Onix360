@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objidl.h>
 #include <gdiplus.h>
 #include <commdlg.h>
 #include <dbt.h>
