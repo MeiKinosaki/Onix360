@@ -5,6 +5,7 @@
 #include "onix360/cpu/xenon_state.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace onix360::kernel {
