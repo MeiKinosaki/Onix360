@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <gdiplus.h>
 #include <commdlg.h>
 #include <dbt.h>
 #include <algorithm>
@@ -35,6 +36,8 @@ public:
   rom_root_ = std::move(rom_root);
   if (rom_root_.empty()) rom_root_ = storage::DataDirectories::default_root() / "roms";
   cover_library_ = covers::CoverLibrary(rom_root_.parent_path() / "covers");
+  Gdiplus::GdiplusStartupInput gdiplus_input;
+  const bool gdiplus_ready = Gdiplus::GdiplusStartup(&gdiplus_token_, &gdiplus_input, nullptr) == Gdiplus::Ok;
   load_settings();
   favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
   (void)favorites_store_.load(favorites_);
@@ -57,7 +60,7 @@ public:
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
       nullptr, nullptr, instance, this);
-  if (!window) return 1;
+  if (!window) { if (gdiplus_ready) Gdiplus::GdiplusShutdown(gdiplus_token_); gdiplus_token_ = 0; return 1; }
   ShowWindow(window, show);
   UpdateWindow(window);
   MSG msg{};
@@ -65,7 +68,9 @@ public:
    TranslateMessage(&msg);
    DispatchMessageW(&msg);
   }
-  return static_cast<int>(msg.wParam);
+  const int exit_code = static_cast<int>(msg.wParam);
+  if (gdiplus_ready) { Gdiplus::GdiplusShutdown(gdiplus_token_); gdiplus_token_ = 0; }
+  return exit_code;
  }
 
 private:
@@ -737,7 +742,19 @@ private:
      const bool selected = !selected_game_path_.empty() && filtered_games[static_cast<std::size_t>(i)].path == selected_game_path_;
      panel(dc, x, y, 176, 150, selected ? RGB(0, 105, 145) : RGB(27, 39, 56));
      panel(dc, x + 8, y + 8, 160, 104, RGB(38 + (i * 11) % 28, 58 + (i * 7) % 30, 78 + (i * 13) % 35));
-     draw_text(dc, x + 18, y + 34, filtered_games[static_cast<std::size_t>(i)].format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
+     const auto& game_entry = filtered_games[static_cast<std::size_t>(i)];
+     const auto game_id = game_entry.path.stem().string();
+     const auto cover_file = cover_library_.cover_path(game_id);
+     bool cover_drawn = false;
+     if (gdiplus_token_ != 0 && !cover_file.empty() && cover_library_.has_cover(game_id)) {
+      Gdiplus::Image cover(cover_file.c_str());
+      if (cover.GetLastStatus() == Gdiplus::Ok) {
+       Gdiplus::Graphics graphics(dc);
+       graphics.SetInterpolationMode(Gdiplus::InterpolationModeLowQuality);
+       cover_drawn = graphics.DrawImage(&cover, x + 8, y + 8, 160, 104) == Gdiplus::Ok;
+      }
+     }
+     if (!cover_drawn) draw_text(dc, x + 18, y + 34, game_entry.format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
      const auto label = filtered_games[static_cast<std::size_t>(i)].path.stem().wstring();
      const auto clipped = label.size() > 21 ? label.substr(0, 18) + L"..." : label;
      draw_text(dc, x + 12, y + 122, clipped.c_str(), RGB(240, 247, 255));
@@ -877,6 +894,7 @@ private:
  std::vector<std::filesystem::path> usb_roots_;
  std::vector<storage::ContentEntry> content_entries_;
  state::StateSlots state_slots_{std::filesystem::path{}};
+ ULONG_PTR gdiplus_token_ = 0;
  HINSTANCE instance_{};
 };
 }
