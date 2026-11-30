@@ -6,6 +6,22 @@
 #include <cstdlib>
 #include <iostream>
 
+struct FakeXInputBackend {
+    bool poll(onix360::input::ControllerState& output, unsigned user_index,
+              std::uint32_t* packet_number) const noexcept {
+        if (user_index != 0) {
+            output = {};
+            if (packet_number) *packet_number = 0;
+            return false;
+        }
+        output = {};
+        output.buttons = onix360::input::A;
+        output.left_x = 1234;
+        if (packet_number) *packet_number = 77;
+        return true;
+    }
+};
+
 int main() {
     using namespace onix360;
     memory::PhysicalMemory ram(0x10000);
@@ -15,6 +31,17 @@ int main() {
     kernel::XamInputGetStateContext context{};
     context.ram = &ram;
     context.address_space = &address_space;
+    context.controllers[1].connected = true;
+    context.controllers[1].packet_number = 55;
+    context.controllers[1].state.buttons = input::B;
+    context.refresh_controllers(FakeXInputBackend{});
+    const bool refreshed_connected = context.controllers[0].connected &&
+        context.controllers[0].packet_number == 77 &&
+        context.controllers[0].state.buttons == input::A &&
+        context.controllers[0].state.left_x == 1234;
+    const bool disconnected_cleared = !context.controllers[1].connected &&
+        context.controllers[1].packet_number == 0 &&
+        context.controllers[1].state.buttons == 0;
     context.controllers[0].connected = true;
     context.controllers[0].packet_number = 0x12345678;
     context.controllers[0].state.buttons = input::A | input::Start;
@@ -35,6 +62,9 @@ int main() {
     stale_snapshot.buttons = input::A;
     stale_snapshot.left_x = 1234;
     std::uint32_t stale_packet = 99;
+    check(refreshed_connected, "refreshes connected host controller snapshot");
+    check(disconnected_cleared, "clears guest slot after host controller disconnects");
+
     check(!backend.poll(stale_snapshot, 99, &stale_packet) &&
           stale_snapshot.buttons == 0 && stale_snapshot.left_x == 0 &&
           stale_packet == 0,
