@@ -205,6 +205,16 @@ private:
      self->adjust_setting(1);
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
+    } else if (self->selected_nav_ == 1 && y >= 230 && y < 266) {
+     if (x >= 510 && x < 640) self->library_sort_ = (self->library_sort_ + 1) % 3;
+     else if (x >= 645 && x < 775) self->library_format_filter_ = (self->library_format_filter_ + 1) % 3;
+     else if (x >= 780 && x < 900) self->favorites_only_ = !self->favorites_only_;
+     else if (x >= 905 && x < 1055 && !self->selected_game_path_.empty()) {
+      (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
+      (void)self->favorites_store_.save(self->favorites_);
+      self->xex_message_ = L"Lista de favoritos atualizada.";
+     }
+     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
      const int col = (x - 245) / 190;
      const int row = (y - 275) / 170;
@@ -662,14 +672,18 @@ private:
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir jogo | F5 atualizar | ESC menu da sessao | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Buscar | F2 ordenar | F3 formato | F4 favoritos | Backspace apagar | ROMs + USB", RGB(174, 197, 215));
-   const auto filter_label = std::wstring(L"Busca: ") + std::wstring(library_filter_.begin(), library_filter_.end());
-   draw_text(dc, 280, 232, filter_label.c_str(), RGB(105, 225, 245));
-   const auto sort_label = library_sort_ == 0 ? L"Ordem: nome A-Z" : library_sort_ == 1 ? L"Ordem: nome Z-A" : L"Ordem: formato";
-   const wchar_t* format_label = library_format_filter_ == 0 ? L"Formato: todos" : library_format_filter_ == 1 ? L"Somente XEX" : L"Somente ISO";
-   draw_text(dc, 680, 255, format_label, RGB(170, 195, 215));
-   draw_text(dc, 280, 255, favorites_only_ ? L"Filtro: somente favoritos" : L"Filtro: todos os jogos", RGB(170, 195, 215));
-   draw_text(dc, 680, 232, sort_label, RGB(170, 195, 215));
+   const auto filter_label = std::wstring(L"BUSCA: ") + std::wstring(library_filter_.begin(), library_filter_.end());
+   draw_text(dc, 280, 205, L"CONTROLES DA BIBLIOTECA — clique nas opcoes abaixo; digite para pesquisar.", RGB(174, 197, 215));
+   panel(dc, 250, 230, 250, 34, RGB(27, 48, 66));
+   draw_text(dc, 260, 239, filter_label.c_str(), RGB(105, 225, 245));
+   const auto sort_label = library_sort_ == 0 ? L"ORDENAR: A-Z" : library_sort_ == 1 ? L"ORDENAR: Z-A" : L"ORDENAR: FORMATO";
+   const wchar_t* format_label = library_format_filter_ == 0 ? L"FORMATO: TODOS" : library_format_filter_ == 1 ? L"FORMATO: XEX" : L"FORMATO: ISO";
+   panel(dc, 510, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 518, 239, sort_label, RGB(245, 250, 255));
+   panel(dc, 645, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 652, 239, format_label, RGB(245, 250, 255));
+   panel(dc, 780, 230, 120, 34, RGB(0, 92, 125));
+   draw_text(dc, 787, 239, favorites_only_ ? L"SO FAVORITOS" : L"TODOS OS JOGOS", RGB(245, 250, 255));
+   panel(dc, 905, 230, 150, 34, RGB(115, 75, 35));
+   draw_text(dc, 912, 239, L"MARCAR FAVORITO", RGB(255, 255, 255));
    if (games_.empty()) {
     draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use ABRIR JOGO para selecionar um arquivo XEX ou ISO.", RGB(190, 205, 220));
    } else {
