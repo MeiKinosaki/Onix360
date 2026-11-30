@@ -69,7 +69,7 @@ public:
         if (packet_number) *packet_number = native_state.dwPacketNumber;
         return true;
 #else
-        (void)output;
+        output = {};
         (void)user_index;
         if (packet_number) *packet_number = 0;
         return false;
