@@ -186,27 +186,23 @@ enum class BasicDecompressResult : std::uint8_t {
     Ok, EncryptedInput, UnsupportedCompression, TruncatedInput, SizeMismatch
 };
 
-// Supports only unencrypted XEX2 Basic compression. Normal AES/LZX paths
-// remain explicitly unsupported until their crypto/decoder implementations
-// are integrated and validated.
-[[nodiscard]] inline BasicDecompressResult decompress_basic(
-    std::span<const std::uint8_t> file, const Header& header,
-    const FileFormatInfo& format, std::vector<std::uint8_t>& output) {
-    if (format.encryption != XexEncryption::None)
-        return BasicDecompressResult::EncryptedInput;
+// Reconstructs Basic-compressed image bytes from an already decrypted payload.
+// The block table defines stored-data and zero-fill lengths for each run.
+[[nodiscard]] inline BasicDecompressResult decompress_basic_payload(
+    std::span<const std::uint8_t> payload, const FileFormatInfo& format,
+    std::vector<std::uint8_t>& output) {
     if (format.compression != XexCompression::Basic)
         return BasicDecompressResult::UnsupportedCompression;
-    if (header.pe_data_offset > file.size())
-        return BasicDecompressResult::TruncatedInput;
     std::vector<std::uint8_t> decoded(format.image_size, 0);
-    std::size_t source = header.pe_data_offset;
+    std::size_t source = 0;
     std::size_t destination = 0;
     for (const auto& block : format.basic_blocks) {
-        if (block.data_size > file.size() - source ||
+        if (source > payload.size() || destination > decoded.size() ||
+            block.data_size > payload.size() - source ||
             block.data_size > decoded.size() - destination ||
             block.zero_size > decoded.size() - destination - block.data_size)
             return BasicDecompressResult::TruncatedInput;
-        std::copy_n(file.begin() + static_cast<std::ptrdiff_t>(source),
+        std::copy_n(payload.begin() + static_cast<std::ptrdiff_t>(source),
                     block.data_size,
                     decoded.begin() + static_cast<std::ptrdiff_t>(destination));
         source += block.data_size;
@@ -214,9 +210,21 @@ enum class BasicDecompressResult : std::uint8_t {
     }
     // decoded is zero-initialized. A validated sub-page tail omitted by
     // the Basic block table therefore remains zero-filled.
-    if (destination > decoded.size()) return BasicDecompressResult::SizeMismatch;
+    if (destination > decoded.size() || source > payload.size())
+        return BasicDecompressResult::SizeMismatch;
     output = std::move(decoded);
     return BasicDecompressResult::Ok;
+}
+
+// Convenience path for unencrypted Basic images stored directly in the XEX.
+[[nodiscard]] inline BasicDecompressResult decompress_basic(
+    std::span<const std::uint8_t> file, const Header& header,
+    const FileFormatInfo& format, std::vector<std::uint8_t>& output) {
+    if (format.encryption != XexEncryption::None)
+        return BasicDecompressResult::EncryptedInput;
+    if (header.pe_data_offset > file.size())
+        return BasicDecompressResult::TruncatedInput;
+    return decompress_basic_payload(file.subspan(header.pe_data_offset), format, output);
 }
 
 } // namespace onix360::xex
