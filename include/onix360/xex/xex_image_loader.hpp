@@ -177,10 +177,20 @@ public:
                 return std::nullopt;
             transformed.assign(pe.begin(), pe.end());
         } else if (image.format.compression == XexCompression::Basic) {
-            // Basic blocks are stored as raw data/zero-fill pairs. The helper
-            // validates every source and destination range and zero-initializes
-            // any validated final tail omitted by the block table.
-            if (decompress_basic(image.bytes, image.header, image.format, transformed) !=
+            const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
+            if (offset > image.bytes.size()) return std::nullopt;
+            const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
+            std::vector<std::uint8_t> decrypted;
+            if (image.format.encryption == XexEncryption::Normal) {
+                if (decrypt_xex_normal_payload(
+                        image.security, key_set, payload, decrypted) != crypto::AesResult::Ok)
+                    return std::nullopt;
+            } else if (image.format.encryption == XexEncryption::None) {
+                decrypted.assign(payload.begin(), payload.end());
+            } else {
+                return std::nullopt;
+            }
+            if (decompress_basic_payload(decrypted, image.format, transformed) !=
                 BasicDecompressResult::Ok)
                 return std::nullopt;
             if (verify_page_hashes(transformed, image.security) != PageHashResult::Ok)
