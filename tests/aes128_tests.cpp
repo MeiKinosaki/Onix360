@@ -82,6 +82,21 @@ int main(){
         std::cerr << "Forza Motorsport 4 retail XEX decryption regression failed\\n";
         return EXIT_FAILURE;
     }
+    onix360::xex::FileFormatInfo forza_basic{};
+    forza_basic.compression = onix360::xex::XexCompression::Basic;
+    forza_basic.image_size = 32;
+    forza_basic.basic_blocks.push_back({16, 16});
+    std::vector<std::uint8_t> forza_reconstructed;
+    if (onix360::xex::decompress_basic_payload(
+            decoded, forza_basic, forza_reconstructed) !=
+            onix360::xex::BasicDecompressResult::Ok ||
+        forza_reconstructed.size() != 32 ||
+        !std::equal(forza_plain.begin(), forza_plain.end(), forza_reconstructed.begin()) ||
+        !std::all_of(forza_reconstructed.begin() + 16, forza_reconstructed.end(),
+                     [](std::uint8_t value) { return value == 0; })) {
+        std::cerr << "Forza encrypted-Basic reconstruction regression failed\\n";
+        return EXIT_FAILURE;
+    }
     std::array<std::uint8_t,15> invalid{};
     if(aes128_cbc_decrypt(key,iv,invalid,decoded)!=AesResult::InvalidLength){
         std::cerr<<"AES CBC accepted non-block-aligned input\\n";return EXIT_FAILURE;
