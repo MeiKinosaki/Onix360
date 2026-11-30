@@ -176,6 +176,15 @@ public:
             if (verify_page_hashes(pe, image.security) != PageHashResult::Ok)
                 return std::nullopt;
             transformed.assign(pe.begin(), pe.end());
+        } else if (image.format.compression == XexCompression::Basic) {
+            // Basic blocks are stored as raw data/zero-fill pairs. The helper
+            // validates every source and destination range and zero-initializes
+            // any validated final tail omitted by the block table.
+            if (decompress_basic(image.bytes, image.header, image.format, transformed) !=
+                BasicDecompressResult::Ok)
+                return std::nullopt;
+            if (verify_page_hashes(transformed, image.security) != PageHashResult::Ok)
+                return std::nullopt;
         } else if (image.format.compression == XexCompression::Normal) {
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
             if (offset > image.bytes.size()) return std::nullopt;
