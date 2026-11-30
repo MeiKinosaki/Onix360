@@ -48,6 +48,7 @@ public:
         XINPUT_STATE native_state{};
         if (XInputGetState(user_index, &native_state) != ERROR_SUCCESS) {
             output = {};
+            if (packet_number) *packet_number = 0;
             return false;
         }
 
