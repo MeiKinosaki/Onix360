@@ -140,6 +140,14 @@ int main() {
     check(decoded.size() == 8 && decoded[0] == 0x4D && decoded[1] == 0x5A &&
               decoded[4] == 0 && decoded[7] == 0,
           "materialize omitted Basic image tail as zero bytes");
+    std::vector<std::uint8_t> payload_decoded;
+    check(decompress_basic_payload(
+              std::span<const std::uint8_t>(basic_payload).subspan(4),
+              payload_format, payload_decoded) == BasicDecompressResult::Ok,
+          "reconstruct Basic image from an already decrypted payload");
+    check(payload_decoded == decoded,
+          "payload-based Basic reconstruction matches unencrypted wrapper");
+
 
     if (failures == 0) std::cout << "Onix360 XEX header tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
