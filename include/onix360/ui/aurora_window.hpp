@@ -690,6 +690,21 @@ private:
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir jogo | F5 atualizar | ESC menu da sessao | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
+   if (!selected_game_path_.empty()) {
+    const auto selected_name = selected_game_path_.stem().wstring();
+    const auto clipped_name = selected_name.size() > 30 ? selected_name.substr(0, 27) + L"..." : selected_name;
+    std::error_code size_error;
+    const auto bytes = std::filesystem::file_size(selected_game_path_, size_error);
+    std::wstring size_label = size_error ? L"Tamanho indisponivel" :
+        (bytes >= 1024ull * 1024ull
+          ? std::to_wstring(bytes / (1024ull * 1024ull)) + L" MB"
+          : std::to_wstring(bytes / 1024ull) + L" KB");
+    const auto format_label = selected_game_path_.extension().wstring();
+    draw_text(dc, 650, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
+    draw_text(dc, 650, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
+   } else {
+    draw_text(dc, 650, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
+   }
    const auto filter_label = std::wstring(L"BUSCA: ") + std::wstring(library_filter_.begin(), library_filter_.end());
    draw_text(dc, 280, 205, L"CONTROLES DA BIBLIOTECA — clique nas opcoes abaixo; digite para pesquisar.", RGB(174, 197, 215));
    panel(dc, 250, 230, 250, 34, RGB(27, 48, 66));
