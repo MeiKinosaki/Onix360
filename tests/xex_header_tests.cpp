@@ -9,13 +9,15 @@ int failures = 0;
 void check(bool value, const char* message) {
     if (!value) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
 }
-void put_be32(std::array<std::uint8_t, 128>& bytes, std::size_t at, std::uint32_t value) {
+template <std::size_t N>
+void put_be32(std::array<std::uint8_t, N>& bytes, std::size_t at, std::uint32_t value) {
     bytes[at] = static_cast<std::uint8_t>(value >> 24U);
     bytes[at + 1U] = static_cast<std::uint8_t>(value >> 16U);
     bytes[at + 2U] = static_cast<std::uint8_t>(value >> 8U);
     bytes[at + 3U] = static_cast<std::uint8_t>(value);
 }
-void put_be16(std::array<std::uint8_t, 128>& bytes, std::size_t at, std::uint16_t value) {
+template <std::size_t N>
+void put_be16(std::array<std::uint8_t, N>& bytes, std::size_t at, std::uint16_t value) {
     bytes[at] = static_cast<std::uint8_t>(value >> 8U);
     bytes[at + 1U] = static_cast<std::uint8_t>(value);
 }
@@ -102,6 +104,45 @@ int main() {
     check(parse_file_format_info(basic, format_header, format) ==
               FormatParseResult::InvalidSizes,
           "reject Basic block table whose output size does not match image");
+
+
+    // Basic images may have a zero-filled final tail covered by SecurityInfo
+    // page descriptors but omitted from the Basic block table.
+    std::array<std::uint8_t, 512> basic_tail{};
+    Header tail_header{};
+    tail_header.has_file_format_info = true;
+    tail_header.file_format_info_offset = 64;
+    tail_header.security_info_offset = 32;
+    put_be32(basic_tail, 64, 16);
+    put_be16(basic_tail, 70, static_cast<std::uint16_t>(XexCompression::Basic));
+    put_be32(basic_tail, 72, 0x10000);
+    put_be32(basic_tail, 76, 0);
+    put_be32(basic_tail, 36, 0x18000);
+    put_be32(basic_tail, 32 + 0x10C, 0);
+    check(parse_file_format_info(basic_tail, tail_header, format) == FormatParseResult::Ok,
+          "accept Basic image with sub-page zero-filled tail");
+    put_be32(basic_tail, 36, 0x20000);
+    check(parse_file_format_info(basic_tail, tail_header, format) ==
+              FormatParseResult::InvalidSizes,
+          "reject Basic image with a full-page omitted tail");
+
+    std::array<std::uint8_t, 12> basic_payload{};
+    basic_payload[4] = 0x4D; basic_payload[5] = 0x5A;
+    basic_payload[6] = 0x11; basic_payload[7] = 0x22;
+    Header payload_header{};
+    payload_header.pe_data_offset = 4;
+    FileFormatInfo payload_format{};
+    payload_format.encryption = XexEncryption::None;
+    payload_format.compression = XexCompression::Basic;
+    payload_format.image_size = 8;
+    payload_format.basic_blocks.push_back({4, 0});
+    std::vector<std::uint8_t> decoded;
+    check(decompress_basic(basic_payload, payload_header, payload_format, decoded) ==
+              BasicDecompressResult::Ok,
+          "decompress Basic image with omitted zero tail");
+    check(decoded.size() == 8 && decoded[0] == 0x4D && decoded[1] == 0x5A &&
+              decoded[4] == 0 && decoded[7] == 0,
+          "materialize omitted Basic image tail as zero bytes");
 
     if (failures == 0) std::cout << "Onix360 XEX header tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
