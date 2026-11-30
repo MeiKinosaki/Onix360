@@ -1,5 +1,6 @@
 #include "onix360/kernel/kernel_runtime.hpp"
 #include "onix360/kernel/xam_input_service.hpp"
+#include "onix360/input/xinput_backend.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -28,6 +29,16 @@ int main() {
     const auto check = [&](bool value, const char* message) {
         if (!value) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
+
+    input::XInputBackend backend;
+    input::ControllerState stale_snapshot{};
+    stale_snapshot.buttons = input::A;
+    stale_snapshot.left_x = 1234;
+    std::uint32_t stale_packet = 99;
+    check(!backend.poll(stale_snapshot, 99, &stale_packet) &&
+          stale_snapshot.buttons == 0 && stale_snapshot.left_x == 0 &&
+          stale_packet == 0,
+          "invalid host controller index clears stale snapshot and packet");
 
     check(runtime.register_context_function_export(
         "xam.xex", 0x0191, 0x220, 0x200,
