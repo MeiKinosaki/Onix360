@@ -150,7 +150,21 @@ enum class FormatParseResult : std::uint8_t {
             if (total > parsed.image_size) return FormatParseResult::InvalidSizes;
             parsed.basic_blocks.push_back(block);
         }
-        if (total != parsed.image_size) return FormatParseResult::InvalidSizes;
+        if (total < parsed.image_size) {
+            // Some retail XEX images leave a final, sub-page zero tail out of
+            // the Basic block table. SecurityInfo still describes the complete
+            // mapped image; the decompressor materializes the omitted tail as
+            // zero bytes. Do not accept a missing whole page or larger gap.
+            if (header.security_info_offset > file.size() ||
+                file.size() - header.security_info_offset < 0x110u)
+                return FormatParseResult::Truncated;
+            const auto image_flags = read_be32(file,
+                static_cast<std::size_t>(header.security_info_offset) + 0x10Cu);
+            const std::uint64_t page_size =
+                (image_flags & 0x10000000u) != 0 ? 0x1000u : 0x10000u;
+            if (parsed.image_size - total >= page_size)
+                return FormatParseResult::InvalidSizes;
+        }
     } else if (parsed.compression == XexCompression::Normal) {
         if (parsed.info_size < 0x24u) return FormatParseResult::InvalidSizes;
         parsed.normal_window_size = read_be32(file, offset + 8u);
@@ -198,7 +212,9 @@ enum class BasicDecompressResult : std::uint8_t {
         source += block.data_size;
         destination += block.data_size + block.zero_size;
     }
-    if (destination != decoded.size()) return BasicDecompressResult::SizeMismatch;
+    // decoded is zero-initialized. A validated sub-page tail omitted by
+    // the Basic block table therefore remains zero-filled.
+    if (destination > decoded.size()) return BasicDecompressResult::SizeMismatch;
     output = std::move(decoded);
     return BasicDecompressResult::Ok;
 }
