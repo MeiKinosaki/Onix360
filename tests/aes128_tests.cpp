@@ -63,6 +63,25 @@ int main(){
         std::cerr << "XEX Devkit payload decrypt path failed\\n";
         return EXIT_FAILURE;
     }
+    // Retail-key regression vector captured from the user's Forza Motorsport 4
+    // default.xex header/payload: verify session-key unwrap and zero-IV CBC.
+    onix360::xex::SecurityInfo forza_security{};
+    forza_security.encrypted_image_key = {
+        0x1c,0xc9,0xad,0x46,0xea,0x7c,0xf9,0x4a,
+        0xcf,0xda,0x18,0xf5,0xf7,0xfa,0xee,0x23};
+    const std::array<std::uint8_t,16> forza_cipher{
+        0x59,0x85,0x56,0xdc,0xbc,0x33,0x7e,0xd7,
+        0xb4,0x3d,0x5e,0x91,0xdd,0x4c,0xde,0x69};
+    const std::array<std::uint8_t,16> forza_plain{
+        0x4d,0x5a,0x90,0x00,0x03,0x00,0x00,0x00,
+        0x04,0x00,0x00,0x00,0xff,0xff,0x00,0x00};
+    if (onix360::xex::XexImageLoader::decrypt_xex_normal_payload(
+            forza_security, XexKeySet::Retail, forza_cipher, decoded) != AesResult::Ok ||
+        decoded.size() != forza_plain.size() ||
+        !std::equal(decoded.begin(), decoded.end(), forza_plain.begin())) {
+        std::cerr << "Forza Motorsport 4 retail XEX decryption regression failed\\n";
+        return EXIT_FAILURE;
+    }
     std::array<std::uint8_t,15> invalid{};
     if(aes128_cbc_decrypt(key,iv,invalid,decoded)!=AesResult::InvalidLength){
         std::cerr<<"AES CBC accepted non-block-aligned input\\n";return EXIT_FAILURE;
