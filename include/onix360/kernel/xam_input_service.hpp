@@ -1,6 +1,7 @@
 #pragma once
 
 #include "onix360/input/controller_state.hpp"
+#include "onix360/input/xinput_backend.hpp"
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/memory/address_space.hpp"
 #include "onix360/cpu/xenon_state.hpp"
@@ -24,6 +25,26 @@ struct XamInputGetStateContext {
     memory::PhysicalMemory* ram{};
     const memory::AddressSpace* address_space{};
     std::array<XamInputControllerSlot, 4> controllers{};
+
+    // Refresh all guest-visible slots from the host XInput backend. The same
+    // interface is intentionally mockable for deterministic service tests.
+    template <typename Backend>
+    void refresh_controllers(const Backend& backend) noexcept {
+        for (std::size_t i = 0; i < controllers.size(); ++i) {
+            input::ControllerState next{};
+            std::uint32_t packet = 0;
+            auto& slot = controllers[i];
+            if (backend.poll(next, static_cast<unsigned>(i), &packet)) {
+                slot.connected = true;
+                slot.packet_number = packet;
+                slot.state = next;
+            } else {
+                slot.connected = false;
+                slot.packet_number = 0;
+                slot.state = {};
+            }
+        }
+    }
 };
 
 inline constexpr std::uint32_t kErrorSuccess = 0;
