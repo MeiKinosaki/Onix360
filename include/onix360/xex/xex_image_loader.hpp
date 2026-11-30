@@ -234,7 +234,15 @@ public:
             } catch (...) {
                 return std::nullopt;
             }
-            if (staged_address_space.map_pages(mapped.page_mappings) !=
+            // Import descriptors and callable thunks live in PE image pages,
+            // which are commonly mapped read/execute. Temporarily grant write
+            // permission in the private staged page table as well as physical
+            // RAM; changing only PhysicalMemory permissions is insufficient
+            // because AddressSpace checks its own per-page access flags.
+            auto writable_mappings = mapped.page_mappings;
+            for (auto& mapping : writable_mappings)
+                mapping.permissions |= static_cast<std::uint8_t>(memory::Access::Write);
+            if (staged_address_space.map_pages(writable_mappings) !=
                 memory::MemoryResult::Ok)
                 return std::nullopt;
 
@@ -284,7 +292,16 @@ public:
                 if (load_memory.set_page_permissions(it->first,
                     memory::PhysicalMemory::page_size, it->second) != memory::MemoryResult::Ok)
                     restored = false;
-            if (resolved != kernel::ImportResolveError::None || !restored)
+            // Restore the original PE page-table permissions before the
+            // staged address space can become guest-visible.
+            bool address_permissions_restored = true;
+            for (const auto& mapping : mapped.page_mappings)
+                if (staged_address_space.map_page(mapping.virtual_address,
+                        mapping.physical_address, mapping.permissions) !=
+                    memory::MemoryResult::Ok)
+                    address_permissions_restored = false;
+            if (resolved != kernel::ImportResolveError::None || !restored ||
+                !address_permissions_restored)
                 return std::nullopt;
             // Commit physical image bytes and permissions only after
             // import resolution. The destination range was preflighted by
