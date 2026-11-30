@@ -52,12 +52,12 @@ int main(int argc, char** argv) {
     }
 
     if (image.header.has_import_libraries) {
-        std::cout << "Import libraries parsed: " << image.imports.libraries.size() << "\\n";
+        std::cout << "Import libraries parsed: " << image.imports.libraries.size() << "\n";
         for (const auto& library : image.imports.libraries)
             std::cout << "  " << library.name << ": " << library.import_count
-                      << " import records\\n";
+                      << " import records\n";
         std::cerr << "Import metadata parsed, but no version-matched real kernel/XAM "
-                     "export registry is attached; launch refused safely.\\n";
+                     "export registry is attached; launch refused safely.\n";
         return 4;
     }
     std::uint32_t guest_base = image.security.load_address;
@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
     const auto map_result = core.map_validated_xex(*validated);
     if (map_result != memory::MemoryResult::Ok) {
         std::cerr << "Could not install validated XEX guest page mappings (code "
-                  << static_cast<unsigned>(map_result) << ").\\n";
+                  << static_cast<unsigned>(map_result) << ").\n";
         return 9;
     }
     if (core.start_xex(*validated, ram) != machine::LaunchResult::Started) {
