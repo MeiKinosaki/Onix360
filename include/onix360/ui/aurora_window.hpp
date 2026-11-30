@@ -673,7 +673,7 @@ private:
   HFONT normal = CreateFontW(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-  HFONT small = CreateFontW(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+  HFONT small_font = CreateFontW(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
   HGDIOBJ old = SelectObject(dc, title);
@@ -686,7 +686,7 @@ private:
   }
   const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
   draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
-  SelectObject(dc, small);
+  SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
@@ -866,7 +866,7 @@ private:
   SelectObject(dc, old);
   DeleteObject(title);
   DeleteObject(normal);
-  DeleteObject(small);
+  DeleteObject(small_font);
   EndPaint(h, &ps);
  }
 
