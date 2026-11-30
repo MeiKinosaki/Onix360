@@ -1,0 +1,70 @@
+#include "onix360/kernel/kernel_runtime.hpp"
+#include "onix360/kernel/xam_input_service.hpp"
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+
+int main() {
+    using namespace onix360;
+    memory::PhysicalMemory ram(0x10000);
+    kernel::KernelRuntime runtime;
+    kernel::XamInputGetStateContext context{};
+    context.ram = &ram;
+    context.controllers[0].connected = true;
+    context.controllers[0].packet_number = 0x12345678;
+    context.controllers[0].state.buttons = input::A | input::Start;
+    context.controllers[0].state.left_trigger = 0x40;
+    context.controllers[0].state.right_trigger = 0xC0;
+    context.controllers[0].state.left_x = -32768;
+    context.controllers[0].state.left_y = 32767;
+    context.controllers[0].state.right_x = -1;
+    context.controllers[0].state.right_y = 1;
+
+    int failures = 0;
+    const auto check = [&](bool value, const char* message) {
+        if (!value) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+
+    check(runtime.register_context_function_export(
+        "xam.xex", 0x0191, 0x220, 0x200,
+        kernel::xam_input_get_state, &context, ram),
+        "registers XamInputGetState with source-listed XAM ordinal");
+
+    cpu::XenonThreadState call{};
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 0;
+    call.gpr[4] = 0x400;
+    check(runtime.dispatch(call) && call.gpr[3] == kernel::kErrorSuccess,
+          "connected controller returns success");
+
+    std::array<std::uint8_t, 16> output{};
+    check(ram.read(0x400, output) == memory::MemoryResult::Ok &&
+          output == std::array<std::uint8_t,16>{
+              0x12,0x34,0x56,0x78, 0x10,0x10,0x40,0xC0,
+              0x80,0x00,0x7F,0xFF, 0xFF,0xFF,0x00,0x01},
+          "writes the 16-byte big-endian XINPUT_STATE layout");
+
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 1;
+    call.gpr[4] = 0x400;
+    check(runtime.dispatch(call) &&
+          call.gpr[3] == kernel::kErrorDeviceNotConnected,
+          "disconnected controller returns ERROR_DEVICE_NOT_CONNECTED");
+
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 4;
+    call.gpr[4] = 0x400;
+    check(runtime.dispatch(call) &&
+          call.gpr[3] == kernel::kErrorInvalidParameter,
+          "out-of-range controller index returns ERROR_INVALID_PARAMETER");
+
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 0;
+    call.gpr[4] = 0xFFFF;
+    check(runtime.dispatch(call) &&
+          call.gpr[3] == kernel::kErrorInvalidParameter,
+          "invalid guest output range is rejected");
+
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
