@@ -110,5 +110,21 @@ int main() {
           call.gpr[3] == kernel::kErrorInvalidParameter,
           "unmapped guest virtual output range is rejected");
 
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 0;
+    call.gpr[4] = 0;
+    check(runtime.dispatch(call) &&
+          call.gpr[3] == kernel::kErrorInvalidParameter,
+          "null guest XINPUT_STATE pointer is rejected");
+
+    // The first page is mapped, but the second is not. A 16-byte XINPUT_STATE
+    // beginning eight bytes before the page boundary must fail as one range.
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 0;
+    call.gpr[4] = 0x4FF8;
+    check(runtime.dispatch(call) &&
+          call.gpr[3] == kernel::kErrorInvalidParameter,
+          "XINPUT_STATE crossing into an unmapped page is rejected");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
