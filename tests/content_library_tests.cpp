@@ -1,4 +1,5 @@
 #include "onix360/storage/content_library.hpp"
+#include "onix360/storage/content_loader.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +27,12 @@ int main() {
         file << "placeholder";
     };
     touch(god / "Data0000");
+    const auto fragment_order = root / "FragmentOrder";
+    std::filesystem::create_directories(fragment_order, ec);
+    touch(fragment_order / "Data10");
+    touch(fragment_order / "data1.bin");
+    touch(fragment_order / "Data2");
+    touch(fragment_order / "unrelated.bin");
     touch(root / "Packages" / "sample.CON");
     touch(root / "Packages" / "sample.live");
     touch(root / "Packages" / "sample.pirs");
@@ -47,6 +54,13 @@ int main() {
         std::cerr << "Content type identification failed\n";
         ++failures;
     }
+    const auto chunks = onix360::storage::ContentLoader::find_god_data_chunks(fragment_order);
+    if (chunks.size() != 3 || chunks[0].filename() != "data1.bin" ||
+        chunks[1].filename() != "Data2" || chunks[2].filename() != "Data10") {
+        std::cerr << "GOD chunks were not resolved in numeric order\n";
+        ++failures;
+    }
+
     if (!onix360::storage::ContentLibrary::scan(root / "missing").empty()) {
         std::cerr << "Missing folder should produce an empty content library\n";
         ++failures;
