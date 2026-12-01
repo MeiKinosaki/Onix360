@@ -52,7 +52,7 @@ public:
   WNDCLASSW wc{};
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = L"Onix360XBasedWindow";
+  wc.lpszClassName = L"Onix360PCSX2Window";
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
   wc.hbrBackground = nullptr;
   RegisterClassW(&wc);
@@ -174,10 +174,10 @@ private:
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 10;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-  AuroraWindow* self = reinterpret_cast<AuroraWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  PCSX2Window* self = reinterpret_cast<PCSX2Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
    auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
-   self = static_cast<AuroraWindow*>(cs->lpCreateParams);
+   self = static_cast<PCSX2Window*>(cs->lpCreateParams);
    SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   }
   if (!self) return DefWindowProcW(h, m, w, l);
