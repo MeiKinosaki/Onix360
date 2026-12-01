@@ -324,7 +324,8 @@ public:
         std::uint16_t exit_service, std::uint32_t create_export_stub,
         std::uint32_t exit_thunk_guest, memory::PhysicalMemory& ram,
         memory::AddressSpace& address_space) {
-        if (!heap.valid() || heap_ != &heap || create_service == exit_service ||
+        if (!heap.valid() || (heap_ && heap_ != &heap) ||
+            create_service == exit_service ||
             create_service > 0x7FFFU || exit_service > 0x7FFFU ||
             services_.contains(create_service) || services_.contains(exit_service) ||
             context_services_.contains(create_service) ||
