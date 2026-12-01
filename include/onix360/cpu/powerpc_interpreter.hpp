@@ -770,6 +770,15 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             if (std::isnan(a) || std::isnan(b)) state.fpscr |= (1U << 3U);
             break;
         }
+        if (d.xo == 846U) { // fcfid: convert signed 64-bit integer in FPR to double.
+            const auto integer = std::bit_cast<std::int64_t>(state.fpr[d.rb]);
+            const double converted = static_cast<double>(integer);
+            state.fpr[d.rt] = std::bit_cast<std::uint64_t>(converted);
+            if ((instruction & 1U) != 0)
+                state.set_condition_field(1,
+                    static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
+            break;
+        }
         if (d.xo == 14U || d.xo == 15U) { // fctiw / fctiwz.
             const double source = std::bit_cast<double>(state.fpr[d.ra]);
             constexpr std::uint64_t integer_word_prefix = 0xFFF8000000000000ULL;
