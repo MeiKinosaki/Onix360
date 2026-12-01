@@ -286,6 +286,23 @@ int main() {
     check(execute(s, single_fp(17,1,2,30,3)) == StepResult::Executed &&
           std::bit_cast<double>(s.fpr[17]) == -2.0, "FNMSUBS negates fused single-precision multiply-subtract");
 
+    // Reciprocal and reciprocal-square-root estimate instruction coverage.
+    s.fpr[1] = std::bit_cast<std::uint64_t>(4.0);
+    const std::uint32_t fres = (63U << 26U) | (22U << 21U) |
+        (1U << 16U) | (24U << 1U);
+    check(execute(s, fres) == StepResult::Executed &&
+          std::fabs(std::bit_cast<double>(s.fpr[22]) - 0.25) < 1.0e-6,
+          "FRES produces a single-precision reciprocal estimate");
+    const std::uint32_t frsqrte = (63U << 26U) | (23U << 21U) |
+        (1U << 16U) | (26U << 1U);
+    check(execute(s, frsqrte) == StepResult::Executed &&
+          std::fabs(std::bit_cast<double>(s.fpr[23]) - 0.5) < 1.0e-6,
+          "FRSQRTE produces a single-precision reciprocal square-root estimate");
+    s.fpr[1] = std::bit_cast<std::uint64_t>(-4.0);
+    check(execute(s, frsqrte) == StepResult::Executed &&
+          std::isnan(std::bit_cast<double>(s.fpr[23])),
+          "FRSQRTE returns NaN for a negative finite input");
+
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
     const std::uint32_t fcfid = (63U << 26U) | (21U << 21U) |
