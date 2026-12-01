@@ -327,11 +327,17 @@ public:
             }
             const auto executable = address_space.translate_range(
                 item.thunk_address, 16, memory::Access::Execute, ram);
-            if (executable.result != memory::MemoryResult::Ok)
+            if (executable.result != memory::MemoryResult::Ok) {
+                if (failed_library) *failed_library = item.library;
+                if (failed_ordinal) *failed_ordinal = item.ordinal;
                 return ImportResolveError::TranslationFailed;
+            }
             const auto key = static_cast<std::uint32_t>(item.thunk_address);
-            if (!staged_thunks.emplace(key, service->second).second)
+            if (!staged_thunks.emplace(key, service->second).second) {
+                if (failed_library) *failed_library = item.library;
+                if (failed_ordinal) *failed_ordinal = item.ordinal;
                 return ImportResolveError::DuplicateThunk;
+            }
         }
         const auto result = imports_.resolve_virtual(imports, address_space, ram);
         if (result != ImportResolveError::None) return result;
