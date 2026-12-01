@@ -5,6 +5,7 @@
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/state/state_file.hpp"
+#include "onix360/disc/iso_image.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +70,38 @@ public:
             return result;
         }
         return start_loaded_image(image, source_label, result);
+    }
+
+    // Boots the root default.xex directly from an Xbox XDVDFS ISO.
+    // The disc image stays on disk; only the executable is read into memory.
+    [[nodiscard]] StartResult start_iso(const std::filesystem::path& path) {
+        disc::IsoImage iso;
+        StartResult result{};
+        if (!iso.open(path.string())) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = xex::LoadError::CannotOpen;
+            return result;
+        }
+        disc::XdvdfsFileEntry executable{};
+        if (!iso.find_file("default.xex", executable) || executable.is_directory ||
+            executable.size == 0 || executable.size > 128U * 1024U * 1024U) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = xex::LoadError::InvalidFileSize;
+            return result;
+        }
+        std::vector<std::uint8_t> bytes(executable.size);
+        if (!iso.read_file_range(executable, 0, bytes.data(), bytes.size())) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = xex::LoadError::HeaderReadFailure;
+            return result;
+        }
+        return start_xex_bytes(bytes, path);
     }
 
 private:
