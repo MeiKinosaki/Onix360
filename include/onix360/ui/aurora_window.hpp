@@ -1067,6 +1067,15 @@ private:
     draw_text(dc, 650, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
     draw_text(dc, 650, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
     draw_text(dc, 650, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
+    if (cached_cover) {
+     const auto cover_path = cover_library_.cover_path(game_id);
+     Gdiplus::Image cover(cover_path.c_str());
+     if (cover.GetLastStatus() == Gdiplus::Ok) {
+      Gdiplus::Graphics graphics(dc);
+      graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      graphics.DrawImage(&cover, 650, 235, 150, 190);
+     }
+    }
    } else {
     draw_text(dc, 650, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
    }
