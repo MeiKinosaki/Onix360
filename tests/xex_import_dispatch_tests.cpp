@@ -73,6 +73,22 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Failed executable mappings must identify the exact XEX import so the
+    // Forza probe can report the blocker instead of only a numeric error.
+    const std::array unmapped_import{
+        kernel::XexImport{"xboxkrnl.exe", ordinal, 0x83000100U,
+            kernel::ImportKind::Function, 0x82000140U}
+    };
+    std::string failed_library;
+    std::uint32_t failed_ordinal = 0;
+    if (runtime.resolve_imports_virtual(unmapped_import, core.address_space, ram,
+            &failed_library, &failed_ordinal) !=
+            kernel::ImportResolveError::TranslationFailed ||
+        failed_library != "xboxkrnl.exe" || failed_ordinal != ordinal) {
+        std::cerr << "Unmapped import diagnostic did not identify library and ordinal\\n";
+        return EXIT_FAILURE;
+    }
+
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
     return EXIT_SUCCESS;
 }
