@@ -1,0 +1,138 @@
+#pragma once
+
+#include "onix360/kernel/kernel_runtime.hpp"
+#include "onix360/machine/xenon_core.hpp"
+#include "onix360/memory/physical_memory.hpp"
+#include "onix360/xex/xex_image_loader.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+
+namespace onix360::machine {
+
+// Owns the guest RAM and the Xenon execution context for one independently
+// selected XEX. The retail console memory size is retained, while allocation
+// is deferred until a user actually starts a title.
+class GameSession {
+public:
+    static constexpr std::size_t kGuestRamSize = 512U * 1024U * 1024U;
+    static constexpr std::uint64_t kPhysicalImageBase = 0x00100000U;
+    static constexpr std::uint32_t kGuestImageBase = 0x82000000U;
+    static constexpr std::size_t kDefaultInstructionBudget = 20000U;
+
+    enum class Status : std::uint8_t {
+        Stopped,
+        Running,
+        LoadFailed,
+        LaunchFailed,
+        GuestStopped,
+    };
+
+    struct StartResult {
+        Status status{Status::LoadFailed};
+        xex::LoadError load_error{xex::LoadError::None};
+        xex::LoadDiagnostics diagnostics{};
+        LaunchResult launch_result{LaunchResult::EntryPointNotExecutable};
+        [[nodiscard]] explicit operator bool() const noexcept {
+            return status == Status::Running;
+        }
+    };
+
+    [[nodiscard]] StartResult start_xex(const std::filesystem::path& path) {
+        stop();
+        StartResult result{};
+        xex::FullXexImage image{};
+        result.load_error = xex::XexImageLoader::read_complete(path, image);
+        if (result.load_error != xex::LoadError::None) {
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+
+        try {
+            ram_ = std::make_unique<memory::PhysicalMemory>(kGuestRamSize);
+        } catch (...) {
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+
+        core_ = XenonCore{};
+        core_.attach_kernel_runtime(kernel_runtime_);
+        const auto validated = xex::XexImageLoader::load_validated(
+            image, *ram_, kPhysicalImageBase, kGuestImageBase,
+            crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
+            &result.diagnostics);
+        if (!validated) {
+            ram_.reset();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = result.diagnostics.error;
+            return result;
+        }
+
+        // Import-bearing images commit their staged address-space mappings
+        // inside load_validated(); images without imports need the explicit
+        // validated mapping step here.
+        if (!image.header.has_import_libraries &&
+            core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        result.launch_result = core_.start_xex(*validated, *ram_);
+        if (result.launch_result != LaunchResult::Started) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        image_path_ = path;
+        status_ = Status::Running;
+        result.status = status_;
+        return result;
+    }
+
+    [[nodiscard]] XenonCore::RunBatchResult run_batch(
+        std::size_t instruction_budget = kDefaultInstructionBudget) noexcept {
+        if (status_ != Status::Running || !ram_) {
+            XenonCore::RunBatchResult result{};
+            result.stop_reason = RunResult::Paused;
+            return result;
+        }
+        auto result = core_.run(*ram_, instruction_budget);
+        if (result.stop_reason != RunResult::Executed &&
+            result.stop_reason != RunResult::Paused) {
+            status_ = Status::GuestStopped;
+        }
+        return result;
+    }
+
+    void stop() noexcept {
+        status_ = Status::Stopped;
+        image_path_.clear();
+        ram_.reset();
+        core_ = XenonCore{};
+    }
+
+    [[nodiscard]] Status status() const noexcept { return status_; }
+    [[nodiscard]] const std::filesystem::path& image_path() const noexcept {
+        return image_path_;
+    }
+    [[nodiscard]] const XenonCore& core() const noexcept { return core_; }
+
+private:
+    kernel::KernelRuntime kernel_runtime_{};
+    XenonCore core_{};
+    std::unique_ptr<memory::PhysicalMemory> ram_{};
+    std::filesystem::path image_path_{};
+    Status status_{Status::Stopped};
+};
+
+} // namespace onix360::machine
