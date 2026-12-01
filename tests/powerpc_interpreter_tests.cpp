@@ -185,6 +185,22 @@ int main() {
     const std::uint32_t fdiv = (63U << 26U) | (5U << 21U) | (2U << 16U) | (1U << 11U) | (18U << 1U);
     check(execute(s, fdiv) == StepResult::Executed, "FDIV double executes");
     check(std::bit_cast<double>(s.fpr[5]) == 1.5, "FDIV computes FRA divided by FRB");
+    s.fpr[1] = std::bit_cast<std::uint64_t>(81.0);
+    const std::uint32_t fsqrt = (63U << 26U) | (8U << 21U) |
+        (1U << 16U) | (22U << 1U);
+    check(execute(s, fsqrt) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[8]) == 9.0,
+          "FSQRT computes the double-precision square root");
+    s.fpr[1] = std::bit_cast<std::uint64_t>(-1.0);
+    check(execute(s, fsqrt) == StepResult::Executed &&
+          std::isnan(std::bit_cast<double>(s.fpr[8])),
+          "FSQRT propagates invalid negative-domain result");
+    s.fpr[1] = std::bit_cast<std::uint64_t>(81.0);
+    const std::uint32_t fsqrts = (59U << 26U) | (9U << 21U) |
+        (1U << 16U) | (22U << 1U);
+    check(execute(s, fsqrts) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[9]) == 9.0,
+          "FSQRTS computes and rounds the single-precision square root");
     s.fpr[1] = std::bit_cast<std::uint64_t>(1.5);
     s.fpr[6] = std::bit_cast<std::uint64_t>(4.0);
     const std::uint32_t fmul = (63U << 26U) | (7U << 21U) | (1U << 16U) | (6U << 6U) | (25U << 1U);
