@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shlobj.h>
 #include <objidl.h>
 #include <gdiplus.h>
 #include <commdlg.h>
@@ -46,7 +47,7 @@ public:
   favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
   (void)favorites_store_.load(favorites_);
   refresh_library();
-  content_entries_ = storage::ContentLibrary::scan(rom_root_);
+  content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_);
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
 
@@ -80,7 +81,7 @@ public:
 private:
 
  enum MenuCommand : UINT {
-  CmdOpenIso = 41001, CmdOpenXex, CmdOpenContent, CmdRefresh, CmdExit,
+  CmdOpenIso = 41001, CmdOpenXex, CmdOpenContent, CmdOpenContentFolder, CmdRefresh, CmdExit,
   CmdBoot = 41010, CmdStop, CmdPause,
   CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
@@ -93,6 +94,7 @@ private:
   AppendMenuW(file, MF_STRING, CmdOpenIso, L"Abrir imagem ISO...\tCtrl+O");
   AppendMenuW(file, MF_STRING, CmdOpenXex, L"Abrir executavel XEX...\tCtrl+Shift+O");
   AppendMenuW(file, MF_STRING, CmdOpenContent, L"Abrir pacote Content (CON / LIVE / PIRS)...");
+  AppendMenuW(file, MF_STRING, CmdOpenContentFolder, L"Selecionar pasta Content instalada...");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(file, MF_STRING, CmdRefresh, L"Atualizar lista de jogos\tF5");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
@@ -140,6 +142,7 @@ private:
    case CmdOpenIso: open_iso_dialog(h); break;
    case CmdOpenXex: open_xex_dialog(h); break;
    case CmdOpenContent: open_content_dialog(h); break;
+   case CmdOpenContentFolder: open_content_folder_dialog(h); break;
    case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(rom_root_); break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
@@ -549,6 +552,28 @@ private:
        ? emulation_status_ : emulation_status_ + L" Erro do loader: " +
          std::to_wstring(static_cast<unsigned>(result.load_error));
   }
+ }
+ void open_content_folder_dialog(HWND owner) {
+  BROWSEINFOW browse{};
+  browse.hwndOwner = owner;
+  browse.lpszTitle = L"Selecione a pasta raiz que contem Content\\00007000, 000D0000 e pacotes STFS";
+  browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+  if (!selected) return;
+  std::array<wchar_t, 32768> folder{};
+  const bool resolved = SHGetPathFromIDListW(selected, folder.data()) != FALSE;
+  CoTaskMemFree(selected);
+  if (!resolved) {
+   xex_message_ = L"Nao foi possivel obter o caminho da pasta Content.";
+   return;
+  }
+  content_root_ = std::filesystem::path(folder.data());
+  content_entries_ = storage::ContentLibrary::scan(content_root_);
+  selected_nav_ = 2;
+  xex_message_ = L"Biblioteca Content examinada: " +
+      std::to_wstring(content_entries_.size()) + L" itens identificados em " +
+      content_root_.wstring() +
+      L". GOD/SVOD ainda precisa de montagem e inicializacao proprias.";
  }
  void open_content_dialog(HWND owner) {
   std::array<wchar_t, 32768> filename{};
@@ -997,7 +1022,7 @@ private:
    draw_text(dc, 278, 155, L"FORMATOS CONTENT DETECTADOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Pastas GOD/XBLA/DLC/TU e candidatos STFS identificados:", RGB(174, 197, 215));
    if (content_entries_.empty()) {
-    draw_text(dc, 252, 300, L"Nenhum item Content/GOD encontrado em Onix360-data/roms.", RGB(190, 205, 220));
+    draw_text(dc, 252, 300, L"Nenhum item Content/GOD encontrado na pasta selecionada ou na biblioteca padrao.", RGB(190, 205, 220));
    } else {
     const int visible = std::min<int>(static_cast<int>(content_entries_.size()), 7);
     for (int i = 0; i < visible; ++i) {
@@ -1011,7 +1036,7 @@ private:
      draw_text(dc, 252, 280 + i * 34, label.c_str(), RGB(220, 232, 245));
     }
    }
-   draw_text(dc, 252, r.bottom - 68, L"Identificacao de pastas/arquivos apenas; parser STFS e execucao ainda pendentes.", RGB(140, 165, 188));
+   draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
   } else if (selected_nav_ == 3) {
    draw_text(dc, 278, 155, L"10 SLOTS DISPONIVEIS NO GERENCIADOR", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Save State atual: CPU Xenon e RAM.", RGB(174, 197, 215));
