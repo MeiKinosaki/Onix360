@@ -1241,6 +1241,14 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     out.lane[lane] = value;
                 }
             }
+        } else if (xo == 1034U || xo == 1098U) { // vmaxfp / vminfp.
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const float lhs = std::bit_cast<float>(a.lane[lane]);
+                const float rhs = std::bit_cast<float>(b.lane[lane]);
+                const float result = xo == 1034U
+                    ? std::fmax(lhs, rhs) : std::fmin(lhs, rhs);
+                out.lane[lane] = std::bit_cast<std::uint32_t>(result);
+            }
         } else if (xo == 266U || xo == 330U) {
             // vrefp / vrsqrtefp: per-lane single-precision estimates.
             for (unsigned lane = 0; lane < 4; ++lane) {
