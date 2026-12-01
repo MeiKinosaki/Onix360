@@ -59,10 +59,10 @@ int main() {
     core.state.gpr[3] = handle_out;
     core.state.gpr[4] = 0U; // default stack size
     core.state.gpr[5] = thread_id_out;
-    core.state.gpr[6] = start_routine;
-    core.state.gpr[7] = start_context;
-    core.state.gpr[8] = 1U; // unsupported creation flags
-    core.state.gpr[9] = 0U; // processor affinity
+    core.state.gpr[6] = 0U; // no XAPI startup wrapper
+    core.state.gpr[7] = start_routine;
+    core.state.gpr[8] = start_context;
+    core.state.gpr[9] = 1U; // unsupported CREATE_SUSPENDED flag
     if (core.step(ram) != machine::RunResult::Executed ||
         core.state.gpr[3] != 0xC000000DU ||
         heap.allocation_count() != 0U) {
@@ -75,10 +75,10 @@ int main() {
     core.state.gpr[3] = handle_out;
     core.state.gpr[4] = 0U;
     core.state.gpr[5] = thread_id_out;
-    core.state.gpr[6] = start_routine;
-    core.state.gpr[7] = start_context;
-    core.state.gpr[8] = 0U;
-    core.state.gpr[9] = 0U; // processor affinity
+    core.state.gpr[6] = 0U; // no XAPI startup wrapper
+    core.state.gpr[7] = start_routine;
+    core.state.gpr[8] = start_context;
+    core.state.gpr[9] = 0U; // creation flags
     if (core.step(ram) != machine::RunResult::Executed ||
         core.state.gpr[3] != 0U || heap.allocation_count() != 1U) {
         std::cerr << "ExCreateThread did not create a guest thread and stack\n";
