@@ -127,6 +127,52 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Exercise ExAllocatePoolWithTag through a separately resolved XEX
+    // import thunk and verify that ExFreePool clears the tag accounting.
+    constexpr std::uint32_t pool_tag = 0x54455354U; // 'TEST'
+    if (!runtime.register_kernel_heap_tagged_export(
+            guest_heap, 0x0052U, 0x1940U, ram)) {
+        std::cerr << "Could not register ExAllocatePoolWithTag\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array tagged_heap_import{
+        kernel::XexImport{"xboxkrnl.exe", 0x000AU, 0x820001A0U,
+            kernel::ImportKind::Function, 0x82000188U}
+    };
+    if (runtime.resolve_imports_virtual(tagged_heap_import, core.address_space, ram) !=
+        kernel::ImportResolveError::None) {
+        std::cerr << "ExAllocatePoolWithTag XEX import did not resolve\\n";
+        return EXIT_FAILURE;
+    }
+
+    core.state.reset(0x820001A0U);
+    core.state.lr = heap_return_address + 8U;
+    core.state.gpr[3] = 0U;       // NonPagedPool
+    core.state.gpr[4] = 96U;
+    core.state.gpr[5] = pool_tag;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] == 0U ||
+        runtime.pool_tag_statistics(pool_tag).live_allocations != 1U ||
+        runtime.pool_tag_statistics(pool_tag).live_bytes != 96U) {
+        std::cerr << "Imported ExAllocatePoolWithTag did not track the guest allocation\\n";
+        return EXIT_FAILURE;
+    }
+    const auto tagged_guest_address = static_cast<std::uint32_t>(core.state.gpr[3]);
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != heap_return_address + 8U) {
+        std::cerr << "ExAllocatePoolWithTag thunk did not return to its guest caller\\n";
+        return EXIT_FAILURE;
+    }
+    core.state.pc = 0x82000160U;
+    core.state.lr = heap_return_address + 12U;
+    core.state.gpr[3] = tagged_guest_address;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.pool_tag_statistics(pool_tag).live_allocations != 0U ||
+        runtime.pool_tag_statistics(pool_tag).live_bytes != 0U) {
+        std::cerr << "ExFreePool did not clear imported tagged allocation accounting\\n";
+        return EXIT_FAILURE;
+    }
+
     // Failed executable mappings must identify the exact XEX import so the
     // Forza probe can report the blocker instead of only a numeric error.
     const std::array unmapped_import{
