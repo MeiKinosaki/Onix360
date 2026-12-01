@@ -30,6 +30,7 @@
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/disc/iso_image.hpp"
+#include "onix360/machine/game_session.hpp"
 
 namespace onix360::ui {
 class AuroraWindow {
@@ -78,6 +79,7 @@ public:
 private:
  static constexpr UINT_PTR kClockTimerId = 0x3601;
  static constexpr UINT_PTR kControllerTimerId = 0x3602;
+ static constexpr UINT_PTR kGameTimerId = 0x3603;
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 10;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -93,6 +95,7 @@ private:
     self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
     SetTimer(h, kControllerTimerId, 50, nullptr);
+    SetTimer(h, kGameTimerId, 10, nullptr);
     return 0;
    case WM_DEVICECHANGE:
     if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
@@ -102,6 +105,7 @@ private:
     return 0;
    case WM_TIMER:
     if (w == kControllerTimerId) { self->poll_controller(h); return 0; }
+    if (w == kGameTimerId) { self->run_game_frame(h); return 0; }
     if (w == kClockTimerId) {
      self->update_clock();
      InvalidateRect(h, nullptr, FALSE);
@@ -113,6 +117,8 @@ private:
    case WM_DESTROY:
     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
+    KillTimer(h, kGameTimerId);
+    self->game_session_.stop();
     PostQuitMessage(0);
     return 0;
    case WM_CHAR:
@@ -892,7 +898,8 @@ private:
   EndPaint(h, &ps);
  }
 
- input::XInputBackend controller_backend_{};
+ machine::GameSession game_session_{};
+  input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
  input::XInputBackend::ActionStates previous_controller_actions_{};
  bool previous_analog_left_ = false;
