@@ -63,6 +63,8 @@ target_link_libraries(onix360_xex_probe PRIVATE onix360_cpu)
 
 include(CTest)
 if(BUILD_TESTING)
+  add_test(NAME onix360_xex_probe_usage COMMAND onix360_xex_probe)
+  set_tests_properties(onix360_xex_probe_usage PROPERTIES WILL_FAIL TRUE)
   add_executable(onix360_favorites_store_tests tests/favorites_store_tests.cpp)
   target_link_libraries(onix360_favorites_store_tests PRIVATE onix360_cpu)
   add_test(NAME onix360_favorites_store_tests COMMAND onix360_favorites_store_tests)
