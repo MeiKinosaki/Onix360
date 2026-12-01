@@ -126,14 +126,14 @@ int main() {
           "rejects per-thread grants on manual-reset events");
 
     auto invalid_sem_grant = grant_snapshot;
-    auto& invalid_sem = invalid_sem_grant.semaphores.front();
+    auto& invalid_sem = invalid_sem_grant.semaphores.back();
     invalid_sem.count = invalid_sem.maximum_count;
     KernelSynchronization reject_overflow_grant;
     check(!reject_overflow_grant.restore_snapshot(invalid_sem_grant),
           "rejects semaphore snapshots whose count plus grants exceeds maximum");
 
     auto duplicate_grant = grant_snapshot;
-    duplicate_grant.semaphores.front().granted_waiters.push_back(43U);
+    duplicate_grant.semaphores.back().granted_waiters.push_back(43U);
     KernelSynchronization reject_duplicate_grant;
     check(!reject_duplicate_grant.restore_snapshot(duplicate_grant),
           "rejects duplicate semaphore grants in snapshot");
