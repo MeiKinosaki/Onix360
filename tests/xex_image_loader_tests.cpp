@@ -46,10 +46,13 @@ int main() {
     onix360::memory::AddressSpace guarded_as;
     onix360::xex::FullXexImage import_image{};
     import_image.header.has_import_libraries = true;
+    onix360::xex::LoadDiagnostics guarded_diagnostics{};
     const auto rejected_import_image = onix360::xex::XexImageLoader::load_validated(
-        import_image, guarded_ram, 0x1000, 0x82000000);
+        import_image, guarded_ram, 0x1000, 0x82000000,
+        onix360::crypto::XexKeySet::Retail, nullptr, nullptr, &guarded_diagnostics);
     std::array<std::uint8_t, 4> after_guard{};
     if (rejected_import_image ||
+        guarded_diagnostics.stage != onix360::xex::LoadStage::Metadata ||
         guarded_ram.read(0x1000, after_guard) != onix360::memory::MemoryResult::Ok ||
         after_guard != guard || guarded_as.translate(0x82000000, onix360::memory::Access::Read, guarded_ram).result != onix360::memory::MemoryResult::Unmapped) {
         std::cerr << "XEX loader accepted unresolved imports or mutated guest state\n";
