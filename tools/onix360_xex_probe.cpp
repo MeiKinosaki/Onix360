@@ -106,6 +106,10 @@ int main(int argc, char** argv) {
                   << "Failure stage: " << static_cast<unsigned>(load_diagnostics.stage) << "\\n"
                   << "Import resolver error: " << static_cast<unsigned>(load_diagnostics.import_error) << "\\n"
                   << "Missing import: " << (load_diagnostics.failed_import_library.empty() ? "<not identified>" : load_diagnostics.failed_import_library) << " ordinal 0x" << std::hex << load_diagnostics.failed_import_ordinal << std::dec << "\\n"
+                  << "Transform error code: " << static_cast<unsigned>(load_diagnostics.transform_error_code) << "\\n"
+                  << "Page-hash error code: " << static_cast<unsigned>(load_diagnostics.page_hash_error_code) << "\\n"
+                  << "PE map error code: " << static_cast<unsigned>(load_diagnostics.pe_map_error_code) << "\\n"
+                  << "Import-table error code: " << static_cast<unsigned>(load_diagnostics.import_result) << "\\n"
                   << "Imports present: " << (image.header.has_import_libraries ? "yes" : "no")
                   << "; registered exports are a partial compatibility set.\\n"
                   << "RSA signature verification is not performed by this probe.\\n";
