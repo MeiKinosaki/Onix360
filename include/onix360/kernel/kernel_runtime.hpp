@@ -165,11 +165,16 @@ public:
         return result;
     }
     [[nodiscard]] bool set_guest_event(std::uint32_t event_id) {
-        if (!synchronization_.has_event(event_id)) return false;
+        const auto waiters = synchronization_.event_waiters(event_id);
+        if (!waiters) return false;
+        for (const auto id : *waiters) {
+            const auto* thread = threads_.find(id);
+            if (!thread || thread->status != ThreadStatus::Blocked) return false;
+        }
         const auto released = synchronization_.set_event(event_id);
-        bool ok = true;
-        for (const auto id : released) ok = threads_.unblock(id) && ok;
-        return ok;
+        for (const auto id : released)
+            if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+        return true;
     }
     [[nodiscard]] bool reset_guest_event(std::uint32_t event_id) noexcept {
         return synchronization_.reset_event(event_id);
@@ -191,11 +196,20 @@ public:
     }
     [[nodiscard]] bool release_guest_semaphore(
         std::uint32_t semaphore_id, std::uint32_t count = 1) {
+        const auto waiters = synchronization_.semaphore_waiters(semaphore_id);
+        if (!waiters || count == 0) return false;
+        std::uint32_t to_wake = count;
+        for (const auto id : *waiters) {
+            if (to_wake == 0) break;
+            const auto* thread = threads_.find(id);
+            if (!thread || thread->status != ThreadStatus::Blocked) return false;
+            --to_wake;
+        }
         const auto released = synchronization_.release_semaphore(semaphore_id, count);
         if (!released) return false;
-        bool ok = true;
-        for (const auto id : *released) ok = threads_.unblock(id) && ok;
-        return ok;
+        for (const auto id : *released)
+            if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+        return true;
     }
 
     // Frontends mount verified game/content files; guest code receives only
