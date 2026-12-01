@@ -160,8 +160,10 @@ public:
         const auto current = threads_.current_id();
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_event(event_id, *current);
-        if (result == WaitResult::Blocked)
-            (void)threads_.block_current(live);
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
         return result;
     }
     [[nodiscard]] bool set_guest_event(std::uint32_t event_id) {
