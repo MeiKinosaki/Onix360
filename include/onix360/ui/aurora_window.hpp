@@ -609,6 +609,40 @@ private:
   launch_content_package(selected);
  }
  void launch_content_package(const std::filesystem::path& path) {
+  // GOD/SVOD packages use a descriptor plus ordered Data fragments.
+  const auto svod = storage::SvodContainer::inspect(path);
+  if (svod) {
+   std::error_code ec;
+   auto cache_root = std::filesystem::temp_directory_path(ec);
+   if (ec) {
+    xex_message_ = L"SVOD reconhecido, mas a pasta temporaria nao esta disponivel.";
+    return;
+   }
+   cache_root /= "Onix360";
+   cache_root /= "ContentCache";
+   cache_root /= path.stem();
+   std::filesystem::remove_all(cache_root, ec);
+   ec.clear();
+   storage::StfsParseError extraction_error{};
+   const auto extracted_xex = storage::ContentLoader::extract_god_default_xex(
+       path, cache_root, extraction_error);
+   if (!extracted_xex) {
+    xex_message_ = L"SVOD/GOD detectado, mas a extracao do executavel falhou. Codigo: " +
+        std::to_wstring(static_cast<unsigned>(extraction_error));
+    return;
+   }
+   const auto result = game_session_.start_xex(*extracted_xex);
+   if (result) {
+    emulation_status_ = L"GOD/SVOD: default.xex extraido e sessao Xenon iniciada.";
+    xex_message_ = emulation_status_;
+   } else {
+    emulation_status_ = L"GOD/SVOD extraido, mas o XEX falhou na validacao/inicializacao.";
+    xex_message_ = emulation_status_ + L" Erro: " +
+        std::to_wstring(static_cast<unsigned>(result.load_error));
+   }
+   return;
+  }
+
   const auto package = storage::StfsPackageParser::parse(path);
   if (!package) {
    xex_message_ = L"Pacote Content invalido ou formato ainda nao suportado.";
