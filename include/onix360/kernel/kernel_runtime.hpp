@@ -45,6 +45,10 @@ public:
         const cpu::XenonThreadState& initial, std::uint8_t priority = 16) {
         return threads_.create(initial, priority);
     }
+    [[nodiscard]] std::optional<std::uint32_t> adopt_current_guest_thread(
+        const cpu::XenonThreadState& live, std::uint8_t priority = 16) {
+        return threads_.adopt_current(live, priority);
+    }
     [[nodiscard]] bool schedule_guest_thread(cpu::XenonThreadState& live) noexcept {
         return threads_.schedule(live);
     }
@@ -493,6 +497,15 @@ private:
         if (!runtime.thread_heap_ || !runtime.thread_ram_ ||
             !runtime.thread_address_space_ || !runtime.thread_heap_->valid()) {
             state.gpr[3] = 0xC0000001U; // STATUS_UNSUCCESSFUL
+            return;
+        }
+
+        // The boot thread may not yet be represented in the cooperative
+        // scheduler. Adopt it before creating a child so later yields can
+        // restore the caller instead of replacing its live CPU context.
+        if (!runtime.threads_.current_id() &&
+            !runtime.adopt_current_guest_thread(state, 16U)) {
+            state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
             return;
         }
 
