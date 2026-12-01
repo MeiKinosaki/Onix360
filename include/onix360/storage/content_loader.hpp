@@ -75,8 +75,12 @@ public:
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             if (name.compare(0, 4, "data") != 0) continue;
             std::uint32_t index = 0;
-            if (parse_fragment_name(it->path().filename().string(), index))
-                ordered.emplace(index, it->path());
+            if (parse_fragment_name(it->path().filename().string(), index) &&
+                !ordered.emplace(index, it->path()).second) {
+                // Two physical files claiming the same logical fragment make
+                // the GOD stream ambiguous; never silently discard one.
+                return {};
+            }
         }
         for (const auto& [index, path] : ordered) {
             (void)index;
