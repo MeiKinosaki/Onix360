@@ -779,6 +779,40 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
             break;
         }
+        if (d.xo == 814U || d.xo == 815U) { // fctid / fctidz.
+            const double source = std::bit_cast<double>(state.fpr[d.rb]);
+            constexpr double int64_min = -9223372036854775808.0;
+            constexpr double int64_limit = 9223372036854775808.0;
+            std::uint64_t converted = 0x8000000000000000ULL;
+            if (std::isfinite(source) &&
+                source >= int64_min && source < int64_limit) {
+                double rounded = std::trunc(source);
+                if (d.xo == 814U) {
+                    switch (state.fpscr & 3U) {
+                    case 0U: {
+                        const double lower = std::floor(source);
+                        const double fraction = source - lower;
+                        if (fraction < 0.5) rounded = lower;
+                        else if (fraction > 0.5) rounded = lower + 1.0;
+                        else rounded = std::fmod(lower, 2.0) == 0.0
+                            ? lower : lower + 1.0;
+                        break;
+                    }
+                    case 1U: rounded = std::trunc(source); break;
+                    case 2U: rounded = std::ceil(source); break;
+                    case 3U: rounded = std::floor(source); break;
+                    }
+                }
+                if (rounded >= int64_min && rounded < int64_limit)
+                    converted = static_cast<std::uint64_t>(
+                        static_cast<std::int64_t>(rounded));
+            }
+            state.fpr[d.rt] = converted;
+            if ((instruction & 1U) != 0)
+                state.set_condition_field(1,
+                    static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
+            break;
+        }
         if (d.xo == 14U || d.xo == 15U) { // fctiw / fctiwz.
             const double source = std::bit_cast<double>(state.fpr[d.ra]);
             constexpr std::uint64_t integer_word_prefix = 0xFFF8000000000000ULL;
