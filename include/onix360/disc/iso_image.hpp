@@ -105,8 +105,8 @@ private:
     result={std::move(name),sector,size,(attr&kDirectoryAttribute)!=0};
     return true;
    }
-   if(right!=0xFFFFU) todo.push_back(right);
-   if(left!=0xFFFFU) todo.push_back(left);
+   if(right!=0xFFFFU) todo.push_back(static_cast<std::uint32_t>(right)*4U);
+   if(left!=0xFFFFU) todo.push_back(static_cast<std::uint32_t>(left)*4U);
   }
   return false;
  }
