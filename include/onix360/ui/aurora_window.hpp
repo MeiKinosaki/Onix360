@@ -143,7 +143,7 @@ private:
    case CmdOpenXex: open_xex_dialog(h); break;
    case CmdOpenContent: open_content_dialog(h); break;
    case CmdOpenContentFolder: open_content_folder_dialog(h); break;
-   case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(rom_root_); break;
+   case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_); break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
     if (!selected_game_path_.empty() && selected_game_path_.extension() == L".xex") {
