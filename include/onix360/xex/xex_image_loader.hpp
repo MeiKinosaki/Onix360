@@ -174,12 +174,40 @@ public:
         const auto mark_stage = [&](LoadStage stage) {
             if (load_diagnostics) load_diagnostics->stage = stage;
         };
+        if (load_diagnostics) *load_diagnostics = {};
+        const auto fail = [&]() -> std::optional<ValidatedXexImage> {
+            if (load_diagnostics) {
+                switch (load_diagnostics->stage) {
+                case LoadStage::Metadata:
+                    load_diagnostics->error = LoadError::InvalidHeader;
+                    break;
+                case LoadStage::Transform:
+                case LoadStage::PageHashes:
+                    load_diagnostics->error = LoadError::TransformIncomplete;
+                    break;
+                case LoadStage::PeMapping:
+                    load_diagnostics->error = LoadError::PeMappingFailed;
+                    break;
+                case LoadStage::ImportDecode:
+                case LoadStage::ImportResolve:
+                    load_diagnostics->error = LoadError::ImportTableInvalid;
+                    break;
+                case LoadStage::Commit:
+                    load_diagnostics->error = LoadError::ImageNotMapped;
+                    break;
+                case LoadStage::Complete:
+                    load_diagnostics->error = LoadError::None;
+                    break;
+                }
+            }
+            return std::nullopt;
+        };
         mark_stage(LoadStage::Metadata);
         if ((image.header.has_import_libraries &&
              (!kernel_runtime || !guest_address_space)) ||
             image.security.image_size != image.format.image_size ||
             image.header.entry_point == 0)
-            return std::nullopt;
+            return fail();
 
         mark_stage(LoadStage::Transform);
         std::vector<std::uint8_t> transformed;
@@ -188,18 +216,18 @@ public:
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
             const auto length = static_cast<std::size_t>(image.format.image_size);
             if (offset > image.bytes.size() || length > image.bytes.size() - offset)
-                return std::nullopt;
+                return fail();
             const auto pe = std::span<const std::uint8_t>(image.bytes).subspan(offset, length);
             mark_stage(LoadStage::PageHashes);
             const auto hash_result = verify_page_hashes(pe, image.security);
             if (hash_result != PageHashResult::Ok) {
                 if (load_diagnostics) load_diagnostics->page_hash_error_code = static_cast<std::uint8_t>(hash_result);
-                return std::nullopt;
+                return fail();
             }
             transformed.assign(pe.begin(), pe.end());
         } else if (image.format.compression == XexCompression::Basic) {
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
-            if (offset > image.bytes.size()) return std::nullopt;
+            if (offset > image.bytes.size()) return fail();
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
             std::vector<std::uint8_t> decrypted;
             if (image.format.encryption == XexEncryption::Normal) {
@@ -208,41 +236,41 @@ public:
                 if (decrypt_result != crypto::AesResult::Ok) {
                     if (load_diagnostics) load_diagnostics->decrypt_error_code =
                         static_cast<std::uint8_t>(decrypt_result);
-                    return std::nullopt;
+                    return fail();
                 }
             } else if (image.format.encryption == XexEncryption::None) {
                 decrypted.assign(payload.begin(), payload.end());
             } else {
-                return std::nullopt;
+                return fail();
             }
             const auto basic_result = decompress_basic_payload(decrypted, image.format, transformed);
             if (basic_result != BasicDecompressResult::Ok) {
                 if (load_diagnostics) load_diagnostics->transform_error_code = static_cast<std::uint8_t>(basic_result);
-                return std::nullopt;
+                return fail();
             }
             mark_stage(LoadStage::PageHashes);
             const auto hash_result = verify_page_hashes(transformed, image.security);
             if (hash_result != PageHashResult::Ok) {
                 if (load_diagnostics) load_diagnostics->page_hash_error_code = static_cast<std::uint8_t>(hash_result);
-                return std::nullopt;
+                return fail();
             }
         } else if (image.format.compression == XexCompression::Normal) {
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
-            if (offset > image.bytes.size()) return std::nullopt;
+            if (offset > image.bytes.size()) return fail();
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
             const auto normal_result = transform_normal_lzx_verified(
                 image.security, key_set, image.format, payload, transformed);
             if (normal_result != NormalTransformError::Ok) {
                 if (load_diagnostics) load_diagnostics->transform_error_code = static_cast<std::uint8_t>(normal_result);
-                return std::nullopt;
+                return fail();
             }
         } else {
-            return std::nullopt;
+            return fail();
         }
 
         mark_stage(LoadStage::PeMapping);
         if (transformed.size() != image.format.image_size)
-            return std::nullopt;
+            return fail();
         // Imports require a transactional image load. Use a private RAM
         // snapshot so bad imports cannot leave partially mapped PE bytes.
         std::optional<memory::PhysicalMemory> staged_guest_memory;
@@ -250,7 +278,7 @@ public:
             try {
                 staged_guest_memory.emplace(guest_memory);
             } catch (...) {
-                return std::nullopt;
+                return fail();
             }
         }
         auto& load_memory = staged_guest_memory ? *staged_guest_memory : guest_memory;
@@ -259,7 +287,7 @@ public:
             image.header.entry_point);
         if (!mapped) {
             if (load_diagnostics) load_diagnostics->pe_map_error_code = static_cast<std::uint8_t>(mapped.error);
-            return std::nullopt;
+            return fail();
         }
 
         // Stage the image's virtual mappings in a private AddressSpace copy.
@@ -269,7 +297,7 @@ public:
             try {
                 staged_address_space = *guest_address_space;
             } catch (...) {
-                return std::nullopt;
+                return fail();
             }
             // Import descriptors and callable thunks live in PE image pages,
             // which are commonly mapped read/execute. Temporarily grant write
@@ -281,7 +309,7 @@ public:
                 mapping.permissions |= static_cast<std::uint8_t>(memory::Access::Write);
             if (staged_address_space.map_pages(writable_mappings) !=
                 memory::MemoryResult::Ok)
-                return std::nullopt;
+                return fail();
 
             std::vector<kernel::XexImport> decoded_imports;
             mark_stage(LoadStage::ImportDecode);
@@ -289,7 +317,7 @@ public:
                 image.imports, staged_address_space, load_memory, decoded_imports);
             if (decode_result != ImportTableError::Ok) {
                 if (load_diagnostics) load_diagnostics->import_result = decode_result;
-                return std::nullopt;
+                return fail();
             }
 
             // Keep PE permissions intact except while the import transaction
@@ -347,7 +375,7 @@ public:
                     address_permissions_restored = false;
             if (resolved != kernel::ImportResolveError::None || !restored ||
                 !address_permissions_restored)
-                return std::nullopt;
+                return fail();
             mark_stage(LoadStage::Commit);
             // Commit physical image bytes and permissions only after
             // import resolution. The destination range was preflighted by
@@ -357,7 +385,7 @@ public:
             if (physical_base > destination_bytes.size() ||
                 mapped.image_size > destination_bytes.size() -
                     static_cast<std::size_t>(physical_base))
-                return std::nullopt;
+                return fail();
             std::copy_n(source_bytes.begin() + static_cast<std::size_t>(physical_base),
                         mapped.image_size,
                         destination_bytes.begin() + static_cast<std::size_t>(physical_base));
@@ -372,7 +400,7 @@ public:
                     destination_bytes.size() - static_cast<std::size_t>(pa));
                 if (!permissions || guest_memory.set_page_permissions(
                         pa, length, *permissions) != memory::MemoryResult::Ok)
-                    return std::nullopt;
+                    return fail();
             }
             *guest_address_space = std::move(staged_address_space);
         }
