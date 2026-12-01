@@ -118,6 +118,15 @@ int main() {
     kernel::KernelRuntime reject_runtime_snapshot;
     check(!reject_runtime_snapshot.restore_snapshot(invalid_runtime_snapshot),
           "rejects grants that reference a non-ready scheduler thread");
+    check(reject_runtime_snapshot.thread_scheduler().thread_count() == 0U,
+          "failed snapshot restore leaves the live runtime unchanged");
+
+    auto duplicate_wait_reference = sync_snapshot;
+    duplicate_wait_reference.synchronization.semaphores.front().waiters[0] =
+        duplicate_wait_reference.synchronization.events.front().waiters[0];
+    kernel::KernelRuntime reject_duplicate_reference;
+    check(!reject_duplicate_reference.restore_snapshot(duplicate_wait_reference),
+          "rejects one guest thread waiting on multiple synchronization objects");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
