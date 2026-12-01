@@ -404,9 +404,30 @@ private:
   selected_nav_ = 1;
   disc::IsoImage image;
   if (image.open(selected.string())) {
-   xex_message_ = L"ISO aberta como disco XDVDFS: " + selected.filename().wstring() +
-       L". Setor raiz: " + std::to_wstring(image.root_sector()) +
-       L". Abertura independente de XEX concluida.";
+   disc::XdvdfsFileEntry boot{};
+   bool found = image.find_root_file("default.xex", boot);
+   if (!found) found = image.find_file("default.xex", boot);
+   if (!found) found = image.find_file("Content/default.xex", boot);
+   if (!found || boot.is_directory || boot.size == 0 ||
+       boot.size > xex::XexImageLoader::kMaximumImageSize) {
+    xex_message_ = L"ISO XDVDFS montada, mas default.xex nao foi localizado na raiz nem em Content.";
+   } else {
+    std::vector<std::uint8_t> bytes(boot.size);
+    if (!image.read_file_range(boot, 0, bytes.data(), bytes.size())) {
+     xex_message_ = L"ISO montada, mas nao foi possivel ler o default.xex.";
+    } else {
+     const auto result = game_session_.start_xex_bytes(
+         bytes, selected / std::filesystem::path(boot.name));
+     if (result) {
+      emulation_status_ = L"ISO: default.xex carregado; sessao Xenon iniciada.";
+      xex_message_ = emulation_status_;
+     } else {
+      emulation_status_ = L"ISO localizada, mas falhou a validacao/inicializacao do default.xex.";
+      xex_message_ = emulation_status_ + L" Erro: " +
+          std::to_wstring(static_cast<unsigned>(result.load_error));
+     }
+    }
+   }
   } else {
    const auto reason = image.error();
    xex_message_ = L"Falha ao abrir ISO: " + std::wstring(reason.begin(), reason.end());
