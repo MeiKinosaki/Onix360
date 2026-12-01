@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -64,15 +65,23 @@ public:
         std::vector<std::filesystem::path> chunks;
         std::error_code ec;
         if (!std::filesystem::is_directory(god_root, ec) || ec) return chunks;
+        std::map<std::uint32_t, std::filesystem::path> ordered;
         for (std::filesystem::directory_iterator it(god_root, ec), end;
              it != end && !ec; it.increment(ec)) {
             if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
-            const auto name = it->path().filename().string();
-            if (name.size() >= 8 && name.compare(0, 4, "Data") == 0 &&
-                name.substr(4).find_first_not_of("0123456789") == std::string::npos)
-                chunks.push_back(it->path());
+            auto name = it->path().filename().string();
+            if (name.size() < 5) continue;
+            std::transform(name.begin(), name.begin() + 4, name.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (name.compare(0, 4, "data") != 0) continue;
+            std::uint32_t index = 0;
+            if (parse_fragment_name(it->path().filename().string(), index))
+                ordered.emplace(index, it->path());
         }
-        std::sort(chunks.begin(), chunks.end());
+        for (const auto& [index, path] : ordered) {
+            (void)index;
+            chunks.push_back(path);
+        }
         return chunks;
     }
 
