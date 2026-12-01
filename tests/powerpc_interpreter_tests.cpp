@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 namespace {
 int failures = 0;
@@ -313,6 +314,18 @@ int main() {
           s.fpr[6] == s.fpr[1],
           "FMR copies FRA using the full XO field");
 
+    s.fpr[1] = std::bit_cast<std::uint64_t>(-123.875);
+    const std::uint32_t fctiwz = (63U << 26U) | (14U << 21U) |
+        (1U << 16U) | (15U << 1U);
+    check(execute(s, fctiwz) == StepResult::Executed,
+          "FCTIWZ executes");
+    check(s.fpr[14] == 0xFFF80000FFFFFF85ULL,
+          "FCTIWZ truncates toward zero and stores the signed word format");
+    s.fpr[1] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::infinity());
+    check(execute(s, fctiwz) == StepResult::Executed &&
+          s.fpr[14] == 0xFFF8000080000000ULL,
+          "FCTIWZ returns integer-indefinite for infinity");
     s.fpr[1] = std::bit_cast<std::uint64_t>(1.0);
     s.fpr[2] = std::bit_cast<std::uint64_t>(0.0);
     const std::uint32_t fdiv_zero = (63U << 26U) | (13U << 21U) |
