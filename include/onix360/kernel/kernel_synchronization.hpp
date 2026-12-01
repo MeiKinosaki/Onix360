@@ -20,6 +20,7 @@ public:
         bool manual_reset{};
         bool signaled{};
         std::vector<std::uint32_t> waiters;
+        std::vector<std::uint32_t> granted_waiters;
     };
     struct SemaphoreSnapshot {
         std::uint32_t id{};
@@ -39,7 +40,9 @@ public:
         snapshot.next_id = next_id_;
         for (const auto& [id, event] : events_)
             snapshot.events.push_back({id, event.manual_reset, event.signaled,
-                std::vector<std::uint32_t>(event.waiters.begin(), event.waiters.end())});
+                std::vector<std::uint32_t>(event.waiters.begin(), event.waiters.end()),
+                std::vector<std::uint32_t>(event.granted_waiters.begin(),
+                    event.granted_waiters.end())});
         for (const auto& [id, semaphore] : semaphores_)
             snapshot.semaphores.push_back({id, semaphore.count,
                 semaphore.maximum_count,
@@ -61,10 +64,14 @@ public:
             if (item.id == 0 || item.id >= snapshot.next_id ||
                 restored_semaphores.contains(item.id)) return false;
             std::map<std::uint32_t, bool> seen;
-            Event event{item.manual_reset, item.signaled, {}};
+            Event event{item.manual_reset, item.signaled, {}, {}};
             for (const auto waiter : item.waiters) {
                 if (waiter == 0 || !seen.emplace(waiter, true).second) return false;
                 event.waiters.push_back(waiter);
+            }
+            for (const auto granted : item.granted_waiters) {
+                if (granted == 0 || !seen.emplace(granted, true).second) return false;
+                event.granted_waiters.push_back(granted);
             }
             if (!restored_events.emplace(item.id, std::move(event)).second) return false;
             if (item.id > max_id) max_id = item.id;
@@ -97,7 +104,7 @@ public:
         bool manual_reset, bool initially_signaled = false) {
         if (next_id_ == 0xFFFFFFFFU) return std::nullopt;
         const auto id = next_id_++;
-        events_.emplace(id, Event{manual_reset, initially_signaled, {}});
+        events_.emplace(id, Event{manual_reset, initially_signaled, {}, {}});
         return id;
     }
 
@@ -114,6 +121,12 @@ public:
         auto it = events_.find(id);
         if (it == events_.end() || thread_id == 0) return WaitResult::InvalidObject;
         auto& event = it->second;
+        const auto granted = std::find(event.granted_waiters.begin(),
+            event.granted_waiters.end(), thread_id);
+        if (granted != event.granted_waiters.end()) {
+            event.granted_waiters.erase(granted);
+            return WaitResult::Acquired;
+        }
         if (event.signaled) {
             if (!event.manual_reset) event.signaled = false;
             return WaitResult::Acquired;
@@ -133,8 +146,10 @@ public:
             released.assign(event.waiters.begin(), event.waiters.end());
             event.waiters.clear();
         } else if (!event.waiters.empty()) {
-            released.push_back(event.waiters.front());
+            const auto waiter = event.waiters.front();
             event.waiters.pop_front();
+            event.granted_waiters.push_back(waiter);
+            released.push_back(waiter);
             event.signaled = false;
         } else {
             event.signaled = true;
@@ -205,7 +220,10 @@ public:
         auto it = semaphores_.find(id);
         if (it == semaphores_.end() || release_count == 0) return std::nullopt;
         auto& semaphore = it->second;
-        if (release_count > semaphore.maximum_count - semaphore.count)
+        const auto outstanding = static_cast<std::uint64_t>(semaphore.count) +
+            static_cast<std::uint64_t>(semaphore.granted_waiters.size());
+        if (outstanding > semaphore.maximum_count ||
+            release_count > semaphore.maximum_count - outstanding)
             return std::nullopt;
         std::vector<std::uint32_t> released;
         for (std::uint32_t n = 0; n < release_count; ++n) {
@@ -226,6 +244,9 @@ public:
             (void)id;
             event.waiters.erase(std::remove(event.waiters.begin(), event.waiters.end(), thread_id),
                                 event.waiters.end());
+            event.granted_waiters.erase(
+                std::remove(event.granted_waiters.begin(), event.granted_waiters.end(), thread_id),
+                event.granted_waiters.end());
         }
         for (auto& [id, semaphore] : semaphores_) {
             (void)id;
@@ -250,6 +271,7 @@ private:
         bool manual_reset{};
         bool signaled{};
         std::deque<std::uint32_t> waiters;
+        std::deque<std::uint32_t> granted_waiters;
     };
     struct Semaphore {
         std::uint32_t count{};
