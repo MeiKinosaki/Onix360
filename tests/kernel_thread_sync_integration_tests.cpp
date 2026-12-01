@@ -93,7 +93,9 @@ int main() {
         snapshot_source.create_guest_thread(source_worker, 16U);
     const auto snapshot_event =
         snapshot_source.create_guest_event(false, false);
-    check(source_parent && source_worker_id && snapshot_event &&
+    const auto snapshot_semaphore =
+        snapshot_source.create_guest_semaphore(0U, 2U);
+    check(source_parent && source_worker_id && snapshot_event && snapshot_semaphore &&
           snapshot_source.yield_guest_thread(source_live) &&
           source_live.pc == 0x82004000U &&
           snapshot_source.wait_guest_event(*snapshot_event, source_live) ==
@@ -122,8 +124,8 @@ int main() {
           "failed snapshot restore leaves the live runtime unchanged");
 
     auto duplicate_wait_reference = sync_snapshot;
-    duplicate_wait_reference.synchronization.semaphores.front().waiters[0] =
-        duplicate_wait_reference.synchronization.events.front().waiters[0];
+    duplicate_wait_reference.synchronization.semaphores.front().waiters.push_back(
+        duplicate_wait_reference.synchronization.events.front().granted_waiters.front());
     kernel::KernelRuntime reject_duplicate_reference;
     check(!reject_duplicate_reference.restore_snapshot(duplicate_wait_reference),
           "rejects one guest thread waiting on multiple synchronization objects");
