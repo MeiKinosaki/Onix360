@@ -174,7 +174,7 @@ private:
    case CmdEmulation: selected_nav_ = 5; selected_settings_page_ = 3; break;
    case CmdController: selected_nav_ = 5; selected_settings_page_ = 9; break;
    case CmdAudio: selected_nav_ = 5; selected_settings_page_ = 5; break;
-   case CmdLibraryPaths: selected_nav_ = 5; selected_settings_page_ = 6; break;
+   case CmdLibraryPaths: open_library_path_dialog(h); break;
    case CmdAdvanced: selected_nav_ = 5; selected_settings_page_ = 8; break;
    case CmdAbout:
     MessageBoxW(h, L"Onix360 - Emulador Xbox 360 para Windows\nInterface desktop inspirada no PCSX2.\nA compatibilidade de jogos ainda esta em desenvolvimento.", L"Sobre o Onix360", MB_OK | MB_ICONINFORMATION);
@@ -510,6 +510,40 @@ private:
     return;
   }
   InvalidateRect(h, nullptr, FALSE);
+ }
+
+ void open_library_path_dialog(HWND owner) {
+  BROWSEINFOW browse{};
+  browse.hwndOwner = owner;
+  browse.lpszTitle = L"Selecione a pasta que contem seus jogos ISO/XEX";
+  browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+  if (!selected) return;
+  std::array<wchar_t, 32768> folder{};
+  const bool resolved = SHGetPathFromIDListW(selected, folder.data()) != FALSE;
+  CoTaskMemFree(selected);
+  if (!resolved) {
+   xex_message_ = L"Nao foi possivel obter o caminho da biblioteca.";
+   return;
+  }
+  const std::filesystem::path next_root(folder.data());
+  std::error_code ec;
+  if (!std::filesystem::is_directory(next_root, ec) || ec) {
+   xex_message_ = L"A pasta selecionada nao existe ou nao pode ser acessada.";
+   return;
+  }
+  rom_root_ = next_root;
+  cover_library_ = covers::CoverLibrary(rom_root_.parent_path() / "covers");
+  favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
+  favorites_.clear();
+  (void)favorites_store_.load(favorites_);
+  state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
+  refresh_slots();
+  settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
+  save_settings();
+  refresh_library();
+  selected_nav_ = 1;
+  xex_message_ = L"Biblioteca alterada para: " + rom_root_.wstring();
  }
 
  void open_iso_dialog(HWND owner) {
