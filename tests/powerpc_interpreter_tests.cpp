@@ -373,6 +373,23 @@ int main() {
     const std::uint32_t fcmpu = (63U << 26U) | (2U << 23U) | (1U << 16U) | (2U << 11U);
     check(execute(s, fcmpu) == StepResult::Executed, "FCMPU executes");
     check(s.condition_field(2) == 0x8, "FCMPU writes less-than condition field");
+    s.fpr[1] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::quiet_NaN());
+    s.fpr[2] = std::bit_cast<std::uint64_t>(1.0);
+    const std::uint32_t fcmpo = (63U << 26U) | (3U << 23U) |
+        (1U << 16U) | (2U << 11U) | (32U << 1U);
+    s.fpscr = 0U;
+    check(execute(s, fcmpo) == StepResult::Executed &&
+          s.condition_field(3) == 0x1U && (s.fpscr & 0xA0000000U) == 0xA0000000U,
+          "FCMPO sets unordered condition and invalid-operation FPSCR summary for NaN");
+    const std::uint32_t fcmpu_nan = (63U << 26U) | (4U << 23U) |
+        (1U << 16U) | (2U << 11U);
+    s.fpscr = 0U;
+    check(execute(s, fcmpu_nan) == StepResult::Executed &&
+          s.condition_field(4) == 0x1U && (s.fpscr & (1U << 3U)) != 0U &&
+          (s.fpscr & 0xA0000000U) == 0U,
+          "FCMPU reports unordered NaN without ordered-compare invalid summary");
+
     const std::uint32_t frsp = (63U << 26U) | (12U << 1U);
     check(execute(s, frsp) == StepResult::Executed, "FRSP executes");
 
