@@ -82,7 +82,11 @@ struct LoadResult {
 
 // Retains the precise parser stage behind the legacy LoadError value. This is
 // diagnostic metadata only; it never relaxes validation or authorizes launch.
+enum class LoadStage : std::uint8_t { Metadata, Transform, PageHashes, PeMapping, ImportDecode, ImportResolve, Commit, Complete };
+
 struct LoadDiagnostics {
+    LoadStage stage{LoadStage::Metadata};
+    kernel::ImportResolveError import_error{kernel::ImportResolveError::None};
     LoadError error{LoadError::None};
     ParseResult header_result{ParseResult::TooSmall};
     SecurityParseError security_result{SecurityParseError::Truncated};
@@ -158,13 +162,19 @@ public:
         std::uint32_t guest_image_base,
         crypto::XexKeySet key_set = crypto::XexKeySet::Retail,
         kernel::KernelRuntime* kernel_runtime = nullptr,
-        memory::AddressSpace* guest_address_space = nullptr) {
+        memory::AddressSpace* guest_address_space = nullptr,
+        LoadDiagnostics* load_diagnostics = nullptr) {
+        const auto mark_stage = [&](LoadStage stage) {
+            if (load_diagnostics) load_diagnostics->stage = stage;
+        };
+        mark_stage(LoadStage::Metadata);
         if ((image.header.has_import_libraries &&
              (!kernel_runtime || !guest_address_space)) ||
             image.security.image_size != image.format.image_size ||
             image.header.entry_point == 0)
             return std::nullopt;
 
+        mark_stage(LoadStage::Transform);
         std::vector<std::uint8_t> transformed;
         if (image.format.compression == XexCompression::None &&
             image.format.encryption == XexEncryption::None) {
@@ -173,6 +183,7 @@ public:
             if (offset > image.bytes.size() || length > image.bytes.size() - offset)
                 return std::nullopt;
             const auto pe = std::span<const std::uint8_t>(image.bytes).subspan(offset, length);
+            mark_stage(LoadStage::PageHashes);
             if (verify_page_hashes(pe, image.security) != PageHashResult::Ok)
                 return std::nullopt;
             transformed.assign(pe.begin(), pe.end());
@@ -193,6 +204,7 @@ public:
             if (decompress_basic_payload(decrypted, image.format, transformed) !=
                 BasicDecompressResult::Ok)
                 return std::nullopt;
+            mark_stage(LoadStage::PageHashes);
             if (verify_page_hashes(transformed, image.security) != PageHashResult::Ok)
                 return std::nullopt;
         } else if (image.format.compression == XexCompression::Normal) {
@@ -207,6 +219,7 @@ public:
             return std::nullopt;
         }
 
+        mark_stage(LoadStage::PeMapping);
         if (transformed.size() != image.format.image_size)
             return std::nullopt;
         // Imports require a transactional image load. Use a private RAM
@@ -247,6 +260,7 @@ public:
                 return std::nullopt;
 
             std::vector<kernel::XexImport> decoded_imports;
+            mark_stage(LoadStage::ImportDecode);
             if (decode_import_records_virtual(image.imports, staged_address_space,
                     load_memory, decoded_imports) != ImportTableError::Ok)
                 return std::nullopt;
@@ -283,10 +297,12 @@ public:
                     !grant_write(item.thunk_address, 16)) { ready = false; break; }
                 if (!grant_write(item.value_address, 4)) { ready = false; break; }
             }
+            mark_stage(LoadStage::ImportResolve);
             const auto resolved = ready
                 ? kernel_runtime->resolve_imports_virtual(decoded_imports,
                     staged_address_space, load_memory)
                 : kernel::ImportResolveError::TranslationFailed;
+            if (load_diagnostics) load_diagnostics->import_error = resolved;
             bool restored = true;
             for (auto it = restore.rbegin(); it != restore.rend(); ++it)
                 if (load_memory.set_page_permissions(it->first,
@@ -303,6 +319,7 @@ public:
             if (resolved != kernel::ImportResolveError::None || !restored ||
                 !address_permissions_restored)
                 return std::nullopt;
+            mark_stage(LoadStage::Commit);
             // Commit physical image bytes and permissions only after
             // import resolution. The destination range was preflighted by
             // XexPeMapper before any guest-visible mutation.
@@ -330,6 +347,7 @@ public:
             }
             *guest_address_space = std::move(staged_address_space);
         }
+        mark_stage(LoadStage::Complete);
         return ValidatedXexImage(mapped.mapped_entry,
                                  static_cast<std::uint64_t>(mapped.image_base) + mapped.entry_rva,
                                  mapped.page_mappings);
