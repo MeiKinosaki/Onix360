@@ -149,10 +149,18 @@ private:
    case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_); break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
-    if (!selected_game_path_.empty() && selected_game_path_.extension() == L".xex") {
+    if (selected_game_path_.empty()) {
+     xex_message_ = L"Selecione primeiro um jogo na biblioteca.";
+    } else if (selected_game_path_.extension() == L".xex") {
      const auto result = game_session_.start_xex(selected_game_path_);
-     xex_message_ = result ? L"Sessao Xenon iniciada." : L"Falha ao iniciar o XEX selecionado.";
-    } else open_iso_dialog(h);
+     xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
+    } else if (selected_game_path_.extension() == L".iso" || selected_game_path_.extension() == L".ISO") {
+     const auto result = game_session_.start_iso(selected_game_path_);
+     xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
+       L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
+    } else {
+     xex_message_ = L"Formato selecionado ainda nao pode ser iniciado diretamente.";
+    }
     break;
    case CmdStop: stop_emulation(); break;
    case CmdPause:
