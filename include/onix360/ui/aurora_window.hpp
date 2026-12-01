@@ -426,10 +426,31 @@ private:
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
   selected_nav_ = 1;
-  xex_message_ = xex_diagnostic_message(selected);
+  const auto result = game_session_.start_xex(selected);
+  if (result) {
+   emulation_status_ = L"Sessao Xenon iniciada; executando lotes limitados.";
+   xex_message_ = emulation_status_;
+  } else {
+   emulation_status_ = L"Falha ao iniciar XEX validado.";
+   xex_message_ = result.load_error == xex::LoadError::None
+       ? emulation_status_ : emulation_status_ + L" Erro do loader: " +
+         std::to_wstring(static_cast<unsigned>(result.load_error));
+  }
+ }
+ void run_game_frame(HWND owner) {
+  if (game_session_.status() != machine::GameSession::Status::Running) return;
+  const auto batch = game_session_.run_batch(20000);
+  if (batch.stop_reason != machine::RunResult::Executed &&
+      batch.stop_reason != machine::RunResult::Paused) {
+   emulation_status_ = L"Execucao convidada interrompida. Codigo: " +
+       std::to_wstring(static_cast<unsigned>(batch.stop_reason));
+   xex_message_ = emulation_status_;
+   InvalidateRect(owner, nullptr, FALSE);
+  }
  }
  void stop_emulation() {
-  emulation_status_ = L"Nenhuma sessao de jogo esta em execucao.";
+  game_session_.stop();
+  emulation_status_ = L"Sessao de jogo encerrada.";
   xex_message_ = emulation_status_;
  }
 
