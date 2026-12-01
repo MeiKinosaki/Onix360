@@ -498,16 +498,20 @@ private:
         const auto handle_out = state.gpr[3];
         const auto requested_stack = state.gpr[4];
         const auto thread_id_out = state.gpr[5];
-        const auto start_routine = state.gpr[7];
-        const auto start_context = state.gpr[8];
-        const auto creation_flags = state.gpr[9];
+        // Xbox 360 ExCreateThread ABI: r6=start routine, r7=parameter,
+        // r8=creation flags, r9=processor affinity selector.
+        const auto start_routine = state.gpr[6];
+        const auto start_context = state.gpr[7];
+        const auto creation_flags = state.gpr[8];
+        const auto processor = state.gpr[9];
         constexpr std::uint32_t page_size =
             static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
         constexpr std::uint32_t default_stack = 64U * 1024U;
         constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
 
         if (start_routine == 0 || start_routine > UINT32_MAX ||
-            creation_flags != 0 || requested_stack > maximum_stack ||
+            creation_flags != 0 || processor > 5U ||
+            requested_stack > maximum_stack ||
             (handle_out == 0 && thread_id_out == 0)) {
             state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
             return;
