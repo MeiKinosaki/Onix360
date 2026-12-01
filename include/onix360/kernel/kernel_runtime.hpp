@@ -192,8 +192,12 @@ public:
         const auto current = threads_.current_id();
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
-        if (result == WaitResult::Blocked)
-            (void)threads_.block_current(live);
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
+            // Keep scheduler and synchronization state consistent if the
+            // scheduler cannot transition the current thread to Blocked.
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
         return result;
     }
     [[nodiscard]] bool release_guest_semaphore(
