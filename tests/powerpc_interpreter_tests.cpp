@@ -1216,6 +1216,25 @@ int main() {
     check(execute(s, vx_form(3, 1, 2, 1156)) == StepResult::Executed &&
           s.vr[3].lane[0] == (0xFF01FE02U | 0x01020304U), "VMX VOR executes");
     s.vr[1].lane = {
+        std::bit_cast<std::uint32_t>(1.5F),
+        std::bit_cast<std::uint32_t>(-2.0F),
+        std::bit_cast<std::uint32_t>(std::numeric_limits<float>::quiet_NaN()),
+        std::bit_cast<std::uint32_t>(4.0F)};
+    s.vr[2].lane = {
+        std::bit_cast<std::uint32_t>(2.5F),
+        std::bit_cast<std::uint32_t>(-3.0F),
+        std::bit_cast<std::uint32_t>(1.0F),
+        std::bit_cast<std::uint32_t>(-4.0F)};
+    check(execute(s, vx_form(7, 1, 2, 1034U)) == StepResult::Executed &&
+          std::bit_cast<float>(s.vr[7].lane[0]) == 2.5F &&
+          std::bit_cast<float>(s.vr[7].lane[1]) == -2.0F,
+          "VMX VMAXFP selects the larger value in each lane");
+    check(execute(s, vx_form(8, 1, 2, 1098U)) == StepResult::Executed &&
+          std::bit_cast<float>(s.vr[8].lane[0]) == 1.5F &&
+          std::bit_cast<float>(s.vr[8].lane[1]) == -3.0F,
+          "VMX VMINFP selects the smaller value in each lane");
+
+    s.vr[1].lane = {
         std::bit_cast<std::uint32_t>(4.0F),
         std::bit_cast<std::uint32_t>(16.0F),
         std::bit_cast<std::uint32_t>(0.25F),
