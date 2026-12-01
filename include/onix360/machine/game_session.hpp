@@ -4,6 +4,7 @@
 #include "onix360/machine/xenon_core.hpp"
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/state/state_file.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -138,6 +139,66 @@ public:
             status_ = Status::GuestStopped;
         }
         return result;
+    }
+
+    [[nodiscard]] bool save_state(const std::filesystem::path& path,
+                                  std::string* error = nullptr) const {
+        if (status_ != Status::Running || !ram_) {
+            if (error) *error = "no running game session";
+            return false;
+        }
+        const auto machine = core_.capture_snapshot(*ram_);
+        state::Snapshot snapshot;
+        snapshot.cpu = machine.cpu;
+        snapshot.ram = machine.physical_memory.bytes;
+        snapshot.page_permissions = machine.physical_memory.page_permissions;
+        snapshot.address_space = machine.address_space;
+        snapshot.hashed_page_table = machine.hashed_page_table;
+        snapshot.mmu_enabled = machine.mmu_enabled;
+        snapshot.hashed_mmu_enabled = machine.hashed_mmu_enabled;
+        snapshot.execution_paused = machine.execution_paused;
+        snapshot.kernel = machine.kernel;
+        return state::StateFile::save(path.string(), snapshot, error);
+    }
+
+    [[nodiscard]] bool load_state(const std::filesystem::path& path,
+                                  std::string* error = nullptr) {
+        if (status_ != Status::Running || !ram_) {
+            if (error) *error = "no running game session";
+            return false;
+        }
+        state::Snapshot snapshot;
+        if (!state::StateFile::load(path.string(), snapshot, error)) return false;
+        if (snapshot.ram.size() != ram_->size()) {
+            if (error) *error = "save-state belongs to an incompatible RAM layout";
+            return false;
+        }
+        XenonCore::Snapshot machine;
+        machine.cpu = snapshot.cpu;
+        machine.physical_memory.bytes = std::move(snapshot.ram);
+        machine.physical_memory.page_permissions = std::move(snapshot.page_permissions);
+        machine.address_space = std::move(snapshot.address_space);
+        machine.hashed_page_table = std::move(snapshot.hashed_page_table);
+        machine.mmu_enabled = snapshot.mmu_enabled;
+        machine.hashed_mmu_enabled = snapshot.hashed_mmu_enabled;
+        machine.execution_paused = snapshot.execution_paused;
+        machine.kernel = std::move(snapshot.kernel);
+        if (!core_.restore_snapshot(machine, *ram_)) {
+            if (error) *error = "save-state machine snapshot failed validation";
+            return false;
+        }
+        if (error) error->clear();
+        return true;
+    }
+
+    void pause() noexcept {
+        if (status_ == Status::Running) core_.pause();
+    }
+    void resume() noexcept {
+        if (status_ == Status::Running) core_.resume();
+    }
+    [[nodiscard]] bool is_paused() const noexcept {
+        return status_ == Status::Running && core_.is_paused();
     }
 
     void stop() noexcept {
