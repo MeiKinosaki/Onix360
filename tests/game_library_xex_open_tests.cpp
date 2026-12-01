@@ -49,6 +49,19 @@ int main() {
     auto bad = valid_xex(); bad[0]='N'; write(bad_magic, bad);
     auto mismatch = valid_xex(); be32(mismatch, 0x300, 4); write(inconsistent, mismatch);
 
+    xex::FullXexImage memory_image{};
+    xex::LoadDiagnostics memory_diagnostics{};
+    check(xex::XexImageLoader::read_complete_bytes(
+        valid_xex(), memory_image, &memory_diagnostics) == xex::LoadError::None,
+        "in-memory XEX parser accepts valid executable bytes");
+    check(memory_image.header.entry_point == 0x82000000,
+        "in-memory XEX parser preserves entry point");
+    auto invalid_memory = valid_xex();
+    invalid_memory[0] = 'N';
+    check(xex::XexImageLoader::read_complete_bytes(
+        invalid_memory, memory_image, &memory_diagnostics) == xex::LoadError::InvalidHeader,
+        "in-memory XEX parser rejects invalid magic");
+
     const auto library = storage::GameLibrary::scan(root);
     check(library.size() == 4, "library discovers all XEX test fixtures");
     xex::FullXexImage output{};
