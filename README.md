@@ -7,6 +7,12 @@
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
+## Validação complementar da v1.0.12b
+
+- Corrigido o rollback da espera de semáforo: se o scheduler não conseguir bloquear a thread convidada, a inscrição dessa thread na fila de espera é cancelada e o runtime retorna `InvalidObject`, evitando deixar uma espera órfã.
+- CI do commit `e89872f` concluída com sucesso em Windows e Ubuntu. No Windows passaram Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil; no Ubuntu passaram Configure, Build e Test (etapas específicas de Windows foram ignoradas).
+- Esta validação confirma compilação e testes automatizados do estado atual; não comprova boot de XEX nem execução de jogos comerciais.
+
 ## Marco v1.0.12b
 
 - Progresso global registrado: **73%**.
