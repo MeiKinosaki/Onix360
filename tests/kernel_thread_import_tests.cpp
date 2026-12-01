@@ -73,7 +73,7 @@ int main() {
     core.state.reset(0x82000100U);
     core.state.lr = caller_return;
     core.state.gpr[3] = handle_out;
-    core.state.gpr[4] = 0U;
+    core.state.gpr[4] = 0x8000U; // 32 KiB guest stack
     core.state.gpr[5] = thread_id_out;
     core.state.gpr[6] = 0U; // no XAPI startup wrapper
     core.state.gpr[7] = start_routine;
@@ -113,7 +113,7 @@ int main() {
     if (!runtime.yield_guest_thread(core.state) ||
         core.state.pc != start_routine ||
         core.state.gpr[3] != start_context ||
-        core.state.gpr[1] == 0U || (core.state.gpr[1] & 15U) != 0U ||
+        core.state.gpr[1] != 0x90027FF0U || (core.state.gpr[1] & 15U) != 0U ||
         core.state.lr != exit_thunk_guest) {
         std::cerr << "Scheduler did not restore the expected guest entry context\n";
         return EXIT_FAILURE;
@@ -133,6 +133,45 @@ int main() {
         heap.free_bytes() != heap.size() ||
         core.state.pc != caller_return) {
         std::cerr << "Guest return thunk did not terminate and clean up the thread\n";
+        return EXIT_FAILURE;
+    }
+
+    // Verify the optional XAPI startup wrapper receives StartAddress in
+    // r3 and StartContext in r4, matching the Xbox 360 ExCreateThread ABI.
+    core.state.pc = 0x82000100U;
+    core.state.lr = caller_return;
+    core.state.gpr[3] = handle_out;
+    core.state.gpr[4] = 0U;
+    core.state.gpr[5] = thread_id_out;
+    core.state.gpr[6] = 0x82000480U; // XapiThreadStartup
+    core.state.gpr[7] = start_routine;
+    core.state.gpr[8] = start_context;
+    core.state.gpr[9] = 0U;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != 0U ||
+        core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != caller_return ||
+        !runtime.yield_guest_thread(core.state) ||
+        core.state.pc != 0x82000480U ||
+        core.state.gpr[3] != start_routine ||
+        core.state.gpr[4] != start_context) {
+        std::cerr << "ExCreateThread did not initialize the XAPI startup wrapper ABI\\n";
+        return EXIT_FAILURE;
+    }
+    const auto xapi_thread_id = runtime.thread_scheduler().current_id();
+    if (!xapi_thread_id || *xapi_thread_id == thread_id) {
+        std::cerr << "XAPI startup thread did not receive a distinct scheduler ID\\n";
+        return EXIT_FAILURE;
+    }
+    core.state.pc = exit_thunk_guest; // model the startup wrapper returning
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.thread_scheduler().current_id() != parent_id ||
+        runtime.thread_scheduler().find(*xapi_thread_id)->status !=
+            kernel::ThreadStatus::Terminated ||
+        heap.allocation_count() != 0U ||
+        heap.free_bytes() != heap.size() ||
+        core.state.pc != caller_return) {
+        std::cerr << "XAPI startup thread did not exit and restore its caller\\n";
         return EXIT_FAILURE;
     }
 
