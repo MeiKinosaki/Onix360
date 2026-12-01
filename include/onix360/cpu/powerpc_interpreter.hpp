@@ -761,13 +761,19 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 state.set_condition_field(1, static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
             break;
         }
-        if (d.xo == 0U || d.xo == 32U) { // fcmpu / fcmpo
+        if (d.xo == 0U || d.xo == 32U) { // fcmpu / fcmpo.
             const unsigned bf = (instruction >> 23U) & 7U;
-            std::uint8_t field = 0x1U;
-            if (!std::isnan(a) && !std::isnan(b))
-                field = a < b ? 0x8U : (a > b ? 0x4U : 0x2U);
+            const bool unordered = std::isnan(a) || std::isnan(b);
+            const std::uint8_t field = unordered ? 0x1U
+                : (a < b ? 0x8U : (a > b ? 0x4U : 0x2U));
             state.set_condition_field(bf, field);
-            if (std::isnan(a) || std::isnan(b)) state.fpscr |= (1U << 3U);
+            if (unordered) {
+                state.fpscr |= (1U << 3U); // VXSNAN/VXVC summary subset.
+                if (d.xo == 32U) {
+                    // Ordered compare raises the invalid ordered-compare cause.
+                    state.fpscr |= 0xA0000080U; // FX | VX | VXVC.
+                }
+            }
             break;
         }
         if (d.xo == 846U) { // fcfid: convert signed 64-bit integer in FPR to double.
