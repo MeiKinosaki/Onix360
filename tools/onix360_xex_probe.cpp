@@ -97,9 +97,10 @@ int main(int argc, char** argv) {
     // by this emulator; unknown ordinals still fail closed in the resolver.
     kernel::KernelRuntime kernel;
     memory::AddressSpace guest_address_space;
+    xex::LoadDiagnostics load_diagnostics{};
     const auto validated = xex::XexImageLoader::load_validated(
         image, ram, kPhysicalBase, guest_base, crypto::XexKeySet::Retail,
-        &kernel, &guest_address_space);
+        &kernel, &guest_address_space, &load_diagnostics);
     if (!validated) {
         std::cerr << "XEX validation/load failed. Possible causes: unsupported "
                      "encryption/compression, page-hash mismatch, PE mapping failure, "
