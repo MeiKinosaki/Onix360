@@ -60,5 +60,25 @@ int main() {
               kernel::WaitResult::Acquired,
           "resumed worker acquires released semaphore token");
 
+    const auto auto_event = runtime.create_guest_event(false, false);
+    check(auto_event.has_value(), "creates auto-reset guest event");
+    live.pc = 0x8200200CU;
+    check(runtime.wait_guest_event(*auto_event, live) ==
+              kernel::WaitResult::Blocked &&
+          runtime.thread_scheduler().current_id() == parent,
+          "auto-reset event blocks current worker");
+    check(runtime.set_guest_event(*auto_event) &&
+          runtime.thread_scheduler().find(*worker_id)->status ==
+              kernel::ThreadStatus::Ready,
+          "auto-reset event grants and wakes one worker");
+    live.pc = 0x8200100CU;
+    check(runtime.yield_guest_thread(live) && live.pc == 0x8200200CU &&
+          runtime.wait_guest_event(*auto_event, live) ==
+              kernel::WaitResult::Acquired,
+          "resumed worker consumes auto-reset event grant");
+    check(runtime.close_guest_event(*auto_event) &&
+          runtime.close_guest_semaphore(*semaphore),
+          "closes idle guest synchronization objects");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
