@@ -121,12 +121,27 @@ public:
             const auto* thread = restored_threads.find(id);
             return thread && thread->status == ThreadStatus::Blocked;
         };
-        for (const auto& event : snapshot.synchronization.events)
+        const auto is_ready_thread = [&](std::uint32_t id) {
+            const auto* thread = restored_threads.find(id);
+            return thread && thread->status == ThreadStatus::Ready;
+        };
+        std::map<std::uint32_t, bool> referenced_waiters;
+        const auto validate_waiter = [&](std::uint32_t id, bool granted) {
+            if (!referenced_waiters.emplace(id, true).second) return false;
+            return granted ? is_ready_thread(id) : is_blocked_thread(id);
+        };
+        for (const auto& event : snapshot.synchronization.events) {
             for (const auto waiter : event.waiters)
-                if (!is_blocked_thread(waiter)) return false;
-        for (const auto& semaphore : snapshot.synchronization.semaphores)
+                if (!validate_waiter(waiter, false)) return false;
+            for (const auto granted : event.granted_waiters)
+                if (!validate_waiter(granted, true)) return false;
+        }
+        for (const auto& semaphore : snapshot.synchronization.semaphores) {
             for (const auto waiter : semaphore.waiters)
-                if (!is_blocked_thread(waiter)) return false;
+                if (!validate_waiter(waiter, false)) return false;
+            for (const auto granted : semaphore.granted_waiters)
+                if (!validate_waiter(granted, true)) return false;
+        }
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
         return true;
