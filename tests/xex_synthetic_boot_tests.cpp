@@ -261,6 +261,30 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Unknown kernel imports must fail closed and leave caller-visible
+    // MMU state untouched; failed staged loads must not leak PE mappings.
+    memory::PhysicalMemory rejected_ram(0x10000);
+    kernel::KernelRuntime rejected_kernel;
+    memory::AddressSpace rejected_address_space;
+    auto rejected_image = complete_image;
+    rejected_image.header.has_import_libraries = true;
+    xex::ImportLibraryRecord rejected_library{};
+    rejected_library.name = "xboxkrnl";
+    rejected_library.import_count = 2;
+    rejected_library.import_thunks = {0x82001040U, 0x82001044U};
+    rejected_image.imports.libraries.push_back(std::move(rejected_library));
+    // Unknown ordinal 0x124: no matching function export is registered.
+    put_be32(rejected_image.bytes, 0x300U + 0x200U + 0x40U, 0x00000124U);
+    put_be32(rejected_image.bytes, 0x300U + 0x200U + 0x44U, 0x01000124U);
+    if (xex::XexImageLoader::load_validated(
+            rejected_image, rejected_ram, 0x2000U, 0x82000000U,
+            crypto::XexKeySet::Retail, &rejected_kernel,
+            &rejected_address_space).has_value() ||
+        rejected_address_space.has_page_mapping(0x82001000U)) {
+        std::cerr << "Unknown XEX kernel import was accepted or leaked MMU mappings\\n";
+        return EXIT_FAILURE;
+    }
+
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;
 }
