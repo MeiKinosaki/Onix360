@@ -48,12 +48,6 @@ int main() {
     constexpr std::uint32_t start_context = 0xCAFEBABEU;
     constexpr std::uint64_t caller_return = 0x82000500U;
 
-    const auto parent_id = runtime.thread_scheduler().current_id();
-    if (!parent_id) {
-        std::cerr << "ExCreateThread did not adopt the calling guest thread\\n";
-        return EXIT_FAILURE;
-    }
-
     core.state.reset(0x82000100U);
     core.state.lr = caller_return;
     core.state.gpr[3] = handle_out;
@@ -69,6 +63,13 @@ int main() {
         std::cerr << "Invalid ExCreateThread flags were not rejected safely\n";
         return EXIT_FAILURE;
     }
+
+    const auto parent_id = runtime.thread_scheduler().current_id();
+    if (!parent_id) {
+        std::cerr << "ExCreateThread did not adopt the calling guest thread\\n";
+        return EXIT_FAILURE;
+    }
+
 
     core.state.reset(0x82000100U);
     core.state.lr = caller_return;
