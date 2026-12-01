@@ -182,11 +182,19 @@ public:
     }
 
     [[nodiscard]] bool close_event(std::uint32_t id) noexcept {
-        return events_.erase(id) == 1U;
+        const auto it = events_.find(id);
+        if (it == events_.end() || !it->second.waiters.empty() ||
+            !it->second.granted_waiters.empty()) return false;
+        events_.erase(it);
+        return true;
     }
 
     [[nodiscard]] bool close_semaphore(std::uint32_t id) noexcept {
-        return semaphores_.erase(id) == 1U;
+        const auto it = semaphores_.find(id);
+        if (it == semaphores_.end() || !it->second.waiters.empty() ||
+            !it->second.granted_waiters.empty()) return false;
+        semaphores_.erase(it);
+        return true;
     }
 
     [[nodiscard]] bool reset_event(std::uint32_t id) noexcept {
