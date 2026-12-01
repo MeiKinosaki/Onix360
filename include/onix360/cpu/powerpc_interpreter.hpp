@@ -781,7 +781,15 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 if (d.xo == 14U) {
                     // FPSCR[RN]: nearest-even, toward zero, +infinity, -infinity.
                     switch (state.fpscr & 3U) {
-                    case 0U: rounded = std::nearbyint(source); break;
+                    case 0U: {
+                        const double lower = std::floor(source);
+                        const double fraction = source - lower;
+                        if (fraction < 0.5) rounded = lower;
+                        else if (fraction > 0.5) rounded = lower + 1.0;
+                        else rounded = std::fmod(lower, 2.0) == 0.0
+                            ? lower : lower + 1.0;
+                        break;
+                    }
                     case 1U: rounded = std::trunc(source); break;
                     case 2U: rounded = std::ceil(source); break;
                     case 3U: rounded = std::floor(source); break;
