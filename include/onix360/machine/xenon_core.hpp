@@ -496,13 +496,12 @@ struct XenonCore {
             return RunResult::ExceptionTaken;
         }
         if (instruction == 0x44000042U) { // sc 2: XEX kernel import thunk
-            const auto previous_thread = kernel_runtime
-                ? kernel_runtime->thread_scheduler().current_id() : std::nullopt;
+            const auto call_pc = state.pc;
             if (kernel_runtime && kernel_runtime->dispatch_import_thunk(state.pc, state)) {
-                const auto current_thread = kernel_runtime->thread_scheduler().current_id();
-                // A thread-exit service may have switched the live CPU context.
-                // Do not advance the newly scheduled thread past its entry PC.
-                if (current_thread == previous_thread) state.pc += 4U;
+                // Thread services may replace the live context. Advance only
+                // when the handler left the caller's PC untouched (including
+                // a final thread exit with no runnable context).
+                if (state.pc == call_pc) state.pc += 4U;
                 return RunResult::Executed;
             }
             state.raise_exception(0xC00U);
