@@ -340,7 +340,7 @@ private:
   if (pressed(input::GameAction::Confirm)) {
    if (session_menu_open_) activate_session_menu(h);
    else if (selected_nav_ == 6) DestroyWindow(h);
-   else if (selected_nav_ == 1) open_game_dialog(h);
+   else if (selected_nav_ == 1) open_iso_dialog(h);
    InvalidateRect(h, nullptr, FALSE);
   }
   previous_controller_actions_ = current;
