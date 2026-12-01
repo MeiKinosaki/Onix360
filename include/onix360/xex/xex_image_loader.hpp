@@ -34,6 +34,7 @@ enum class LoadError : std::uint8_t {
     SecurityInfoInvalid,
     FileFormatInfoInvalid,
     ImportTableInvalid,
+    ImportResolutionFailed,
 };
 
 struct LaunchPlan {
@@ -189,8 +190,10 @@ public:
                     load_diagnostics->error = LoadError::PeMappingFailed;
                     break;
                 case LoadStage::ImportDecode:
-                case LoadStage::ImportResolve:
                     load_diagnostics->error = LoadError::ImportTableInvalid;
+                    break;
+                case LoadStage::ImportResolve:
+                    load_diagnostics->error = LoadError::ImportResolutionFailed;
                     break;
                 case LoadStage::Commit:
                     load_diagnostics->error = LoadError::ImageNotMapped;
