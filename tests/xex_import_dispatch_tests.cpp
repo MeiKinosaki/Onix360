@@ -73,6 +73,60 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Exercise imported kernel heap services through the same guest SC2
+    // thunk path used by XEX images, including the guest-visible return.
+    kernel::KernelHeap guest_heap(ram, 0x3000U, 0x0800U);
+    if (!runtime.register_kernel_heap_exports(
+            guest_heap, 0x0050U, 0x0051U, 0x1900U, 0x1920U, ram)) {
+        std::cerr << "Could not register guest kernel heap exports\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array heap_imports{
+        kernel::XexImport{"xboxkrnl.exe", 0x0009U, 0x82000140U,
+            kernel::ImportKind::Function, 0x82000180U},
+        kernel::XexImport{"xboxkrnl.exe", 0x000FU, 0x82000160U,
+            kernel::ImportKind::Function, 0x82000184U}
+    };
+    if (runtime.resolve_imports_virtual(heap_imports, core.address_space, ram) !=
+        kernel::ImportResolveError::None) {
+        std::cerr << "Kernel heap XEX imports did not resolve\\n";
+        return EXIT_FAILURE;
+    }
+
+    constexpr std::uint64_t heap_return_address = 0x82000220U;
+    core.state.reset(0x82000140U);
+    core.state.lr = heap_return_address;
+    core.state.gpr[3] = 0U;       // NonPagedPool
+    core.state.gpr[4] = 0x80U;    // 128 bytes
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != guest_heap.base() ||
+        guest_heap.allocation_count() != 1U ||
+        core.state.pc != 0x82000144U) {
+        std::cerr << "Imported ExAllocatePool did not allocate guest RAM\\n";
+        return EXIT_FAILURE;
+    }
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != heap_return_address) {
+        std::cerr << "ExAllocatePool thunk did not return to its guest caller\\n";
+        return EXIT_FAILURE;
+    }
+
+    const auto allocated_guest_address = core.state.gpr[3];
+    core.state.pc = 0x82000160U;
+    core.state.lr = heap_return_address + 4U;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != allocated_guest_address ||
+        guest_heap.allocation_count() != 0U ||
+        guest_heap.free_bytes() != guest_heap.size()) {
+        std::cerr << "Imported ExFreePool did not release guest RAM\\n";
+        return EXIT_FAILURE;
+    }
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != heap_return_address + 4U) {
+        std::cerr << "ExFreePool thunk did not return to its guest caller\\n";
+        return EXIT_FAILURE;
+    }
+
     // Failed executable mappings must identify the exact XEX import so the
     // Forza probe can report the blocker instead of only a numeric error.
     const std::array unmapped_import{
