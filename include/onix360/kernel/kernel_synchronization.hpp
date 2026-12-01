@@ -186,6 +186,21 @@ public:
         if (it == semaphores_.end()) return std::nullopt;
         return it->second.waiters.size();
     }
+    [[nodiscard]] std::optional<std::vector<std::uint32_t>> event_waiters(
+        std::uint32_t id) const {
+        const auto it = events_.find(id);
+        if (it == events_.end()) return std::nullopt;
+        return std::vector<std::uint32_t>(it->second.waiters.begin(),
+            it->second.waiters.end());
+    }
+
+    [[nodiscard]] std::optional<std::vector<std::uint32_t>> semaphore_waiters(
+        std::uint32_t id) const {
+        const auto it = semaphores_.find(id);
+        if (it == semaphores_.end()) return std::nullopt;
+        return std::vector<std::uint32_t>(it->second.waiters.begin(),
+            it->second.waiters.end());
+    }
 
     [[nodiscard]] bool close_event(std::uint32_t id) noexcept {
         const auto it = events_.find(id);
