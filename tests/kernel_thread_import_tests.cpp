@@ -1,0 +1,133 @@
+#include "onix360/machine/xenon_core.hpp"
+#include "onix360/kernel/kernel_heap.hpp"
+#include "onix360/kernel/kernel_runtime.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+
+int main() {
+    using namespace onix360;
+    memory::PhysicalMemory ram(0x200000U);
+    machine::XenonCore core;
+    kernel::KernelRuntime runtime;
+    core.attach_kernel_runtime(runtime);
+
+    if (core.map_guest_page(0x82000000U, 0x1000U, 7U) !=
+        memory::MemoryResult::Ok) {
+        std::cerr << "Could not map guest code/data page\n";
+        return EXIT_FAILURE;
+    }
+
+    kernel::KernelHeap heap(ram, 0x20000U, 0x100000U);
+    constexpr std::uint16_t create_service = 0x0060U;
+    constexpr std::uint16_t exit_service = 0x0061U;
+    constexpr std::uint32_t create_stub_physical = 0x1800U;
+    constexpr std::uint32_t exit_thunk_guest = 0x82000300U;
+    if (!runtime.register_kernel_thread_exports(heap, create_service,
+            exit_service, create_stub_physical, exit_thunk_guest, ram,
+            core.address_space)) {
+        std::cerr << "Could not register ExCreateThread guest export\n";
+        return EXIT_FAILURE;
+    }
+
+    const std::array imports{
+        kernel::XexImport{"xboxkrnl.exe", 0x000DU, 0x82000100U,
+            kernel::ImportKind::Function, 0x82000120U}
+    };
+    if (runtime.resolve_imports_virtual(imports, core.address_space, ram) !=
+        kernel::ImportResolveError::None) {
+        std::cerr << "Could not resolve ExCreateThread XEX import\n";
+        return EXIT_FAILURE;
+    }
+
+    constexpr std::uint32_t handle_out = 0x82000040U;
+    constexpr std::uint32_t thread_id_out = 0x82000044U;
+    constexpr std::uint32_t start_routine = 0x82000400U;
+    constexpr std::uint32_t start_context = 0xCAFEBABEU;
+    constexpr std::uint64_t caller_return = 0x82000500U;
+
+    core.state.reset(0x82000100U);
+    core.state.lr = caller_return;
+    core.state.gpr[3] = handle_out;
+    core.state.gpr[4] = 0U; // default stack size
+    core.state.gpr[5] = thread_id_out;
+    core.state.gpr[7] = start_routine;
+    core.state.gpr[8] = start_context;
+    core.state.gpr[9] = 1U; // unsupported creation flags
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != 0xC000000DU ||
+        heap.allocation_count() != 0U) {
+        std::cerr << "Invalid ExCreateThread flags were not rejected safely\n";
+        return EXIT_FAILURE;
+    }
+
+    core.state.reset(0x82000100U);
+    core.state.lr = caller_return;
+    core.state.gpr[3] = handle_out;
+    core.state.gpr[4] = 0U;
+    core.state.gpr[5] = thread_id_out;
+    core.state.gpr[7] = start_routine;
+    core.state.gpr[8] = start_context;
+    core.state.gpr[9] = 0U;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != 0U || heap.allocation_count() != 1U) {
+        std::cerr << "ExCreateThread did not create a guest thread and stack\n";
+        return EXIT_FAILURE;
+    }
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != caller_return) {
+        std::cerr << "ExCreateThread import thunk did not return to its caller\n";
+        return EXIT_FAILURE;
+    }
+
+    std::array<std::uint8_t, 4> handle_bytes{};
+    std::array<std::uint8_t, 4> id_bytes{};
+    if (ram.read(0x1040U, handle_bytes) != memory::MemoryResult::Ok ||
+        ram.read(0x1044U, id_bytes) != memory::MemoryResult::Ok) {
+        std::cerr << "Could not read guest thread identifiers\n";
+        return EXIT_FAILURE;
+    }
+    const auto decode_be32 = [](const std::array<std::uint8_t,4>& bytes) {
+        return (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+            (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+            (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+            static_cast<std::uint32_t>(bytes[3]);
+    };
+    const auto handle = decode_be32(handle_bytes);
+    const auto thread_id = decode_be32(id_bytes);
+    if (handle == 0U || handle != thread_id) {
+        std::cerr << "Guest thread handle and ID outputs are inconsistent\n";
+        return EXIT_FAILURE;
+    }
+
+    if (!runtime.schedule_guest_thread(core.state) ||
+        core.state.pc != start_routine ||
+        core.state.gpr[3] != start_context ||
+        core.state.gpr[1] == 0U || (core.state.gpr[1] & 15U) != 0U ||
+        core.state.lr != exit_thunk_guest) {
+        std::cerr << "Scheduler did not restore the expected guest entry context\n";
+        return EXIT_FAILURE;
+    }
+    const auto* running = runtime.thread_scheduler().find(thread_id);
+    if (!running || running->status != kernel::ThreadStatus::Running) {
+        std::cerr << "Created guest thread is not in the running state\n";
+        return EXIT_FAILURE;
+    }
+
+    core.state.pc = exit_thunk_guest;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.thread_scheduler().current_id().has_value() ||
+        runtime.thread_scheduler().find(thread_id)->status !=
+            kernel::ThreadStatus::Terminated ||
+        heap.allocation_count() != 0U ||
+        heap.free_bytes() != heap.size() ||
+        core.state.pc != exit_thunk_guest) {
+        std::cerr << "Guest return thunk did not terminate and clean up the thread\n";
+        return EXIT_FAILURE;
+    }
+
+    std::cout << "Onix360 ExCreateThread guest import, scheduling and exit test passed\n";
+    return EXIT_SUCCESS;
+}
