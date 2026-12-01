@@ -63,6 +63,15 @@ int main() {
         ++failures;
     }
 
+    const auto sparse_fragments = root / "SparseFragments";
+    std::filesystem::create_directories(sparse_fragments, ec);
+    touch(sparse_fragments / "Data0000");
+    touch(sparse_fragments / "Data0002");
+    if (!onix360::storage::ContentLoader::find_god_data_chunks(sparse_fragments).empty()) {
+        std::cerr << "GOD fragment sequence with a missing index was accepted\\n";
+        ++failures;
+    }
+
     touch(fragment_order / "Data02");
     if (!onix360::storage::ContentLoader::find_god_data_chunks(fragment_order).empty()) {
         std::cerr << "Ambiguous duplicate GOD fragment index was accepted\\n";
