@@ -82,9 +82,11 @@ public:
                 return {};
             }
         }
+        std::size_t expected_index = 0;
         for (const auto& [index, path] : ordered) {
-            (void)index;
+            if (index != expected_index) return {};
             chunks.push_back(path);
+            ++expected_index;
         }
         return chunks;
     }
