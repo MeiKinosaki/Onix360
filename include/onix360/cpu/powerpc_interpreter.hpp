@@ -678,6 +678,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         switch (fp_xo) {
         case 18: value = a / b; break; // fdivs
         case 20: value = a - b; break; // fsubs
+        case 22: value = std::sqrt(a); break; // fsqrts
         case 21: value = a + b; break; // fadds
         case 25: { // fmuls: FRC is encoded separately from FRB.
             const unsigned frc = (instruction >> 6U) & 0x1FU;
@@ -826,6 +827,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         switch (fp_xo) {
         case 12: value = static_cast<double>(static_cast<float>(a)); break; // frsp
         case 18: value = a / b; break; // fdiv
+        case 22: value = std::sqrt(a); break; // fsqrt
         case 20: value = a - b; break; // fsub
         case 21: value = a + b; break; // fadd
         case 25: { const unsigned frc = (instruction >> 6U) & 0x1FU;
