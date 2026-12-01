@@ -532,6 +532,52 @@ public:
         return read_complete_diagnostic(path, output, diagnostics);
     }
 
+    // Parses an XEX already extracted from a mounted game-disc image.
+    // The caller owns the bounded byte buffer; no temporary host file is needed.
+    [[nodiscard]] static LoadError read_complete_bytes(
+        const std::vector<std::uint8_t>& bytes, FullXexImage& output,
+        LoadDiagnostics* diagnostics_out = nullptr) {
+        LoadDiagnostics local{};
+        auto& diagnostics = diagnostics_out ? *diagnostics_out : local;
+        diagnostics = {};
+        const auto fail = [&](LoadError error) {
+            diagnostics.error = error;
+            return error;
+        };
+        if (bytes.size() < 24 || bytes.size() > kMaximumImageSize)
+            return fail(LoadError::InvalidFileSize);
+        diagnostics.file_size = bytes.size();
+        FullXexImage parsed{};
+        parsed.bytes = bytes;
+        diagnostics.header_result = parse_header(
+            parsed.bytes, parsed.header, parsed.bytes.size());
+        if (diagnostics.header_result != ParseResult::Ok)
+            return fail(LoadError::InvalidHeader);
+        diagnostics.security_result = parse_security_info(
+            parsed.bytes, parsed.header.security_info_offset, parsed.security);
+        if (diagnostics.security_result != SecurityParseError::Ok)
+            return fail(LoadError::SecurityInfoInvalid);
+        diagnostics.format_info_offset = parsed.header.file_format_info_offset;
+        diagnostics.format_result = parse_file_format_info(
+            parsed.bytes, parsed.header, parsed.format);
+        if (diagnostics.format_result != FormatParseResult::Ok)
+            return fail(LoadError::FileFormatInfoInvalid);
+        diagnostics.format_info_size = parsed.format.info_size;
+        diagnostics.image_size = parsed.format.image_size;
+        diagnostics.encryption = parsed.format.encryption;
+        diagnostics.compression = parsed.format.compression;
+        if (parsed.security.image_size != parsed.format.image_size)
+            return fail(LoadError::SecurityInfoInvalid);
+        if (parsed.header.has_import_libraries) {
+            diagnostics.import_result = parse_import_table(
+                parsed.bytes, parsed.header, parsed.imports);
+            if (diagnostics.import_result != ImportTableError::Ok)
+                return fail(LoadError::ImportTableInvalid);
+        }
+        output = std::move(parsed);
+        return fail(LoadError::None);
+    }
+
     // Normal/LZX transformation followed by mandatory page-hash verification.
     // No output is exposed unless both the block chain and image page digests pass.
     [[nodiscard]] static NormalTransformError transform_normal_lzx_verified(
