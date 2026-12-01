@@ -28,12 +28,26 @@ std::uint32_t read_le32(const std::vector<std::uint8_t>& bytes, std::size_t at) 
 
 int main(int argc, char** argv) {
     using namespace onix360;
-    if (argc != 2) {
-        std::cerr << "Usage: Onix360-XEX-Probe <game-or-homebrew.xex>\n";
+    if (argc != 2 && argc != 3) {
+        std::cerr << "Usage: Onix360-XEX-Probe <game-or-homebrew.xex> [instruction-budget]\n";
         return 2;
     }
 
-    const std::filesystem::path path = std::filesystem::u8path(argv[1]);
+    std::size_t instruction_budget = kDefaultInstructionBudget;
+    if (argc == 3) {
+        errno = 0;
+        char* end = nullptr;
+        const auto parsed = std::strtoull(argv[2], &end, 10);
+        if (errno != 0 || end == argv[2] || *end != '\0' ||
+            parsed == 0 || parsed > kMaximumInstructionBudget) {
+            std::cerr << "Invalid instruction budget; use a value from 1 to "
+                      << kMaximumInstructionBudget << ".\n";
+            return 2;
+        }
+        instruction_budget = static_cast<std::size_t>(parsed);
+    }
+
+    const std::filesystem::path path(argv[1]);
     xex::FullXexImage image{};
     xex::LoadDiagnostics diagnostics{};
     const auto read_result = xex::XexImageLoader::read_complete_diagnostic(
@@ -140,7 +154,7 @@ int main(int argc, char** argv) {
               << "RSA signature: NOT VERIFIED\n"
               << "Kernel/XAM exports: partial implementation; unresolved imports stop loading\n"
               << "GPU: software PM4 scaffold only; native Xenos shaders unavailable\n"
-              << "Executing at most " << kInstructionBudget << " Xenon instructions...\n";
+              << "Executing at most " << instruction_budget << " Xenon instructions...\n";
 
     const auto batch = core.run(ram, instruction_budget);
     std::cout << "Instructions executed: " << batch.instructions_executed << "\n"
