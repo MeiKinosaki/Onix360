@@ -888,6 +888,18 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
             break;
         }
+        if (d.xo == 24U || d.xo == 26U) { // fres / frsqrte estimate operations.
+            const float input = static_cast<float>(a);
+            const float estimate = d.xo == 24U
+                ? (1.0F / input)
+                : (1.0F / std::sqrt(input));
+            state.fpr[d.rt] = std::bit_cast<std::uint64_t>(
+                static_cast<double>(estimate));
+            if ((instruction & 1U) != 0)
+                state.set_condition_field(1,
+                    static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
+            break;
+        }
         // Unary X-form operations use the full 10-bit XO, not the
         // five-bit A-form arithmetic XO field.
         if (d.xo == 40U || d.xo == 72U ||
