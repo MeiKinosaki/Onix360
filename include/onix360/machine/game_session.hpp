@@ -85,8 +85,11 @@ public:
             return result;
         }
         disc::XdvdfsFileEntry executable{};
-        if (!iso.find_file("default.xex", executable) || executable.is_directory ||
-            executable.size == 0 || executable.size > 128U * 1024U * 1024U) {
+        bool found = iso.find_root_file("default.xex", executable);
+        if (!found) found = iso.find_file("default.xex", executable);
+        if (!found) found = iso.find_file("Content/default.xex", executable);
+        if (!found || executable.is_directory || executable.size == 0 ||
+            executable.size > xex::XexImageLoader::kMaximumImageSize) {
             stop();
             status_ = Status::LoadFailed;
             result.status = status_;
