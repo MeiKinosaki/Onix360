@@ -769,7 +769,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             if (std::isnan(a) || std::isnan(b)) state.fpscr |= (1U << 3U);
             break;
         }
-        if (d.xo == 15U) { // fctiwz: convert FRA to signed word, rounding toward zero.
+        if (d.xo == 14U || d.xo == 15U) { // fctiw / fctiwz.
             const double source = std::bit_cast<double>(state.fpr[d.ra]);
             constexpr std::uint64_t integer_word_prefix = 0xFFF8000000000000ULL;
             constexpr std::uint64_t integer_indefinite =
@@ -777,9 +777,21 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             std::uint64_t converted = integer_indefinite;
             if (std::isfinite(source) &&
                 source >= -2147483648.0 && source < 2147483648.0) {
-                const auto integer = static_cast<std::int32_t>(std::trunc(source));
-                converted = integer_word_prefix |
-                    static_cast<std::uint32_t>(integer);
+                double rounded = std::trunc(source);
+                if (d.xo == 14U) {
+                    // FPSCR[RN]: nearest-even, toward zero, +infinity, -infinity.
+                    switch (state.fpscr & 3U) {
+                    case 0U: rounded = std::nearbyint(source); break;
+                    case 1U: rounded = std::trunc(source); break;
+                    case 2U: rounded = std::ceil(source); break;
+                    case 3U: rounded = std::floor(source); break;
+                    }
+                }
+                if (rounded >= -2147483648.0 && rounded < 2147483648.0) {
+                    const auto integer = static_cast<std::int32_t>(rounded);
+                    converted = integer_word_prefix |
+                        static_cast<std::uint32_t>(integer);
+                }
             }
             state.fpr[d.rt] = converted;
             if ((instruction & 1U) != 0)
