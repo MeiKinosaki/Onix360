@@ -132,7 +132,11 @@ private:
     } else if (self->session_menu_open_ && w == VK_RETURN) {
      self->activate_session_menu(h);
     }
-    else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
+    else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') {
+     if (GetKeyState(VK_SHIFT) & 0x8000) self->open_xex_dialog(h);
+     else self->open_iso_dialog(h);
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_RETURN && self->selected_nav_ == 6) DestroyWindow(h);
     else if (w == 'F' && !self->selected_game_path_.empty()) {
@@ -182,9 +186,10 @@ private:
    case WM_LBUTTONDOWN: {
     const int x = static_cast<short>(LOWORD(l));
     const int y = static_cast<short>(HIWORD(l));
-    if (y >= 82 && y < 126 && x >= 245 && x < 410) { self->open_game_dialog(h); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 420 && x < 590) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 600 && x < 760) { DestroyWindow(h); }
+    if (y >= 82 && y < 126 && x >= 245 && x < 405) { self->open_iso_dialog(h); InvalidateRect(h, nullptr, FALSE); }
+    else if (y >= 82 && y < 126 && x >= 410 && x < 570) { self->open_xex_dialog(h); InvalidateRect(h, nullptr, FALSE); }
+    else if (y >= 82 && y < 126 && x >= 575 && x < 735) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
+    else if (y >= 82 && y < 126 && x >= 740 && x < 880) { DestroyWindow(h); }
     else if (self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
@@ -376,30 +381,38 @@ private:
   InvalidateRect(h, nullptr, FALSE);
  }
 
- void open_game_dialog(HWND owner) {
+ void open_iso_dialog(HWND owner) {
   std::array<wchar_t, 32768> filename{};
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
   dialog.hwndOwner = owner;
-  dialog.lpstrFilter = L"Jogos Xbox 360 (*.xex;*.iso)\0*.xex;*.iso\0Executaveis XEX (*.xex)\0*.xex\0Imagens ISO (*.iso)\0*.iso\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFilter = L"Imagens de disco Xbox 360 (*.iso)\0*.iso\0Todos os arquivos (*.*)\0*.*\0";
   dialog.lpstrFile = filename.data();
   dialog.nMaxFile = static_cast<DWORD>(filename.size());
   dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
-  dialog.lpstrTitle = L"Selecionar jogo - Onix360";
+  dialog.lpstrTitle = L"Abrir imagem ISO - Onix360";
   if (!GetOpenFileNameW(&dialog)) return;
   const std::filesystem::path selected(filename.data());
-  auto extension = selected.extension().wstring();
-  std::transform(extension.begin(), extension.end(), extension.begin(),
-      [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-  if (extension == L".xex") {
-   xex_message_ = xex_diagnostic_message(selected);
-  } else if (extension == L".iso") {
-   xex_message_ = L"ISO selecionado: " + selected.filename().wstring() + L". Montagem e execucao ainda nao conectadas.";
-  } else {
-   xex_message_ = L"Formato selecionado ainda nao suportado.";
-  }
   selected_game_path_ = selected;
   selected_nav_ = 1;
+  xex_message_ = L"ISO selecionada independentemente: " + selected.filename().wstring() +
+      L". A imagem sera tratada como disco; nao sera exigido XEX externo.";
+ }
+ void open_xex_dialog(HWND owner) {
+  std::array<wchar_t, 32768> filename{};
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"Executaveis Xbox 360 (*.xex)\0*.xex\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+  dialog.lpstrTitle = L"Abrir executavel XEX - Onix360";
+  if (!GetOpenFileNameW(&dialog)) return;
+  const std::filesystem::path selected(filename.data());
+  selected_game_path_ = selected;
+  selected_nav_ = 1;
+  xex_message_ = xex_diagnostic_message(selected);
  }
  void stop_emulation() {
   emulation_status_ = L"Nenhuma sessao de jogo esta em execucao.";
@@ -691,9 +704,10 @@ private:
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
   draw_text(dc, 252, 78, L"XBased-style | Onix360", RGB(130, 205, 225));
-  panel(dc, 250, 82, 155, 40, RGB(0, 105, 145)); draw_text(dc, 263, 94, L"ABRIR JOGO", RGB(255,255,255));
-  panel(dc, 420, 82, 165, 40, RGB(115, 75, 35)); draw_text(dc, 432, 94, L"ENCERRAR JOGO", RGB(255,255,255));
-  panel(dc, 600, 82, 145, 40, RGB(105, 45, 55)); draw_text(dc, 612, 94, L"SAIR", RGB(255,255,255));
+  panel(dc, 245, 82, 160, 40, RGB(0, 105, 145)); draw_text(dc, 258, 94, L"ABRIR ISO", RGB(255,255,255));
+  panel(dc, 410, 82, 160, 40, RGB(0, 125, 155)); draw_text(dc, 423, 94, L"ABRIR XEX", RGB(255,255,255));
+  panel(dc, 575, 82, 160, 40, RGB(115, 75, 35)); draw_text(dc, 588, 94, L"ENCERRAR JOGO", RGB(255,255,255));
+  panel(dc, 740, 82, 140, 40, RGB(105, 45, 55)); draw_text(dc, 752, 94, L"SAIR", RGB(255,255,255));
   panel(dc, 250, 125, r.right - 280, 135, RGB(23, 43, 62));
 
   if (selected_nav_ == 6) {
@@ -717,7 +731,7 @@ private:
    draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
        L" | USB: " + std::to_wstring(usb_roots_.size()) +
        L" | Estados salvos: 10 slots CPU/RAM").c_str(), RGB(105, 225, 245));
-   draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir jogo | F5 atualizar | ESC menu da sessao | F6 encerrar", RGB(140, 165, 188));
+   draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
    if (!selected_game_path_.empty()) {
@@ -847,7 +861,7 @@ private:
     draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
    draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
   }
-  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir jogo | F6 encerrar emulacao | ESC menu da sessao", RGB(110, 135, 158));
+  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (session_menu_open_) {
    panel(dc, 0, 0, r.right, r.bottom, RGB(5, 9, 16));
    panel(dc, 260, 70, 620, r.bottom - 140, RGB(19, 31, 47));
