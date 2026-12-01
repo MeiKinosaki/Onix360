@@ -5,6 +5,7 @@
 #include "onix360/xex/xex_image_loader.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
