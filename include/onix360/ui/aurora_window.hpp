@@ -21,6 +21,7 @@
 #include "onix360/storage/game_library.hpp"
 #include "onix360/storage/removable_storage.hpp"
 #include "onix360/storage/content_library.hpp"
+#include "onix360/storage/stfs_package.hpp"
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
 #include "onix360/ui/settings_store.hpp"
@@ -79,7 +80,7 @@ public:
 private:
 
  enum MenuCommand : UINT {
-  CmdOpenIso = 41001, CmdOpenXex, CmdRefresh, CmdExit,
+  CmdOpenIso = 41001, CmdOpenXex, CmdOpenContent, CmdRefresh, CmdExit,
   CmdBoot = 41010, CmdStop, CmdPause,
   CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
@@ -137,6 +138,7 @@ private:
   switch (command) {
    case CmdOpenIso: open_iso_dialog(h); break;
    case CmdOpenXex: open_xex_dialog(h); break;
+   case CmdOpenContent: open_content_dialog(h); break;
    case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(rom_root_); break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
@@ -545,6 +547,68 @@ private:
    xex_message_ = result.load_error == xex::LoadError::None
        ? emulation_status_ : emulation_status_ + L" Erro do loader: " +
          std::to_wstring(static_cast<unsigned>(result.load_error));
+  }
+ }
+ void open_content_dialog(HWND owner) {
+  std::array<wchar_t, 32768> filename{};
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"Pacotes Xbox 360 Content (*.con;*.live;*.pirs)\0*.con;*.live;*.pirs\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+  dialog.lpstrTitle = L"Abrir jogo Content Xbox 360 - Onix360";
+  if (!GetOpenFileNameW(&dialog)) return;
+
+  const std::filesystem::path selected(filename.data());
+  selected_game_path_ = selected;
+  selected_nav_ = 2;
+  const auto package = storage::StfsPackageParser::parse(selected);
+  if (!package) {
+   xex_message_ = L"Pacote Content invalido ou formato ainda nao suportado.";
+   return;
+  }
+  const auto table = storage::StfsPackageParser::read_file_table(selected, package.header);
+  if (!table) {
+   xex_message_ = L"Pacote reconhecido, mas a tabela STFS nao pode ser montada neste formato.";
+   return;
+  }
+
+  const storage::StfsFileEntry* executable = nullptr;
+  for (const auto& entry : table.entries) {
+   if (!entry.directory && entry.name.size() == 11) {
+    std::string name = entry.name;
+    std::transform(name.begin(), name.end(), name.begin(),
+       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (name == "default.xex") { executable = &entry; break; }
+   }
+  }
+  if (!executable) {
+   const auto title = package.header.title_name.empty()
+       ? selected.filename().wstring()
+       : std::wstring(package.header.title_name.begin(), package.header.title_name.end());
+   xex_message_ = L"Content identificado: " + title +
+       L". O pacote nao contem default.xex na tabela principal; DLC e atualizacoes nao iniciam como jogos.";
+   return;
+  }
+
+  storage::StfsParseError read_error{};
+  auto bytes = storage::StfsPackageParser::read_file(selected, package.header,
+                                                       *executable, read_error);
+  if (read_error != storage::StfsParseError::None || bytes.empty()) {
+   xex_message_ = L"Falha ao ler default.xex do pacote STFS. Codigo: " +
+       std::to_wstring(static_cast<unsigned>(read_error));
+   return;
+  }
+  const auto result = game_session_.start_xex_bytes(bytes, selected);
+  if (result) {
+   emulation_status_ = L"Content: default.xex carregado; sessao Xenon iniciada.";
+   xex_message_ = emulation_status_;
+  } else {
+   emulation_status_ = L"Content lido, mas o executavel falhou na validacao/inicializacao.";
+   xex_message_ = emulation_status_ + L" Erro: " +
+       std::to_wstring(static_cast<unsigned>(result.load_error));
   }
  }
  void run_game_frame(HWND owner) {
