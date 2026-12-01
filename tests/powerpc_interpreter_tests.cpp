@@ -322,6 +322,26 @@ int main() {
           s.fpr[24] == 0x8000000000000000ULL,
           "FCTIDZ returns integer-indefinite for infinity");
 
+    // FRIN/FRIZ/FRIP/FRIM round floating-point values to integral values.
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-2.25);
+    const auto round_instruction = [](unsigned xo, unsigned fd) {
+        return (63U << 26U) | (fd << 21U) | (3U << 11U) | (xo << 1U);
+    };
+    check(execute(s, round_instruction(424U, 26U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[26]) == -2.0,
+          "FRIZ rounds toward zero");
+    check(execute(s, round_instruction(456U, 27U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[27]) == -2.0,
+          "FRIP rounds toward positive infinity");
+    check(execute(s, round_instruction(488U, 28U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[28]) == -3.0,
+          "FRIM rounds toward negative infinity");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(2.5);
+    s.fpscr = 0U;
+    check(execute(s, round_instruction(392U, 29U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[29]) == 2.0,
+          "FRIN uses nearest-even rounding");
+
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
     const std::uint32_t fcfid = (63U << 26U) | (21U << 21U) |
