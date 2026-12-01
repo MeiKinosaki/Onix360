@@ -77,8 +77,10 @@ public:
         // Import-bearing images commit their staged address-space mappings
         // inside load_validated(); images without imports need the explicit
         // validated mapping step here.
-        if (!image.header.has_import_libraries &&
-            core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
+        if (image.header.has_import_libraries) {
+            // The loader committed import patches and the page table together.
+            core_.mmu_enabled = true;
+        } else if (core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
             ram_.reset();
             status_ = Status::LaunchFailed;
             result.status = status_;
