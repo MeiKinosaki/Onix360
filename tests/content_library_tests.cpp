@@ -61,6 +61,12 @@ int main() {
         ++failures;
     }
 
+    touch(fragment_order / "Data02");
+    if (!onix360::storage::ContentLoader::find_god_data_chunks(fragment_order).empty()) {
+        std::cerr << "Ambiguous duplicate GOD fragment index was accepted\\n";
+        ++failures;
+    }
+
     if (!onix360::storage::ContentLibrary::scan(root / "missing").empty()) {
         std::cerr << "Missing folder should produce an empty content library\n";
         ++failures;
