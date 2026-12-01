@@ -159,6 +159,12 @@ public:
     [[nodiscard]] bool reset_guest_event(std::uint32_t event_id) noexcept {
         return synchronization_.reset_event(event_id);
     }
+    [[nodiscard]] bool close_guest_event(std::uint32_t event_id) noexcept {
+        return synchronization_.close_event(event_id);
+    }
+    [[nodiscard]] bool close_guest_semaphore(std::uint32_t semaphore_id) noexcept {
+        return synchronization_.close_semaphore(semaphore_id);
+    }
     [[nodiscard]] WaitResult wait_guest_semaphore(
         std::uint32_t semaphore_id, cpu::XenonThreadState& live) {
         const auto current = threads_.current_id();
