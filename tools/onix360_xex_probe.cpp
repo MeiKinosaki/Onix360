@@ -106,6 +106,7 @@ int main(int argc, char** argv) {
                   << "Failure stage: " << static_cast<unsigned>(load_diagnostics.stage) << "\\n"
                   << "Import resolver error: " << static_cast<unsigned>(load_diagnostics.import_error) << "\\n"
                   << "Missing import: " << (load_diagnostics.failed_import_library.empty() ? "<not identified>" : load_diagnostics.failed_import_library) << " ordinal 0x" << std::hex << load_diagnostics.failed_import_ordinal << std::dec << "\\n"
+                  << "Decrypt error code: " << static_cast<unsigned>(load_diagnostics.decrypt_error_code) << "\\n"
                   << "Transform error code: " << static_cast<unsigned>(load_diagnostics.transform_error_code) << "\\n"
                   << "Page-hash error code: " << static_cast<unsigned>(load_diagnostics.page_hash_error_code) << "\\n"
                   << "PE map error code: " << static_cast<unsigned>(load_diagnostics.pe_map_error_code) << "\\n"
