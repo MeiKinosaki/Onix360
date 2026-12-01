@@ -6,13 +6,15 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 
 namespace {
 constexpr std::uint64_t kPhysicalBase = 0x1000;
-constexpr std::size_t kInstructionBudget = 100000;
+constexpr std::size_t kDefaultInstructionBudget = 10000000;
+constexpr std::size_t kMaximumInstructionBudget = 1000000000;
 
 std::uint32_t read_le32(const std::vector<std::uint8_t>& bytes, std::size_t at) {
     if (at > bytes.size() || bytes.size() - at < 4) return 0;
@@ -139,7 +141,7 @@ int main(int argc, char** argv) {
               << "GPU: software PM4 scaffold only; native Xenos shaders unavailable\n"
               << "Executing at most " << kInstructionBudget << " Xenon instructions...\n";
 
-    const auto batch = core.run(ram, kInstructionBudget);
+    const auto batch = core.run(ram, instruction_budget);
     std::cout << "Instructions executed: " << batch.instructions_executed << "\n"
               << "Stop reason: " << static_cast<unsigned>(batch.stop_reason) << "\n"
               << "Instruction budget reached: " << (batch.instruction_limit_reached ? "yes" : "no") << "\n"
