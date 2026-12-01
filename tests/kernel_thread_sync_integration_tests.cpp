@@ -80,5 +80,44 @@ int main() {
           runtime.close_guest_semaphore(*semaphore),
           "closes idle guest synchronization objects");
 
+    // Snapshot a blocked worker after an auto-reset event has granted it a
+    // wakeup, then ensure restore preserves both scheduler and grant state.
+    kernel::KernelRuntime snapshot_source;
+    cpu::XenonThreadState source_live{};
+    source_live.reset(0x82003000U);
+    const auto source_parent =
+        snapshot_source.adopt_current_guest_thread(source_live, 16U);
+    cpu::XenonThreadState source_worker{};
+    source_worker.reset(0x82004000U);
+    const auto source_worker_id =
+        snapshot_source.create_guest_thread(source_worker, 16U);
+    const auto snapshot_event =
+        snapshot_source.create_guest_event(false, false);
+    check(source_parent && source_worker_id && snapshot_event &&
+          snapshot_source.yield_guest_thread(source_live) &&
+          source_live.pc == 0x82004000U &&
+          snapshot_source.wait_guest_event(*snapshot_event, source_live) ==
+              kernel::WaitResult::Blocked &&
+          snapshot_source.set_guest_event(*snapshot_event),
+          "prepares snapshot with a ready thread holding an event grant");
+    const auto sync_snapshot = snapshot_source.capture_snapshot();
+    kernel::KernelRuntime restored_runtime;
+    check(restored_runtime.restore_snapshot(sync_snapshot),
+          "restores scheduler and synchronization state atomically");
+    cpu::XenonThreadState restored_live{};
+    restored_live.reset(0x82003000U);
+    check(restored_runtime.yield_guest_thread(restored_live) &&
+          restored_live.pc == 0x82004000U &&
+          restored_runtime.wait_guest_event(*snapshot_event, restored_live) ==
+              kernel::WaitResult::Acquired,
+          "restored ready thread consumes its pending event grant");
+
+    auto invalid_runtime_snapshot = sync_snapshot;
+    invalid_runtime_snapshot.synchronization.events.front().granted_waiters[0] =
+        *source_parent; // parent is Running, not Ready
+    kernel::KernelRuntime reject_runtime_snapshot;
+    check(!reject_runtime_snapshot.restore_snapshot(invalid_runtime_snapshot),
+          "rejects grants that reference a non-ready scheduler thread");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
