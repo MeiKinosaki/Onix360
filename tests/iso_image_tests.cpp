@@ -17,17 +17,25 @@ int main(){
  const std::string path="onix360_test_disc.iso";
  {
   std::ofstream out(path,std::ios::binary); std::array<unsigned char,IsoImage::kSectorSize> sector{};
-  for(unsigned i=0;i<35;++i){
+  for(unsigned i=0;i<37;++i){
    sector.fill(0);
    if(i==IsoImage::kVolumeDescriptorSector){
     for(std::size_t j=0;j<IsoImage::kXdvdfsMagic.size();++j)sector[j]=static_cast<unsigned char>(IsoImage::kXdvdfsMagic[j]);
     put_le32(sector,20,33); put_le32(sector,24,2048);
    }else if(i==33){
-    put_le16(sector,0,0xFFFF); put_le16(sector,2,0xFFFF); put_le32(sector,4,34); put_le32(sector,8,16);
+    put_le16(sector,0,0xFFFF); put_le16(sector,2,8); put_le32(sector,4,34); put_le32(sector,8,16);
     const std::string name="default.xex"; sector[13]=static_cast<unsigned char>(name.size());
     std::copy(name.begin(),name.end(),sector.begin()+14);
+    put_le16(sector,32,0xFFFF); put_le16(sector,34,0xFFFF); put_le32(sector,36,35); put_le32(sector,40,2048); sector[44]=IsoImage::kDirectoryAttribute;
+    const std::string folder="Content"; sector[45]=static_cast<unsigned char>(folder.size());
+    std::copy(folder.begin(),folder.end(),sector.begin()+46);
    }else if(i==34){
     sector[0]='X'; sector[1]='E'; sector[2]='X'; sector[3]='2';
+   }else if(i==35){
+    put_le16(sector,0,0xFFFF); put_le16(sector,2,0xFFFF); put_le32(sector,4,36); put_le32(sector,8,16);
+    const std::string name="default.xex"; sector[13]=static_cast<unsigned char>(name.size());
+    std::copy(name.begin(),name.end(),sector.begin()+14);
+   }else if(i==36){sector[0]='N';sector[1]='E';sector[2]='S';sector[3]='T';
    }
    out.write(reinterpret_cast<const char*>(sector.data()),sector.size());
   }
@@ -39,6 +47,11 @@ int main(){
  check(image.root_size()==2048,"reads root directory size");
  onix360::disc::XdvdfsFileEntry executable;
  check(image.find_root_file("DEFAULT.XEX",executable),"finds default.xex case-insensitively");
+ onix360::disc::XdvdfsFileEntry nested;
+ check(image.find_file("Content/DEFAULT.XEX",nested),"resolves nested XDVDFS paths case-insensitively");
+ check(nested.first_sector==36&&nested.size==16,"reads nested executable extent");
+ std::array<std::uint8_t,4> nested_magic{};
+ check(image.read_file_range(nested,0,nested_magic.data(),nested_magic.size())&&nested_magic[0]=='N',"reads nested executable on demand");
  check(executable.first_sector==34&&executable.size==16,"reads executable extent");
  check(!executable.is_directory,"identifies executable as a file");
  std::array<std::uint8_t,4> xex_magic{};
