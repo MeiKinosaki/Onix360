@@ -44,25 +44,33 @@ public:
   file_.read(reinterpret_cast<char*>(output),static_cast<std::streamsize>(count));
   return file_.gcount()==static_cast<std::streamsize>(count);
  }
- // Traverses the XDVDFS root directory's offset-linked entry tree.
+ // Root-only compatibility helper. Full relative paths should use find_file().
  bool find_root_file(std::string_view wanted,XdvdfsFileEntry& result) {
-  if(!is_open()||wanted.empty()) return false;
-  std::vector<std::uint8_t> dir(root_size_); std::uint64_t base=static_cast<std::uint64_t>(root_sector_)*kSectorSize;
-  file_.clear(); file_.seekg(static_cast<std::streamoff>(base)); file_.read(reinterpret_cast<char*>(dir.data()),static_cast<std::streamsize>(dir.size()));
-  if(file_.gcount()!=static_cast<std::streamsize>(dir.size())) return fail("unable to read root directory");
-  std::vector<std::uint32_t> todo{0}; std::vector<bool> seen(dir.size(),false);
-  while(!todo.empty()) {
-   auto pos=todo.back(); todo.pop_back(); if(pos==0xFFFFU) continue;
-   if(pos>=dir.size()||seen[pos]) return fail("invalid or cyclic XDVDFS directory index"); seen[pos]=true;
-   if(dir.size()-pos<14) return fail("truncated XDVDFS directory entry");
-   const auto* e=dir.data()+pos; auto left=le16(e),right=le16(e+2); auto sector=le32(e+4),size=le32(e+8);
-   auto attr=e[12],len=e[13]; if(!len||len>dir.size()-pos-14) return fail("invalid XDVDFS filename length");
-   std::string name(reinterpret_cast<const char*>(e+14),len);
-   if(equal_name(name,wanted)) {
-    if(!range_valid(sector,size)) return fail("XDVDFS file extent outside ISO");
-    result={std::move(name),sector,size,(attr&kDirectoryAttribute)!=0}; return true;
-   }
-   if(right&&right!=0xFFFFU) todo.push_back(right); if(left&&left!=0xFFFFU) todo.push_back(left);
+  return find_in_directory(root_sector_,root_size_,wanted,result);
+ }
+ // Resolves a path such as "Content/default.xex" by traversing each
+ // directory's own offset-linked XDVDFS entry tree.
+ bool find_file(std::string_view relative_path,XdvdfsFileEntry& result) {
+  if(!is_open()||relative_path.empty()||relative_path.size()>1024U) return false;
+  std::vector<std::string_view> parts;
+  std::size_t begin=0;
+  while(begin<relative_path.size()) {
+   while(begin<relative_path.size()&&(relative_path[begin]=='/'||relative_path[begin]=='\\')) ++begin;
+   if(begin==relative_path.size()) break;
+   auto end=relative_path.find_first_of("/\\",begin);
+   if(end==std::string_view::npos) end=relative_path.size();
+   auto part=relative_path.substr(begin,end-begin);
+   if(part.empty()||part=="."||part=="..") return fail("invalid XDVDFS path component");
+   parts.push_back(part); begin=end;
+  }
+  if(parts.empty()) return false;
+  std::uint32_t directory_sector=root_sector_,directory_size=root_size_;
+  for(std::size_t i=0;i<parts.size();++i) {
+   XdvdfsFileEntry entry{};
+   if(!find_in_directory(directory_sector,directory_size,parts[i],entry)) return false;
+   if(i+1U==parts.size()) { result=std::move(entry); return true; }
+   if(!entry.is_directory) return fail("XDVDFS path component is not a directory");
+   directory_sector=entry.first_sector; directory_size=entry.size;
   }
   return false;
  }
@@ -70,6 +78,38 @@ private:
  static std::uint16_t le16(const std::uint8_t*p){return static_cast<std::uint16_t>(p[0]|(static_cast<std::uint16_t>(p[1])<<8));}
  static std::uint32_t le32(const std::uint8_t*p){return static_cast<std::uint32_t>(p[0])|(static_cast<std::uint32_t>(p[1])<<8)|(static_cast<std::uint32_t>(p[2])<<16)|(static_cast<std::uint32_t>(p[3])<<24);}
  static bool equal_name(std::string_view a,std::string_view b){if(a.size()!=b.size())return false;for(std::size_t i=0;i<a.size();++i)if(std::tolower(static_cast<unsigned char>(a[i]))!=std::tolower(static_cast<unsigned char>(b[i])))return false;return true;}
+ bool find_in_directory(std::uint32_t directory_sector,std::uint32_t directory_size,
+                       std::string_view wanted,XdvdfsFileEntry& result) {
+  if(wanted.empty()||directory_size==0||directory_size>64U*1024U*1024U||
+     !range_valid(directory_sector,directory_size)) return fail("invalid XDVDFS directory extent");
+  std::vector<std::uint8_t> dir(directory_size);
+  const std::uint64_t base=static_cast<std::uint64_t>(directory_sector)*kSectorSize;
+  file_.clear(); file_.seekg(static_cast<std::streamoff>(base));
+  file_.read(reinterpret_cast<char*>(dir.data()),static_cast<std::streamsize>(dir.size()));
+  if(file_.gcount()!=static_cast<std::streamsize>(dir.size())) return fail("unable to read XDVDFS directory");
+  std::vector<std::uint32_t> todo{0}; std::vector<bool> seen(dir.size(),false);
+  while(!todo.empty()) {
+   const auto pos=todo.back(); todo.pop_back();
+   if(pos==0xFFFFU) continue;
+   if(pos>=dir.size()||seen[pos]) return fail("invalid or cyclic XDVDFS directory index");
+   seen[pos]=true;
+   if(dir.size()-pos<14U) return fail("truncated XDVDFS directory entry");
+   const auto* e=dir.data()+pos;
+   const auto left=le16(e),right=le16(e+2);
+   const auto sector=le32(e+4),size=le32(e+8);
+   const auto attr=e[12],len=e[13];
+   if(!len||len>dir.size()-pos-14U) return fail("invalid XDVDFS filename length");
+   std::string name(reinterpret_cast<const char*>(e+14),len);
+   if(equal_name(name,wanted)) {
+    if(!range_valid(sector,size)) return fail("XDVDFS entry extent outside ISO");
+    result={std::move(name),sector,size,(attr&kDirectoryAttribute)!=0};
+    return true;
+   }
+   if(right!=0xFFFFU) todo.push_back(right);
+   if(left!=0xFFFFU) todo.push_back(left);
+  }
+  return false;
+ }
  bool range_valid(std::uint32_t s,std::uint32_t n)const{std::uint64_t o=static_cast<std::uint64_t>(s)*kSectorSize;return o<=image_size_&&n<=image_size_-o;}
  bool fail(const char*m){error_=m;if(file_.is_open())file_.close();return false;}
  std::ifstream file_; std::uint64_t image_size_{0}; std::uint32_t root_sector_{0},root_size_{0}; std::string error_;
