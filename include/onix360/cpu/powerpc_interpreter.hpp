@@ -1241,6 +1241,19 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     out.lane[lane] = value;
                 }
             }
+        } else if (xo == 452U || xo == 708U || xo == 964U) {
+            // vslw / vsrw / vsraw: each word uses the low five bits of VB.
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const unsigned shift = b.lane[lane] & 0x1FU;
+                if (xo == 452U)
+                    out.lane[lane] = shift == 0U ? a.lane[lane]
+                        : static_cast<std::uint32_t>(a.lane[lane] << shift);
+                else if (xo == 708U)
+                    out.lane[lane] = a.lane[lane] >> shift;
+                else
+                    out.lane[lane] = static_cast<std::uint32_t>(
+                        std::bit_cast<std::int32_t>(a.lane[lane]) >> shift);
+            }
         } else if (xo == 1034U || xo == 1098U) { // vmaxfp / vminfp.
             for (unsigned lane = 0; lane < 4; ++lane) {
                 const float lhs = std::bit_cast<float>(a.lane[lane]);
