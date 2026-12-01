@@ -87,6 +87,8 @@ enum class LoadStage : std::uint8_t { Metadata, Transform, PageHashes, PeMapping
 struct LoadDiagnostics {
     LoadStage stage{LoadStage::Metadata};
     kernel::ImportResolveError import_error{kernel::ImportResolveError::None};
+    std::string failed_import_library{};
+    std::uint32_t failed_import_ordinal{};
     LoadError error{LoadError::None};
     ParseResult header_result{ParseResult::TooSmall};
     SecurityParseError security_result{SecurityParseError::Truncated};
@@ -300,7 +302,9 @@ public:
             mark_stage(LoadStage::ImportResolve);
             const auto resolved = ready
                 ? kernel_runtime->resolve_imports_virtual(decoded_imports,
-                    staged_address_space, load_memory)
+                    staged_address_space, load_memory,
+                    load_diagnostics ? &load_diagnostics->failed_import_library : nullptr,
+                    load_diagnostics ? &load_diagnostics->failed_import_ordinal : nullptr)
                 : kernel::ImportResolveError::TranslationFailed;
             if (load_diagnostics) load_diagnostics->import_error = resolved;
             bool restored = true;
