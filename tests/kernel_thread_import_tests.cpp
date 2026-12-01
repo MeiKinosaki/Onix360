@@ -48,6 +48,12 @@ int main() {
     constexpr std::uint32_t start_context = 0xCAFEBABEU;
     constexpr std::uint64_t caller_return = 0x82000500U;
 
+    const auto parent_id = runtime.thread_scheduler().current_id();
+    if (!parent_id) {
+        std::cerr << "ExCreateThread did not adopt the calling guest thread\\n";
+        return EXIT_FAILURE;
+    }
+
     core.state.reset(0x82000100U);
     core.state.lr = caller_return;
     core.state.gpr[3] = handle_out;
@@ -104,7 +110,7 @@ int main() {
         return EXIT_FAILURE;
     }
 
-    if (!runtime.schedule_guest_thread(core.state) ||
+    if (!runtime.yield_guest_thread(core.state) ||
         core.state.pc != start_routine ||
         core.state.gpr[3] != start_context ||
         core.state.gpr[1] == 0U || (core.state.gpr[1] & 15U) != 0U ||
@@ -120,12 +126,12 @@ int main() {
 
     core.state.pc = exit_thunk_guest;
     if (core.step(ram) != machine::RunResult::Executed ||
-        runtime.thread_scheduler().current_id().has_value() ||
+        runtime.thread_scheduler().current_id() != parent_id ||
         runtime.thread_scheduler().find(thread_id)->status !=
             kernel::ThreadStatus::Terminated ||
         heap.allocation_count() != 0U ||
         heap.free_bytes() != heap.size() ||
-        core.state.pc != exit_thunk_guest) {
+        core.state.pc != caller_return) {
         std::cerr << "Guest return thunk did not terminate and clean up the thread\n";
         return EXIT_FAILURE;
     }
