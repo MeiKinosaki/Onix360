@@ -303,6 +303,25 @@ int main() {
           std::isnan(std::bit_cast<double>(s.fpr[23])),
           "FRSQRTE returns NaN for a negative finite input");
 
+    // FCTID/FCTIDZ convert a double in FPR to a signed 64-bit integer.
+    s.fpr[2] = std::bit_cast<std::uint64_t>(-12.75);
+    const std::uint32_t fctidz = (63U << 26U) | (24U << 21U) |
+        (2U << 11U) | (815U << 1U);
+    check(execute(s, fctidz) == StepResult::Executed &&
+          std::bit_cast<std::int64_t>(s.fpr[24]) == -12,
+          "FCTIDZ truncates a negative double toward zero");
+    const std::uint32_t fctid = (63U << 26U) | (25U << 21U) |
+        (2U << 11U) | (814U << 1U);
+    s.fpscr = 0U;
+    check(execute(s, fctid) == StepResult::Executed &&
+          std::bit_cast<std::int64_t>(s.fpr[25]) == -13,
+          "FCTID uses nearest-even rounding for negative half interval");
+    s.fpr[2] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::infinity());
+    check(execute(s, fctidz) == StepResult::Executed &&
+          s.fpr[24] == 0x8000000000000000ULL,
+          "FCTIDZ returns integer-indefinite for infinity");
+
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
     const std::uint32_t fcfid = (63U << 26U) | (21U << 21U) |
