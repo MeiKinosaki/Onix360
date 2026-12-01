@@ -7,6 +7,7 @@
 #include <system_error>
 #include <vector>
 #include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/disc/game_disc_loader.hpp"
 
 namespace onix360::storage {
 
@@ -27,6 +28,25 @@ public:
         if (game.format != "XEX" || extension != ".xex")
             return xex::LoadError::InvalidHeader;
         return xex::XexImageLoader::read_complete(game.path, output);
+    }
+
+    // Unified executable acquisition: standalone XEX or default.xex from XDVDFS ISO.
+    // This validates metadata only; Xenon execution is a separate launch stage.
+    [[nodiscard]] static xex::LoadError open_game_xex(
+        const GameFile& game, xex::FullXexImage& output,
+        disc::DiscLoadDiagnostics* disc_diagnostics = nullptr) {
+        if (game.format == "XEX") return open_xex(game, output);
+        if (game.format == "ISO") {
+            const auto result = disc::GameDiscLoader::load_default_xex(
+                game.path.string(), output, disc_diagnostics);
+            if (result == disc::DiscLoadError::None) return xex::LoadError::None;
+            if (result == disc::DiscLoadError::XexMetadataInvalid && disc_diagnostics)
+                return disc_diagnostics->xex.error;
+            return result == disc::DiscLoadError::InvalidDisc ||
+                   result == disc::DiscLoadError::DefaultXexNotFound
+                ? xex::LoadError::CannotOpen : xex::LoadError::InvalidFileSize;
+        }
+        return xex::LoadError::InvalidHeader;
     }
 
     [[nodiscard]] static std::vector<GameFile> scan(
