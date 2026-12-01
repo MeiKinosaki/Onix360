@@ -37,6 +37,9 @@ int main() {
     check(auto_woken.size() == 1 && auto_woken[0] == 20 &&
           sync.set_event(*automatic).size() == 1,
           "auto-reset event releases one waiter per signal");
+    check(sync.wait_event(*automatic, 20) == WaitResult::Acquired &&
+          sync.wait_event(*automatic, 21) == WaitResult::Acquired,
+          "auto-reset event grants are consumed by the resumed waiters");
 
     check(sync.wait_semaphore(*semaphore, 30) == WaitResult::Acquired &&
           sync.semaphore_count(*semaphore) == 0,
@@ -48,6 +51,9 @@ int main() {
     check(released && released->size() == 2 && (*released)[0] == 31 &&
           (*released)[1] == 32 && sync.semaphore_count(*semaphore) == 0,
           "semaphore release wakes FIFO waiters without inflating count");
+    check(sync.wait_semaphore(*semaphore, 31) == WaitResult::Acquired &&
+          sync.wait_semaphore(*semaphore, 32) == WaitResult::Acquired,
+          "semaphore grants are consumed after guest threads resume");
     check(!sync.release_semaphore(*semaphore, 4),
           "rejects semaphore release beyond maximum count");
     check(sync.wait_event(999, 1) == WaitResult::InvalidObject,
@@ -81,6 +87,16 @@ int main() {
           snapshot_restored.event_signaled(*snap_event) == false &&
           snapshot_restored.semaphore_count(*snap_sem) == 0U,
           "restores signal, count and waiter queues");
+    const auto granted_sem = snapshot_source.create_semaphore(0, 2);
+    check(granted_sem && snapshot_source.wait_semaphore(*granted_sem, 43) ==
+              WaitResult::Blocked,
+          "creates a semaphore waiter for grant snapshot");
+    const auto grant_ids = snapshot_source.release_semaphore(*granted_sem);
+    const auto grant_snapshot = snapshot_source.capture_snapshot();
+    KernelSynchronization grant_restored;
+    check(grant_ids && grant_restored.restore_snapshot(grant_snapshot) &&
+          grant_restored.wait_semaphore(*granted_sem, 43) == WaitResult::Acquired,
+          "restores a semaphore grant pending guest consumption");
     const auto restored_wake = snapshot_restored.set_event(*snap_event);
     const auto restored_release = snapshot_restored.release_semaphore(*snap_sem);
     check(restored_wake.size() == 1 && restored_wake[0] == 41 &&
