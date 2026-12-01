@@ -1215,6 +1215,20 @@ int main() {
           s.vr[3].lane[0] == (0xFF01FE02U ^ 0x01020304U), "VMX VXOR executes");
     check(execute(s, vx_form(3, 1, 2, 1156)) == StepResult::Executed &&
           s.vr[3].lane[0] == (0xFF01FE02U | 0x01020304U), "VMX VOR executes");
+    s.vr[1].lane = {
+        std::bit_cast<std::uint32_t>(4.0F),
+        std::bit_cast<std::uint32_t>(16.0F),
+        std::bit_cast<std::uint32_t>(0.25F),
+        std::bit_cast<std::uint32_t>(-4.0F)};
+    check(execute(s, vx_form(5, 1, 0, 266U)) == StepResult::Executed &&
+          std::fabs(std::bit_cast<float>(s.vr[5].lane[0]) - 0.25F) < 1.0e-6F &&
+          std::fabs(std::bit_cast<float>(s.vr[5].lane[1]) - 0.0625F) < 1.0e-6F,
+          "VMX VREFP computes per-lane reciprocal estimates");
+    check(execute(s, vx_form(6, 1, 0, 330U)) == StepResult::Executed &&
+          std::fabs(std::bit_cast<float>(s.vr[6].lane[0]) - 0.5F) < 1.0e-6F &&
+          std::fabs(std::bit_cast<float>(s.vr[6].lane[1]) - 0.25F) < 1.0e-6F &&
+          std::isnan(std::bit_cast<float>(s.vr[6].lane[3])),
+          "VMX VRSQRTEFP computes reciprocal square roots and NaN for negative lanes");
     s.vr[1].lane = {0xAAAAAAAAU, 0x00000000U, 0xFFFFFFFFU, 0x12345678U};
     s.vr[2].lane = {0x55555555U, 0xFFFFFFFFU, 0x00000000U, 0x87654321U};
     s.vr[4].lane = {0xF0F0F0F0U, 0xAAAAAAAAU, 0x55555555U, 0xFFFF0000U};
