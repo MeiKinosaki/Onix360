@@ -54,6 +54,17 @@ int main() {
     check(sync.wait_semaphore(*semaphore, 31) == WaitResult::Acquired &&
           sync.wait_semaphore(*semaphore, 32) == WaitResult::Acquired,
           "semaphore grants are consumed after guest threads resume");
+    const auto grant_guard = sync.create_semaphore(0, 1);
+    check(grant_guard && sync.wait_semaphore(*grant_guard, 60) ==
+              WaitResult::Blocked,
+          "queues a thread for grant cancellation test");
+    check(sync.release_semaphore(*grant_guard).has_value() &&
+          !sync.release_semaphore(*grant_guard).has_value(),
+          "counts outstanding grants against semaphore maximum");
+    sync.cancel_thread(60);
+    check(sync.release_semaphore(*grant_guard).has_value() &&
+          sync.semaphore_count(*grant_guard) == 1U,
+          "cancelling a granted thread returns capacity to semaphore");
     check(!sync.release_semaphore(*semaphore, 4),
           "rejects semaphore release beyond maximum count");
     check(sync.wait_event(999, 1) == WaitResult::InvalidObject,
