@@ -29,6 +29,7 @@
 #include "onix360/ui/clock_display.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/disc/iso_image.hpp"
 
 namespace onix360::ui {
 class AuroraWindow {
@@ -395,8 +396,15 @@ private:
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
   selected_nav_ = 1;
-  xex_message_ = L"ISO selecionada independentemente: " + selected.filename().wstring() +
-      L". A imagem sera tratada como disco; nao sera exigido XEX externo.";
+  disc::IsoImage image;
+  if (image.open(selected.string())) {
+   xex_message_ = L"ISO aberta como disco XDVDFS: " + selected.filename().wstring() +
+       L". Setor raiz: " + std::to_wstring(image.root_sector()) +
+       L". Abertura independente de XEX concluida.";
+  } else {
+   const auto reason = image.error();
+   xex_message_ = L"Falha ao abrir ISO: " + std::wstring(reason.begin(), reason.end());
+  }
  }
  void open_xex_dialog(HWND owner) {
   std::array<wchar_t, 32768> filename{};
