@@ -119,6 +119,25 @@ int main() {
     check(grant_ids && grant_restored.restore_snapshot(grant_snapshot) &&
           grant_restored.wait_semaphore(*granted_sem, 43) == WaitResult::Acquired,
           "restores a semaphore grant pending guest consumption");
+    auto invalid_manual_grant = saved;
+    invalid_manual_grant.events.front().granted_waiters.push_back(44U);
+    KernelSynchronization reject_manual_grant;
+    check(!reject_manual_grant.restore_snapshot(invalid_manual_grant),
+          "rejects per-thread grants on manual-reset events");
+
+    auto invalid_sem_grant = grant_snapshot;
+    auto& invalid_sem = invalid_sem_grant.semaphores.front();
+    invalid_sem.count = invalid_sem.maximum_count;
+    KernelSynchronization reject_overflow_grant;
+    check(!reject_overflow_grant.restore_snapshot(invalid_sem_grant),
+          "rejects semaphore snapshots whose count plus grants exceeds maximum");
+
+    auto duplicate_grant = grant_snapshot;
+    duplicate_grant.semaphores.front().granted_waiters.push_back(43U);
+    KernelSynchronization reject_duplicate_grant;
+    check(!reject_duplicate_grant.restore_snapshot(duplicate_grant),
+          "rejects duplicate semaphore grants in snapshot");
+
     const auto restored_wake = snapshot_restored.set_event(*snap_event);
     const auto restored_release = snapshot_restored.release_semaphore(*snap_sem);
     check(restored_wake.size() == 1 && restored_wake[0] == 41 &&
