@@ -543,6 +543,17 @@ private:
             return;
         }
         const auto stack_size = static_cast<std::uint32_t>(stack_size64);
+        const auto executable_entry = xapi_startup != 0 ? xapi_startup : start_routine;
+        if (runtime.thread_address_space_->translate_range(
+                executable_entry, 4, memory::Access::Execute,
+                *runtime.thread_ram_).result != memory::MemoryResult::Ok ||
+            (xapi_startup != 0 &&
+             runtime.thread_address_space_->translate_range(
+                start_routine, 4, memory::Access::Execute,
+                *runtime.thread_ram_).result != memory::MemoryResult::Ok)) {
+            state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+            return;
+        }
 
         std::uint64_t handle_physical = 0;
         std::uint64_t id_physical = 0;
