@@ -512,20 +512,21 @@ private:
         const auto handle_out = state.gpr[3];
         const auto requested_stack = state.gpr[4];
         const auto thread_id_out = state.gpr[5];
-        // Xbox 360 ExCreateThread ABI: r6=start routine, r7=parameter,
-        // r8=creation flags, r9=processor affinity selector.
-        const auto start_routine = state.gpr[6];
-        const auto start_context = state.gpr[7];
-        const auto creation_flags = state.gpr[8];
-        const auto processor = state.gpr[9];
+        // Xbox 360 ExCreateThread ABI:
+        // r6=XapiThreadStartup, r7=StartAddress, r8=StartContext,
+        // r9=CreationFlags. The processor is not an argument here.
+        const auto xapi_startup = state.gpr[6];
+        const auto start_routine = state.gpr[7];
+        const auto start_context = state.gpr[8];
+        const auto creation_flags = state.gpr[9];
         constexpr std::uint32_t page_size =
             static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
+        constexpr std::uint32_t minimum_stack = 16U * 1024U;
         constexpr std::uint32_t default_stack = 64U * 1024U;
         constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
 
         if (start_routine == 0 || start_routine > UINT32_MAX ||
-            creation_flags != 0 || (processor & ~0x3FU) != 0U ||
-            (processor != 0U && (processor & (processor - 1U)) != 0U) ||
+            xapi_startup > UINT32_MAX || creation_flags != 0 ||
             requested_stack > maximum_stack ||
             (handle_out == 0 && thread_id_out == 0)) {
             state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
@@ -535,7 +536,9 @@ private:
             ? default_stack : requested_stack;
         stack_size64 = (stack_size64 + page_size - 1U) &
             ~static_cast<std::uint64_t>(page_size - 1U);
-        if (stack_size64 < page_size || stack_size64 > maximum_stack) {
+        stack_size64 = (std::max)(stack_size64,
+            static_cast<std::uint64_t>(minimum_stack));
+        if (stack_size64 > maximum_stack) {
             state.gpr[3] = 0xC000000DU;
             return;
         }
@@ -567,10 +570,16 @@ private:
         }
 
         cpu::XenonThreadState initial{};
-        initial.reset(static_cast<std::uint32_t>(start_routine));
+        const auto entry_point = xapi_startup != 0 ? xapi_startup : start_routine;
+        initial.reset(entry_point);
         initial.gpr[1] = (static_cast<std::uint64_t>(virtual_base) +
             stack_size - 16U) & ~std::uint64_t{15U};
-        initial.gpr[3] = start_context;
+        if (xapi_startup != 0) {
+            initial.gpr[3] = start_routine;
+            initial.gpr[4] = start_context;
+        } else {
+            initial.gpr[3] = start_context;
+        }
         initial.lr = runtime.thread_exit_thunk_guest_;
         const auto thread_id = runtime.create_guest_thread(initial, 16U);
         if (!thread_id) {
