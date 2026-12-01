@@ -35,6 +35,26 @@ int main() {
     check(runtime.dispatch(state), "dispatches ExFreePool service");
     check(heap.allocation_count() == 0, "ExFreePool releases the guest allocation");
 
+    check(runtime.register_kernel_heap_tagged_export(heap, 0x102, 0x240, ram),
+          "registers metadata-verified ExAllocatePoolWithTag");
+    state.gpr[0] = 0x102;
+    state.gpr[3] = 0;       // NonPagedPool
+    state.gpr[4] = 128;     // NumberOfBytes
+    state.gpr[5] = 0x54455354U; // 'TEST'
+    check(runtime.dispatch(state), "dispatches ExAllocatePoolWithTag");
+    const auto tagged_allocation = static_cast<std::uint32_t>(state.gpr[3]);
+    const auto tag_stats = runtime.pool_tag_statistics(0x54455354U);
+    check(tagged_allocation >= heap.base() &&
+          tag_stats.live_allocations == 1 && tag_stats.live_bytes == 128,
+          "tracks tagged allocation size and live count");
+    state.gpr[0] = 0x101;
+    state.gpr[3] = tagged_allocation;
+    check(runtime.dispatch(state), "frees tagged allocation through ExFreePool");
+    const auto cleared_tag_stats = runtime.pool_tag_statistics(0x54455354U);
+    check(cleared_tag_stats.live_allocations == 0 &&
+          cleared_tag_stats.live_bytes == 0,
+          "removes tag accounting when allocation is freed");
+
     state.gpr[0] = 0x100;
     state.gpr[3] = 0xFFFFFFFFU; // unsupported pool type
     state.gpr[4] = 64;
