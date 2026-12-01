@@ -68,6 +68,47 @@ int main() {
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     std::filesystem::create_directories(root, ec);
+    // Numeric fragment filenames must be ordered by their numeric index,
+    // not lexicographically (which would place "10" before "2").
+    {
+        auto header = std::vector<std::uint8_t>(0x971A, 0);
+        header[0] = 'P'; header[1] = 'I'; header[2] = 'R'; header[3] = 'S';
+        put_be32(header, 0x340, 0x971A);
+        header[0x379] = 0x24;
+        put_be32(header, 0x39D, 11);
+        header[0x392] = 1; // non-zero SVOD data block count
+        header[0x3A9] = 0;
+        put_be32(header, 0x3A9, 1);
+        const auto multi_header = root / "multi.svod";
+        {
+            std::ofstream out(multi_header, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(header.data()),
+                      static_cast<std::streamsize>(header.size()));
+        }
+        const auto fragments_dir = root / "multi.svod.data";
+        std::filesystem::create_directories(fragments_dir, ec);
+        for (unsigned index = 0; index < 11; ++index) {
+            std::vector<std::uint8_t> fragment(index == 0 ? 0x12014 : 1, 0);
+            if (index == 0) {
+                const char media_magic[] = "MICROSOFT*XBOX*MEDIA";
+                std::copy(media_magic, media_magic + 20, fragment.begin() + 0x12000);
+            }
+            std::ofstream out(fragments_dir / std::to_string(index), std::ios::binary);
+            out.write(reinterpret_cast<const char*>(fragment.data()),
+                      static_cast<std::streamsize>(fragment.size()));
+        }
+        const auto inspection = onix360::storage::SvodContainer::inspect(multi_header);
+        if (!inspection || inspection.fragments.size() != 11 ||
+            inspection.fragments[0].filename() != "0" ||
+            inspection.fragments[1].filename() != "1" ||
+            inspection.fragments[2].filename() != "2" ||
+            inspection.fragments[10].filename() != "10") {
+            std::cerr << "SVOD numeric fragment ordering failed\\n";
+            std::filesystem::remove_all(root, ec);
+            return EXIT_FAILURE;
+        }
+    }
+
     const auto package = root / "sample.svod";
     {
         std::ofstream out(package, std::ios::binary);
