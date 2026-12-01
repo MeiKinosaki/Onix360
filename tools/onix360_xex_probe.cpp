@@ -102,12 +102,12 @@ int main(int argc, char** argv) {
         image, ram, kPhysicalBase, guest_base, crypto::XexKeySet::Retail,
         &kernel, &guest_address_space, &load_diagnostics);
     if (!validated) {
-        std::cerr << "XEX validation/load failed. Possible causes: unsupported "
-                     "encryption/compression, page-hash mismatch, PE mapping failure, "
-                     "or an unresolved/unsupported kernel/XAM import.\n"
+        std::cerr << "XEX validation/load failed.\\n"
+                  << "Failure stage: " << static_cast<unsigned>(load_diagnostics.stage) << "\\n"
+                  << "Import resolver error: " << static_cast<unsigned>(load_diagnostics.import_error) << "\\n"
                   << "Imports present: " << (image.header.has_import_libraries ? "yes" : "no")
-                  << "; registered exports are a partial compatibility set.\n"
-                  << "RSA signature verification is not performed by this probe.\n";
+                  << "; registered exports are a partial compatibility set.\\n"
+                  << "RSA signature verification is not performed by this probe.\\n";
         return 8;
     }
 
