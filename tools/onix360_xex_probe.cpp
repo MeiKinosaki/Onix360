@@ -105,6 +105,7 @@ int main(int argc, char** argv) {
         std::cerr << "XEX validation/load failed.\\n"
                   << "Failure stage: " << static_cast<unsigned>(load_diagnostics.stage) << "\\n"
                   << "Import resolver error: " << static_cast<unsigned>(load_diagnostics.import_error) << "\\n"
+                  << "Missing import: " << (load_diagnostics.failed_import_library.empty() ? "<not identified>" : load_diagnostics.failed_import_library) << " ordinal 0x" << std::hex << load_diagnostics.failed_import_ordinal << std::dec << "\\n"
                   << "Imports present: " << (image.header.has_import_libraries ? "yes" : "no")
                   << "; registered exports are a partial compatibility set.\\n"
                   << "RSA signature verification is not performed by this probe.\\n";
