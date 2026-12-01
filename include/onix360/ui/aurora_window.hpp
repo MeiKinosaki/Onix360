@@ -345,6 +345,21 @@ private:
        InvalidateRect(h, nullptr, FALSE);
       }
      }
+    } else if (self->selected_nav_ == 2) {
+     if (y >= 280 && y < 280 + 7 * 34) {
+      const std::size_t index = static_cast<std::size_t>((y - 280) / 34);
+      if (index < self->content_entries_.size()) {
+       const auto& entry = self->content_entries_[index];
+       self->selected_game_path_ = entry.path;
+       if (entry.kind == storage::ContentKind::StfsPackage) {
+        self->launch_content_package(entry.path);
+       } else {
+        self->xex_message_ = L"Item " + std::wstring(entry.format.begin(), entry.format.end()) +
+          L" selecionado. Montagem/execucao deste formato ainda nao implementada.";
+       }
+       InvalidateRect(h, nullptr, FALSE);
+      }
+     }
     } else if (self->selected_nav_ == 4) {
      if (y >= 230 && y < 266) {
       if (x >= 800 && x < 930 && self->selected_favorite_ >= 0 &&
@@ -590,12 +605,15 @@ private:
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
   selected_nav_ = 2;
-  const auto package = storage::StfsPackageParser::parse(selected);
+  launch_content_package(selected);
+ }
+ void launch_content_package(const std::filesystem::path& path) {
+  const auto package = storage::StfsPackageParser::parse(path);
   if (!package) {
    xex_message_ = L"Pacote Content invalido ou formato ainda nao suportado.";
    return;
   }
-  const auto table = storage::StfsPackageParser::read_file_table(selected, package.header);
+  const auto table = storage::StfsPackageParser::read_file_table(path, package.header);
   if (!table) {
    xex_message_ = L"Pacote reconhecido, mas a tabela STFS nao pode ser montada neste formato.";
    return;
@@ -612,7 +630,7 @@ private:
   }
   if (!executable) {
    const auto title = package.header.title_name.empty()
-       ? selected.filename().wstring()
+       ? path.filename().wstring()
        : std::wstring(package.header.title_name.begin(), package.header.title_name.end());
    xex_message_ = L"Content identificado: " + title +
        L". O pacote nao contem default.xex na tabela principal; DLC e atualizacoes nao iniciam como jogos.";
@@ -620,14 +638,14 @@ private:
   }
 
   storage::StfsParseError read_error{};
-  auto bytes = storage::StfsPackageParser::read_file(selected, package.header,
+  auto bytes = storage::StfsPackageParser::read_file(path, package.header,
                                                        *executable, read_error);
   if (read_error != storage::StfsParseError::None || bytes.empty()) {
    xex_message_ = L"Falha ao ler default.xex do pacote STFS. Codigo: " +
        std::to_wstring(static_cast<unsigned>(read_error));
    return;
   }
-  const auto result = game_session_.start_xex_bytes(bytes, selected);
+  const auto result = game_session_.start_xex_bytes(bytes, path);
   if (result) {
    emulation_status_ = L"Content: default.xex carregado; sessao Xenon iniciada.";
    xex_message_ = emulation_status_;
