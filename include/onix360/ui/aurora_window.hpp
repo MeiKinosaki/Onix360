@@ -33,7 +33,7 @@
 #include "onix360/machine/game_session.hpp"
 
 namespace onix360::ui {
-class AuroraWindow {
+class PCSX2Window {
 public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
@@ -59,10 +59,10 @@ public:
   instance_ = instance;
   std::wstring window_title = L"Onix360 ";
   window_title += version::display;
-  window_title += L" | XBased-style Dashboard";
+  window_title += L" | PCSX2-style Desktop";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
-      nullptr, nullptr, instance, this);
+      nullptr, build_menu_bar(), instance, this);
   if (!window) { if (gdiplus_ready) Gdiplus::GdiplusShutdown(gdiplus_token_); gdiplus_token_ = 0; return 1; }
   ShowWindow(window, show);
   UpdateWindow(window);
@@ -77,6 +77,97 @@ public:
  }
 
 private:
+
+ enum MenuCommand : UINT {
+  CmdOpenIso = 41001, CmdOpenXex, CmdRefresh, CmdExit,
+  CmdBoot = 41010, CmdStop, CmdPause,
+  CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
+  CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
+  CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout
+ };
+
+ static HMENU build_menu_bar() {
+  HMENU bar = CreateMenu();
+  HMENU file = CreatePopupMenu();
+  AppendMenuW(file, MF_STRING, CmdOpenIso, L"Abrir imagem ISO...\tCtrl+O");
+  AppendMenuW(file, MF_STRING, CmdOpenXex, L"Abrir executavel XEX...\tCtrl+Shift+O");
+  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(file, MF_STRING, CmdRefresh, L"Atualizar lista de jogos\tF5");
+  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(file, MF_STRING, CmdExit, L"Sair\tAlt+F4");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"Arquivo");
+
+  HMENU system = CreatePopupMenu();
+  AppendMenuW(system, MF_STRING, CmdBoot, L"Iniciar jogo selecionado");
+  AppendMenuW(system, MF_STRING, CmdStop, L"Parar emulacao\tF6");
+  AppendMenuW(system, MF_STRING, CmdPause, L"Pausar / continuar");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
+
+  HMENU settings = CreatePopupMenu();
+  AppendMenuW(settings, MF_STRING, CmdEmulation, L"Configuracoes de emulacao...");
+  AppendMenuW(settings, MF_STRING, CmdCompatibility, L"Compatibilidade...");
+  AppendMenuW(settings, MF_STRING, CmdPerformance, L"Desempenho...");
+  AppendMenuW(settings, MF_STRING, CmdGraphics, L"Graficos...");
+  AppendMenuW(settings, MF_STRING, CmdAudio, L"Audio...");
+  AppendMenuW(settings, MF_STRING, CmdController, L"Controles...");
+  AppendMenuW(settings, MF_STRING, CmdLibraryPaths, L"Biblioteca e pastas...");
+  AppendMenuW(settings, MF_STRING, CmdAdvanced, L"Avancado...");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"Configuracoes");
+
+  HMENU view = CreatePopupMenu();
+  AppendMenuW(view, MF_STRING, CmdGameList, L"Lista de jogos");
+  AppendMenuW(view, MF_STRING, CmdContent, L"Conteudo instalado");
+  AppendMenuW(view, MF_STRING, CmdStates, L"Save states");
+  AppendMenuW(view, MF_STRING, CmdFavorites, L"Favoritos");
+  AppendMenuW(view, MF_STRING, CmdSettings, L"Painel de configuracoes");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Visualizar");
+
+  HMENU tools = CreatePopupMenu();
+  AppendMenuW(tools, MF_STRING, CmdRefresh, L"Atualizar biblioteca");
+  AppendMenuW(tools, MF_STRING, CmdLibraryPaths, L"Gerenciar caminhos");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(tools), L"Ferramentas");
+
+  HMENU help = CreatePopupMenu();
+  AppendMenuW(help, MF_STRING, CmdAbout, L"Sobre o Onix360");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(help), L"Ajuda");
+  return bar;
+ }
+
+ void handle_menu_command(HWND h, UINT command) {
+  switch (command) {
+   case CmdOpenIso: open_iso_dialog(h); break;
+   case CmdOpenXex: open_xex_dialog(h); break;
+   case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(rom_root_); break;
+   case CmdExit: DestroyWindow(h); return;
+   case CmdBoot:
+    if (!selected_game_path_.empty() && selected_game_path_.extension() == L".xex") {
+     const auto result = game_session_.start_xex(selected_game_path_);
+     xex_message_ = result ? L"Sessao Xenon iniciada." : L"Falha ao iniciar o XEX selecionado.";
+    } else open_iso_dialog(h);
+    break;
+   case CmdStop: stop_emulation(); break;
+   case CmdPause: xex_message_ = L"Pausa global ainda nao conectada ao escalonador Xenon."; break;
+   case CmdGameList: selected_nav_ = 1; break;
+   case CmdContent: selected_nav_ = 2; break;
+   case CmdStates: selected_nav_ = 3; break;
+   case CmdFavorites: selected_nav_ = 4; break;
+   case CmdSettings: selected_nav_ = 5; break;
+   case CmdCompatibility: selected_nav_ = 5; selected_settings_page_ = 0; break;
+   case CmdPerformance: selected_nav_ = 5; selected_settings_page_ = 1; break;
+   case CmdGraphics: selected_nav_ = 5; selected_settings_page_ = 2; break;
+   case CmdEmulation: selected_nav_ = 5; selected_settings_page_ = 3; break;
+   case CmdController: selected_nav_ = 5; selected_settings_page_ = 9; break;
+   case CmdAudio: selected_nav_ = 5; selected_settings_page_ = 5; break;
+   case CmdLibraryPaths: selected_nav_ = 5; selected_settings_page_ = 6; break;
+   case CmdAdvanced: selected_nav_ = 5; selected_settings_page_ = 8; break;
+   case CmdAbout:
+    MessageBoxW(h, L"Onix360 - Emulador Xbox 360 para Windows\nInterface desktop inspirada no PCSX2.\nA compatibilidade de jogos ainda esta em desenvolvimento.", L"Sobre o Onix360", MB_OK | MB_ICONINFORMATION);
+    break;
+   default: return;
+  }
+  InvalidateRect(h, nullptr, TRUE);
+ }
+
  static constexpr UINT_PTR kClockTimerId = 0x3601;
  static constexpr UINT_PTR kControllerTimerId = 0x3602;
  static constexpr UINT_PTR kGameTimerId = 0x3603;
@@ -112,6 +203,7 @@ private:
      return 0;
     }
     break;
+   case WM_COMMAND: self->handle_menu_command(h, LOWORD(w)); return 0;
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
@@ -733,8 +825,8 @@ private:
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
   GetClientRect(h, &r);
-  panel(dc, 0, 0, r.right, r.bottom, RGB(15, 22, 35));
-  panel(dc, 0, 0, 210, r.bottom, RGB(10, 16, 27));
+  panel(dc, 0, 0, r.right, r.bottom, RGB(30, 30, 30));
+  panel(dc, 0, 0, 210, r.bottom, RGB(38, 38, 38));
   SetBkMode(dc, TRANSPARENT);
   HFONT title = CreateFontW(30, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -750,7 +842,7 @@ private:
   SelectObject(dc, normal);
   const wchar_t* nav[] = {L"INICIO", L"JOGOS", L"ARQUIVOS", L"SAVE STATES", L"FAVORITOS", L"CONFIGURACOES", L"SAIR"};
   for (int i = 0; i < kNavCount; ++i) {
-   if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(0, 116, 153));
+   if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(70, 105, 145));
    draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
   }
   const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
@@ -759,19 +851,19 @@ private:
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
-  draw_text(dc, 252, 78, L"XBased-style | Onix360", RGB(130, 205, 225));
-  panel(dc, 245, 82, 160, 40, RGB(0, 105, 145)); draw_text(dc, 258, 94, L"ABRIR ISO", RGB(255,255,255));
-  panel(dc, 410, 82, 160, 40, RGB(0, 125, 155)); draw_text(dc, 423, 94, L"ABRIR XEX", RGB(255,255,255));
+  draw_text(dc, 252, 78, L"PCSX2 Desktop Interface | Onix360", RGB(130, 205, 225));
+  panel(dc, 245, 82, 160, 40, RGB(70, 105, 145)); draw_text(dc, 258, 94, L"ABRIR ISO", RGB(255,255,255));
+  panel(dc, 410, 82, 160, 40, RGB(75, 95, 125)); draw_text(dc, 423, 94, L"ABRIR XEX", RGB(255,255,255));
   panel(dc, 575, 82, 160, 40, RGB(115, 75, 35)); draw_text(dc, 588, 94, L"ENCERRAR JOGO", RGB(255,255,255));
   panel(dc, 740, 82, 140, 40, RGB(105, 45, 55)); draw_text(dc, 752, 94, L"SAIR", RGB(255,255,255));
-  panel(dc, 250, 125, r.right - 280, 135, RGB(23, 43, 62));
+  panel(dc, 250, 125, r.right - 280, 135, RGB(48, 48, 48));
 
   if (selected_nav_ == 6) {
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
    draw_text(dc, 280, 205, L"Pressione ENTER ou clique em SAIR para fechar o emulador.", RGB(174,197,215));
   } else if (selected_nav_ == 0) {
    draw_text(dc, 278, 155, L"BEM-VINDO AO ONIX360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Dashboard Xbox 360 | Biblioteca, perfis e configuracoes", RGB(174, 197, 215));
+   draw_text(dc, 280, 205, L"Emulador Xbox 360 | Biblioteca, sistema e configuracoes", RGB(174, 197, 215));
    const wchar_t* cards[] = {L"BIBLIOTECA DE JOGOS", L"ARQUIVOS E PASTAS", L"SAVE STATES",
      L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"CONTROLES", L"AUDIO", L"EMULACAO / AVANCADO"};
    const wchar_t* details[] = {L"Capas, busca, filtros e favoritos", L"ROMs, USB e selecionar arquivo", L"10 slots por jogo (CPU/RAM)",
@@ -779,8 +871,8 @@ private:
    for (int i = 0; i < 9; ++i) {
     const int col = i % 3, row = i / 3;
     const int x = 250 + col * 220, y = 270 + row * 95;
-    panel(dc, x, y, 205, 82, RGB(27, 39, 56));
-    panel(dc, x, y, 205, 5, RGB(0, 166, 204));
+    panel(dc, x, y, 205, 82, RGB(55, 55, 55));
+    panel(dc, x, y, 205, 5, RGB(90, 130, 180));
     draw_text(dc, x + 12, y + 19, cards[i], RGB(240, 247, 255));
     draw_text(dc, x + 12, y + 49, details[i], RGB(140, 165, 188));
    }
@@ -814,7 +906,7 @@ private:
    draw_text(dc, 260, 239, filter_label.c_str(), RGB(105, 225, 245));
    const auto sort_label = library_sort_ == 0 ? L"ORDENAR: A-Z" : library_sort_ == 1 ? L"ORDENAR: Z-A" : L"ORDENAR: FORMATO";
    const wchar_t* format_label = library_format_filter_ == 0 ? L"FORMATO: TODOS" : library_format_filter_ == 1 ? L"FORMATO: XEX" : L"FORMATO: ISO";
-   panel(dc, 510, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 518, 239, sort_label, RGB(245, 250, 255));
+   panel(dc, 510, 230, 130, 34, RGB(65, 75, 90)); draw_text(dc, 518, 239, sort_label, RGB(245, 250, 255));
    panel(dc, 645, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 652, 239, format_label, RGB(245, 250, 255));
    panel(dc, 780, 230, 120, 34, RGB(0, 92, 125));
    draw_text(dc, 787, 239, favorites_only_ ? L"SO FAVORITOS" : L"TODOS OS JOGOS", RGB(245, 250, 255));
