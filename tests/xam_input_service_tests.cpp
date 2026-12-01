@@ -28,6 +28,7 @@ int main() {
     kernel::KernelRuntime runtime;
     memory::AddressSpace address_space;
     (void)address_space.map_page(0x4000, 0x4000, 2U);
+    (void)address_space.map_page(0x5000, 0x5000, 1U); // guest read-only
     kernel::XamInputGetStateContext context{};
     context.ram = &ram;
     context.address_space = &address_space;
@@ -125,6 +126,20 @@ int main() {
     check(runtime.dispatch(call) &&
           call.gpr[3] == kernel::kErrorInvalidParameter,
           "XINPUT_STATE crossing into an unmapped page is rejected");
+
+    std::array<std::uint8_t, 16> read_only_before{};
+    read_only_before.fill(0xA5);
+    (void)ram.write(0x5000, read_only_before);
+    call.gpr[0] = 0x220;
+    call.gpr[3] = 0;
+    call.gpr[4] = 0x5000;
+    check(runtime.dispatch(call) &&
+          call.gpr[3] == kernel::kErrorInvalidParameter,
+          "read-only guest XINPUT_STATE buffer is rejected");
+    std::array<std::uint8_t, 16> read_only_after{};
+    check(ram.read(0x5000, read_only_after) == memory::MemoryResult::Ok &&
+          read_only_after == read_only_before,
+          "rejected read-only guest buffer remains unchanged");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
