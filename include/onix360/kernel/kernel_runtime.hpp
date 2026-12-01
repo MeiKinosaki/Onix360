@@ -312,14 +312,19 @@ public:
     [[nodiscard]] ImportResolveError resolve_imports_virtual(
         std::span<const XexImport> imports,
         const memory::AddressSpace& address_space,
-        memory::PhysicalMemory& ram) {
+        memory::PhysicalMemory& ram,
+        std::string* failed_library = nullptr,
+        std::uint32_t* failed_ordinal = nullptr) {
         auto staged_thunks = thunk_services_;
         for (const auto& item : imports) {
             if (item.kind != ImportKind::Function) continue;
             const auto service = export_services_.find(
                 make_export_key(item.library, item.ordinal));
-            if (service == export_services_.end())
+            if (service == export_services_.end()) {
+                if (failed_library) *failed_library = item.library;
+                if (failed_ordinal) *failed_ordinal = item.ordinal;
                 return ImportResolveError::MissingExport;
+            }
             const auto executable = address_space.translate_range(
                 item.thunk_address, 16, memory::Access::Execute, ram);
             if (executable.result != memory::MemoryResult::Ok)
