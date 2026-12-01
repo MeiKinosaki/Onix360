@@ -10,6 +10,19 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
+    kernel::KernelRuntime no_current_runtime;
+    cpu::XenonThreadState no_current_live{};
+    const auto orphan_event = no_current_runtime.create_guest_event(false, false);
+    const auto orphan_semaphore = no_current_runtime.create_guest_semaphore(0U, 1U);
+    check(orphan_event && orphan_semaphore &&
+          no_current_runtime.wait_guest_event(*orphan_event, no_current_live) ==
+              kernel::WaitResult::InvalidObject &&
+          no_current_runtime.wait_guest_semaphore(*orphan_semaphore, no_current_live) ==
+              kernel::WaitResult::InvalidObject &&
+          no_current_runtime.capture_snapshot().synchronization.events.front().waiters.empty() &&
+          no_current_runtime.capture_snapshot().synchronization.semaphores.front().waiters.empty(),
+          "rejects waits without a current guest thread without orphaning waiters");
+
     kernel::KernelRuntime runtime;
     cpu::XenonThreadState live{};
     live.reset(0x82001000U);
