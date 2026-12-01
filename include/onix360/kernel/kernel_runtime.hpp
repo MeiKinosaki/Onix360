@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -60,7 +61,16 @@ public:
         const auto current = threads_.current_id();
         if (!current) return false;
         synchronization_.cancel_thread(*current);
-        return threads_.terminate_current(live);
+        if (!threads_.terminate_current(live)) return false;
+        const auto stack = guest_thread_stacks_.find(*current);
+        if (stack != guest_thread_stacks_.end()) {
+            if (thread_heap_ && thread_address_space_)
+                (void)thread_heap_->release_mapped_pages(*thread_address_space_,
+                    stack->second.virtual_base, stack->second.physical_base,
+                    stack->second.size);
+            guest_thread_stacks_.erase(stack);
+        }
+        return true;
     }
     struct PoolTagStatistics {
         std::uint32_t tag{};
@@ -306,6 +316,68 @@ public:
         return true;
     }
 
+    // Register ExCreateThread and a private guest return thunk. Thread
+    // stacks are page-backed by KernelHeap and mapped into the guest address
+    // space; scheduling remains cooperative and never creates host threads.
+    [[nodiscard]] bool register_kernel_thread_exports(
+        KernelHeap& heap, std::uint16_t create_service,
+        std::uint16_t exit_service, std::uint32_t create_export_stub,
+        std::uint32_t exit_thunk_guest, memory::PhysicalMemory& ram,
+        memory::AddressSpace& address_space) {
+        if (!heap.valid() || heap_ != &heap || create_service == exit_service ||
+            create_service > 0x7FFFU || exit_service > 0x7FFFU ||
+            services_.contains(create_service) || services_.contains(exit_service) ||
+            context_services_.contains(create_service) ||
+            context_services_.contains(exit_service) ||
+            imports_.has_export("xboxkrnl.exe", 0x000D) ||
+            guest_thread_create_service_ ||
+            (exit_thunk_guest & 3U) != 0)
+            return false;
+
+        const auto exit_mapping = address_space.translate_range(
+            exit_thunk_guest, 8, memory::Access::Write, ram);
+        if (exit_mapping.result != memory::MemoryResult::Ok ||
+            address_space.translate_range(exit_thunk_guest, 8,
+                memory::Access::Execute, ram).result != memory::MemoryResult::Ok)
+            return false;
+
+        thread_heap_ = &heap;
+        thread_ram_ = &ram;
+        thread_address_space_ = &address_space;
+        thread_exit_thunk_guest_ = exit_thunk_guest;
+        thread_exit_service_ = exit_service;
+
+        if (!register_context_service(exit_service,
+                &KernelRuntime::guest_thread_exit_service, this)) {
+            clear_thread_export_context();
+            return false;
+        }
+
+        const std::array<std::uint8_t, 8> exit_code{
+            0x44, 0x00, 0x00, 0x42, // sc 2: terminate current guest thread
+            0x48, 0x00, 0x00, 0x00  // b . if no runnable thread remains
+        };
+        if (ram.write(exit_mapping.physical_address, exit_code) !=
+                memory::MemoryResult::Ok ||
+            !register_context_function_export("xboxkrnl.exe", 0x000D,
+                create_service, create_export_stub,
+                &KernelRuntime::guest_create_thread_service, this, ram)) {
+            context_services_.erase(exit_service);
+            clear_thread_export_context();
+            return false;
+        }
+        if (!thunk_services_.emplace(exit_thunk_guest, exit_service).second) {
+            context_services_.erase(exit_service);
+            context_services_.erase(create_service);
+            export_services_.erase(make_export_key("xboxkrnl.exe", 0x000D));
+            imports_.unregister_export("xboxkrnl.exe", 0x000D);
+            clear_thread_export_context();
+            return false;
+        }
+        guest_thread_create_service_ = create_service;
+        return true;
+    }
+
     // Resolve guest-virtual XEX imports as one transaction. Validate every
     // registered service and executable thunk mapping before the resolver
     // writes any guest bytes; stage dispatch entries before committing patches.
@@ -370,6 +442,157 @@ public:
     }
 
 private:
+    struct GuestThreadStack {
+        std::uint32_t physical_base{};
+        std::uint32_t virtual_base{};
+        std::uint32_t size{};
+    };
+
+    void clear_thread_export_context() noexcept {
+        thread_heap_ = nullptr;
+        thread_ram_ = nullptr;
+        thread_address_space_ = nullptr;
+        thread_exit_thunk_guest_ = 0;
+        thread_exit_service_ = 0;
+    }
+
+    [[nodiscard]] static bool translate_guest_write(
+        std::uint64_t guest_address, std::uint64_t& physical_address,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        const auto translated = address_space.translate_range(
+            guest_address, 4, memory::Access::Write, ram);
+        if (translated.result == memory::MemoryResult::Ok) {
+            physical_address = translated.physical_address;
+            return true;
+        }
+        if (ram.check_access(guest_address, 4, memory::Access::Write) ==
+            memory::MemoryResult::Ok) {
+            physical_address = guest_address;
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] static bool write_guest_u32(
+        std::uint64_t guest_address, std::uint32_t value,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        if (guest_address == 0) return true;
+        std::uint64_t physical = 0;
+        if (!translate_guest_write(guest_address, physical, address_space, ram))
+            return false;
+        const std::array<std::uint8_t, 4> bytes{
+            static_cast<std::uint8_t>(value >> 24U),
+            static_cast<std::uint8_t>(value >> 16U),
+            static_cast<std::uint8_t>(value >> 8U),
+            static_cast<std::uint8_t>(value)};
+        return ram.write(physical, bytes) == memory::MemoryResult::Ok;
+    }
+
+    static void guest_create_thread_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& runtime = *static_cast<KernelRuntime*>(opaque);
+        if (!runtime.thread_heap_ || !runtime.thread_ram_ ||
+            !runtime.thread_address_space_ || !runtime.thread_heap_->valid()) {
+            state.gpr[3] = 0xC0000001U; // STATUS_UNSUCCESSFUL
+            return;
+        }
+
+        const auto handle_out = state.gpr[3];
+        const auto requested_stack = state.gpr[4];
+        const auto thread_id_out = state.gpr[5];
+        const auto start_routine = state.gpr[7];
+        const auto start_context = state.gpr[8];
+        const auto creation_flags = state.gpr[9];
+        constexpr std::uint32_t page_size =
+            static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
+        constexpr std::uint32_t default_stack = 64U * 1024U;
+        constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
+
+        if (start_routine == 0 || start_routine > UINT32_MAX ||
+            creation_flags != 0 || requested_stack > maximum_stack ||
+            (handle_out == 0 && thread_id_out == 0)) {
+            state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
+            return;
+        }
+        std::uint64_t stack_size64 = requested_stack == 0
+            ? default_stack : requested_stack;
+        stack_size64 = (stack_size64 + page_size - 1U) &
+            ~static_cast<std::uint64_t>(page_size - 1U);
+        if (stack_size64 < page_size || stack_size64 > maximum_stack) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        const auto stack_size = static_cast<std::uint32_t>(stack_size64);
+
+        std::uint64_t handle_physical = 0;
+        std::uint64_t id_physical = 0;
+        if ((handle_out != 0 && !translate_guest_write(handle_out,
+                handle_physical, *runtime.thread_address_space_, *runtime.thread_ram_)) ||
+            (thread_id_out != 0 && !translate_guest_write(thread_id_out,
+                id_physical, *runtime.thread_address_space_, *runtime.thread_ram_))) {
+            state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+            return;
+        }
+
+        const auto virtual_base64 = 0x90000000ULL +
+            static_cast<std::uint64_t>(runtime.thread_heap_->base());
+        if (virtual_base64 > UINT32_MAX ||
+            virtual_base64 + stack_size > (std::uint64_t{1} << 32U)) {
+            state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
+            return;
+        }
+        const auto virtual_base = static_cast<std::uint32_t>(virtual_base64);
+        const auto physical_base = runtime.thread_heap_->allocate_mapped_pages(
+            *runtime.thread_address_space_, virtual_base, stack_size, 3U);
+        if (!physical_base) {
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+
+        cpu::XenonThreadState initial{};
+        initial.reset(static_cast<std::uint32_t>(start_routine));
+        initial.gpr[1] = (static_cast<std::uint64_t>(virtual_base) +
+            stack_size - 16U) & ~std::uint64_t{15U};
+        initial.gpr[3] = start_context;
+        initial.lr = runtime.thread_exit_thunk_guest_;
+        const auto thread_id = runtime.create_guest_thread(initial, 16U);
+        if (!thread_id) {
+            (void)runtime.thread_heap_->release_mapped_pages(
+                *runtime.thread_address_space_, virtual_base, *physical_base, stack_size);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        runtime.guest_thread_stacks_.emplace(*thread_id,
+            GuestThreadStack{*physical_base, virtual_base, stack_size});
+
+        const bool handle_written = handle_out == 0 ||
+            runtime.thread_ram_->write(handle_physical, std::array<std::uint8_t,4>{
+                static_cast<std::uint8_t>(*thread_id >> 24U),
+                static_cast<std::uint8_t>(*thread_id >> 16U),
+                static_cast<std::uint8_t>(*thread_id >> 8U),
+                static_cast<std::uint8_t>(*thread_id)}) == memory::MemoryResult::Ok;
+        const bool id_written = thread_id_out == 0 ||
+            runtime.thread_ram_->write(id_physical, std::array<std::uint8_t,4>{
+                static_cast<std::uint8_t>(*thread_id >> 24U),
+                static_cast<std::uint8_t>(*thread_id >> 16U),
+                static_cast<std::uint8_t>(*thread_id >> 8U),
+                static_cast<std::uint8_t>(*thread_id)}) == memory::MemoryResult::Ok;
+        if (!handle_written || !id_written) {
+            // The validated mappings make this path defensive; the scheduler
+            // retains the created thread for safe cleanup at runtime shutdown.
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        state.gpr[3] = 0U; // STATUS_SUCCESS
+    }
+
+    static void guest_thread_exit_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& runtime = *static_cast<KernelRuntime*>(opaque);
+        if (!runtime.terminate_guest_thread(state))
+            state.gpr[3] = 0xC0000001U;
+    }
+
     [[nodiscard]] bool dispatch_service(std::uint16_t id,
         cpu::XenonThreadState& state) const noexcept {
         if (heap_ && id == allocate_pool_service_) {
@@ -429,6 +652,13 @@ private:
 
     struct ContextService { ContextHandler handler{}; void* context{}; };
     KernelHeap* heap_{};
+    KernelHeap* thread_heap_{};
+    memory::PhysicalMemory* thread_ram_{};
+    memory::AddressSpace* thread_address_space_{};
+    std::uint32_t thread_exit_thunk_guest_{};
+    std::uint16_t thread_exit_service_{};
+    std::optional<std::uint16_t> guest_thread_create_service_{};
+    std::map<std::uint32_t, GuestThreadStack> guest_thread_stacks_;
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
     storage::GuestFileSystem guest_files_{};
