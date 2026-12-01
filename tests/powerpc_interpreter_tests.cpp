@@ -1215,6 +1215,22 @@ int main() {
           s.vr[3].lane[0] == (0xFF01FE02U ^ 0x01020304U), "VMX VXOR executes");
     check(execute(s, vx_form(3, 1, 2, 1156)) == StepResult::Executed &&
           s.vr[3].lane[0] == (0xFF01FE02U | 0x01020304U), "VMX VOR executes");
+    s.vr[1].lane = {0x80000001U, 0x12345678U, 0xFFFFFFFFU, 0x40000000U};
+    s.vr[2].lane = {1U, 4U, 31U, 2U};
+    check(execute(s, vx_form(9, 1, 2, 452U)) == StepResult::Executed &&
+          s.vr[9].lane[0] == 0x00000002U &&
+          s.vr[9].lane[1] == 0x23456780U &&
+          s.vr[9].lane[2] == 0x80000000U,
+          "VMX VSLW shifts each word left by the low five bits of its count");
+    check(execute(s, vx_form(10, 1, 2, 708U)) == StepResult::Executed &&
+          s.vr[10].lane[0] == 0x40000000U &&
+          s.vr[10].lane[1] == 0x01234567U,
+          "VMX VSRW performs logical word shifts");
+    check(execute(s, vx_form(11, 1, 2, 964U)) == StepResult::Executed &&
+          std::bit_cast<std::int32_t>(s.vr[11].lane[0]) == -1073741824 &&
+          std::bit_cast<std::int32_t>(s.vr[11].lane[1]) == 0x048D159E,
+          "VMX VSRAW performs arithmetic signed word shifts");
+
     s.vr[1].lane = {
         std::bit_cast<std::uint32_t>(1.5F),
         std::bit_cast<std::uint32_t>(-2.0F),
