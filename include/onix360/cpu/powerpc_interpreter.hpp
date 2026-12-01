@@ -769,6 +769,24 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             if (std::isnan(a) || std::isnan(b)) state.fpscr |= (1U << 3U);
             break;
         }
+        if (d.xo == 15U) { // fctiwz: convert FRA to signed word, rounding toward zero.
+            const double source = std::bit_cast<double>(state.fpr[d.ra]);
+            constexpr std::uint64_t integer_word_prefix = 0xFFF8000000000000ULL;
+            constexpr std::uint64_t integer_indefinite =
+                integer_word_prefix | 0x80000000ULL;
+            std::uint64_t converted = integer_indefinite;
+            if (std::isfinite(source) &&
+                source >= -2147483648.0 && source < 2147483648.0) {
+                const auto integer = static_cast<std::int32_t>(std::trunc(source));
+                converted = integer_word_prefix |
+                    static_cast<std::uint32_t>(integer);
+            }
+            state.fpr[d.rt] = converted;
+            if ((instruction & 1U) != 0)
+                state.set_condition_field(1,
+                    static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
+            break;
+        }
         // Unary X-form operations use the full 10-bit XO, not the
         // five-bit A-form arithmetic XO field.
         if (d.xo == 40U || d.xo == 72U ||
