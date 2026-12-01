@@ -70,6 +70,13 @@ public:
         if (parsed.header.data_file_count > 1 && data_dir.empty()) {
             data_dir = header_path;
             data_dir += ".data";
+            std::error_code preferred_error;
+            if (!std::filesystem::is_directory(data_dir, preferred_error) || preferred_error) {
+                // Some extracted GOD layouts keep Data0000, Data0001... beside
+                // the descriptor. Accept that layout only when the exact
+                // declared fragment set is present.
+                data_dir = header_path.parent_path();
+            }
         }
         if (parsed.header.data_file_count > 1) {
             std::error_code ec;
@@ -81,11 +88,20 @@ public:
             for (std::filesystem::directory_iterator it(data_dir, ec), end;
                  it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
+                const auto filename = it->path().filename().string();
+                const bool canonical_data_name = filename.size() >= 8 &&
+                    (filename.rfind("Data", 0) == 0 || filename.rfind("data", 0) == 0);
                 std::uint32_t index = 0;
-                if (!parse_fragment_name(it->path().filename().string(), index) ||
+                if (!canonical_data_name ||
+                    !parse_fragment_name(filename, index) ||
                     !ordered.emplace(index, it->path()).second) {
-                    result.error = StfsParseError::UnsupportedSvodLayout;
-                    return result;
+                    // Ignore unrelated files in the descriptor's parent folder;
+                    // malformed Data* fragments still invalidate the layout.
+                    if (canonical_data_name) {
+                        result.error = StfsParseError::UnsupportedSvodLayout;
+                        return result;
+                    }
+                    continue;
                 }
             }
             if (ec || ordered.size() != parsed.header.data_file_count) {
