@@ -55,6 +55,26 @@ int main() {
           cleared_tag_stats.live_bytes == 0,
           "removes tag accounting when allocation is freed");
 
+    state.gpr[0] = 0x102;
+    state.gpr[3] = 0;       // NonPagedPool
+    state.gpr[4] = 0;       // Zero-byte allocations are invalid
+    state.gpr[5] = 0x42414430U; // 'BAD0'
+    check(runtime.dispatch(state) && state.gpr[3] == 0,
+          "rejects zero-byte ExAllocatePoolWithTag requests");
+    const auto zero_tag_stats = runtime.pool_tag_statistics(0x42414430U);
+    check(zero_tag_stats.live_allocations == 0 && zero_tag_stats.live_bytes == 0,
+          "does not account rejected zero-byte tagged allocations");
+
+    state.gpr[0] = 0x102;
+    state.gpr[3] = 2;       // Unsupported pool type
+    state.gpr[4] = 64;
+    state.gpr[5] = 0x42414431U; // 'BAD1'
+    check(runtime.dispatch(state) && state.gpr[3] == 0,
+          "rejects unsupported ExAllocatePoolWithTag pool types");
+    const auto invalid_tag_stats = runtime.pool_tag_statistics(0x42414431U);
+    check(invalid_tag_stats.live_allocations == 0 && invalid_tag_stats.live_bytes == 0,
+          "does not account rejected unsupported-pool allocations");
+
     state.gpr[0] = 0x100;
     state.gpr[3] = 0xFFFFFFFFU; // unsupported pool type
     state.gpr[4] = 64;
