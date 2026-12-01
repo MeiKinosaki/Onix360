@@ -328,17 +328,14 @@ private:
      }
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
-     const int col = (x - 245) / 190;
-     const int row = (y - 275) / 170;
-     if (x >= 245 && col >= 0 && col < 3 && y >= 275 && row >= 0) {
-      const std::size_t index = static_cast<std::size_t>(row * 3 + col);
+     if (x >= 245 && y >= 300) {
+      const std::size_t index = static_cast<std::size_t>((y - 300) / 27);
       const auto visible_games = self->visible_games();
       if (index < visible_games.size()) {
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
-       if (game.format == "XEX") {
-        self->xex_message_ = xex_diagnostic_message(game.path);
-       } else self->xex_message_ = L"ISO selecionado; montagem e execucao ainda nao conectadas.";
+       if (game.format == "XEX") self->xex_message_ = xex_diagnostic_message(game.path);
+       else self->xex_message_ = L"ISO selecionada; use Sistema > Iniciar jogo selecionado.";
        InvalidateRect(h, nullptr, FALSE);
       }
      }
@@ -864,18 +861,10 @@ private:
   } else if (selected_nav_ == 0) {
    draw_text(dc, 278, 155, L"BEM-VINDO AO ONIX360", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Emulador Xbox 360 | Biblioteca, sistema e configuracoes", RGB(174, 197, 215));
-   const wchar_t* cards[] = {L"BIBLIOTECA DE JOGOS", L"ARQUIVOS E PASTAS", L"SAVE STATES",
-     L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"CONTROLES", L"AUDIO", L"EMULACAO / AVANCADO"};
-   const wchar_t* details[] = {L"Capas, busca, filtros e favoritos", L"ROMs, USB e selecionar arquivo", L"10 slots por jogo (CPU/RAM)",
-     L"Perfil global e por jogo", L"Perfis de desempenho", L"Renderer, escala e VSync", L"Mapeamento e zona morta", L"Saida e latencia", L"CPU, logs e opcoes experimentais"};
-   for (int i = 0; i < 9; ++i) {
-    const int col = i % 3, row = i / 3;
-    const int x = 250 + col * 220, y = 270 + row * 95;
-    panel(dc, x, y, 205, 82, RGB(55, 55, 55));
-    panel(dc, x, y, 205, 5, RGB(90, 130, 180));
-    draw_text(dc, x + 12, y + 19, cards[i], RGB(240, 247, 255));
-    draw_text(dc, x + 12, y + 49, details[i], RGB(140, 165, 188));
-   }
+   draw_text(dc, 280, 285, L"Biblioteca de jogos", RGB(235, 235, 235));
+   draw_text(dc, 280, 325, L"Abra uma ISO ou um XEX pelo menu Arquivo.", RGB(190, 205, 220));
+   draw_text(dc, 280, 365, L"Configure CPU, graficos, audio e controles no menu Configuracoes.", RGB(190, 205, 220));
+   draw_text(dc, 280, 405, L"Gerencie jogos, favoritos e estados pelo menu Visualizar.", RGB(190, 205, 220));
    draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
        L" | USB: " + std::to_wstring(usb_roots_.size()) +
        L" | Estados salvos: 10 slots CPU/RAM").c_str(), RGB(105, 225, 245));
@@ -913,34 +902,28 @@ private:
    panel(dc, 905, 230, 150, 34, RGB(115, 75, 35));
    draw_text(dc, 912, 239, L"MARCAR FAVORITO", RGB(255, 255, 255));
    if (games_.empty()) {
-    draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use ABRIR JOGO para selecionar um arquivo XEX ou ISO.", RGB(190, 205, 220));
+    draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
    } else {
     const auto filtered_games = visible_games();
-    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 12);
+    panel(dc, 250, 270, r.right - 280, 28, RGB(48, 48, 48));
+    draw_text(dc, 262, 278, L"NOME DO JOGO", RGB(220, 230, 240));
+    draw_text(dc, 650, 278, L"FORMATO", RGB(220, 230, 240));
+    draw_text(dc, 770, 278, L"LOCALIZACAO", RGB(220, 230, 240));
+    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 14);
     for (int i = 0; i < visible; ++i) {
-     const int col = i % 3, row = i / 3;
-     const int x = 250 + col * 190, y = 270 + row * 170;
-     const bool selected = !selected_game_path_.empty() && filtered_games[static_cast<std::size_t>(i)].path == selected_game_path_;
-     panel(dc, x, y, 176, 150, selected ? RGB(0, 105, 145) : RGB(27, 39, 56));
-     panel(dc, x + 8, y + 8, 160, 104, RGB(38 + (i * 11) % 28, 58 + (i * 7) % 30, 78 + (i * 13) % 35));
      const auto& game_entry = filtered_games[static_cast<std::size_t>(i)];
-     const auto game_id = game_entry.path.stem().string();
-     const auto cover_file = cover_library_.cover_path(game_id);
-     bool cover_drawn = false;
-     if (gdiplus_token_ != 0 && !cover_file.empty() && cover_library_.has_cover(game_id)) {
-      Gdiplus::Image cover(cover_file.c_str());
-      if (cover.GetLastStatus() == Gdiplus::Ok) {
-       Gdiplus::Graphics graphics(dc);
-       graphics.SetInterpolationMode(Gdiplus::InterpolationModeLowQuality);
-       cover_drawn = graphics.DrawImage(&cover, x + 8, y + 8, 160, 104) == Gdiplus::Ok;
-      }
-     }
-     if (!cover_drawn) draw_text(dc, x + 18, y + 34, game_entry.format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
-     const auto label = filtered_games[static_cast<std::size_t>(i)].path.stem().wstring();
-     const auto clipped = label.size() > 21 ? label.substr(0, 18) + L"..." : label;
-     draw_text(dc, x + 12, y + 122, clipped.c_str(), RGB(240, 247, 255));
+     const int y = 300 + i * 27;
+     const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
+     if (selected) panel(dc, 250, y, r.right - 280, 25, RGB(70, 105, 145));
+     else if ((i % 2) == 0) panel(dc, 250, y, r.right - 280, 25, RGB(43, 43, 43));
+     const auto label = game_entry.path.stem().wstring();
+     draw_text(dc, 262, y + 5, label.c_str(), RGB(235, 235, 235));
+     const auto format = std::wstring(game_entry.format.begin(), game_entry.format.end());
+     draw_text(dc, 650, y + 5, format.c_str(), RGB(190, 205, 220));
+     const auto location = game_entry.path.parent_path().wstring();
+     draw_text(dc, 770, y + 5, location.c_str(), RGB(160, 175, 190));
     }
-    if (filtered_games.size() > 12) draw_text(dc, 252, 620, L"Mostrando os primeiros 12 resultados.", RGB(140, 165, 188));
+    if (filtered_games.size() > 14) draw_text(dc, 252, 690, L"Lista limitada a 14 linhas visiveis; use a busca para filtrar.", RGB(140, 165, 188));
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
