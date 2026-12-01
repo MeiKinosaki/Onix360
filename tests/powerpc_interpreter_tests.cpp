@@ -314,6 +314,21 @@ int main() {
           s.fpr[6] == s.fpr[1],
           "FMR copies FRA using the full XO field");
 
+    s.fpr[1] = std::bit_cast<std::uint64_t>(12.5);
+    const std::uint32_t fctiw = (63U << 26U) | (15U << 21U) |
+        (1U << 16U) | (14U << 1U);
+    s.fpscr = 0U;
+    check(execute(s, fctiw) == StepResult::Executed &&
+          s.fpr[15] == 0xFFF800000000000CULL,
+          "FCTIW rounds halfway values to even");
+    s.fpscr = 2U;
+    check(execute(s, fctiw) == StepResult::Executed &&
+          s.fpr[15] == 0xFFF800000000000DULL,
+          "FCTIW honors FPSCR round-toward-positive mode");
+    s.fpscr = 3U;
+    check(execute(s, fctiw) == StepResult::Executed &&
+          s.fpr[15] == 0xFFF800000000000CULL,
+          "FCTIW honors FPSCR round-toward-negative mode");
     s.fpr[1] = std::bit_cast<std::uint64_t>(-123.875);
     const std::uint32_t fctiwz = (63U << 26U) | (14U << 21U) |
         (1U << 16U) | (15U << 1U);
