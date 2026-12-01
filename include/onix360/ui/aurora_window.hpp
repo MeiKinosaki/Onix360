@@ -22,6 +22,7 @@
 #include "onix360/storage/game_library.hpp"
 #include "onix360/storage/removable_storage.hpp"
 #include "onix360/storage/content_library.hpp"
+#include "onix360/storage/content_loader.hpp"
 #include "onix360/storage/stfs_package.hpp"
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
@@ -619,13 +620,20 @@ private:
    return;
   }
 
+  const auto tree = storage::StfsDirectoryTree::build(table.entries);
+  if (!tree) {
+   xex_message_ = L"Pacote reconhecido, mas a hierarquia de diretorios STFS e invalida.";
+   return;
+  }
   const storage::StfsFileEntry* executable = nullptr;
-  for (const auto& entry : table.entries) {
-   if (!entry.directory && entry.name.size() == 11) {
-    std::string name = entry.name;
-    std::transform(name.begin(), name.end(), name.begin(),
-       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (name == "default.xex") { executable = &entry; break; }
+  for (const auto& node : tree.entries) {
+   if (node.directory || node.relative_path.empty()) continue;
+   std::string name = node.relative_path.filename().string();
+   std::transform(name.begin(), name.end(), name.begin(),
+      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+   if (name == "default.xex") {
+    executable = &table.entries[node.entry_index];
+    break;
    }
   }
   if (!executable) {
@@ -633,7 +641,7 @@ private:
        ? path.filename().wstring()
        : std::wstring(package.header.title_name.begin(), package.header.title_name.end());
    xex_message_ = L"Content identificado: " + title +
-       L". O pacote nao contem default.xex na tabela principal; DLC e atualizacoes nao iniciam como jogos.";
+       L". Nenhum default.xex encontrado na hierarquia STFS; DLC e atualizacoes nao iniciam como jogos.";
    return;
   }
 
