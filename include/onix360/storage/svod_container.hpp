@@ -67,15 +67,16 @@ public:
         result.declared_fragment_count = parsed.header.data_file_count;
         result.start_data_block = parsed.header.svod_start_data_block;
         std::filesystem::path data_dir = fragment_directory;
+        bool scanning_descriptor_parent = false;
         if (parsed.header.data_file_count > 1 && data_dir.empty()) {
             data_dir = header_path;
             data_dir += ".data";
             std::error_code preferred_error;
             if (!std::filesystem::is_directory(data_dir, preferred_error) || preferred_error) {
                 // Some extracted GOD layouts keep Data0000, Data0001... beside
-                // the descriptor. Accept that layout only when the exact
-                // declared fragment set is present.
+                // the descriptor. Restrict this fallback to canonical Data names.
                 data_dir = header_path.parent_path();
+                scanning_descriptor_parent = true;
             }
         }
         if (parsed.header.data_file_count > 1) {
@@ -89,15 +90,17 @@ public:
                  it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
                 const auto filename = it->path().filename().string();
-                const bool canonical_data_name = filename.size() >= 8 &&
-                    (filename.rfind("Data", 0) == 0 || filename.rfind("data", 0) == 0);
+                const bool data_prefix = filename.size() >= 4 &&
+                    (filename.rfind("Data", 0) == 0 || filename.rfind("data", 0) == 0 ||
+                     filename.rfind("DATA", 0) == 0);
+                const bool canonical_data_name = data_prefix && filename.size() >= 8;
                 std::uint32_t index = 0;
-                if (!canonical_data_name ||
+                if ((scanning_descriptor_parent && !canonical_data_name) ||
                     !parse_fragment_name(filename, index) ||
                     !ordered.emplace(index, it->path()).second) {
-                    // Ignore unrelated files in the descriptor's parent folder;
-                    // malformed Data* fragments still invalidate the layout.
-                    if (canonical_data_name) {
+                    // Ignore unrelated files beside the descriptor; malformed
+                    // Data* fragments still invalidate the discovered layout.
+                    if (data_prefix) {
                         result.error = StfsParseError::UnsupportedSvodLayout;
                         return result;
                     }
