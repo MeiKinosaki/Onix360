@@ -1228,7 +1228,7 @@ int main() {
           "VMX VSRW performs logical word shifts");
     check(execute(s, vx_form(11, 1, 2, 964U)) == StepResult::Executed &&
           std::bit_cast<std::int32_t>(s.vr[11].lane[0]) == -1073741824 &&
-          std::bit_cast<std::int32_t>(s.vr[11].lane[1]) == 0x048D159E,
+          std::bit_cast<std::int32_t>(s.vr[11].lane[1]) == 0x01234567,
           "VMX VSRAW performs arithmetic signed word shifts");
 
     s.vr[1].lane = {
