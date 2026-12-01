@@ -100,6 +100,24 @@ public:
         return true;
     }
 
+    // Adopt the machine's boot/current context into the cooperative
+    // scheduler so creating a child thread never loses the caller context.
+    [[nodiscard]] std::optional<std::uint32_t> adopt_current(
+        const cpu::XenonThreadState& live_context, std::uint8_t priority = 16) {
+        if (current_ || threads_.size() >= capacity_ ||
+            next_id_ == std::numeric_limits<std::uint32_t>::max())
+            return std::nullopt;
+        const auto id = next_id_++;
+        KernelThread thread{};
+        thread.id = id;
+        thread.priority = priority;
+        thread.status = ThreadStatus::Running;
+        thread.context = live_context;
+        threads_.emplace(id, thread);
+        current_ = id;
+        return id;
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> create(
         const cpu::XenonThreadState& initial, std::uint8_t priority = 16) {
         if (threads_.size() >= capacity_ ||
