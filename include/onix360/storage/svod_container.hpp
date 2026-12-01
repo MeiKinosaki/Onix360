@@ -23,7 +23,8 @@ namespace onix360::storage {
     const auto dot = name.find('.');
     if (dot != std::string_view::npos) name = name.substr(0, dot);
     if (name.size() >= 4 &&
-        (name.substr(0, 4) == "Data" || name.substr(0, 4) == "data"))
+        (name.substr(0, 4) == "Data" || name.substr(0, 4) == "data" ||
+         name.substr(0, 4) == "DATA"))
         name.remove_prefix(4);
     if (name.empty()) return false;
     std::uint32_t value = 0;
