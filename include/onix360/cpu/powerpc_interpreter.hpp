@@ -1250,9 +1250,14 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                         : static_cast<std::uint32_t>(a.lane[lane] << shift);
                 else if (xo == 708U)
                     out.lane[lane] = a.lane[lane] >> shift;
-                else
-                    out.lane[lane] = static_cast<std::uint32_t>(
-                        std::bit_cast<std::int32_t>(a.lane[lane]) >> shift);
+                else {
+                    // Explicit sign extension avoids implementation-defined
+                    // right shifts of negative signed integers in host C++.
+                    std::uint32_t shifted = a.lane[lane] >> shift;
+                    if (shift != 0U && (a.lane[lane] & 0x80000000U) != 0U)
+                        shifted |= (~std::uint32_t{0}) << (32U - shift);
+                    out.lane[lane] = shifted;
+                }
             }
         } else if (xo == 1034U || xo == 1098U) { // vmaxfp / vminfp.
             for (unsigned lane = 0; lane < 4; ++lane) {
