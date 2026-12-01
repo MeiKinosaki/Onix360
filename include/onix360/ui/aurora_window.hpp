@@ -151,15 +151,20 @@ private:
    case CmdBoot:
     if (selected_game_path_.empty()) {
      xex_message_ = L"Selecione primeiro um jogo na biblioteca.";
-    } else if (selected_game_path_.extension() == L".xex") {
-     const auto result = game_session_.start_xex(selected_game_path_);
-     xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
-    } else if (selected_game_path_.extension() == L".iso" || selected_game_path_.extension() == L".ISO") {
-     const auto result = game_session_.start_iso(selected_game_path_);
-     xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
-       L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
     } else {
-     xex_message_ = L"Formato selecionado ainda nao pode ser iniciado diretamente.";
+     auto extension = selected_game_path_.extension().wstring();
+     std::transform(extension.begin(), extension.end(), extension.begin(),
+         [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+     if (extension == L".xex") {
+      const auto result = game_session_.start_xex(selected_game_path_);
+      xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
+     } else if (extension == L".iso") {
+      const auto result = game_session_.start_iso(selected_game_path_);
+      xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
+        L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
+     } else {
+      xex_message_ = L"Formato selecionado ainda nao pode ser iniciado diretamente.";
+     }
     }
     break;
    case CmdStop: stop_emulation(); break;
