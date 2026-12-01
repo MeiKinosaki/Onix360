@@ -124,6 +124,7 @@ private:
         return result;
     }
 
+public:
     [[nodiscard]] XenonCore::RunBatchResult run_batch(
         std::size_t instruction_budget = kDefaultInstructionBudget) noexcept {
         if (status_ != Status::Running || !ram_) {
