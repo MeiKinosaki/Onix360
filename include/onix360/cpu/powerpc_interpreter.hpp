@@ -1241,6 +1241,15 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     out.lane[lane] = value;
                 }
             }
+        } else if (xo == 266U || xo == 330U) {
+            // vrefp / vrsqrtefp: per-lane single-precision estimates.
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const float input = std::bit_cast<float>(a.lane[lane]);
+                const float estimate = xo == 266U
+                    ? (1.0F / input)
+                    : (1.0F / std::sqrt(input));
+                out.lane[lane] = std::bit_cast<std::uint32_t>(estimate);
+            }
         } else if (xo == 1028U || xo == 1092U || xo == 1156U ||
                    xo == 1220U || xo == 1284U) { // vand/vandc/vor/vxor/vnor
             for (unsigned lane = 0; lane < 4; ++lane) {
