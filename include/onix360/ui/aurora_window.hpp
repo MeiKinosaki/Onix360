@@ -1162,6 +1162,7 @@ private:
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
+ std::filesystem::path content_root_;
  std::filesystem::path settings_path_;
  std::vector<storage::GameFile> games_;
  std::vector<std::filesystem::path> usb_roots_;
