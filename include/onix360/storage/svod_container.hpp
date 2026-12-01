@@ -22,10 +22,17 @@ namespace onix360::storage {
     std::string_view name(filename);
     const auto dot = name.find('.');
     if (dot != std::string_view::npos) name = name.substr(0, dot);
-    if (name.size() >= 4 &&
-        (name.substr(0, 4) == "Data" || name.substr(0, 4) == "data" ||
-         name.substr(0, 4) == "DATA"))
-        name.remove_prefix(4);
+    bool has_data_prefix = name.size() >= 4;
+    if (has_data_prefix) {
+        for (std::size_t i = 0; i < 4; ++i) {
+            const auto ch = static_cast<unsigned char>(name[i]);
+            if (std::tolower(ch) != "data"[i]) {
+                has_data_prefix = false;
+                break;
+            }
+        }
+    }
+    if (has_data_prefix) name.remove_prefix(4);
     if (name.empty()) return false;
     std::uint32_t value = 0;
     for (const char ch : name) {
@@ -91,9 +98,16 @@ public:
                  it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
                 const auto filename = it->path().filename().string();
-                const bool data_prefix = filename.size() >= 4 &&
-                    (filename.rfind("Data", 0) == 0 || filename.rfind("data", 0) == 0 ||
-                     filename.rfind("DATA", 0) == 0);
+                bool data_prefix = filename.size() >= 4;
+                if (data_prefix) {
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        const auto ch = static_cast<unsigned char>(filename[i]);
+                        if (std::tolower(ch) != "data"[i]) {
+                            data_prefix = false;
+                            break;
+                        }
+                    }
+                }
                 const bool canonical_data_name = data_prefix && filename.size() >= 8;
                 const bool numeric_fragment_name = !filename.empty() &&
                     filename.find_first_not_of("0123456789") == std::string::npos;
