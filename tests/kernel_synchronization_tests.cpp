@@ -58,6 +58,17 @@ int main() {
           "rejects semaphore release beyond maximum count");
     check(sync.wait_event(999, 1) == WaitResult::InvalidObject,
           "rejects unknown synchronization object");
+    const auto busy_event = sync.create_event(false, false);
+    const auto busy_sem = sync.create_semaphore(0, 1);
+    check(busy_event && busy_sem &&
+          sync.wait_event(*busy_event, 50) == WaitResult::Blocked &&
+          sync.wait_semaphore(*busy_sem, 51) == WaitResult::Blocked &&
+          !sync.close_event(*busy_event) && !sync.close_semaphore(*busy_sem),
+          "refuses to close objects while guest threads are waiting");
+    sync.cancel_thread(50);
+    sync.cancel_thread(51);
+    check(sync.close_event(*busy_event) && sync.close_semaphore(*busy_sem),
+          "closes synchronization objects after waiter cancellation");
     check(sync.event_waiter_count(*manual) == 0U &&
           sync.event_signaled(*manual) == true,
           "reports manual event signal and waiter state");
