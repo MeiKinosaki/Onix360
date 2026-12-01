@@ -13,6 +13,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace onix360::storage {
 
@@ -101,26 +102,37 @@ public:
         return xex::XexImageLoader::inspect(extracted_xex);
     }
 
+    // Resolve default.xex through the STFS directory hierarchy, not only
+    // among root entries. The caller controls the extraction destination.
     [[nodiscard]] static bool extract_default_xex_from_stfs(
         const std::filesystem::path& package,
         const std::filesystem::path& destination,
         StfsParseError& error) {
         const auto parsed = StfsPackageParser::parse(package);
         if (!parsed) { error = parsed.error; return false; }
+        if (parsed.header.volume_type != StfsVolumeType::Stfs) {
+            error = StfsParseError::UnsupportedSvodLayout;
+            return false;
+        }
         const auto table = StfsPackageParser::read_file_table(package, parsed.header);
         if (!table) { error = table.error; return false; }
-        for (const auto& entry : table.entries) {
-            std::string name = entry.name;
+        const auto tree = StfsDirectoryTree::build(table.entries);
+        if (!tree) { error = tree.error; return false; }
+
+        for (const auto& node : tree.entries) {
+            if (node.directory || node.relative_path.empty()) continue;
+            auto name = node.relative_path.filename().string();
             std::transform(name.begin(), name.end(), name.begin(),
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            if (!entry.directory && name == "default.xex")
-                return StfsPackageParser::extract_file(package, parsed.header, entry,
-                                                       destination, error);
+            if (name == "default.xex") {
+                return StfsPackageParser::extract_file(
+                    package, parsed.header, table.entries[node.entry_index],
+                    destination, error);
+            }
         }
         error = StfsParseError::InvalidDirectoryEntry;
         return false;
     }
-
 };
 
 } // namespace onix360::storage
