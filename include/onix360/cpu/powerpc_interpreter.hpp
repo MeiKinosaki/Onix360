@@ -851,6 +851,37 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
             break;
         }
+        if (d.xo == 392U || d.xo == 424U ||
+            d.xo == 456U || d.xo == 488U) { // frin / friz / frip / frim.
+            const double source = std::bit_cast<double>(state.fpr[d.rb]);
+            double rounded = source;
+            if (std::isfinite(source)) {
+                if (d.xo == 424U) rounded = std::trunc(source);
+                else if (d.xo == 456U) rounded = std::ceil(source);
+                else if (d.xo == 488U) rounded = std::floor(source);
+                else {
+                    switch (state.fpscr & 3U) {
+                    case 0U: {
+                        const double lower = std::floor(source);
+                        const double fraction = source - lower;
+                        if (fraction < 0.5) rounded = lower;
+                        else if (fraction > 0.5) rounded = lower + 1.0;
+                        else rounded = std::fmod(lower, 2.0) == 0.0
+                            ? lower : lower + 1.0;
+                        break;
+                    }
+                    case 1U: rounded = std::trunc(source); break;
+                    case 2U: rounded = std::ceil(source); break;
+                    case 3U: rounded = std::floor(source); break;
+                    }
+                }
+            }
+            state.fpr[d.rt] = std::bit_cast<std::uint64_t>(rounded);
+            if ((instruction & 1U) != 0)
+                state.set_condition_field(1,
+                    static_cast<std::uint8_t>((state.fpscr >> 28U) & 0xFU));
+            break;
+        }
         // Unary X-form operations use the full 10-bit XO, not the
         // five-bit A-form arithmetic XO field.
         if (d.xo == 40U || d.xo == 72U ||
