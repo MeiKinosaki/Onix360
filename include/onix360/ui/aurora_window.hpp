@@ -83,7 +83,7 @@ private:
 
  enum MenuCommand : UINT {
   CmdOpenIso = 41001, CmdOpenXex, CmdOpenContent, CmdOpenContentFolder, CmdRefresh, CmdExit,
-  CmdBoot = 41010, CmdStop, CmdPause,
+  CmdBoot = 41010, CmdStop, CmdPause, CmdSaveState, CmdLoadState,
   CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
   CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout
@@ -106,6 +106,8 @@ private:
   AppendMenuW(system, MF_STRING, CmdBoot, L"Iniciar jogo selecionado");
   AppendMenuW(system, MF_STRING, CmdStop, L"Parar emulacao\tF6");
   AppendMenuW(system, MF_STRING, CmdPause, L"Pausar / continuar");
+  AppendMenuW(system, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
+  AppendMenuW(system, MF_STRING, CmdLoadState, L"Carregar estado do slot selecionado");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU settings = CreatePopupMenu();
@@ -153,7 +155,14 @@ private:
     } else open_iso_dialog(h);
     break;
    case CmdStop: stop_emulation(); break;
-   case CmdPause: xex_message_ = L"Pausa global ainda nao conectada ao escalonador Xenon."; break;
+   case CmdPause:
+    if (game_session_.status() == machine::GameSession::Status::Running) {
+     if (game_session_.is_paused()) { game_session_.resume(); xex_message_ = L"Emulacao retomada."; }
+     else { game_session_.pause(); xex_message_ = L"Emulacao pausada."; }
+    } else xex_message_ = L"Nenhuma sessao ativa para pausar.";
+    break;
+   case CmdSaveState: save_selected_state(); break;
+   case CmdLoadState: load_selected_state(); break;
    case CmdGameList: selected_nav_ = 1; break;
    case CmdContent: selected_nav_ = 2; break;
    case CmdStates: selected_nav_ = 3; break;
@@ -228,7 +237,9 @@ private:
     }
     break;
    case WM_KEYDOWN:
-    if (w == VK_ESCAPE) {
+    if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_ESCAPE) {
      self->session_menu_open_ = !self->session_menu_open_;
      self->session_menu_index_ = 0;
      InvalidateRect(h, nullptr, FALSE);
@@ -473,14 +484,16 @@ private:
     session_menu_open_ = false;
     break;
    case 1:
-    slot_message_ = L"Save State indisponivel: ainda nao existe contexto de jogo ativo para capturar.";
     selected_nav_ = 3;
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    save_selected_state();
     session_menu_open_ = false;
     break;
    case 2:
     selected_nav_ = 3;
     session_menu_open_ = false;
-    slot_message_ = L"Selecione um slot para inspecionar. Restauracao no contexto Xenon ainda nao conectada.";
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    load_selected_state();
     break;
    case 3: selected_settings_page_ = 4; selected_nav_ = 5; session_menu_open_ = false; break;
    case 4: selected_settings_page_ = 2; selected_nav_ = 5; session_menu_open_ = false; break;
@@ -943,6 +956,24 @@ private:
   }
  }
 
+ void save_selected_state() {
+  if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de salvar."; return;
+  }
+  std::string error;
+  if (game_session_.save_state(state_slots_.path_for(static_cast<unsigned>(selected_slot_)), &error)) {
+   slot_message_ = L"Estado salvo no slot " + std::to_wstring(selected_slot_ + 1) + L"."; refresh_slots();
+  } else slot_message_ = L"Nao foi possivel salvar: " + std::wstring(error.begin(), error.end());
+ }
+ void load_selected_state() {
+  if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de carregar."; return;
+  }
+  std::string error;
+  if (game_session_.load_state(state_slots_.path_for(static_cast<unsigned>(selected_slot_)), &error)) {
+   slot_message_ = L"Estado restaurado no jogo ativo."; refresh_slots();
+  } else slot_message_ = L"Nao foi possivel carregar: " + std::wstring(error.begin(), error.end());
+ }
  void inspect_slot(unsigned slot) {
   state::Snapshot snapshot;
   std::string error;
@@ -1099,7 +1130,7 @@ private:
    draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
   } else if (selected_nav_ == 3) {
    draw_text(dc, 278, 155, L"10 SLOTS DISPONIVEIS NO GERENCIADOR", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Save State atual: CPU Xenon e RAM.", RGB(174, 197, 215));
+   draw_text(dc, 280, 205, L"Save State: CPU, RAM, MMU, mapeamentos e estado do kernel suportado.", RGB(174, 197, 215));
    for (int i = 0; i < 10; ++i) {
     const int col = i % 5, row = i / 5, x = 250 + col * 170, y = 300 + row * 105;
     panel(dc, x, y, 150, 78, RGB(27, 39, 56));
@@ -1107,7 +1138,7 @@ private:
     draw_text(dc, x + 14, y + 46, slot_labels_[static_cast<std::size_t>(i)].c_str(), RGB(140, 165, 188));
    }
    if (!slot_message_.empty()) draw_text(dc, 252, 540, slot_message_.c_str(), RGB(120, 220, 190));
-   draw_text(dc, 252, 570, L"Selecione um slot para verificar checksum e snapshot; Delete apaga o slot.", RGB(140, 165, 188));
+   draw_text(dc, 252, 570, L"Clique em um slot; Sistema > Salvar/Carregar estado. Delete apaga o slot.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Selecione um jogo e use as acoes; a lista e salva automaticamente.", RGB(174, 197, 215));
@@ -1124,7 +1155,7 @@ private:
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
-   static const wchar_t* pages[] = {L"COMPAT.", L"DESEMP.", L"GRAF.", L"EMUL.", L"CONTROLE", L"AUDIO", L"BIBLIO.", L"SISTEMA", L"AVANC.", L"MAPA CTRL"};
+   static const wchar_t* pages[] = {L"COMPAT.", L"DESEMP.", L"GRAF.", L"EMUL.", L"CONTROLE", L"AUDIO", L"BIBLIO.", L"VIDEO", L"AVANC.", L"MAPA CTRL"};
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
    for (int i = 0; i < kSettingsPageCount; ++i) {
     const int x = 250 + i * 88;
