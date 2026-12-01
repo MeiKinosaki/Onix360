@@ -90,6 +90,7 @@ struct LoadDiagnostics {
     kernel::ImportResolveError import_error{kernel::ImportResolveError::None};
     std::string failed_import_library{};
     std::uint32_t failed_import_ordinal{};
+    std::uint8_t decrypt_error_code{};
     std::uint8_t transform_error_code{};
     std::uint8_t page_hash_error_code{};
     std::uint8_t pe_map_error_code{};
@@ -202,9 +203,13 @@ public:
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
             std::vector<std::uint8_t> decrypted;
             if (image.format.encryption == XexEncryption::Normal) {
-                if (decrypt_xex_normal_payload(
-                        image.security, key_set, payload, decrypted) != crypto::AesResult::Ok)
+                const auto decrypt_result = decrypt_xex_normal_payload(
+                    image.security, key_set, payload, decrypted);
+                if (decrypt_result != crypto::AesResult::Ok) {
+                    if (load_diagnostics) load_diagnostics->decrypt_error_code =
+                        static_cast<std::uint8_t>(decrypt_result);
                     return std::nullopt;
+                }
             } else if (image.format.encryption == XexEncryption::None) {
                 decrypted.assign(payload.begin(), payload.end());
             } else {
