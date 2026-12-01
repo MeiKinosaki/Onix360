@@ -42,16 +42,39 @@ public:
     };
 
     [[nodiscard]] StartResult start_xex(const std::filesystem::path& path) {
-        stop();
-        StartResult result{};
         xex::FullXexImage image{};
+        StartResult result{};
         result.load_error = xex::XexImageLoader::read_complete(path, image);
         if (result.load_error != xex::LoadError::None) {
+            stop();
             status_ = Status::LoadFailed;
             result.status = status_;
             return result;
         }
+        return start_loaded_image(image, path, result);
+    }
 
+    [[nodiscard]] StartResult start_xex_bytes(
+        const std::vector<std::uint8_t>& bytes,
+        const std::filesystem::path& source_label = {}) {
+        xex::FullXexImage image{};
+        StartResult result{};
+        result.load_error = xex::XexImageLoader::read_complete_bytes(
+            bytes, image, &result.diagnostics);
+        if (result.load_error != xex::LoadError::None) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+        return start_loaded_image(image, source_label, result);
+    }
+
+private:
+    [[nodiscard]] StartResult start_loaded_image(
+        xex::FullXexImage& image, const std::filesystem::path& source,
+        StartResult result) {
+        stop();
         try {
             ram_ = std::make_unique<memory::PhysicalMemory>(kGuestRamSize);
         } catch (...) {
@@ -95,7 +118,7 @@ public:
             return result;
         }
 
-        image_path_ = path;
+        image_path_ = source;
         status_ = Status::Running;
         result.status = status_;
         return result;
