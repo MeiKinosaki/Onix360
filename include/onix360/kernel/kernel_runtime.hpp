@@ -510,7 +510,8 @@ private:
         constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
 
         if (start_routine == 0 || start_routine > UINT32_MAX ||
-            creation_flags != 0 || processor > 5U ||
+            creation_flags != 0 || (processor & ~0x3FU) != 0U ||
+            (processor != 0U && (processor & (processor - 1U)) != 0U) ||
             requested_stack > maximum_stack ||
             (handle_out == 0 && thread_id_out == 0)) {
             state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
