@@ -89,6 +89,9 @@ struct LoadDiagnostics {
     kernel::ImportResolveError import_error{kernel::ImportResolveError::None};
     std::string failed_import_library{};
     std::uint32_t failed_import_ordinal{};
+    std::uint8_t transform_error_code{};
+    std::uint8_t page_hash_error_code{};
+    std::uint8_t pe_map_error_code{};
     LoadError error{LoadError::None};
     ParseResult header_result{ParseResult::TooSmall};
     SecurityParseError security_result{SecurityParseError::Truncated};
@@ -186,8 +189,11 @@ public:
                 return std::nullopt;
             const auto pe = std::span<const std::uint8_t>(image.bytes).subspan(offset, length);
             mark_stage(LoadStage::PageHashes);
-            if (verify_page_hashes(pe, image.security) != PageHashResult::Ok)
+            const auto hash_result = verify_page_hashes(pe, image.security);
+            if (hash_result != PageHashResult::Ok) {
+                if (load_diagnostics) load_diagnostics->page_hash_error_code = static_cast<std::uint8_t>(hash_result);
                 return std::nullopt;
+            }
             transformed.assign(pe.begin(), pe.end());
         } else if (image.format.compression == XexCompression::Basic) {
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
@@ -203,20 +209,27 @@ public:
             } else {
                 return std::nullopt;
             }
-            if (decompress_basic_payload(decrypted, image.format, transformed) !=
-                BasicDecompressResult::Ok)
+            const auto basic_result = decompress_basic_payload(decrypted, image.format, transformed);
+            if (basic_result != BasicDecompressResult::Ok) {
+                if (load_diagnostics) load_diagnostics->transform_error_code = static_cast<std::uint8_t>(basic_result);
                 return std::nullopt;
+            }
             mark_stage(LoadStage::PageHashes);
-            if (verify_page_hashes(transformed, image.security) != PageHashResult::Ok)
+            const auto hash_result = verify_page_hashes(transformed, image.security);
+            if (hash_result != PageHashResult::Ok) {
+                if (load_diagnostics) load_diagnostics->page_hash_error_code = static_cast<std::uint8_t>(hash_result);
                 return std::nullopt;
+            }
         } else if (image.format.compression == XexCompression::Normal) {
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
             if (offset > image.bytes.size()) return std::nullopt;
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
-            if (transform_normal_lzx_verified(
-                    image.security, key_set, image.format, payload, transformed) !=
-                NormalTransformError::Ok)
+            const auto normal_result = transform_normal_lzx_verified(
+                image.security, key_set, image.format, payload, transformed);
+            if (normal_result != NormalTransformError::Ok) {
+                if (load_diagnostics) load_diagnostics->transform_error_code = static_cast<std::uint8_t>(normal_result);
                 return std::nullopt;
+            }
         } else {
             return std::nullopt;
         }
@@ -238,7 +251,10 @@ public:
         const auto mapped = XexPeMapper::map(
             transformed, load_memory, physical_base, guest_image_base,
             image.header.entry_point);
-        if (!mapped) return std::nullopt;
+        if (!mapped) {
+            if (load_diagnostics) load_diagnostics->pe_map_error_code = static_cast<std::uint8_t>(mapped.error);
+            return std::nullopt;
+        }
 
         // Stage the image's virtual mappings in a private AddressSpace copy.
         // The caller-visible MMU is committed only after imports resolve.
@@ -263,9 +279,12 @@ public:
 
             std::vector<kernel::XexImport> decoded_imports;
             mark_stage(LoadStage::ImportDecode);
-            if (decode_import_records_virtual(image.imports, staged_address_space,
-                    load_memory, decoded_imports) != ImportTableError::Ok)
+            const auto decode_result = decode_import_records_virtual(
+                image.imports, staged_address_space, load_memory, decoded_imports);
+            if (decode_result != ImportTableError::Ok) {
+                if (load_diagnostics) load_diagnostics->import_result = decode_result;
                 return std::nullopt;
+            }
 
             // Keep PE permissions intact except while the import transaction
             // writes its descriptor and function-thunk patches.
