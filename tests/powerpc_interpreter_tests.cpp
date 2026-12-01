@@ -286,6 +286,18 @@ int main() {
     check(execute(s, single_fp(17,1,2,30,3)) == StepResult::Executed &&
           std::bit_cast<double>(s.fpr[17]) == -2.0, "FNMSUBS negates fused single-precision multiply-subtract");
 
+    // FCFID converts a signed 64-bit integer stored in an FPR to double.
+    s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
+    const std::uint32_t fcfid = (63U << 26U) | (21U << 21U) |
+        (20U << 11U) | (846U << 1U);
+    check(execute(s, fcfid) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[21]) == -9007199254740991.0,
+          "FCFID converts a signed 64-bit integer to double precision");
+    s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{123456789});
+    check(execute(s, fcfid | 1U) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[21]) == 123456789.0,
+          "FCFID records FPSCR summary in CR1 when Rc is set");
+
     // FPU memory transfers and compare/conversion coverage.
     std::array<std::uint8_t, 64> fpu_ram{};
     s.gpr[0] = 0;
