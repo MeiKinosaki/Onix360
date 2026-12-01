@@ -92,6 +92,7 @@ private:
   HMENU file = CreatePopupMenu();
   AppendMenuW(file, MF_STRING, CmdOpenIso, L"Abrir imagem ISO...\tCtrl+O");
   AppendMenuW(file, MF_STRING, CmdOpenXex, L"Abrir executavel XEX...\tCtrl+Shift+O");
+  AppendMenuW(file, MF_STRING, CmdOpenContent, L"Abrir jogo Content (GOD / XBLA / STFS)...");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(file, MF_STRING, CmdRefresh, L"Atualizar lista de jogos\tF5");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
