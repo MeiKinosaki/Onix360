@@ -94,8 +94,11 @@ public:
                     (filename.rfind("Data", 0) == 0 || filename.rfind("data", 0) == 0 ||
                      filename.rfind("DATA", 0) == 0);
                 const bool canonical_data_name = data_prefix && filename.size() >= 8;
+                const bool numeric_fragment_name = !filename.empty() &&
+                    filename.find_first_not_of("0123456789") == std::string::npos;
                 std::uint32_t index = 0;
                 if ((scanning_descriptor_parent && !canonical_data_name) ||
+                    (!scanning_descriptor_parent && !canonical_data_name && !numeric_fragment_name) ||
                     !parse_fragment_name(filename, index) ||
                     !ordered.emplace(index, it->path()).second) {
                     // Ignore unrelated files beside the descriptor; malformed
