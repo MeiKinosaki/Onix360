@@ -359,18 +359,16 @@ public:
         };
         if (ram.write(exit_mapping.physical_address, exit_code) !=
                 memory::MemoryResult::Ok ||
-            !register_context_function_export("xboxkrnl.exe", 0x000D,
-                create_service, create_export_stub,
-                &KernelRuntime::guest_create_thread_service, this, ram)) {
+            !thunk_services_.emplace(exit_thunk_guest, exit_service).second) {
             context_services_.erase(exit_service);
             clear_thread_export_context();
             return false;
         }
-        if (!thunk_services_.emplace(exit_thunk_guest, exit_service).second) {
+        if (!register_context_function_export("xboxkrnl.exe", 0x000D,
+                create_service, create_export_stub,
+                &KernelRuntime::guest_create_thread_service, this, ram)) {
+            thunk_services_.erase(exit_thunk_guest);
             context_services_.erase(exit_service);
-            context_services_.erase(create_service);
-            export_services_.erase(make_export_key("xboxkrnl.exe", 0x000D));
-            imports_.unregister_export("xboxkrnl.exe", 0x000D);
             clear_thread_export_context();
             return false;
         }
@@ -565,18 +563,17 @@ private:
         runtime.guest_thread_stacks_.emplace(*thread_id,
             GuestThreadStack{*physical_base, virtual_base, stack_size});
 
+        const std::array<std::uint8_t, 4> id_bytes{
+            static_cast<std::uint8_t>(*thread_id >> 24U),
+            static_cast<std::uint8_t>(*thread_id >> 16U),
+            static_cast<std::uint8_t>(*thread_id >> 8U),
+            static_cast<std::uint8_t>(*thread_id)};
         const bool handle_written = handle_out == 0 ||
-            runtime.thread_ram_->write(handle_physical, std::array<std::uint8_t,4>{
-                static_cast<std::uint8_t>(*thread_id >> 24U),
-                static_cast<std::uint8_t>(*thread_id >> 16U),
-                static_cast<std::uint8_t>(*thread_id >> 8U),
-                static_cast<std::uint8_t>(*thread_id)}) == memory::MemoryResult::Ok;
+            runtime.thread_ram_->write(handle_physical, id_bytes) ==
+                memory::MemoryResult::Ok;
         const bool id_written = thread_id_out == 0 ||
-            runtime.thread_ram_->write(id_physical, std::array<std::uint8_t,4>{
-                static_cast<std::uint8_t>(*thread_id >> 24U),
-                static_cast<std::uint8_t>(*thread_id >> 16U),
-                static_cast<std::uint8_t>(*thread_id >> 8U),
-                static_cast<std::uint8_t>(*thread_id)}) == memory::MemoryResult::Ok;
+            runtime.thread_ram_->write(id_physical, id_bytes) ==
+                memory::MemoryResult::Ok;
         if (!handle_written || !id_written) {
             // The validated mappings make this path defensive; the scheduler
             // retains the created thread for safe cleanup at runtime shutdown.
