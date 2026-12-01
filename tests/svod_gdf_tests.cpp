@@ -92,6 +92,8 @@ int main() {
             if (index == 0) {
                 const char media_magic[] = "MICROSOFT*XBOX*MEDIA";
                 std::copy(media_magic, media_magic + 20, fragment.begin() + 0x12000);
+                const char xsf_magic[] = "XSF";
+                std::copy(xsf_magic, xsf_magic + 3, fragment.begin() + 0x2000);
             }
             std::ofstream out(fragments_dir / std::to_string(index), std::ios::binary);
             out.write(reinterpret_cast<const char*>(fragment.data()),
