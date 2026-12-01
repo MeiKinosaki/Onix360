@@ -32,6 +32,7 @@ int main() {
     touch(fragment_order / "Data10");
     touch(fragment_order / "data1.bin");
     touch(fragment_order / "Data2");
+    touch(fragment_order / "dAtA3");
     touch(fragment_order / "unrelated.bin");
     touch(root / "Packages" / "sample.CON");
     touch(root / "Packages" / "sample.live");
@@ -55,8 +56,9 @@ int main() {
         ++failures;
     }
     const auto chunks = onix360::storage::ContentLoader::find_god_data_chunks(fragment_order);
-    if (chunks.size() != 3 || chunks[0].filename() != "data1.bin" ||
-        chunks[1].filename() != "Data2" || chunks[2].filename() != "Data10") {
+    if (chunks.size() != 4 || chunks[0].filename() != "data1.bin" ||
+        chunks[1].filename() != "Data2" || chunks[2].filename() != "dAtA3" ||
+        chunks[3].filename() != "Data10") {
         std::cerr << "GOD chunks were not resolved in numeric order\n";
         ++failures;
     }
