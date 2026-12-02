@@ -24,6 +24,31 @@ public:
   auto p=cover_path(id);std::error_code ec;
   return !p.empty()&&std::filesystem::is_regular_file(p,ec)&&!ec&&std::filesystem::file_size(p,ec)>0&&!ec;
  }
+ // Imports a user-selected JPEG into the per-game cover cache without replacing an existing cover.
+ bool import_cover(std::string_view game_id,const std::filesystem::path& source)const {
+  if(!valid_game_id(game_id)||source.empty())return false;
+  std::error_code ec;
+  if(!std::filesystem::is_regular_file(source,ec)||ec)return false;
+  const auto size=std::filesystem::file_size(source,ec);
+  if(ec||size<4||size>8ULL*1024ULL*1024ULL)return false;
+  std::ifstream image(source,std::ios::binary);
+  unsigned char signature[2]{},tail[2]{};
+  image.read(reinterpret_cast<char*>(signature),2);
+  image.seekg(-2,std::ios::end);image.read(reinterpret_cast<char*>(tail),2);
+  if(!image||signature[0]!=0xFF||signature[1]!=0xD8||tail[0]!=0xFF||tail[1]!=0xD9)return false;
+  image.close();
+  if(has_cover(game_id))return false;
+  std::filesystem::create_directories(directory_,ec);if(ec)return false;
+  const auto target=cover_path(game_id);auto temporary=target;temporary += ".import";
+  std::filesystem::remove(temporary,ec);ec.clear();
+  if(!std::filesystem::copy_file(source,temporary,std::filesystem::copy_options::none,ec)||ec){
+   std::filesystem::remove(temporary,ec);return false;
+  }
+  if(std::filesystem::exists(target,ec)||ec){std::filesystem::remove(temporary,ec);return false;}
+  std::filesystem::rename(temporary,target,ec);
+  if(ec){std::filesystem::remove(temporary,ec);return false;}
+  return true;
+ }
  // Returns a cached image first; otherwise downloads once through the configured transport.
  bool ensure_cover(const CoverRecord& game,Download download,void* context=nullptr)const {
   if(!valid_game_id(game.game_id)||game.image_url.empty()||!download)return false;
