@@ -83,7 +83,8 @@ public:
     if(restore_error)return fail(error,"save failed and previous slot remains in backup file");
     return fail(error,"cannot finalize save-state slot; previous save was restored");
    }
-   std::error_code ignored;std::filesystem::remove(backup,ignored);
+   // Keep the validated backup until a later successful replacement. It is
+   // the recovery point if the process stops before the new slot is trusted.
   }
   if(error)error->clear();return true;
  }
