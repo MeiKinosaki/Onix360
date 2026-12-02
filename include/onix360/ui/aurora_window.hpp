@@ -565,6 +565,9 @@ private:
   favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
   favorites_.clear();
   (void)favorites_store_.load(favorites_);
+  selected_game_path_.clear();
+  selected_slot_ = -1;
+  slot_message_.clear();
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
   settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
