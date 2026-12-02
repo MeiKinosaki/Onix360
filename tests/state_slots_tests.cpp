@@ -84,5 +84,27 @@ int main(){
  check(!reopened_a.erase(0, &error), "rejects deleting an already empty game slot");
  check(!reopened_a.erase(StateSlots::kSlotCount, &error),
        "rejects deleting an out-of-range game slot");
+
+ // Invalid backups must never replace the current file, even if both are damaged.
+ auto damaged_target=reopened_b.path_for(0);
+ auto damaged_backup=damaged_target;damaged_backup += ".bak.invalid";
+ std::filesystem::copy_file(damaged_target,damaged_backup,
+                            std::filesystem::copy_options::overwrite_existing,ec);
+ check(!ec,"creates a backup fixture for invalid-backup rejection");
+ auto corrupt_last_byte=[](const std::filesystem::path& file){
+  std::fstream stream(file,std::ios::binary|std::ios::in|std::ios::out);
+  if(!stream)return false;
+  stream.seekg(-1,std::ios::end);char byte=0;stream.read(&byte,1);
+  if(!stream)return false;
+  stream.clear();stream.seekp(-1,std::ios::end);
+  byte=static_cast<char>(byte^0xFF);stream.write(&byte,1);
+  return static_cast<bool>(stream);
+ };
+ check(corrupt_last_byte(damaged_target)&&corrupt_last_byte(damaged_backup),
+       "corrupts both slot and backup fixtures");
+ check(!reopened_b.recover(0,&error),
+       "refuses to recover when every available backup is invalid");
+ check(std::filesystem::exists(damaged_target)&&std::filesystem::exists(damaged_backup),
+       "keeps invalid slot and backup files for manual diagnosis");
  std::filesystem::remove_all(dir,ec);return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
