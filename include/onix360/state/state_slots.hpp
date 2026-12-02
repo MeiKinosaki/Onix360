@@ -8,6 +8,7 @@
 #include <vector>
 #include <atomic>
 #include <chrono>
+#include <algorithm>
 namespace onix360::state {
 class StateSlots {
 public:
@@ -88,8 +89,24 @@ public:
  }
  bool load(unsigned slot,Snapshot& destination,std::string* error=nullptr)const{
   if(!valid_slot(slot))return fail(error,"save-state slot is out of range");
-  if(!exists(slot))return fail(error,"save-state slot is empty");
-  return StateFile::load(path_for(slot).string(),destination,error);
+  const auto target=path_for(slot);
+  if(StateFile::load(target.string(),destination,error))return true;
+  // A backup can remain if the process stopped after moving the old slot
+  // aside but before installing the replacement. Recover only a validated
+  // snapshot; never promote an incomplete temporary file.
+  if(!recover_backup(slot,error))return false;
+  return StateFile::load(target.string(),destination,error);
+ }
+ bool recover(unsigned slot,std::string* error=nullptr)const{
+  if(!valid_slot(slot))return fail(error,"save-state slot is out of range");
+  Snapshot current;
+  std::string current_error;
+  if(StateFile::load(path_for(slot).string(),current,&current_error)){
+   if(error)error->clear();return true;
+  }
+  if(!recover_backup(slot,error))return false;
+  Snapshot recovered;
+  return StateFile::load(path_for(slot).string(),recovered,error);
  }
  bool erase(unsigned slot,std::string* error=nullptr)const{
   if(!valid_slot(slot))return fail(error,"save-state slot is out of range");
@@ -99,6 +116,48 @@ public:
   if(error)error->clear();return true;
  }
 private:
+ bool recover_backup(unsigned slot,std::string* error)const{
+  const auto target=path_for(slot);
+  const auto prefix=target.filename().string()+".bak.";
+  std::error_code ec;
+  if(!std::filesystem::exists(directory_,ec)||ec)
+   return fail(error,"save-state slot is empty or has no recoverable backup");
+  std::vector<std::filesystem::path> backups;
+  for(std::filesystem::directory_iterator it(directory_,ec),end;!ec&&it!=end;it.increment(ec)){
+   const auto name=it->path().filename().string();
+   if(name.rfind(prefix,0)==0&&it->is_regular_file(ec)&&!ec)
+    backups.push_back(it->path());
+   if(ec)break;
+  }
+  if(ec)return fail(error,"cannot inspect save-state recovery files");
+  std::sort(backups.begin(),backups.end(),[&](const auto& left,const auto& right){
+   std::error_code le,re;
+   const auto lt=std::filesystem::last_write_time(left,le);
+   const auto rt=std::filesystem::last_write_time(right,re);
+   if(!le&&!re&&lt!=rt)return lt>rt;
+   return left.filename().string()>right.filename().string();
+  });
+  for(const auto& backup:backups){
+   Snapshot candidate;std::string validation_error;
+   if(!StateFile::load(backup.string(),candidate,&validation_error))continue;
+   auto corrupt=target;
+   corrupt += ".corrupt."+std::to_string(
+       std::chrono::steady_clock::now().time_since_epoch().count());
+   const bool target_exists=std::filesystem::exists(target,ec);
+   if(ec)return fail(error,"cannot inspect current save-state slot");
+   if(target_exists){
+    std::filesystem::rename(target,corrupt,ec);
+    if(ec)return fail(error,"cannot preserve damaged save-state slot for recovery");
+   }
+   std::filesystem::rename(backup,target,ec);
+   if(ec){
+    if(target_exists){std::error_code restore_error;std::filesystem::rename(corrupt,target,restore_error);}
+    return fail(error,"cannot restore validated save-state backup");
+   }
+   if(error)error->clear();return true;
+  }
+  return fail(error,"no valid backup is available for this save-state slot");
+ }
  static bool fail(std::string* error,const char* message){if(error)*error=message;return false;}
  std::filesystem::path directory_;
 };
