@@ -20,10 +20,19 @@ public:
   constexpr std::string_view scheme="https://";
   if(url.size()<=scheme.size()||url.substr(0,scheme.size())!=scheme)return false;
   const auto authority_end=url.find_first_of("/?#",scheme.size());
-  const auto authority=url.substr(scheme.size(),authority_end==std::string_view::npos?url.size()-scheme.size():authority_end-scheme.size());
-  if(authority.empty()||authority.front()=='.'||authority.back()=='.'||authority.find('@')!=std::string_view::npos)return false;
-  for(unsigned char ch:url)if(ch<=0x20||ch==0x7f||ch=='\\\\')return false;
-  return authority.find(':')==std::string_view::npos||authority.find(']')!=std::string_view::npos;
+  const auto host=url.substr(scheme.size(),authority_end==std::string_view::npos?url.size()-scheme.size():authority_end-scheme.size());
+  if(host.empty()||host.size()>253||host.front()=='.'||host.back()=='.')return false;
+  for(unsigned char ch:url)if(ch<=0x20||ch==0x7f||ch=='\\')return false;
+  std::size_t label_start=0;
+  while(label_start<host.size()){
+   const auto dot=host.find('.',label_start);
+   const auto label=host.substr(label_start,dot==std::string_view::npos?host.size()-label_start:dot-label_start);
+   if(label.empty()||label.size()>63||label.front()=='-'||label.back()=='-')return false;
+   for(unsigned char ch:label)if(!std::isalnum(ch)&&ch!='-')return false;
+   if(dot==std::string_view::npos)break;
+   label_start=dot+1;
+  }
+  return true;
  }
  std::filesystem::path cover_path(std::string_view id)const {
   if(!valid_game_id(id))return {};
