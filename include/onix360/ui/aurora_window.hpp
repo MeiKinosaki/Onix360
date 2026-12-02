@@ -107,8 +107,12 @@ private:
   AppendMenuW(system, MF_STRING, CmdBoot, L"Iniciar jogo selecionado");
   AppendMenuW(system, MF_STRING, CmdStop, L"Parar emulacao\tF6");
   AppendMenuW(system, MF_STRING, CmdPause, L"Pausar / continuar");
-  AppendMenuW(system, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
-  AppendMenuW(system, MF_STRING, CmdLoadState, L"Carregar estado do slot selecionado");
+  HMENU save_state = CreatePopupMenu();
+  AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar no slot selecionado");
+  AppendMenuW(save_state, MF_STRING, CmdLoadState, L"Carregar slot selecionado");
+  AppendMenuW(save_state, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(save_state, MF_STRING, CmdStates, L"Gerenciar slots deste jogo...");
+  AppendMenuW(system, MF_POPUP, reinterpret_cast<UINT_PTR>(save_state), L"Save State");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU settings = CreatePopupMenu();
@@ -339,6 +343,7 @@ private:
      const int index = (y - 105) / 48;
      if (index >= 0 && index < kNavCount) {
       self->selected_nav_ = index;
+      if (index != 3) self->state_manager_open_ = false;
       InvalidateRect(h, nullptr, FALSE);
      }
     } else if (self->selected_nav_ == 5 && y >= 270 && y < 318) {
