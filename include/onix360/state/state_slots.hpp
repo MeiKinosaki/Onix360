@@ -3,12 +3,28 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <cwctype>
+#include <cstdint>
 #include <vector>
 namespace onix360::state {
 class StateSlots {
 public:
  static constexpr unsigned kSlotCount=10;
  explicit StateSlots(std::filesystem::path directory):directory_(std::move(directory)){}
+ static std::filesystem::path game_directory(const std::filesystem::path& root,
+                                               const std::filesystem::path& game_path) {
+  const auto normalized = game_path.lexically_normal().wstring();
+  std::uint64_t hash = 1469598103934665603ull;
+  for (wchar_t ch : normalized) {
+   hash ^= static_cast<std::uint64_t>(std::towlower(ch));
+   hash *= 1099511628211ull;
+  }
+  return root / (game_path.stem().wstring() + L"-" + std::to_wstring(hash));
+ }
+ static StateSlots for_game(const std::filesystem::path& root,
+                            const std::filesystem::path& game_path) {
+  return StateSlots(game_directory(root, game_path));
+ }
  static bool valid_slot(unsigned slot) noexcept{return slot<kSlotCount;}
  std::filesystem::path path_for(unsigned slot)const{return directory_/("slot_"+std::to_string(slot)+".onix360");}
  std::vector<unsigned> occupied_slots()const{
