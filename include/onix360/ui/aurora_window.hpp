@@ -611,6 +611,8 @@ private:
      const auto result = game_session_.start_xex_bytes(
          bytes, selected / std::filesystem::path(boot.name));
      if (result) {
+      active_game_path_ = selected;
+      select_game_state_directory(active_game_path_);
       emulation_status_ = L"ISO: default.xex carregado; sessao Xenon iniciada.";
       xex_message_ = emulation_status_;
      } else {
@@ -642,6 +644,8 @@ private:
   selected_nav_ = 1;
   const auto result = game_session_.start_xex(selected);
   if (result) {
+   active_game_path_ = selected;
+   select_game_state_directory(active_game_path_);
    emulation_status_ = L"Sessao Xenon iniciada; executando lotes limitados.";
    xex_message_ = emulation_status_;
   } else {
