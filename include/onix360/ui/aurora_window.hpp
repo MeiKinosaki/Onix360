@@ -343,7 +343,8 @@ private:
      const int index = (y - 105) / 48;
      if (index >= 0 && index < kNavCount) {
       self->selected_nav_ = index;
-      if (index != 3) self->state_manager_open_ = false;
+      self->state_manager_open_ = (index == 3);
+      if (index == 3) self->refresh_slots();
       InvalidateRect(h, nullptr, FALSE);
      }
     } else if (self->selected_nav_ == 5 && y >= 270 && y < 318) {
