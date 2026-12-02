@@ -2,12 +2,23 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.12b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.13b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
-## Validação complementar da v1.0.12b
+
+## Marco v1.0.13b — recuperação e integridade dos Save States
+
+- A CI do commit `00d2ca159f4ee9c8c7a31f2de34f23e71bdbf7cc` concluiu com sucesso em Windows e Ubuntu.
+- Windows: Configure, Build, diagnóstico de integração Xenon e CTest concluídos; **58/58 testes aprovados**.
+- Ubuntu: Configure, Build e CTest concluídos; **57/57 testes aprovados** (o teste específico do dispositivo Direct3D 11 só é executado no Windows).
+- O pacote `Onix360-Windows-x64-Portable.zip` foi gerado e publicado como artefato da execução #46919704472 (artefato #15625597757).
+- Os testes incluem recuperação de backup, rejeição de backup inválido, integridade dos slots, exclusão de backups associados e estados visuais dos slots.
+- Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos comerciais**.
+- O progresso global permanece em **73%**: a validação estabiliza o subsistema, mas não transforma o snapshot parcial em save state integral nem adiciona execução de jogos.
+
+## Validação complementar da v1.0.13b
 
 - Corrigido o rollback da espera de semáforo: se o scheduler não conseguir bloquear a thread convidada, a inscrição dessa thread na fila de espera é cancelada e o runtime retorna `InvalidObject`, evitando deixar uma espera órfã.
 - CI do commit `e89872f` concluída com sucesso em Windows e Ubuntu. No Windows passaram Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil; no Ubuntu passaram Configure, Build e Test (etapas específicas de Windows foram ignoradas).
@@ -26,7 +37,7 @@
 - Isto é apenas catálogo de metadados. Os handlers, layouts dos objetos guest, timeout e ABI das rotinas ainda não foram implementados; os imports continuam sem suporte executável até o registro de handlers.
 - A nova CI deste conjunto de commits ainda não foi confirmada nesta atualização.
 
-## Marco v1.0.12b
+## Marco v1.0.13b
 
 - Progresso global registrado: **73%**.
 - O `XenonCore` registra o serviço convidado `XamInputGetState` e consulta o backend XInput durante a chamada do guest, usando o número de pacote nativo (`dwPacketNumber`) e gravando a estrutura no endereço convidado por meio do caminho de memória do núcleo.
