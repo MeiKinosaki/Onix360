@@ -13,8 +13,14 @@ int main() {
  std::string error;
  if (!slots.save(0, snapshot, &error)) return EXIT_FAILURE;
  if (ui::slot_visual_state(slots, 0) != ui::SlotVisualState::Valid) return EXIT_FAILURE;
+ auto backup = slots.path_for(0); backup += ".bak.visual-test";
+ std::filesystem::copy_file(slots.path_for(0), backup,
+                            std::filesystem::copy_options::overwrite_existing, ec);
+ if (ec) return EXIT_FAILURE;
  { std::ofstream corrupt(slots.path_for(0), std::ios::binary | std::ios::trunc); corrupt << "broken"; }
- if (ui::slot_visual_state(slots, 0) != ui::SlotVisualState::Invalid) return EXIT_FAILURE;
+ if (ui::slot_visual_state(slots, 0) != ui::SlotVisualState::Recoverable) return EXIT_FAILURE;
+ if (!slots.recover(0, &error)) return EXIT_FAILURE;
+ if (ui::slot_visual_state(slots, 0) != ui::SlotVisualState::Valid) return EXIT_FAILURE;
  if (!slots.erase(0, &error)) return EXIT_FAILURE;
  if (ui::slot_visual_state(slots, 0) != ui::SlotVisualState::Empty) return EXIT_FAILURE;
  if (ui::slot_visual_state(slots, state::StateSlots::kSlotCount) != ui::SlotVisualState::Empty) return EXIT_FAILURE;
