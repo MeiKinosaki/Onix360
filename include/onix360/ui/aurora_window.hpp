@@ -1038,11 +1038,8 @@ private:
 
  void select_game_state_directory(const std::filesystem::path& game_path) {
   if (game_path.empty()) return;
-  const auto key = game_path.lexically_normal().wstring();
-  std::uint64_t hash = 1469598103934665603ull;
-  for (wchar_t ch : key) { hash ^= static_cast<std::uint64_t>(ch); hash *= 1099511628211ull; }
-  state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states" /
-      (game_path.stem().wstring() + L"-" + std::to_wstring(hash)));
+  state_slots_ = state::StateSlots::for_game(
+      rom_root_.parent_path() / "saves" / "states", game_path);
   selected_slot_ = -1;
   slot_message_.clear();
   refresh_slots();
