@@ -335,6 +335,8 @@ private:
      static constexpr int destinations[] = {1, 2, 3, 4, 5, 5, 5, 5, 5};
      if (tile >= 0 && tile < 9) {
       self->selected_nav_ = destinations[tile];
+      self->state_manager_open_ = (self->selected_nav_ == 3);
+      if (self->state_manager_open_) self->refresh_slots();
       if (tile == 4) self->selected_settings_page_ = 0;
       else if (tile == 5) self->selected_settings_page_ = 1;
       else if (tile == 6) self->selected_settings_page_ = 2;
