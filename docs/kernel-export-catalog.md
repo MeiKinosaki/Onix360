@@ -71,6 +71,9 @@ require that verification.
 
 ## References
 
+* Xbox 360 kernel ordinal catalog (exjam/xbox360-emu):
+  https://github.com/exjam/xbox360-emu/blob/master/docs/kernel/ordinals/xboxkrnl.ord
+
 * Xenia xboxkrnl export table:
   https://github.com/xenia-project/xenia/blob/master/src/xenia/kernel/xboxkrnl/xboxkrnl_table.inc
 * Xenia xam export table:
