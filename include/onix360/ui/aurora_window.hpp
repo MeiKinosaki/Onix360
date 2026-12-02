@@ -678,6 +678,7 @@ private:
 
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
+  select_game_state_directory(selected);
   selected_nav_ = 2;
   launch_content_package(selected);
  }
