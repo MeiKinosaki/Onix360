@@ -13,6 +13,12 @@
 - CI do commit `e89872f` concluída com sucesso em Windows e Ubuntu. No Windows passaram Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil; no Ubuntu passaram Configure, Build e Test (etapas específicas de Windows foram ignoradas).
 - Esta validação confirma compilação e testes automatizados do estado atual; não comprova boot de XEX nem execução de jogos comerciais.
 
+## Pesquisa da ABI de sincronização guest
+
+- Adicionadas notas documentadas para os layouts big-endian de `X_KEVENT` (0x10 bytes) e `X_KSEMAPHORE` (0x14 bytes), tipos de evento observados, posições dos argumentos PowerPC e limites ainda não implementados.
+- A pesquisa usa as tabelas e shims públicos do Xenia e a lista de ordinais Xbox 360. Ela prepara a implementação dos handlers, mas não registra imports nem altera a compatibilidade funcional.
+- Documento: `docs/kernel-sync-abi.md`.
+
 ## Metadados de sincronização do kernel
 
 - Adicionados ao catálogo seis nomes/ordinais Xbox 360: `KeInitializeEvent` (0x70), `KeInitializeSemaphore` (0x74), `KeReleaseSemaphore` (0x88), `KeResetEvent` (0x8F), `KeSetEvent` (0x9D) e `KeWaitForSingleObject` (0xB0).
