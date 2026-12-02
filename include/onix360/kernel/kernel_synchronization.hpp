@@ -73,9 +73,11 @@ public:
                 if (granted == 0 || !seen.emplace(granted, true).second) return false;
                 event.granted_waiters.push_back(granted);
             }
-            // Manual-reset events retain a shared signaled state; they never
-            // carry per-thread grants. Those are only used by auto-reset events.
-            if (item.manual_reset && !event.granted_waiters.empty()) return false;
+            // A signaled event cannot retain queued waiters: manual-reset
+            // signaling releases the entire queue, while auto-reset signaling
+            // either grants one waiter or stores the signal for a future wait.
+            if ((item.manual_reset && !event.granted_waiters.empty()) ||
+                (event.signaled && !event.waiters.empty())) return false;
             if (!restored_events.emplace(item.id, std::move(event)).second) return false;
             if (item.id > max_id) max_id = item.id;
         }
@@ -95,7 +97,10 @@ public:
             }
             const auto outstanding = static_cast<std::uint64_t>(item.count) +
                 static_cast<std::uint64_t>(item.granted_waiters.size());
-            if (outstanding > item.maximum_count) return false;
+            // Positive available count and queued waiters cannot coexist:
+            // wait_semaphore consumes the count before it queues a thread.
+            if (outstanding > item.maximum_count ||
+                (item.count != 0 && !item.waiters.empty())) return false;
             if (!restored_semaphores.emplace(item.id, std::move(semaphore)).second)
                 return false;
             if (item.id > max_id) max_id = item.id;
