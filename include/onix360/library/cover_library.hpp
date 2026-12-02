@@ -16,6 +16,15 @@ public:
   for(unsigned char c:id)if(!std::isalnum(c)&&c!='-'&&c!='_')return false;
   return true;
  }
+ static bool valid_image_url(std::string_view url) noexcept {
+  constexpr std::string_view scheme="https://";
+  if(url.size()<=scheme.size()||url.substr(0,scheme.size())!=scheme)return false;
+  const auto authority_end=url.find_first_of("/?#",scheme.size());
+  const auto authority=url.substr(scheme.size(),authority_end==std::string_view::npos?url.size()-scheme.size():authority_end-scheme.size());
+  if(authority.empty()||authority.front()=='.'||authority.back()=='.'||authority.find('@')!=std::string_view::npos)return false;
+  for(unsigned char ch:url)if(ch<=0x20||ch==0x7f||ch=='\\\\')return false;
+  return authority.find(':')==std::string_view::npos||authority.find(']')!=std::string_view::npos;
+ }
  std::filesystem::path cover_path(std::string_view id)const {
   if(!valid_game_id(id))return {};
   return directory_/(std::string(id)+".jpg");
@@ -54,7 +63,7 @@ public:
  }
  // Returns a cached image first; otherwise downloads once through the configured transport.
  bool ensure_cover(const CoverRecord& game,Download download,void* context=nullptr)const {
-  if(!valid_game_id(game.game_id)||game.image_url.empty()||!download)return false;
+  if(!valid_game_id(game.game_id)||!valid_image_url(game.image_url)||!download)return false;
   if(has_cover(game.game_id))return true;
   std::error_code ec;std::filesystem::create_directories(directory_,ec);if(ec)return false;
   auto target=cover_path(game.game_id),temporary=target;temporary += ".part";
