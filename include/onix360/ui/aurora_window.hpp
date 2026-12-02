@@ -27,6 +27,7 @@
 #include "onix360/storage/stfs_package.hpp"
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
+#include "onix360/ui/slot_navigation.hpp"
 #include "onix360/ui/settings_store.hpp"
 #include "onix360/ui/favorites_store.hpp"
 #include "onix360/library/cover_library.hpp"
@@ -260,15 +261,10 @@ private:
     else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
-     if (self->selected_slot_ < 0) self->selected_slot_ = 0;
-     else {
-      const int row = self->selected_slot_ / 5;
-      const int col = self->selected_slot_ % 5;
-      if (w == VK_LEFT && col > 0) --self->selected_slot_;
-      else if (w == VK_RIGHT && col < 4) ++self->selected_slot_;
-      else if (w == VK_UP && row > 0) self->selected_slot_ -= 5;
-      else if (w == VK_DOWN && row < 1) self->selected_slot_ += 5;
-     }
+     const auto direction = w == VK_LEFT ? SlotMove::Left :
+         w == VK_RIGHT ? SlotMove::Right :
+         w == VK_UP ? SlotMove::Up : SlotMove::Down;
+     self->selected_slot_ = move_slot(self->selected_slot_, direction);
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
     }
