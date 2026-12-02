@@ -371,7 +371,6 @@ private:
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
      self->select_game_state_directory(game.path);
-       self->select_game_state_directory(game.path);
        if (game.format == "XEX") self->xex_message_ = xex_diagnostic_message(game.path);
        else self->xex_message_ = L"ISO selecionada; use Sistema > Iniciar jogo selecionado.";
        InvalidateRect(h, nullptr, FALSE);
@@ -1004,11 +1003,26 @@ private:
   return result;
  }
 
+ bool state_manager_open_ = false;
+
  std::filesystem::path cover_library_directory() const {
   return rom_root_.parent_path() / "covers";
  }
 
+ void select_game_state_directory(const std::filesystem::path& game_path) {
+  if (game_path.empty()) return;
+  const auto key = game_path.lexically_normal().wstring();
+  std::uint64_t hash = 1469598103934665603ull;
+  for (wchar_t ch : key) { hash ^= static_cast<std::uint64_t>(ch); hash *= 1099511628211ull; }
+  state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states" /
+      (game_path.stem().wstring() + L"-" + std::to_wstring(hash)));
+  selected_slot_ = -1;
+  slot_message_.clear();
+  refresh_slots();
+ }
+
  void refresh_slots() {
+  if (selected_game_path_.empty()) { slot_labels_.fill(L"SEM JOGO"); return; }
   for (unsigned i = 0; i < state::StateSlots::kSlotCount; ++i) {
    const auto status = slot_visual_state(state_slots_, i);
    slot_labels_[i] = status == SlotVisualState::Empty ? L"VAZIO" :
@@ -1109,8 +1123,7 @@ private:
    draw_text(dc, 280, 365, L"Configure CPU, graficos, audio e controles no menu Configuracoes.", RGB(190, 205, 220));
    draw_text(dc, 280, 405, L"Gerencie jogos, favoritos e estados pelo menu Visualizar.", RGB(190, 205, 220));
    draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
-       L" | USB: " + std::to_wstring(usb_roots_.size()) +
-       L"").c_str(), RGB(105, 225, 245));
+       L" | USB: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(105, 225, 245));
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
@@ -1200,7 +1213,7 @@ private:
    }
    draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
   } else if (selected_nav_ == 3 && state_manager_open_) {
-   draw_text(dc, 278, 155, L"10 SLOTS DISPONIVEIS NO GERENCIADOR", RGB(255, 255, 255));
+   draw_text(dc, 278, 155, L"SAVE STATE — SLOTS DESTE JOGO", RGB(255, 255, 255));
    const auto active_title = selected_game_path_.empty() ? std::wstring(L"NENHUM JOGO SELECIONADO") : selected_game_path_.stem().wstring();
    draw_text(dc, 280, 205, active_title.c_str(), RGB(174, 197, 215));
    draw_text(dc, 280, 235, L"Os dez slots abaixo pertencem somente a este jogo.", RGB(174, 197, 215));
