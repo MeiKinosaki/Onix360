@@ -1226,7 +1226,7 @@ private:
     draw_text(dc, x + 14, y + 46, slot_labels_[static_cast<std::size_t>(i)].c_str(), RGB(140, 165, 188));
    }
    if (!slot_message_.empty()) draw_text(dc, 252, 540, slot_message_.c_str(), RGB(120, 220, 190));
-   draw_text(dc, 252, 570, L"Clique em um slot; Sistema > Salvar/Carregar estado. Delete apaga o slot.", RGB(140, 165, 188));
+   draw_text(dc, 252, 570, L"Selecione um slot; Sistema > Save State salva/carrega. Delete apaga.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Selecione um jogo e use as acoes; a lista e salva automaticamente.", RGB(174, 197, 215));
