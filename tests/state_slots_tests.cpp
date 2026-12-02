@@ -115,15 +115,6 @@ int main(){
  std::filesystem::copy_file(damaged_target,damaged_backup,
                             std::filesystem::copy_options::overwrite_existing,ec);
  check(!ec,"creates a backup fixture for invalid-backup rejection");
- auto corrupt_last_byte=[](const std::filesystem::path& file){
-  std::fstream stream(file,std::ios::binary|std::ios::in|std::ios::out);
-  if(!stream)return false;
-  stream.seekg(-1,std::ios::end);char byte=0;stream.read(&byte,1);
-  if(!stream)return false;
-  stream.clear();stream.seekp(-1,std::ios::end);
-  byte=static_cast<char>(byte^0xFF);stream.write(&byte,1);
-  return static_cast<bool>(stream);
- };
  check(corrupt_last_byte(damaged_target)&&corrupt_last_byte(damaged_backup),
        "corrupts both slot and backup fixtures");
  check(!reopened_b.recover(0,&error),
