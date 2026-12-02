@@ -261,10 +261,14 @@ private:
     else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
      if (self->selected_slot_ < 0) self->selected_slot_ = 0;
-     else if (w == VK_LEFT) self->selected_slot_ = (self->selected_slot_ + 9) % 10;
-     else if (w == VK_RIGHT) self->selected_slot_ = (self->selected_slot_ + 1) % 10;
-     else if (w == VK_UP) self->selected_slot_ = (self->selected_slot_ + 5) % 10;
-     else self->selected_slot_ = (self->selected_slot_ + 5) % 10;
+     else {
+      const int row = self->selected_slot_ / 5;
+      const int col = self->selected_slot_ % 5;
+      if (w == VK_LEFT && col > 0) --self->selected_slot_;
+      else if (w == VK_RIGHT && col < 4) ++self->selected_slot_;
+      else if (w == VK_UP && row > 0) self->selected_slot_ -= 5;
+      else if (w == VK_DOWN && row < 1) self->selected_slot_ += 5;
+     }
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
     }
