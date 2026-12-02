@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <iostream>
 #include <vector>
+#include <fstream>
 namespace {int failures=0;void check(bool v,const char*m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}}}
 int main(){
  using namespace onix360::state;
@@ -38,6 +39,22 @@ int main(){
    has_temporary_or_backup=true;
  }
  check(!has_temporary_or_backup,"successful replacement cleans temporary and backup files");
+ auto simulated_backup=slots.path_for(0);simulated_backup += ".bak.simulated";
+ std::filesystem::copy_file(slots.path_for(0),simulated_backup,
+                            std::filesystem::copy_options::overwrite_existing,ec);
+ check(!ec,"creates a simulated interrupted-write backup");
+ {std::fstream damaged(slots.path_for(0),std::ios::binary|std::ios::in|std::ios::out);
+  if(damaged){damaged.seekg(-1,std::ios::end);char byte=0;damaged.read(&byte,1);
+   damaged.clear();damaged.seekp(-1,std::ios::end);byte=static_cast<char>(byte^0xFF);damaged.write(&byte,1);}}
+ Snapshot recovered;
+ check(slots.recover(0,&error),"recovers a validated backup after slot corruption");
+ check(slots.load(0,recovered,&error)&&recovered.cpu.pc==replacement.cpu.pc&&
+       recovered.ram==replacement.ram,"recovered slot contains the previous valid snapshot");
+ bool preserved_corrupt_file=false;
+ for(const auto& entry:std::filesystem::directory_iterator(dir))
+  if(entry.path().filename().string().find("slot_0.onix360.corrupt.")==0)
+   preserved_corrupt_file=true;
+ check(preserved_corrupt_file,"preserves the damaged slot instead of deleting it");
  check(!slots.save(StateSlots::kSlotCount,first,&error),"rejects out-of-range save slot");
  check(!slots.load(StateSlots::kSlotCount,loaded,&error),"rejects out-of-range load slot");
  check(slots.erase(0,&error)&&!slots.exists(0),"deletes selected slot");
