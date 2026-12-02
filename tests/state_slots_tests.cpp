@@ -28,5 +28,22 @@ int main(){
  check(!slots.load(StateSlots::kSlotCount,loaded,&error),"rejects out-of-range load slot");
  check(slots.erase(0,&error)&&!slots.exists(0),"deletes selected slot");
  check(slots.exists(1),"deleting one slot preserves another");
+
+ const auto game_a = StateSlots::for_game(dir / "per-game", "D:/Games/Alpha/default.xex");
+ const auto game_b = StateSlots::for_game(dir / "per-game", "D:/Games/Beta/default.xex");
+ const auto game_a_again = StateSlots::for_game(dir / "per-game", "D:/Games/Alpha/default.xex");
+ check(game_a.path_for(0).parent_path() != game_b.path_for(0).parent_path(),
+       "different game paths receive isolated slot directories");
+ check(game_a.path_for(0).parent_path() == game_a_again.path_for(0).parent_path(),
+       "the same game path resolves to a stable slot directory");
+ check(game_a.save(0, first, &error), "saves slot zero for game Alpha");
+ check(game_b.save(0, second, &error), "saves slot zero for game Beta");
+ StateSlots reopened_a = StateSlots::for_game(dir / "per-game", "D:/Games/Alpha/default.xex");
+ StateSlots reopened_b = StateSlots::for_game(dir / "per-game", "D:/Games/Beta/default.xex");
+ Snapshot reopened;
+ check(reopened_a.load(0, reopened, &error) && reopened.cpu.pc == first.cpu.pc,
+       "Alpha slot persists independently after reopening its slot manager");
+ check(reopened_b.load(0, reopened, &error) && reopened.cpu.pc == second.cpu.pc,
+       "Beta slot persists independently after reopening its slot manager");
  std::filesystem::remove_all(dir,ec);return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
