@@ -99,6 +99,13 @@ int main(){
        "restores legacy v1 CPU fields while defaulting new context");
  std::remove(legacy_path);
  {FILE*f=std::fopen(path,"r+b");if(f){std::fseek(f,-1,SEEK_END);int v=std::fgetc(f);std::fseek(f,-1,SEEK_END);std::fputc(v^0xFF,f);std::fclose(f);}}
- check(!state::StateFile::load(path,restored,&error),"rejects corrupted snapshot checksum");
+ state::Snapshot protected_destination;
+ protected_destination.cpu.pc=0xABCDEF0123456789ULL;
+ protected_destination.ram={0xAAU,0xBBU,0xCCU};
+ check(!state::StateFile::load(path,protected_destination,&error),
+       "rejects corrupted snapshot checksum");
+ check(protected_destination.cpu.pc==0xABCDEF0123456789ULL &&
+       protected_destination.ram==std::vector<std::uint8_t>{0xAAU,0xBBU,0xCCU},
+       "failed load leaves the caller's existing snapshot unchanged");
  std::remove(path);return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
