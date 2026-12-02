@@ -55,6 +55,21 @@ int main(){
   if(entry.path().filename().string().find("slot_0.onix360.corrupt.")==0)
    preserved_corrupt_file=true;
  check(preserved_corrupt_file,"preserves the damaged slot instead of deleting it");
+ // Simulate the Windows replacement fallback: a valid backup is retained
+ // beside the newly installed slot and can recover it after corruption.
+ auto retained_backup=slots.path_for(0);retained_backup += ".bak.retained";
+ std::filesystem::copy_file(slots.path_for(0),retained_backup,
+                            std::filesystem::copy_options::overwrite_existing,ec);
+ check(!ec,"creates retained backup fixture");
+ check(corrupt_last_byte(slots.path_for(0)),
+       "corrupts the replacement while retaining its backup");
+ Snapshot retained_recovery;
+ check(slots.recover(0,&error),"recovers retained backup after replacement corruption");
+ check(slots.load(0,retained_recovery,&error)&&
+       retained_recovery.cpu.pc==replacement.cpu.pc,
+       "retained backup restores a valid prior snapshot");
+ check(std::filesystem::exists(retained_backup),
+       "does not discard the backup after recovery");
  check(!slots.save(StateSlots::kSlotCount,first,&error),"rejects out-of-range save slot");
  check(!slots.load(StateSlots::kSlotCount,loaded,&error),"rejects out-of-range load slot");
  check(slots.erase(0,&error)&&!slots.exists(0),"deletes selected slot");
