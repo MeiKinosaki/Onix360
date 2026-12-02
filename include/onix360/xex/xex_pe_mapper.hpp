@@ -160,10 +160,13 @@ public:
                         if (type == 0) continue;
                         if (type != 3 || target > mapped.size() || 4 > mapped.size() - target)
                             return fail(PeMapError::UnsupportedRelocation);
-                        const auto old_value = le32(mapped, static_cast<std::size_t>(target));
+                        // The image machine is PowerPC big-endian. PE headers and relocation
+                        // directory fields are little-endian, but relocated guest
+                        // pointers inside the mapped image use target byte order.
+                        const auto old_value = be32(mapped, static_cast<std::size_t>(target));
                         const auto new_value = static_cast<std::uint32_t>(
                             static_cast<std::uint64_t>(old_value) + delta);
-                        put_le32(mapped, static_cast<std::size_t>(target), new_value);
+                        put_be32(mapped, static_cast<std::size_t>(target), new_value);
                     }
                     cursor += block_size;
                 }
@@ -210,8 +213,17 @@ private:
             (static_cast<std::uint32_t>(b[o + 2]) << 16) |
             (static_cast<std::uint32_t>(b[o + 3]) << 24);
     }
-    static void put_le32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
-        for (unsigned i = 0; i < 4; ++i) b[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
+    static std::uint32_t be32(std::span<const std::uint8_t> b, std::size_t o) {
+        return (static_cast<std::uint32_t>(b[o]) << 24) |
+            (static_cast<std::uint32_t>(b[o + 1]) << 16) |
+            (static_cast<std::uint32_t>(b[o + 2]) << 8) |
+            static_cast<std::uint32_t>(b[o + 3]);
+    }
+    static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
+        b[o] = static_cast<std::uint8_t>(v >> 24);
+        b[o + 1] = static_cast<std::uint8_t>(v >> 16);
+        b[o + 2] = static_cast<std::uint8_t>(v >> 8);
+        b[o + 3] = static_cast<std::uint8_t>(v);
     }
 };
 
