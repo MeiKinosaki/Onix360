@@ -45,5 +45,13 @@ int main(){
        "Alpha slot persists independently after reopening its slot manager");
  check(reopened_b.load(0, reopened, &error) && reopened.cpu.pc == second.cpu.pc,
        "Beta slot persists independently after reopening its slot manager");
+ check(reopened_a.erase(0, &error), "deletes Alpha slot after reopening its manager");
+ check(!reopened_a.exists(0), "deleted Alpha slot is no longer present");
+ check(reopened_b.exists(0), "deleting Alpha slot does not affect Beta slot");
+ check(reopened_b.load(0, reopened, &error) && reopened.cpu.pc == second.cpu.pc,
+       "Beta snapshot remains loadable after Alpha slot deletion");
+ check(!reopened_a.erase(0, &error), "rejects deleting an already empty game slot");
+ check(!reopened_a.erase(StateSlots::kSlotCount, &error),
+       "rejects deleting an out-of-range game slot");
  std::filesystem::remove_all(dir,ec);return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
