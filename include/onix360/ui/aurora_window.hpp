@@ -1318,10 +1318,25 @@ private:
     const int col = i % 5, row = i / 5, x = 250 + col * 170, y = 300 + row * 105;
     panel(dc, x, y, 150, 78, i == selected_slot_ ? RGB(0, 92, 125) : RGB(27, 39, 56));
     draw_text(dc, x + 14, y + 18, (std::wstring(L"SLOT ") + std::to_wstring(i + 1)).c_str(), RGB(240, 247, 255));
-    draw_text(dc, x + 14, y + 46, slot_labels_[static_cast<std::size_t>(i)].c_str(), RGB(140, 165, 188));
+    const auto& status = slot_labels_[static_cast<std::size_t>(i)];
+    const COLORREF status_color = status == L"VALIDO" ? RGB(105, 220, 155) :
+        status == L"RECUPERAVEL" ? RGB(245, 190, 95) :
+        status == L"INVALIDO" ? RGB(245, 115, 115) : RGB(140, 165, 188);
+    draw_text(dc, x + 14, y + 46, status.c_str(), status_color);
    }
-   if (!slot_message_.empty()) draw_text(dc, 252, 540, slot_message_.c_str(), RGB(120, 220, 190));
-   draw_text(dc, 252, 570, L"Setas: selecionar | R: recuperar backup | Delete: apagar | F7/F8: salvar/carregar.", RGB(140, 165, 188));
+   int valid_count = 0, recoverable_count = 0, invalid_count = 0, empty_count = 0;
+   for (const auto& status : slot_labels_) {
+    if (status == L"VALIDO") ++valid_count;
+    else if (status == L"RECUPERAVEL") ++recoverable_count;
+    else if (status == L"INVALIDO") ++invalid_count;
+    else ++empty_count;
+   }
+   draw_text(dc, 252, 525, (L"Validos: " + std::to_wstring(valid_count) +
+       L" | Recuperaveis: " + std::to_wstring(recoverable_count) +
+       L" | Invalidos: " + std::to_wstring(invalid_count) +
+       L" | Vazios: " + std::to_wstring(empty_count)).c_str(), RGB(174, 197, 215));
+   if (!slot_message_.empty()) draw_text(dc, 252, 550, slot_message_.c_str(), RGB(120, 220, 190));
+   draw_text(dc, 252, 580, L"Setas: selecionar | R: recuperar backup | Delete: apagar | F7/F8: salvar/carregar.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Selecione um jogo e use as acoes; a lista e salva automaticamente.", RGB(174, 197, 215));
