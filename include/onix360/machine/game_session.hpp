@@ -241,8 +241,14 @@ public:
     void stop() noexcept {
         status_ = Status::Stopped;
         image_path_.clear();
-        ram_.reset();
+        // Drop the core first: it holds a non-owning pointer to this runtime.
+        // Then discard all per-title exports, import thunks, guest thread
+        // contexts, heap bindings and synchronization objects before a new
+        // XEX is launched. Otherwise a second game can dispatch stale thunks
+        // into the previous game's RAM.
         core_ = XenonCore{};
+        kernel_runtime_ = kernel::KernelRuntime{};
+        ram_.reset();
     }
 
     [[nodiscard]] Status status() const noexcept { return status_; }
