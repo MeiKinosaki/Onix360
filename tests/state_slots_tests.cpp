@@ -24,6 +24,20 @@ int main(){
  check(loaded.cpu.pc==first.cpu.pc&&loaded.ram==first.ram,"slot zero restores its own snapshot");
  check(slots.load(1,loaded,&error),"loads slot one");
  check(loaded.cpu.pc==second.cpu.pc&&loaded.ram==second.ram,"slot one restores independently");
+ Snapshot replacement;replacement.cpu.pc=0x3333;replacement.ram={8,9,10};
+ check(slots.save(0,replacement,&error),"atomically replaces an existing slot");
+ Snapshot replacement_loaded;
+ check(slots.load(0,replacement_loaded,&error)&&
+       replacement_loaded.cpu.pc==replacement.cpu.pc&&
+       replacement_loaded.ram==replacement.ram,
+       "replacement slot contains the new complete snapshot");
+ bool has_temporary_or_backup=false;
+ for(const auto& entry:std::filesystem::directory_iterator(dir)){
+  const auto name=entry.path().filename().string();
+  if(name.find(".tmp.")!=std::string::npos||name.find(".bak.")!=std::string::npos)
+   has_temporary_or_backup=true;
+ }
+ check(!has_temporary_or_backup,"successful replacement cleans temporary and backup files");
  check(!slots.save(StateSlots::kSlotCount,first,&error),"rejects out-of-range save slot");
  check(!slots.load(StateSlots::kSlotCount,loaded,&error),"rejects out-of-range load slot");
  check(slots.erase(0,&error)&&!slots.exists(0),"deletes selected slot");
