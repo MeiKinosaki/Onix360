@@ -90,7 +90,7 @@ private:
   CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
   CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout,
-  CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover
+  CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite
  };
 
  static HMENU build_menu_bar() {
@@ -141,6 +141,7 @@ private:
   AppendMenuW(library, MF_STRING, CmdLibraryFormat, L"Alternar filtro XEX / ISO / todos");
   AppendMenuW(library, MF_STRING, CmdFavoritesOnly, L"Mostrar / ocultar somente favoritos");
   AppendMenuW(library, MF_STRING, CmdImportCover, L"Importar capa do jogo selecionado...");
+  AppendMenuW(library, MF_STRING, CmdToggleFavorite, L"Adicionar / remover jogo selecionado dos favoritos");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"Biblioteca");
 
   HMENU tools = CreatePopupMenu();
@@ -205,10 +206,18 @@ private:
    case CmdAudio: selected_nav_ = 5; selected_settings_page_ = 5; break;
    case CmdLibraryPaths: open_library_path_dialog(h); break;
    case CmdAdvanced: selected_nav_ = 5; selected_settings_page_ = 8; break;
-   case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; break;
+   case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
    case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
    case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
-   case CmdImportCover: import_selected_cover(h); selected_nav_ = 1; break;
+   case CmdImportCover: selected_nav_ = 1; import_selected_cover(h); break;
+   case CmdToggleFavorite:
+    selected_nav_ = 1;
+    if (!selected_game_path_.empty()) {
+     (void)FavoritesStore::toggle(favorites_, selected_game_path_);
+     (void)favorites_store_.save(favorites_);
+     xex_message_ = L"Lista de favoritos atualizada.";
+    } else xex_message_ = L"Selecione um jogo antes de alterar os favoritos.";
+    break;
    case CmdAbout:
     MessageBoxW(h, L"Onix360 - Emulador Xbox 360 para Windows\nInterface desktop inspirada no PCSX2.\nA compatibilidade de jogos ainda esta em desenvolvimento.", L"Sobre o Onix360", MB_OK | MB_ICONINFORMATION);
     break;
