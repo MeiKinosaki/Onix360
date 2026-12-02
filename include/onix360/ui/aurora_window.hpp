@@ -407,6 +407,7 @@ private:
       if (index >= 0 && index < 10 && static_cast<std::size_t>(index) < self->favorites_.size()) {
        self->selected_favorite_ = index;
        self->selected_game_path_ = self->favorites_[static_cast<std::size_t>(index)];
+       self->select_game_state_directory(self->selected_game_path_);
       }
      }
      InvalidateRect(h, nullptr, FALSE);
@@ -1193,7 +1194,7 @@ private:
     }
    }
    draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
-  } else if (selected_nav_ == 3) {
+  } else if (selected_nav_ == 3 && state_manager_open_) {
    draw_text(dc, 278, 155, L"10 SLOTS DISPONIVEIS NO GERENCIADOR", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Save State: CPU, RAM, MMU, mapeamentos e estado do kernel suportado.", RGB(174, 197, 215));
    for (int i = 0; i < 10; ++i) {
