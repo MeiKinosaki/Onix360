@@ -240,6 +240,12 @@ private:
     }
     break;
    case WM_COMMAND: self->handle_menu_command(h, LOWORD(w)); return 0;
+   case WM_MOUSEWHEEL:
+    if (self->selected_nav_ == 1) {
+     self->change_library_page(GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1);
+     InvalidateRect(h, nullptr, FALSE); return 0;
+    }
+    break;
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
@@ -251,8 +257,8 @@ private:
     return 0;
    case WM_CHAR:
     if (self->selected_nav_ == 1 && !self->session_menu_open_) {
-     if (w == 8) { if (!self->library_filter_.empty()) self->library_filter_.pop_back(); }
-     else if (w >= 32 && w < 127 && self->library_filter_.size() < 64) self->library_filter_.push_back(static_cast<char>(w));
+     if (w == 8) { if (!self->library_filter_.empty()) self->library_filter_.pop_back(); self->library_page_ = 0; }
+     else if (w >= 32 && w < 127 && self->library_filter_.size() < 64) { self->library_filter_.push_back(static_cast<char>(w)); self->library_page_ = 0; }
      InvalidateRect(h, nullptr, FALSE); return 0;
     }
     break;
@@ -303,8 +309,12 @@ private:
     else if (w == VK_F2 && self->selected_nav_ == 1) { self->library_sort_ = (self->library_sort_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F4 && self->selected_nav_ == 1) { self->favorites_only_ = !self->favorites_only_; InvalidateRect(h, nullptr, FALSE); }
-    else if (w == VK_F5) {
-     self->refresh_library();
+    else if (w == VK_PRIOR && self->selected_nav_ == 1) {
+     self->change_library_page(-1); InvalidateRect(h, nullptr, FALSE);
+    } else if (w == VK_NEXT && self->selected_nav_ == 1) {
+     self->change_library_page(1); InvalidateRect(h, nullptr, FALSE);
+    } else if (w == VK_F5) {
+     self->refresh_library(); self->library_page_ = 0;
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
@@ -377,8 +387,8 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1 && y >= 230 && y < 266) {
      if (x >= 510 && x < 640) self->library_sort_ = (self->library_sort_ + 1) % 3;
-     else if (x >= 645 && x < 775) self->library_format_filter_ = (self->library_format_filter_ + 1) % 3;
-     else if (x >= 780 && x < 900) self->favorites_only_ = !self->favorites_only_;
+     else if (x >= 645 && x < 775) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; self->library_page_ = 0; }
+     else if (x >= 780 && x < 900) { self->favorites_only_ = !self->favorites_only_; self->library_page_ = 0; }
      else if (x >= 905 && x < 1055 && !self->selected_game_path_.empty()) {
       (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
       (void)self->favorites_store_.save(self->favorites_);
@@ -391,8 +401,8 @@ private:
       const int row = (y - 300) / 180;
       const int card_x = 250 + col * 158;
       const int card_y = 300 + row * 180;
-      const std::size_t index = static_cast<std::size_t>(row * 5 + col);
       const auto visible_games = self->visible_games();
+      const std::size_t index = self->library_page_ * 10U + static_cast<std::size_t>(row * 5 + col);
       if (col >= 0 && col < 5 && row >= 0 && row < 2 &&
           x < card_x + 146 && y < card_y + 170 && index < visible_games.size()) {
        const auto& game = visible_games[index];
@@ -939,6 +949,12 @@ private:
                                 choices[static_cast<std::size_t>(choice)]);
   previous_controller_actions_.fill(false);
  }
+ void change_library_page(int direction) {
+  const auto count = visible_games().size();
+  const std::size_t pages = std::max<std::size_t>(1, (count + 9U) / 10U);
+  if (direction < 0) { if (library_page_ > 0) --library_page_; }
+  else if (library_page_ + 1U < pages) ++library_page_;
+ }
  std::vector<storage::GameFile> visible_games() const {
   auto result = games_;
   const auto lower = [](std::string value) {
@@ -1273,9 +1289,17 @@ private:
    } else {
     const auto filtered_games = visible_games();
     draw_text(dc, 252, 278, L"BIBLIOTECA VISUAL — selecione uma capa para ver os detalhes.", RGB(174, 197, 215));
-    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 10);
+    const std::size_t page_count = std::max<std::size_t>(1, (filtered_games.size() + 9U) / 10U);
+
+    if (library_page_ >= page_count) library_page_ = page_count - 1U;
+
+    const std::size_t page_begin = library_page_ * 10U;
+
+    const int visible = static_cast<int>(std::min<std::size_t>(filtered_games.size() - std::min(page_begin, filtered_games.size()), 10U));
+
     for (int i = 0; i < visible; ++i) {
-     const auto& game_entry = filtered_games[static_cast<std::size_t>(i)];
+
+     const auto& game_entry = filtered_games[page_begin + static_cast<std::size_t>(i)];
      const int col = i % 5, row = i / 5;
      const int x = 250 + col * 158, y = 300 + row * 180;
      const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
@@ -1307,8 +1331,11 @@ private:
      if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
       draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
-    if (filtered_games.size() > 10)
-     draw_text(dc, 252, 666, L"Exibindo 10 itens por vez; use a busca, categoria e ordenacao para localizar outros jogos.", RGB(140, 165, 188));
+    if (filtered_games.size() > 10) {
+     const auto page_label = L"Pagina " + std::to_wstring(library_page_ + 1U) +
+         L" de " + std::to_wstring(page_count) + L" | PgUp/PgDn ou roda do mouse";
+     draw_text(dc, 252, 666, page_label.c_str(), RGB(140, 165, 188));
+    }
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
@@ -1461,6 +1488,7 @@ private:
  std::vector<std::filesystem::path> favorites_;
  int selected_favorite_ = -1;
  std::string library_filter_;
+ std::size_t library_page_ = 0;
  int library_sort_ = 0;
  int library_format_filter_ = 0;
  bool favorites_only_ = false;
