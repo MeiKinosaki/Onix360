@@ -268,6 +268,10 @@ private:
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
     }
+    else if (self->selected_nav_ == 3 && self->state_manager_open_ && (w == 'R' || w == 'r')) {
+     self->recover_selected_state();
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
      if (self->selected_slot_ < 0) self->selected_slot_ = 0;
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
@@ -1059,7 +1063,29 @@ private:
   for (unsigned i = 0; i < state::StateSlots::kSlotCount; ++i) {
    const auto status = slot_visual_state(state_slots_, i);
    slot_labels_[i] = status == SlotVisualState::Empty ? L"VAZIO" :
-       status == SlotVisualState::Valid ? L"VALIDO" : L"INVALIDO";
+       status == SlotVisualState::Valid ? L"VALIDO" :
+       status == SlotVisualState::Recoverable ? L"RECUPERAVEL" : L"INVALIDO";
+  }
+ }
+
+ void recover_selected_state() {
+  if (selected_game_path_.empty()) {
+   slot_message_ = L"Selecione um jogo antes de recuperar um estado.";
+   return;
+  }
+  if (selected_slot_ < 0 ||
+      selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de recuperar.";
+   return;
+  }
+  std::string error;
+  if (state_slots_.recover(static_cast<unsigned>(selected_slot_), &error)) {
+   slot_message_ = L"Backup valido recuperado no slot selecionado.";
+   refresh_slots();
+   inspect_slot(static_cast<unsigned>(selected_slot_));
+  } else {
+   slot_message_ = L"Nao foi possivel recuperar: " + std::wstring(error.begin(), error.end());
+   refresh_slots();
   }
  }
 
@@ -1295,7 +1321,7 @@ private:
     draw_text(dc, x + 14, y + 46, slot_labels_[static_cast<std::size_t>(i)].c_str(), RGB(140, 165, 188));
    }
    if (!slot_message_.empty()) draw_text(dc, 252, 540, slot_message_.c_str(), RGB(120, 220, 190));
-   draw_text(dc, 252, 570, L"Selecione um slot; Sistema > Save State salva/carrega. Delete apaga.", RGB(140, 165, 188));
+   draw_text(dc, 252, 570, L"Setas: selecionar | R: recuperar backup | Delete: apagar | F7/F8: salvar/carregar.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Selecione um jogo e use as acoes; a lista e salva automaticamente.", RGB(174, 197, 215));
