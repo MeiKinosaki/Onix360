@@ -138,6 +138,33 @@ int main() {
     check(!reject_duplicate_grant.restore_snapshot(duplicate_grant),
           "rejects duplicate semaphore grants in snapshot");
 
+    auto signaled_event_with_waiters = saved;
+    signaled_event_with_waiters.events.front().signaled = true;
+    KernelSynchronization reject_signaled_event_waiters;
+    check(!reject_signaled_event_waiters.restore_snapshot(signaled_event_with_waiters),
+          "rejects signaled events that still contain queued waiters");
+
+    auto available_semaphore_with_waiters = saved;
+    available_semaphore_with_waiters.semaphores.front().count = 1U;
+    KernelSynchronization reject_available_semaphore_waiters;
+    check(!reject_available_semaphore_waiters.restore_snapshot(
+              available_semaphore_with_waiters),
+          "rejects semaphores with available count and queued waiters");
+
+    KernelSynchronization atomic_reject_target;
+    const auto retained_event = atomic_reject_target.create_event(false, true);
+    const auto retained_sem = atomic_reject_target.create_semaphore(1U, 2U);
+    const auto retained_before = atomic_reject_target.capture_snapshot();
+    check(retained_event && retained_sem &&
+          !atomic_reject_target.restore_snapshot(signaled_event_with_waiters) &&
+          atomic_reject_target.capture_snapshot().events.size() ==
+              retained_before.events.size() &&
+          atomic_reject_target.capture_snapshot().semaphores.size() ==
+              retained_before.semaphores.size() &&
+          atomic_reject_target.event_signaled(*retained_event) == true &&
+          atomic_reject_target.semaphore_count(*retained_sem) == 1U,
+          "invalid invariant snapshots leave existing synchronization state unchanged");
+
     const auto restored_wake = snapshot_restored.set_event(*snap_event);
     const auto restored_release = snapshot_restored.release_semaphore(*snap_sem);
     check(restored_wake.size() == 1 && restored_wake[0] == 41 &&
