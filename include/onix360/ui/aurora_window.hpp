@@ -1241,20 +1241,20 @@ private:
     const auto format_label = selected_game_path_.extension().wstring();
     const auto game_id = selected_game_path_.stem().string();
     const bool cached_cover = cover_library_.has_cover(game_id);
-    draw_text(dc, 650, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
-    draw_text(dc, 650, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
-    draw_text(dc, 650, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
+    draw_text(dc, 900, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
+    draw_text(dc, 900, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
+    draw_text(dc, 900, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
     if (cached_cover) {
      const auto cover_path = cover_library_.cover_path(game_id);
      Gdiplus::Image cover(cover_path.c_str());
      if (cover.GetLastStatus() == Gdiplus::Ok) {
       Gdiplus::Graphics graphics(dc);
       graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-      graphics.DrawImage(&cover, 650, 235, 150, 190);
+      graphics.DrawImage(&cover, 900, 225, 80, 45);
      }
     }
    } else {
-    draw_text(dc, 650, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
+    draw_text(dc, 900, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
    }
    const auto filter_label = std::wstring(L"BUSCA: ") + std::wstring(library_filter_.begin(), library_filter_.end());
    draw_text(dc, 280, 205, L"CONTROLES DA BIBLIOTECA — clique nas opcoes abaixo; digite para pesquisar.", RGB(174, 197, 215));
