@@ -327,14 +327,8 @@ private:
      self->state_manager_open_ = (self->selected_nav_ == 3);
      if (self->state_manager_open_) self->refresh_slots();
      InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->state_manager_open_ && self->selected_slot_ >= 0) {
-     std::string error;
-     if (self->state_slots_.erase(static_cast<unsigned>(self->selected_slot_), &error)) {
-      self->slot_message_ = L"Slot apagado.";
-      self->refresh_slots();
-     } else {
-      self->slot_message_ = std::wstring(error.begin(), error.end());
-     }
+    } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->state_manager_open_) {
+     self->delete_selected_state(h);
      InvalidateRect(h, nullptr, FALSE);
     }
     return 0;
@@ -1104,6 +1098,38 @@ private:
        L" | RAM: " + std::to_wstring(snapshot.ram.size()) + L" bytes.";
   } else {
    slot_message_ = L"Slot nao carregavel: " + std::wstring(error.begin(), error.end());
+  }
+ }
+
+ void delete_selected_state(HWND owner) {
+  if (selected_game_path_.empty()) {
+   slot_message_ = L"Selecione um jogo antes de apagar um estado.";
+   return;
+  }
+  if (selected_slot_ < 0 ||
+      selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de apagar.";
+   return;
+  }
+  if (!state_slots_.exists(static_cast<unsigned>(selected_slot_))) {
+   slot_message_ = L"O slot selecionado ja esta vazio.";
+   refresh_slots();
+   return;
+  }
+  const std::wstring prompt = L"Apagar permanentemente o slot " +
+      std::to_wstring(selected_slot_ + 1) + L" de " +
+      selected_game_path_.stem().wstring() + L"?";
+  if (MessageBoxW(owner, prompt.c_str(), L"Confirmar exclusao de Save State",
+                  MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+   slot_message_ = L"Exclusao cancelada.";
+   return;
+  }
+  std::string error;
+  if (state_slots_.erase(static_cast<unsigned>(selected_slot_), &error)) {
+   slot_message_ = L"Slot apagado.";
+   refresh_slots();
+  } else {
+   slot_message_ = L"Nao foi possivel apagar: " + std::wstring(error.begin(), error.end());
   }
  }
 
