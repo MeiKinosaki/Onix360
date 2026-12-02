@@ -61,6 +61,10 @@ public:
   std::filesystem::remove(temporary,ec);ec.clear();
   if(!download(game.image_url,temporary,context)){std::filesystem::remove(temporary,ec);return false;}
   if(!valid_jpeg_file(temporary)){std::filesystem::remove(temporary,ec);return false;}
+  // A corrupt stale cache entry is not usable; remove it only after the replacement is verified.
+  if(std::filesystem::exists(target,ec)){
+   if(ec||!std::filesystem::remove(target,ec)||ec){std::filesystem::remove(temporary,ec);return false;}
+  } else if(ec){std::filesystem::remove(temporary,ec);return false;}
   std::filesystem::rename(temporary,target,ec);
   if(ec){std::filesystem::remove(temporary,ec);return false;}
   return true;
