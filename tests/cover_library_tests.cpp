@@ -12,6 +12,10 @@ bool fake_download(std::string_view url,const std::filesystem::path& path,void* 
  std::ofstream out(path,std::ios::binary);const unsigned char jpeg[]={0xFF,0xD8,0xFF,0xD9};out.write(reinterpret_cast<const char*>(jpeg),sizeof(jpeg));out.close();return !out.fail();
 }
 bool failed_download(std::string_view,const std::filesystem::path&,void*){return false;}
+bool write_jpeg(const std::filesystem::path& path){
+ std::ofstream out(path,std::ios::binary);const unsigned char jpeg[]={0xFF,0xD8,0xFF,0xD9};
+ out.write(reinterpret_cast<const char*>(jpeg),sizeof(jpeg));out.close();return !out.fail();
+}
 bool html_download(std::string_view,const std::filesystem::path& path,void*){std::ofstream out(path,std::ios::binary);out<<"<html>not an image</html>";out.close();return !out.fail();}
 }
 int main(){
@@ -33,5 +37,15 @@ int main(){
  CoverRecord html{"GAME-HTML","HTML response","https://covers.example/html.jpg"};
  check(!library.ensure_cover(html,html_download,nullptr),"rejects non-JPEG response");
  check(!library.has_cover(html.game_id),"invalid image is not cached");
+ const auto imported_source=dir/"manual.jpg";
+ check(write_jpeg(imported_source),"creates local JPEG fixture");
+ check(library.import_cover("GAME-MANUAL",imported_source),"imports local JPEG cover");
+ check(library.has_cover("GAME-MANUAL"),"imported cover is visible in cache");
+ check(!library.import_cover("GAME-MANUAL",imported_source),"does not overwrite existing cover");
+ check(!library.import_cover("../unsafe",imported_source),"rejects unsafe import identifier");
+ const auto invalid_source=dir/"not-image.jpg";
+ {std::ofstream out(invalid_source);out<<"not jpeg";}
+ check(!library.import_cover("GAME-BAD",invalid_source),"rejects non-JPEG local file");
+ check(!library.has_cover("GAME-BAD"),"invalid local file is not cached");
  std::filesystem::remove_all(dir,ec);return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
