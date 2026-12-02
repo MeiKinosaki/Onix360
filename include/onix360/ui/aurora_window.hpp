@@ -386,13 +386,18 @@ private:
      }
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
-     if (x >= 245 && y >= 300) {
-      const std::size_t index = static_cast<std::size_t>((y - 300) / 27);
+     if (x >= 250 && y >= 300) {
+      const int col = (x - 250) / 158;
+      const int row = (y - 300) / 180;
+      const int card_x = 250 + col * 158;
+      const int card_y = 300 + row * 180;
+      const std::size_t index = static_cast<std::size_t>(row * 5 + col);
       const auto visible_games = self->visible_games();
-      if (index < visible_games.size()) {
+      if (col >= 0 && col < 5 && row >= 0 && row < 2 &&
+          x < card_x + 146 && y < card_y + 170 && index < visible_games.size()) {
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
-     self->select_game_state_directory(game.path);
+       self->select_game_state_directory(game.path);
        if (game.format == "XEX") self->xex_message_ = xex_diagnostic_message(game.path);
        else self->xex_message_ = L"ISO selecionada; use Sistema > Iniciar jogo selecionado.";
        InvalidateRect(h, nullptr, FALSE);
@@ -1256,7 +1261,7 @@ private:
    panel(dc, 250, 230, 250, 34, RGB(27, 48, 66));
    draw_text(dc, 260, 239, filter_label.c_str(), RGB(105, 225, 245));
    const auto sort_label = library_sort_ == 0 ? L"ORDENAR: A-Z" : library_sort_ == 1 ? L"ORDENAR: Z-A" : L"ORDENAR: FORMATO";
-   const wchar_t* format_label = library_format_filter_ == 0 ? L"FORMATO: TODOS" : library_format_filter_ == 1 ? L"FORMATO: XEX" : L"FORMATO: ISO";
+   const wchar_t* format_label = library_format_filter_ == 0 ? L"CATEGORIA: TODOS" : library_format_filter_ == 1 ? L"CATEGORIA: XEX" : L"CATEGORIA: ISO";
    panel(dc, 510, 230, 130, 34, RGB(65, 75, 90)); draw_text(dc, 518, 239, sort_label, RGB(245, 250, 255));
    panel(dc, 645, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 652, 239, format_label, RGB(245, 250, 255));
    panel(dc, 780, 230, 120, 34, RGB(0, 92, 125));
@@ -1264,28 +1269,46 @@ private:
    panel(dc, 905, 230, 150, 34, RGB(115, 75, 35));
    draw_text(dc, 912, 239, L"MARCAR FAVORITO", RGB(255, 255, 255));
    if (games_.empty()) {
-    draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
+    draw_text(dc, 252, 325, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
    } else {
     const auto filtered_games = visible_games();
-    panel(dc, 250, 270, r.right - 280, 28, RGB(48, 48, 48));
-    draw_text(dc, 262, 278, L"NOME DO JOGO", RGB(220, 230, 240));
-    draw_text(dc, 650, 278, L"FORMATO", RGB(220, 230, 240));
-    draw_text(dc, 770, 278, L"LOCALIZACAO", RGB(220, 230, 240));
-    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 14);
+    draw_text(dc, 252, 278, L"BIBLIOTECA VISUAL — selecione uma capa para ver os detalhes.", RGB(174, 197, 215));
+    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 10);
     for (int i = 0; i < visible; ++i) {
      const auto& game_entry = filtered_games[static_cast<std::size_t>(i)];
-     const int y = 300 + i * 27;
+     const int col = i % 5, row = i / 5;
+     const int x = 250 + col * 158, y = 300 + row * 180;
      const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
-     if (selected) panel(dc, 250, y, r.right - 280, 25, RGB(70, 105, 145));
-     else if ((i % 2) == 0) panel(dc, 250, y, r.right - 280, 25, RGB(43, 43, 43));
-     const auto label = game_entry.path.stem().wstring();
-     draw_text(dc, 262, y + 5, label.c_str(), RGB(235, 235, 235));
+     panel(dc, x, y, 146, 170, selected ? RGB(0, 92, 125) : RGB(37, 47, 60));
+     const auto game_id = game_entry.path.stem().string();
+     bool drew_cover = false;
+     if (cover_library_.has_cover(game_id)) {
+      const auto cover_path = cover_library_.cover_path(game_id);
+      Gdiplus::Image cover(cover_path.c_str());
+      if (cover.GetLastStatus() == Gdiplus::Ok) {
+       Gdiplus::Graphics graphics(dc);
+       graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+       graphics.DrawImage(&cover, x + 12, y + 9, 122, 112);
+       drew_cover = true;
+      }
+     }
+     if (!drew_cover) {
+      panel(dc, x + 12, y + 9, 122, 112, RGB(25, 34, 46));
+      const auto initial = game_entry.path.stem().wstring();
+      const std::wstring mark = initial.empty() ? L"?" : initial.substr(0, 1);
+      draw_text(dc, x + 62, y + 48, mark.c_str(), RGB(105, 225, 245));
+      draw_text(dc, x + 23, y + 91, L"SEM CAPA", RGB(140, 165, 188));
+     }
+     auto label = game_entry.path.stem().wstring();
+     if (label.size() > 19) label = label.substr(0, 16) + L"...";
+     draw_text(dc, x + 8, y + 128, label.c_str(), RGB(245, 248, 255));
      const auto format = std::wstring(game_entry.format.begin(), game_entry.format.end());
-     draw_text(dc, 650, y + 5, format.c_str(), RGB(190, 205, 220));
-     const auto location = game_entry.path.parent_path().wstring();
-     draw_text(dc, 770, y + 5, location.c_str(), RGB(160, 175, 190));
+     draw_text(dc, x + 8, y + 148, format.c_str(), RGB(105, 225, 245));
+     if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
+      draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
-    if (filtered_games.size() > 14) draw_text(dc, 252, 690, L"Lista limitada a 14 linhas visiveis; use a busca para filtrar.", RGB(140, 165, 188));
+    if (filtered_games.size() > 10)
+     draw_text(dc, 252, 666, L"Exibindo 10 itens por vez; use a busca, categoria e ordenacao para localizar outros jogos.", RGB(140, 165, 188));
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
@@ -1349,7 +1372,17 @@ private:
     const int y = 280 + static_cast<int>(i) * 38;
     panel(dc, 250, y - 4, 805, 32, static_cast<int>(i) == selected_favorite_ ? RGB(0, 105, 145) : RGB(27, 39, 56));
     const auto label = favorites_[i].stem().wstring();
-    draw_text(dc, 265, y + 3, label.c_str(), RGB(220, 232, 245));
+    const auto favorite_id = favorites_[i].stem().string();
+    if (cover_library_.has_cover(favorite_id)) {
+     const auto favorite_cover_path = cover_library_.cover_path(favorite_id);
+     Gdiplus::Image favorite_cover(favorite_cover_path.c_str());
+     if (favorite_cover.GetLastStatus() == Gdiplus::Ok) {
+      Gdiplus::Graphics graphics(dc);
+      graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      graphics.DrawImage(&favorite_cover, 265, y - 2, 26, 28);
+     }
+    }
+    draw_text(dc, 302, y + 3, label.c_str(), RGB(220, 232, 245));
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
