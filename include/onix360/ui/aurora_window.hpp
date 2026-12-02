@@ -370,6 +370,7 @@ private:
       if (index < visible_games.size()) {
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
+     self->select_game_state_directory(game.path);
        self->select_game_state_directory(game.path);
        if (game.format == "XEX") self->xex_message_ = xex_diagnostic_message(game.path);
        else self->xex_message_ = L"ISO selecionada; use Sistema > Iniciar jogo selecionado.";
@@ -382,6 +383,7 @@ private:
       if (index < self->content_entries_.size()) {
        const auto& entry = self->content_entries_[index];
        self->selected_game_path_ = entry.path;
+      self->select_game_state_directory(entry.path);
        self->select_game_state_directory(entry.path);
        if (entry.kind == storage::ContentKind::StfsPackage) {
         self->launch_content_package(entry.path);
@@ -407,6 +409,7 @@ private:
       if (index >= 0 && index < 10 && static_cast<std::size_t>(index) < self->favorites_.size()) {
        self->selected_favorite_ = index;
        self->selected_game_path_ = self->favorites_[static_cast<std::size_t>(index)];
+       self->select_game_state_directory(self->selected_game_path_);
        self->select_game_state_directory(self->selected_game_path_);
       }
      }
@@ -1014,6 +1017,7 @@ private:
  }
 
  void save_selected_state() {
+  if (selected_game_path_.empty()) { slot_message_ = L"Selecione um jogo antes de salvar."; return; }
   if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
    slot_message_ = L"Selecione um slot antes de salvar."; return;
   }
@@ -1023,6 +1027,7 @@ private:
   } else slot_message_ = L"Nao foi possivel salvar: " + std::wstring(error.begin(), error.end());
  }
  void load_selected_state() {
+  if (selected_game_path_.empty()) { slot_message_ = L"Selecione um jogo antes de carregar."; return; }
   if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
    slot_message_ = L"Selecione um slot antes de carregar."; return;
   }
@@ -1105,7 +1110,7 @@ private:
    draw_text(dc, 280, 405, L"Gerencie jogos, favoritos e estados pelo menu Visualizar.", RGB(190, 205, 220));
    draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
        L" | USB: " + std::to_wstring(usb_roots_.size()) +
-       L" | Estados salvos: 10 slots CPU/RAM").c_str(), RGB(105, 225, 245));
+       L"").c_str(), RGB(105, 225, 245));
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
@@ -1196,7 +1201,9 @@ private:
    draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
   } else if (selected_nav_ == 3 && state_manager_open_) {
    draw_text(dc, 278, 155, L"10 SLOTS DISPONIVEIS NO GERENCIADOR", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Save State: CPU, RAM, MMU, mapeamentos e estado do kernel suportado.", RGB(174, 197, 215));
+   const auto active_title = selected_game_path_.empty() ? std::wstring(L"NENHUM JOGO SELECIONADO") : selected_game_path_.stem().wstring();
+   draw_text(dc, 280, 205, active_title.c_str(), RGB(174, 197, 215));
+   draw_text(dc, 280, 235, L"Os dez slots abaixo pertencem somente a este jogo.", RGB(174, 197, 215));
    for (int i = 0; i < 10; ++i) {
     const int col = i % 5, row = i / 5, x = 250 + col * 170, y = 300 + row * 105;
     panel(dc, x, y, 150, 78, RGB(27, 39, 56));
