@@ -41,6 +41,26 @@ public:
   return result;
  }
  bool exists(unsigned slot)const{return valid_slot(slot)&&std::filesystem::is_regular_file(path_for(slot));}
+ bool is_valid(unsigned slot)const{
+  if(!exists(slot))return false;
+  Snapshot snapshot;std::string ignored;
+  return StateFile::load(path_for(slot).string(),snapshot,&ignored);
+ }
+ bool has_recoverable_backup(unsigned slot)const{
+  if(!valid_slot(slot))return false;
+  const auto target=path_for(slot);
+  const auto prefix=target.filename().string()+".bak.";
+  std::error_code ec;
+  if(!std::filesystem::is_directory(directory_,ec)||ec)return false;
+  for(std::filesystem::directory_iterator it(directory_,ec),end;!ec&&it!=end;it.increment(ec)){
+   const auto name=it->path().filename().string();
+   if(name.rfind(prefix,0)!=0)continue;
+   if(!it->is_regular_file(ec)||ec)continue;
+   Snapshot snapshot;std::string ignored;
+   if(StateFile::load(it->path().string(),snapshot,&ignored))return true;
+  }
+  return false;
+ }
  bool save(unsigned slot,const Snapshot& snapshot,std::string* error=nullptr)const{
   if(!valid_slot(slot))return fail(error,"save-state slot is out of range");
   std::error_code ec;std::filesystem::create_directories(directory_,ec);
