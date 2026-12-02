@@ -399,7 +399,9 @@ private:
      }
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
-     if (x >= 250 && y >= 300) {
+     if (x >= 900 && x < 1060 && y >= 270 && y < 304) {
+      self->import_selected_cover(h);
+     } else if (x >= 250 && y >= 300) {
       const int col = (x - 250) / 158;
       const int row = (y - 300) / 180;
       const int card_x = 250 + col * 158;
@@ -1279,6 +1281,8 @@ private:
     draw_text(dc, 900, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
     draw_text(dc, 900, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
     draw_text(dc, 900, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
+    panel(dc, 900, 278, 155, 28, RGB(0, 92, 125));
+    draw_text(dc, 908, 285, L"IMPORTAR CAPA", RGB(245, 250, 255));
     if (cached_cover) {
      const auto cover_path = cover_library_.cover_path(game_id);
      Gdiplus::Image cover(cover_path.c_str());
