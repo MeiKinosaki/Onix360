@@ -11,6 +11,15 @@ int main(){
  std::error_code ec;std::filesystem::remove_all(dir,ec);
  StateSlots slots(dir);std::string error;Snapshot first;first.cpu.pc=0x1111;first.ram={1,2,3};
  Snapshot second;second.cpu.pc=0x2222;second.ram={4,5,6,7};
+ auto corrupt_last_byte=[](const std::filesystem::path& file){
+  std::fstream stream(file,std::ios::binary|std::ios::in|std::ios::out);
+  if(!stream)return false;
+  stream.seekg(-1,std::ios::end);char byte=0;stream.read(&byte,1);
+  if(!stream)return false;
+  stream.clear();stream.seekp(-1,std::ios::end);
+  byte=static_cast<char>(byte^0xFF);stream.write(&byte,1);
+  return static_cast<bool>(stream);
+ };
  check(!slots.exists(0),"new slot starts empty");
  check(slots.save(0,first,&error),"saves slot zero");
  check(slots.save(1,second,&error),"saves slot one");
@@ -38,7 +47,7 @@ int main(){
   if(name.find(".tmp.")!=std::string::npos||name.find(".bak.")!=std::string::npos)
    has_temporary_or_backup=true;
  }
- check(!has_temporary_or_backup,"successful replacement cleans temporary and backup files");
+ check(!has_temporary_or_backup,"successful replacement cleans temporary files");
  auto simulated_backup=slots.path_for(0);simulated_backup += ".bak.simulated";
  std::filesystem::copy_file(slots.path_for(0),simulated_backup,
                             std::filesystem::copy_options::overwrite_existing,ec);
