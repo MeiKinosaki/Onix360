@@ -170,10 +170,16 @@ private:
     std::filesystem::rename(target,corrupt,ec);
     if(ec)return fail(error,"cannot preserve damaged save-state slot for recovery");
    }
-   std::filesystem::rename(backup,target,ec);
+   std::filesystem::copy_file(backup,target,std::filesystem::copy_options::overwrite_existing,ec);
    if(ec){
     if(target_exists){std::error_code restore_error;std::filesystem::rename(corrupt,target,restore_error);}
-    return fail(error,"cannot restore validated save-state backup");
+    return fail(error,"cannot copy validated save-state backup");
+   }
+   Snapshot restored;std::string restored_error;
+   if(!StateFile::load(target.string(),restored,&restored_error)){
+    std::error_code cleanup_error;std::filesystem::remove(target,cleanup_error);
+    if(target_exists){std::error_code restore_error;std::filesystem::rename(corrupt,target,restore_error);}
+    return fail(error,"restored save-state backup failed validation");
    }
    if(error)error->clear();return true;
   }
