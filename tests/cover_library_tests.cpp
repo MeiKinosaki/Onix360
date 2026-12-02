@@ -29,6 +29,12 @@ int main(){
  check(calls==1,"downloads only once");
  check(library.ensure_cover(game,fake_download,&calls)&&calls==1,"reuses cached cover");
  check(library.cached_covers().size()==1,"enumerates cached covers");
+ const auto corrupt_path=library.cover_path("GAME-CORRUPT");
+ {std::ofstream out(corrupt_path,std::ios::binary);out<<"broken-cache";}
+ CoverRecord corrupt{"GAME-CORRUPT","Corrupt cache","https://covers.example/game.jpg"};
+ check(!library.has_cover(corrupt.game_id),"rejects corrupt cached JPEG");
+ check(library.ensure_cover(corrupt,fake_download,&calls),"replaces corrupt cached cover with verified JPEG");
+ check(library.has_cover(corrupt.game_id),"verified replacement is available in cache");
  CoverRecord invalid{"../escape","Invalid","https://covers.example/game.jpg"};
  check(!library.ensure_cover(invalid,fake_download,&calls),"rejects unsafe game identifier");
  CoverRecord broken{"GAME-FAIL","Broken","https://covers.example/fail.jpg"};
