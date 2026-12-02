@@ -13,6 +13,13 @@
 - CI do commit `e89872f` concluída com sucesso em Windows e Ubuntu. No Windows passaram Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil; no Ubuntu passaram Configure, Build e Test (etapas específicas de Windows foram ignoradas).
 - Esta validação confirma compilação e testes automatizados do estado atual; não comprova boot de XEX nem execução de jogos comerciais.
 
+## Metadados de sincronização do kernel
+
+- Adicionados ao catálogo seis nomes/ordinais Xbox 360: `KeInitializeEvent` (0x70), `KeInitializeSemaphore` (0x74), `KeReleaseSemaphore` (0x88), `KeResetEvent` (0x8F), `KeSetEvent` (0x9D) e `KeWaitForSingleObject` (0xB0).
+- O teste `xboxkrnl_export_metadata_tests` verifica nomes, tipos, busca sem distinção de maiúsculas/minúsculas e rejeição de ordinal adjacente não cadastrado.
+- Isto é apenas catálogo de metadados. Os handlers, layouts dos objetos guest, timeout e ABI das rotinas ainda não foram implementados; os imports continuam sem suporte executável até o registro de handlers.
+- A nova CI deste conjunto de commits ainda não foi confirmada nesta atualização.
+
 ## Marco v1.0.12b
 
 - Progresso global registrado: **73%**.
