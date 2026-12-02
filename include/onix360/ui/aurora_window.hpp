@@ -293,6 +293,9 @@ private:
     } else if (self->session_menu_open_ && w == VK_RETURN) {
      self->activate_session_menu(h);
     }
+    else if ((GetKeyState(VK_CONTROL) & 0x8000) && (w == 'I' || w == 'i') && self->selected_nav_ == 1) {
+     self->import_selected_cover(h); InvalidateRect(h, nullptr, FALSE);
+    }
     else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') {
      if (GetKeyState(VK_SHIFT) & 0x8000) self->open_xex_dialog(h);
      else self->open_iso_dialog(h);
@@ -682,6 +685,22 @@ private:
        ? emulation_status_ : emulation_status_ + L" Erro do loader: " +
          std::to_wstring(static_cast<unsigned>(result.load_error));
   }
+ }
+ void import_selected_cover(HWND owner) {
+  if (selected_game_path_.empty()) { xex_message_ = L"Selecione um jogo antes de importar uma capa."; return; }
+  std::array<wchar_t, 32768> filename{};
+  OPENFILENAMEW dialog{}; dialog.lStructSize = sizeof(dialog); dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"Imagens JPEG (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFile = filename.data(); dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+  dialog.lpstrTitle = L"Importar capa do jogo selecionado - Onix360";
+  if (!GetOpenFileNameW(&dialog)) return;
+  const auto id = selected_game_path_.stem().string();
+  if (cover_library_.import_cover(id, std::filesystem::path(filename.data())))
+   xex_message_ = L"Capa JPEG importada para a biblioteca deste jogo.";
+  else if (cover_library_.has_cover(id))
+   xex_message_ = L"Este jogo ja possui uma capa; a importacao nao substitui arquivos existentes.";
+  else xex_message_ = L"Falha ao importar: use JPEG valido de ate 8 MB.";
  }
  void open_content_folder_dialog(HWND owner) {
   BROWSEINFOW browse{};
