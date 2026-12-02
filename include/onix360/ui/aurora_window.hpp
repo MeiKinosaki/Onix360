@@ -302,11 +302,15 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_DOWN || w == VK_RIGHT) {
      self->selected_nav_ = (self->selected_nav_ + 1) % kNavCount;
+     self->state_manager_open_ = (self->selected_nav_ == 3);
+     if (self->state_manager_open_) self->refresh_slots();
      InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_UP || w == VK_LEFT) {
      self->selected_nav_ = (self->selected_nav_ + kNavCount - 1) % kNavCount;
+     self->state_manager_open_ = (self->selected_nav_ == 3);
+     if (self->state_manager_open_) self->refresh_slots();
      InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->selected_slot_ >= 0) {
+    } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->state_manager_open_ && self->selected_slot_ >= 0) {
      std::string error;
      if (self->state_slots_.erase(static_cast<unsigned>(self->selected_slot_), &error)) {
       self->slot_message_ = L"Slot apagado.";
@@ -383,7 +387,6 @@ private:
       if (index < self->content_entries_.size()) {
        const auto& entry = self->content_entries_[index];
        self->selected_game_path_ = entry.path;
-      self->select_game_state_directory(entry.path);
        self->select_game_state_directory(entry.path);
        if (entry.kind == storage::ContentKind::StfsPackage) {
         self->launch_content_package(entry.path);
@@ -409,7 +412,6 @@ private:
       if (index >= 0 && index < 10 && static_cast<std::size_t>(index) < self->favorites_.size()) {
        self->selected_favorite_ = index;
        self->selected_game_path_ = self->favorites_[static_cast<std::size_t>(index)];
-       self->select_game_state_directory(self->selected_game_path_);
        self->select_game_state_directory(self->selected_game_path_);
       }
      }
@@ -1123,7 +1125,7 @@ private:
    draw_text(dc, 280, 285, L"Biblioteca de jogos", RGB(235, 235, 235));
    draw_text(dc, 280, 325, L"Abra uma ISO ou um XEX pelo menu Arquivo.", RGB(190, 205, 220));
    draw_text(dc, 280, 365, L"Configure CPU, graficos, audio e controles no menu Configuracoes.", RGB(190, 205, 220));
-   draw_text(dc, 280, 405, L"Gerencie jogos, favoritos e estados pelo menu Visualizar.", RGB(190, 205, 220));
+   draw_text(dc, 280, 405, L"Gerencie jogos e favoritos na biblioteca; Save State fica em Sistema.", RGB(190, 205, 220));
    draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
        L" | USB: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(105, 225, 245));
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
