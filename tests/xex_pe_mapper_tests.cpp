@@ -12,6 +12,12 @@ static void put16(std::vector<std::uint8_t>& b, std::size_t o, std::uint16_t v) 
 static void put32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i) b[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
 }
+static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
+    b[o] = static_cast<std::uint8_t>(v >> 24);
+    b[o + 1] = static_cast<std::uint8_t>(v >> 16);
+    b[o + 2] = static_cast<std::uint8_t>(v >> 8);
+    b[o + 3] = static_cast<std::uint8_t>(v);
+}
 
 int main() {
     std::vector<std::uint8_t> pe(0x400, 0);
@@ -80,7 +86,7 @@ int main() {
     auto reloc_pe = pe;
     put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
     put32(reloc_pe, opt + 96 + 5 * 8 + 4, 10);
-    put32(reloc_pe, 0x220, 0x82000123); // pointer at RVA 0x1020
+    put_be32(reloc_pe, 0x220, 0x82000123); // PowerPC BE pointer at RVA 0x1020
     put32(reloc_pe, 0x300, 0x1000);    // relocation block page RVA
     put32(reloc_pe, 0x304, 10);        // header + one 16-bit entry
     put16(reloc_pe, 0x308, 0x3020);    // HIGHLOW at RVA 0x1020
@@ -89,10 +95,10 @@ int main() {
         reloc_pe, relocated_ram, 0x2000, 0x83000000);
     std::uint32_t relocated_pointer = 0;
     const auto relocated_bytes = relocated_ram.raw_bytes();
-    relocated_pointer = static_cast<std::uint32_t>(relocated_bytes[0x3020]) |
-        (static_cast<std::uint32_t>(relocated_bytes[0x3021]) << 8U) |
-        (static_cast<std::uint32_t>(relocated_bytes[0x3022]) << 16U) |
-        (static_cast<std::uint32_t>(relocated_bytes[0x3023]) << 24U);
+    relocated_pointer = (static_cast<std::uint32_t>(relocated_bytes[0x3020]) << 24U) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3021]) << 16U) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3022]) << 8U) |
+        static_cast<std::uint32_t>(relocated_bytes[0x3023]);
     if (!relocated || relocated_pointer != 0x83000123) {
         std::cerr << "PE HIGHLOW relocation was not applied correctly\n";
         return EXIT_FAILURE;
