@@ -46,7 +46,8 @@ public:
     [[nodiscard]] StartResult start_xex(const std::filesystem::path& path) {
         xex::FullXexImage image{};
         StartResult result{};
-        result.load_error = xex::XexImageLoader::read_complete(path, image);
+        result.load_error = xex::XexImageLoader::read_complete_diagnostic(
+            path, image, result.diagnostics);
         if (result.load_error != xex::LoadError::None) {
             stop();
             status_ = Status::LoadFailed;
