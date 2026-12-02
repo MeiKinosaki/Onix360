@@ -131,8 +131,23 @@ public:
  }
  bool erase(unsigned slot,std::string* error=nullptr)const{
   if(!valid_slot(slot))return fail(error,"save-state slot is out of range");
-  std::error_code ec;bool removed=std::filesystem::remove(path_for(slot),ec);
+  const auto target=path_for(slot);
+  const auto backup_prefix=target.filename().string()+".bak.";
+  std::error_code ec;
+  bool removed=std::filesystem::remove(target,ec);
   if(ec)return fail(error,"cannot delete save-state slot");
+  if(!std::filesystem::exists(directory_,ec)||ec)
+   return fail(error,"cannot inspect save-state directory");
+  for(std::filesystem::directory_iterator it(directory_,ec),end;!ec&&it!=end;it.increment(ec)){
+   const auto name=it->path().filename().string();
+   if(name.rfind(backup_prefix,0)==0&&it->is_regular_file(ec)&&!ec){
+    const bool backup_removed=std::filesystem::remove(it->path(),ec);
+    if(ec)return fail(error,"cannot delete save-state recovery backup");
+    removed=removed||backup_removed;
+   }
+   if(ec)break;
+  }
+  if(ec)return fail(error,"cannot inspect save-state recovery files");
   if(!removed)return fail(error,"save-state slot is empty");
   if(error)error->clear();return true;
  }
