@@ -24,6 +24,15 @@ int main(){
  CoverLibrary library(dir);CoverRecord game{"GAME-123","Example Game","https://covers.example/game.jpg"};
  unsigned calls=0;
  check(!library.has_cover(game.game_id),"cover cache starts empty");
+ check(CoverLibrary::valid_image_url("https://covers.example/game.jpg"),"accepts HTTPS image URL");
+ check(!CoverLibrary::valid_image_url("http://covers.example/game.jpg"),"rejects plaintext HTTP image URL");
+ check(!CoverLibrary::valid_image_url("file:///tmp/game.jpg"),"rejects local file URL");
+ check(!CoverLibrary::valid_image_url("https://"),"rejects HTTPS URL without host");
+ check(!CoverLibrary::valid_image_url("https://user@covers.example/game.jpg"),"rejects URL credentials");
+ check(!CoverLibrary::valid_image_url("https://covers.example/game image.jpg"),"rejects whitespace in URL");
+ CoverRecord insecure{"GAME-HTTP","Insecure","http://covers.example/game.jpg"};
+ check(!library.ensure_cover(insecure,fake_download,&calls),"does not call downloader for insecure URL");
+ check(calls==0,"insecure URL is rejected before transport");
  check(library.ensure_cover(game,fake_download,&calls),"downloads missing cover");
  check(library.has_cover(game.game_id),"stores downloaded cover in cache");
  check(calls==1,"downloads only once");
