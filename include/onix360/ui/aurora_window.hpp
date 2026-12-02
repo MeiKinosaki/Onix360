@@ -34,6 +34,7 @@
 #include "onix360/ui/clock_display.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
 
@@ -88,7 +89,8 @@ private:
   CmdBoot = 41010, CmdStop, CmdPause, CmdSaveState, CmdLoadState,
   CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
-  CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout
+  CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout,
+  CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover
  };
 
  static HMENU build_menu_bar() {
@@ -133,6 +135,13 @@ private:
   AppendMenuW(view, MF_STRING, CmdFavorites, L"Favoritos");
   AppendMenuW(view, MF_STRING, CmdSettings, L"Painel de configuracoes");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Visualizar");
+
+  HMENU library = CreatePopupMenu();
+  AppendMenuW(library, MF_STRING, CmdLibrarySort, L"Alternar ordenacao A-Z / Z-A / formato");
+  AppendMenuW(library, MF_STRING, CmdLibraryFormat, L"Alternar filtro XEX / ISO / todos");
+  AppendMenuW(library, MF_STRING, CmdFavoritesOnly, L"Mostrar / ocultar somente favoritos");
+  AppendMenuW(library, MF_STRING, CmdImportCover, L"Importar capa do jogo selecionado...");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"Biblioteca");
 
   HMENU tools = CreatePopupMenu();
   AppendMenuW(tools, MF_STRING, CmdRefresh, L"Atualizar biblioteca");
@@ -196,6 +205,10 @@ private:
    case CmdAudio: selected_nav_ = 5; selected_settings_page_ = 5; break;
    case CmdLibraryPaths: open_library_path_dialog(h); break;
    case CmdAdvanced: selected_nav_ = 5; selected_settings_page_ = 8; break;
+   case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; break;
+   case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdImportCover: import_selected_cover(h); selected_nav_ = 1; break;
    case CmdAbout:
     MessageBoxW(h, L"Onix360 - Emulador Xbox 360 para Windows\nInterface desktop inspirada no PCSX2.\nA compatibilidade de jogos ainda esta em desenvolvimento.", L"Sobre o Onix360", MB_OK | MB_ICONINFORMATION);
     break;
@@ -352,11 +365,7 @@ private:
    case WM_LBUTTONDOWN: {
     const int x = static_cast<short>(LOWORD(l));
     const int y = static_cast<short>(HIWORD(l));
-    if (y >= 82 && y < 126 && x >= 245 && x < 405) { self->open_iso_dialog(h); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 410 && x < 570) { self->open_xex_dialog(h); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 575 && x < 735) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 740 && x < 880) { DestroyWindow(h); }
-    else if (self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
+    if (self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
      const int tile = row * 3 + col;
@@ -388,20 +397,8 @@ private:
      self->adjust_setting(1);
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 1 && y >= 230 && y < 266) {
-     if (x >= 510 && x < 640) self->library_sort_ = (self->library_sort_ + 1) % 3;
-     else if (x >= 645 && x < 775) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; self->library_page_ = 0; }
-     else if (x >= 780 && x < 900) { self->favorites_only_ = !self->favorites_only_; self->library_page_ = 0; }
-     else if (x >= 905 && x < 1055 && !self->selected_game_path_.empty()) {
-      (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
-      (void)self->favorites_store_.save(self->favorites_);
-      self->xex_message_ = L"Lista de favoritos atualizada.";
-     }
-     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
-     if (x >= 900 && x < 1060 && y >= 270 && y < 304) {
-      self->import_selected_cover(h);
-     } else if (x >= 250 && y >= 300) {
+     if (x >= 250 && y >= 300) {
       const int col = (x - 250) / 158;
       const int row = (y - 300) / 180;
       const int card_x = 250 + col * 158;
@@ -684,8 +681,10 @@ private:
   } else {
    emulation_status_ = L"Falha ao iniciar XEX validado.";
    xex_message_ = result.load_error == xex::LoadError::None
-       ? emulation_status_ : emulation_status_ + L" Erro do loader: " +
-         std::to_wstring(static_cast<unsigned>(result.load_error));
+       ? emulation_status_ : emulation_status_ + L" " + load_error_description(result.load_error);
+    if (result.load_error == xex::LoadError::PeMappingFailed)
+     xex_message_ += L" Subcausa: " + pe_map_error_description(
+         static_cast<xex::PeMapError>(result.diagnostics.pe_map_error_code));
   }
  }
  void import_selected_cover(HWND owner) {
@@ -1068,6 +1067,23 @@ private:
   }
   return L"Erro XEX desconhecido.";
  }
+ static std::wstring pe_map_error_description(xex::PeMapError error) {
+  switch (error) {
+   case xex::PeMapError::None: return L"sem suberro reportado pelo mapeador.";
+   case xex::PeMapError::TooSmall: return L"imagem PE pequena demais.";
+   case xex::PeMapError::BadDosSignature: return L"assinatura DOS MZ ausente ou invalida.";
+   case xex::PeMapError::BadPeSignature: return L"assinatura PE invalida ou truncada.";
+   case xex::PeMapError::WrongMachine: return L"arquitetura PE diferente de PowerPC big-endian esperado pelo loader.";
+   case xex::PeMapError::InvalidOptionalHeader: return L"cabecalho opcional PE32 ou subsistema Xbox invalido.";
+   case xex::PeMapError::InvalidSectionTable: return L"tabela ou intervalo de secoes PE invalido.";
+   case xex::PeMapError::InvalidImageRange: return L"intervalo, tamanho ou entry point da imagem invalido.";
+   case xex::PeMapError::InvalidRelocations: return L"diretorio ou bloco de relocacoes invalido.";
+   case xex::PeMapError::UnsupportedRelocation: return L"tipo de relocacao ainda nao suportado.";
+   case xex::PeMapError::MemoryFailure: return L"falha ao reservar, escrever ou proteger memoria convidada.";
+   case xex::PeMapError::MissingRelocations: return L"imagem deslocada sem diretorio de relocacoes.";
+  }
+  return L"subcausa PE desconhecida.";
+ }
  static std::wstring hex_value(std::uint32_t value) {
   static constexpr wchar_t digits[] = L"0123456789ABCDEF";
   std::wstring result(8, L'0');
@@ -1245,11 +1261,7 @@ private:
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
   draw_text(dc, 252, 78, L"PCSX2 Desktop Interface | Onix360", RGB(130, 205, 225));
-  panel(dc, 245, 82, 160, 40, RGB(70, 105, 145)); draw_text(dc, 258, 94, L"ABRIR ISO", RGB(255,255,255));
-  panel(dc, 410, 82, 160, 40, RGB(75, 95, 125)); draw_text(dc, 423, 94, L"ABRIR XEX", RGB(255,255,255));
-  panel(dc, 575, 82, 160, 40, RGB(115, 75, 35)); draw_text(dc, 588, 94, L"ENCERRAR JOGO", RGB(255,255,255));
-  panel(dc, 740, 82, 140, 40, RGB(105, 45, 55)); draw_text(dc, 752, 94, L"SAIR", RGB(255,255,255));
-  panel(dc, 250, 125, r.right - 280, 135, RGB(48, 48, 48));
+  panel(dc, 250, 82, r.right - 280, 92, RGB(48, 48, 48));
 
   if (selected_nav_ == 6) {
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
@@ -1281,8 +1293,7 @@ private:
     draw_text(dc, 900, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
     draw_text(dc, 900, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
     draw_text(dc, 900, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
-    panel(dc, 900, 278, 155, 28, RGB(0, 92, 125));
-    draw_text(dc, 908, 285, L"IMPORTAR CAPA", RGB(245, 250, 255));
+    
     if (cached_cover) {
      const auto cover_path = cover_library_.cover_path(game_id);
      Gdiplus::Image cover(cover_path.c_str());
@@ -1296,17 +1307,13 @@ private:
     draw_text(dc, 900, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
    }
    const auto filter_label = std::wstring(L"BUSCA: ") + std::wstring(library_filter_.begin(), library_filter_.end());
-   draw_text(dc, 280, 205, L"CONTROLES DA BIBLIOTECA — clique nas opcoes abaixo; digite para pesquisar.", RGB(174, 197, 215));
-   panel(dc, 250, 230, 250, 34, RGB(27, 48, 66));
-   draw_text(dc, 260, 239, filter_label.c_str(), RGB(105, 225, 245));
-   const auto sort_label = library_sort_ == 0 ? L"ORDENAR: A-Z" : library_sort_ == 1 ? L"ORDENAR: Z-A" : L"ORDENAR: FORMATO";
-   const wchar_t* format_label = library_format_filter_ == 0 ? L"CATEGORIA: TODOS" : library_format_filter_ == 1 ? L"CATEGORIA: XEX" : L"CATEGORIA: ISO";
-   panel(dc, 510, 230, 130, 34, RGB(65, 75, 90)); draw_text(dc, 518, 239, sort_label, RGB(245, 250, 255));
-   panel(dc, 645, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 652, 239, format_label, RGB(245, 250, 255));
-   panel(dc, 780, 230, 120, 34, RGB(0, 92, 125));
-   draw_text(dc, 787, 239, favorites_only_ ? L"SO FAVORITOS" : L"TODOS OS JOGOS", RGB(245, 250, 255));
-   panel(dc, 905, 230, 150, 34, RGB(115, 75, 35));
-   draw_text(dc, 912, 239, L"MARCAR FAVORITO", RGB(255, 255, 255));
+   draw_text(dc, 280, 205, L"Use o menu Biblioteca para ordenar, filtrar, favoritos e capas. Digite para pesquisar.", RGB(174, 197, 215));
+   draw_text(dc, 280, 239, filter_label.c_str(), RGB(105, 225, 245));
+   const auto sort_label = library_sort_ == 0 ? L"A-Z" : library_sort_ == 1 ? L"Z-A" : L"FORMATO";
+   const wchar_t* format_label = library_format_filter_ == 0 ? L"TODOS" : library_format_filter_ == 1 ? L"XEX" : L"ISO";
+   draw_text(dc, 510, 239, (std::wstring(L"ORDEM: ") + sort_label).c_str(), RGB(174, 197, 215));
+   draw_text(dc, 680, 239, (std::wstring(L"TIPO: ") + format_label).c_str(), RGB(174, 197, 215));
+   draw_text(dc, 810, 239, favorites_only_ ? L"FILTRO: FAVORITOS" : L"FILTRO: TODOS", RGB(174, 197, 215));
    if (games_.empty()) {
     draw_text(dc, 252, 325, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
    } else {
