@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -124,7 +125,6 @@ private:
   HMENU view = CreatePopupMenu();
   AppendMenuW(view, MF_STRING, CmdGameList, L"Lista de jogos");
   AppendMenuW(view, MF_STRING, CmdContent, L"Conteudo instalado");
-  AppendMenuW(view, MF_STRING, CmdStates, L"Save states");
   AppendMenuW(view, MF_STRING, CmdFavorites, L"Favoritos");
   AppendMenuW(view, MF_STRING, CmdSettings, L"Painel de configuracoes");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Visualizar");
@@ -174,11 +174,11 @@ private:
      else { game_session_.pause(); xex_message_ = L"Emulacao pausada."; }
     } else xex_message_ = L"Nenhuma sessao ativa para pausar.";
     break;
-   case CmdSaveState: save_selected_state(); break;
-   case CmdLoadState: load_selected_state(); break;
+   case CmdSaveState: state_manager_open_ = true; selected_nav_ = 3; save_selected_state(); break;
+   case CmdLoadState: state_manager_open_ = true; selected_nav_ = 3; load_selected_state(); break;
    case CmdGameList: selected_nav_ = 1; break;
    case CmdContent: selected_nav_ = 2; break;
-   case CmdStates: selected_nav_ = 3; break;
+   case CmdStates: selected_nav_ = 3; state_manager_open_ = true; refresh_slots(); break;
    case CmdFavorites: selected_nav_ = 4; break;
    case CmdSettings: selected_nav_ = 5; break;
    case CmdCompatibility: selected_nav_ = 5; selected_settings_page_ = 0; break;
@@ -365,6 +365,7 @@ private:
       if (index < visible_games.size()) {
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
+       self->select_game_state_directory(game.path);
        if (game.format == "XEX") self->xex_message_ = xex_diagnostic_message(game.path);
        else self->xex_message_ = L"ISO selecionada; use Sistema > Iniciar jogo selecionado.";
        InvalidateRect(h, nullptr, FALSE);
@@ -376,6 +377,7 @@ private:
       if (index < self->content_entries_.size()) {
        const auto& entry = self->content_entries_[index];
        self->selected_game_path_ = entry.path;
+       self->select_game_state_directory(entry.path);
        if (entry.kind == storage::ContentKind::StfsPackage) {
         self->launch_content_package(entry.path);
        } else {
@@ -403,7 +405,7 @@ private:
       }
      }
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 3) {
+    } else if (self->selected_nav_ == 3 && self->state_manager_open_) {
      for (int i = 0; i < 10; ++i) {
       const int col = i % 5, row = i / 5;
       const int sx = 250 + col * 170, sy = 300 + row * 105;
@@ -572,6 +574,7 @@ private:
   if (!GetOpenFileNameW(&dialog)) return;
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
+  select_game_state_directory(selected);
   selected_nav_ = 1;
   disc::IsoImage image;
   if (image.open(selected.string())) {
@@ -617,6 +620,7 @@ private:
   if (!GetOpenFileNameW(&dialog)) return;
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
+  select_game_state_directory(selected);
   selected_nav_ = 1;
   const auto result = game_session_.start_xex(selected);
   if (result) {
@@ -1065,12 +1069,12 @@ private:
   HGDIOBJ old = SelectObject(dc, title);
   draw_text(dc, 28, 28, L"Onix360", RGB(235, 244, 255));
   SelectObject(dc, normal);
-  const wchar_t* nav[] = {L"INICIO", L"JOGOS", L"ARQUIVOS", L"SAVE STATES", L"FAVORITOS", L"CONFIGURACOES", L"SAIR"};
+  const wchar_t* nav[] = {L"INICIO", L"JOGOS", L"ARQUIVOS", L"SISTEMA", L"FAVORITOS", L"CONFIGURACOES", L"SAIR"};
   for (int i = 0; i < kNavCount; ++i) {
    if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(70, 105, 145));
    draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
   }
-  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
+  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SISTEMA", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
   draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
   SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
