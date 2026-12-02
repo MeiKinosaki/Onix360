@@ -6,6 +6,8 @@
 #include <cwctype>
 #include <cstdint>
 #include <vector>
+#include <atomic>
+#include <chrono>
 namespace onix360::state {
 class StateSlots {
 public:
@@ -42,14 +44,46 @@ public:
   if(!valid_slot(slot))return fail(error,"save-state slot is out of range");
   std::error_code ec;std::filesystem::create_directories(directory_,ec);
   if(ec)return fail(error,"cannot create save-state directory");
-  auto target=path_for(slot);auto temporary=target;temporary += ".tmp";
-  if(!StateFile::save(temporary.string(),snapshot,error))return false;
+  auto target=path_for(slot);
+  static std::atomic<std::uint64_t> sequence{0};
+  const auto stamp=static_cast<std::uint64_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+  const auto suffix=std::to_string(stamp)+"-"+std::to_string(
+      sequence.fetch_add(1,std::memory_order_relaxed));
+  auto temporary=target;temporary += ".tmp."+suffix;
+  auto backup=target;backup += ".bak."+suffix;
+  if(!StateFile::save(temporary.string(),snapshot,error)){
+   std::error_code ignored;std::filesystem::remove(temporary,ignored);return false;
+  }
+
+  // On filesystems that support replacement rename, this is a single
+  // filesystem operation. Windows commonly requires moving the old target
+  // aside first; retain it until the new file is in place so a failed
+  // replacement can restore the previous save.
   std::filesystem::rename(temporary,target,ec);
   if(ec){
-   std::error_code remove_error;std::filesystem::remove(target,remove_error);ec.clear();
+   ec.clear();
+   const bool target_exists=std::filesystem::exists(target,ec);
+   if(ec||!target_exists){
+    std::error_code ignored;std::filesystem::remove(temporary,ignored);
+    return fail(error,"cannot finalize save-state slot");
+   }
+   ec.clear();
+   std::filesystem::rename(target,backup,ec);
+   if(ec){
+    std::error_code ignored;std::filesystem::remove(temporary,ignored);
+    return fail(error,"cannot preserve previous save-state slot");
+   }
    std::filesystem::rename(temporary,target,ec);
+   if(ec){
+    std::error_code restore_error;
+    std::filesystem::rename(backup,target,restore_error);
+    std::error_code ignored;std::filesystem::remove(temporary,ignored);
+    if(restore_error)return fail(error,"save failed and previous slot remains in backup file");
+    return fail(error,"cannot finalize save-state slot; previous save was restored");
+   }
+   std::error_code ignored;std::filesystem::remove(backup,ignored);
   }
-  if(ec){std::error_code ignored;std::filesystem::remove(temporary,ignored);return fail(error,"cannot finalize save-state slot");}
   if(error)error->clear();return true;
  }
  bool load(unsigned slot,Snapshot& destination,std::string* error=nullptr)const{
