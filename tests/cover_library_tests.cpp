@@ -30,6 +30,10 @@ int main(){
  check(!CoverLibrary::valid_image_url("https://"),"rejects HTTPS URL without host");
  check(!CoverLibrary::valid_image_url("https://user@covers.example/game.jpg"),"rejects URL credentials");
  check(!CoverLibrary::valid_image_url("https://covers.example/game image.jpg"),"rejects whitespace in URL");
+ check(!CoverLibrary::valid_image_url("https://-bad.example/game.jpg"),"rejects host labels beginning with hyphen");
+ check(!CoverLibrary::valid_image_url("https://bad..example/game.jpg"),"rejects empty host labels");
+ check(!CoverLibrary::valid_image_url("https://bad_host.example/game.jpg"),"rejects invalid host characters");
+ check(!CoverLibrary::valid_image_url("https://bad-.example/game.jpg"),"rejects host labels ending with hyphen");
  CoverRecord insecure{"GAME-HTTP","Insecure","http://covers.example/game.jpg"};
  check(!library.ensure_cover(insecure,fake_download,&calls),"does not call downloader for insecure URL");
  check(calls==0,"insecure URL is rejected before transport");
