@@ -258,6 +258,21 @@ private:
    case WM_KEYDOWN:
     if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
+             (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
+     if (self->selected_slot_ < 0) self->selected_slot_ = 0;
+     else if (w == VK_LEFT) self->selected_slot_ = (self->selected_slot_ + 9) % 10;
+     else if (w == VK_RIGHT) self->selected_slot_ = (self->selected_slot_ + 1) % 10;
+     else if (w == VK_UP) self->selected_slot_ = (self->selected_slot_ + 5) % 10;
+     else self->selected_slot_ = (self->selected_slot_ + 5) % 10;
+     self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
+     if (self->selected_slot_ < 0) self->selected_slot_ = 0;
+     self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_ESCAPE) {
      self->session_menu_open_ = !self->session_menu_open_;
      self->session_menu_index_ = 0;
@@ -1249,7 +1264,7 @@ private:
    draw_text(dc, 280, 235, L"Os dez slots abaixo pertencem somente a este jogo.", RGB(174, 197, 215));
    for (int i = 0; i < 10; ++i) {
     const int col = i % 5, row = i / 5, x = 250 + col * 170, y = 300 + row * 105;
-    panel(dc, x, y, 150, 78, RGB(27, 39, 56));
+    panel(dc, x, y, 150, 78, i == selected_slot_ ? RGB(0, 92, 125) : RGB(27, 39, 56));
     draw_text(dc, x + 14, y + 18, (std::wstring(L"SLOT ") + std::to_wstring(i + 1)).c_str(), RGB(240, 247, 255));
     draw_text(dc, x + 14, y + 46, slot_labels_[static_cast<std::size_t>(i)].c_str(), RGB(140, 165, 188));
    }
