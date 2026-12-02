@@ -23,7 +23,7 @@ every kernel revision uses an identical export table.
 | 000C | ExConsoleGameRegion | variable |
 | 000D | ExCreateThread | function |
 | 000F | ExFreePool | function |
-| 0010 | ExGetXConfigSetting | function |
+| 0010 | ExGetXConfigSetting | function |\n| 0070 | KeInitializeEvent | function |\n| 0074 | KeInitializeSemaphore | function |\n| 0088 | KeReleaseSemaphore | function |\n| 008F | KeResetEvent | function |\n| 009D | KeSetEvent | function |\n| 00B0 | KeWaitForSingleObject | function |
 
 ## xam.xex
 
@@ -50,7 +50,7 @@ every kernel revision uses an identical export table.
 * The current list is intentionally small; do not infer support for other
   exports from a matching library name or nearby ordinal.
 
-The current Onix360 resolver supports only explicitly registered exports and
+The synchronization entries above are metadata only: their guest object layouts, wait semantics, timeout handling, and callable handlers are not yet implemented or registered. Do not report them as supported imports. The current Onix360 resolver supports only explicitly registered exports and
 does not yet provide a complete function-trampoline registry or
 variable-storage allocator. Consequently this catalog is preparatory and must
 not be described as complete kernel import support.
