@@ -161,9 +161,11 @@ private:
          [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
      if (extension == L".xex") {
       const auto result = game_session_.start_xex(selected_game_path_);
+      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
       xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
      } else if (extension == L".iso") {
       const auto result = game_session_.start_iso(selected_game_path_);
+      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
       xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
         L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
      } else {
@@ -714,6 +716,8 @@ private:
    }
    const auto result = game_session_.start_xex(*extracted_xex);
    if (result) {
+    active_game_path_ = path;
+    select_game_state_directory(active_game_path_);
     emulation_status_ = L"GOD/SVOD: default.xex extraido e sessao Xenon iniciada.";
     xex_message_ = emulation_status_;
    } else {
@@ -770,6 +774,8 @@ private:
   }
   const auto result = game_session_.start_xex_bytes(bytes, path);
   if (result) {
+   active_game_path_ = path;
+   select_game_state_directory(active_game_path_);
    emulation_status_ = L"Content: default.xex carregado; sessao Xenon iniciada.";
    xex_message_ = emulation_status_;
   } else {
@@ -791,6 +797,7 @@ private:
  }
  void stop_emulation() {
   game_session_.stop();
+  active_game_path_.clear();
   emulation_status_ = L"Sessao de jogo encerrada.";
   xex_message_ = emulation_status_;
  }
@@ -1018,6 +1025,13 @@ private:
   return rom_root_.parent_path() / "covers";
  }
 
+ bool same_game_path(const std::filesystem::path& left, const std::filesystem::path& right) const {
+  std::error_code ec;
+  const bool equivalent = std::filesystem::equivalent(left, right, ec);
+  if (!ec) return equivalent;
+  return left.lexically_normal() == right.lexically_normal();
+ }
+
  void select_game_state_directory(const std::filesystem::path& game_path) {
   if (game_path.empty()) return;
   const auto key = game_path.lexically_normal().wstring();
@@ -1041,6 +1055,9 @@ private:
 
  void save_selected_state() {
   if (selected_game_path_.empty()) { slot_message_ = L"Selecione um jogo antes de salvar."; return; }
+  if (active_game_path_.empty() || !same_game_path(selected_game_path_, active_game_path_)) {
+   slot_message_ = L"Abra este jogo primeiro. O estado ativo pertence a outro jogo."; return;
+  }
   if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
    slot_message_ = L"Selecione um slot antes de salvar."; return;
   }
@@ -1051,6 +1068,9 @@ private:
  }
  void load_selected_state() {
   if (selected_game_path_.empty()) { slot_message_ = L"Selecione um jogo antes de carregar."; return; }
+  if (active_game_path_.empty() || !same_game_path(selected_game_path_, active_game_path_)) {
+   slot_message_ = L"Inicie este jogo antes de carregar um dos seus estados."; return;
+  }
   if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
    slot_message_ = L"Selecione um slot antes de carregar."; return;
   }
@@ -1319,6 +1339,7 @@ private:
  std::wstring xex_message_;
  std::wstring emulation_status_;
  std::filesystem::path selected_game_path_;
+ std::filesystem::path active_game_path_;
  FavoritesStore favorites_store_{std::filesystem::path{}};
  covers::CoverLibrary cover_library_{std::filesystem::path{}};
  std::vector<std::filesystem::path> favorites_;
