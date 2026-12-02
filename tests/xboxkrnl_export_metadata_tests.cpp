@@ -7,7 +7,7 @@ int main() {
     using namespace onix360::kernel;
     int failures = 0;
     const auto check = [&](bool ok, const char* label) {
-        if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
+        if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
     struct Expected { std::uint16_t ordinal; std::string_view name; };
