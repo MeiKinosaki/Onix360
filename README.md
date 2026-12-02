@@ -18,6 +18,12 @@
 - Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos comerciais**.
 - O progresso global permanece em **73%**: a validação estabiliza o subsistema, mas não transforma o snapshot parcial em save state integral nem adiciona execução de jogos.
 
+## Sessão XEX: isolamento de estado por título
+
+- `GameSession::stop()` agora descarta primeiro o `XenonCore` e reinicializa o `KernelRuntime` antes de liberar a RAM, evitando que serviços, imports/thunks e contextos de threads de um título anterior permaneçam ativos ao abrir outro.
+- Foi ampliado `tests/game_session_lifecycle_tests.cpp` para repetir uma tentativa de abertura XEX inválida e verificar que a sessão não herda a identidade do título anterior.
+- A validação da alteração depende da CI do commit atual; a limpeza do runtime não comprova, por si só, inicialização de XEX comercial.
+
 ## Validação complementar da v1.0.13b
 
 - Corrigido o rollback da espera de semáforo: se o scheduler não conseguir bloquear a thread convidada, a inscrição dessa thread na fila de espera é cancelada e o runtime retorna `InvalidObject`, evitando deixar uma espera órfã.
@@ -165,7 +171,7 @@
 - O sistema de arquivos de convidado agora cria arquivos dentro do sandbox, enumera entradas imediatas de diretórios e da raiz, renomeia arquivos e remove arquivos sem handles abertos.
 - Caminhos continuam normalizados e protegidos contra traversal; nenhuma operação permite acesso arbitrário ao sistema de arquivos do host.
 - Os dez slots agora expõem enumeração separada de slots ocupados e disponíveis e usam a extensão `.onix360`.
-- O snapshot continua parcial: CPU e RAM são serializadas; GPU, áudio, dispositivos, scheduler e estado integral do kernel ainda não estão incluídos.
+- O snapshot continua parcial: CPU, RAM, permissões de páginas, mapeamentos/MMU, scheduler de threads e objetos de sincronização são serializados; GPU, áudio, dispositivos, heap do kernel, bindings de imports/thunks e estado do sistema de arquivos convidado ainda não estão incluídos.
 - Os novos testes foram enviados à CI e aguardam validação.
 
 ## Build e testes
