@@ -1003,7 +1003,48 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         }
         // VX-form VMX encodings carry an 11-bit extended opcode including bit 0.
         const unsigned xo = instruction & 0x7FFU;
-        if (xo == 0U || xo == 1024U) { // vaddubm / vsububm
+        if (xo == 1540U) { // mfvscr: right-justify VSCR in the destination vector.
+            out.lane.fill(0U);
+            out.lane[3] = state.vscr;
+            break;
+        } else if (xo == 1604U) { // mtvscr: only SAT and NJ are architecturally defined.
+            state.vscr = b.lane[3] & 0x00010001U;
+            break;
+        } else if (xo == 512U || xo == 1536U ||
+                   xo == 768U || xo == 1792U) {
+            // Saturating byte arithmetic. VMX elements are stored in
+            // big-endian byte order within each 32-bit lane.
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                std::uint32_t packed = 0;
+                for (unsigned byte = 0; byte < 4; ++byte) {
+                    const unsigned shift = 24U - byte * 8U;
+                    const unsigned lhs_u = (a.lane[lane] >> shift) & 0xFFU;
+                    const unsigned rhs_u = (b.lane[lane] >> shift) & 0xFFU;
+                    unsigned result = 0;
+                    if (xo == 512U) {
+                        const unsigned wide = lhs_u + rhs_u;
+                        saturated_any |= wide > 0xFFU;
+                        result = wide > 0xFFU ? 0xFFU : wide;
+                    } else if (xo == 1536U) {
+                        saturated_any |= lhs_u < rhs_u;
+                        result = lhs_u < rhs_u ? 0U : lhs_u - rhs_u;
+                    } else {
+                        const auto lhs = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(lhs_u));
+                        const auto rhs = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(rhs_u));
+                        const int wide = xo == 768U
+                            ? static_cast<int>(lhs) + static_cast<int>(rhs)
+                            : static_cast<int>(lhs) - static_cast<int>(rhs);
+                        saturated_any |= wide > 127 || wide < -128;
+                        const int clamped = wide > 127 ? 127 : (wide < -128 ? -128 : wide);
+                        result = static_cast<std::uint8_t>(static_cast<std::int8_t>(clamped));
+                    }
+                    packed |= (result & 0xFFU) << shift;
+                }
+                out.lane[lane] = packed;
+            }
+            if (saturated_any) state.vscr |= 0x1U; // VSCR[SAT] is sticky.
+        } else if (xo == 0U || xo == 1024U) { // vaddubm / vsububm
             for (unsigned lane = 0; lane < 4; ++lane) {
                 std::uint32_t value = 0;
                 for (unsigned byte = 0; byte < 4; ++byte) {
