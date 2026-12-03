@@ -1229,6 +1229,18 @@ int main() {
           s.vr[15].lane == std::array<std::uint32_t,4>{0x7FFF8000U,0x00010001U,0x7FFF7FFFU,0x12341234U},
           "VMX VMAXSH compares signed halfword lanes");
 
+    // Signed saturating halfword add/subtract: both limits and mixed lanes.
+    s.vr[1].lane = {0x7FFF8000U, 0x4000C000U, 0x7FFF0001U, 0x8000FFFFU};
+    s.vr[2].lane = {0x0001FFFFU, 0x4000C000U, 0x0001FFFFU, 0xFFFF0001U};
+    check(execute(s, vx_form(20, 1, 2, 576U)) == StepResult::Executed &&
+          s.vr[20].lane == std::array<std::uint32_t,4>{
+              0x7FFF8000U,0x7FFF8000U,0x7FFF0000U,0x80000000U},
+          "VMX VADDSHS saturates signed halfword sums");
+    check(execute(s, vx_form(21, 1, 2, 1600U)) == StepResult::Executed &&
+          s.vr[21].lane == std::array<std::uint32_t,4>{
+              0x7FFE8001U,0x00008000U,0x7FFE0002U,0x8000FFFEU},
+          "VMX VSUBSHS saturates signed halfword differences");
+
     // VX-form VMX arithmetic: opcode extension includes its low bit.
     s.vr[1].lane = {0xFF01FE02U, 0xFFFFFFFFU, 0xFFFF0001U, 0x3F800000U};
     s.vr[2].lane = {0x01020304U, 0x00000002U, 0x00020003U, 0x40000000U};
