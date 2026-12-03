@@ -925,6 +925,7 @@ private:
   if (game_session_.status() != machine::GameSession::Status::Running) return;
   const auto batch = game_session_.run_batch(20000);
   const auto telemetry_now = std::chrono::steady_clock::now();
+  bool telemetry_updated = false;
   if (telemetry_window_start_.time_since_epoch().count() == 0) telemetry_window_start_ = telemetry_now;
   telemetry_instruction_count_ += batch.instructions_executed;
   const auto telemetry_elapsed = std::chrono::duration<double>(telemetry_now - telemetry_window_start_).count();
@@ -932,8 +933,9 @@ private:
    guest_instructions_per_second_ = static_cast<std::uint64_t>(telemetry_instruction_count_ / telemetry_elapsed);
    telemetry_instruction_count_ = 0;
    telemetry_window_start_ = telemetry_now;
+   telemetry_updated = true;
   }
-  if (osd_enabled_) InvalidateRect(owner, nullptr, FALSE);
+  if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.stop_reason != machine::RunResult::Executed &&
       batch.stop_reason != machine::RunResult::Paused) {
    emulation_status_ = L"Execucao convidada interrompida. Codigo: " +
