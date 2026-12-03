@@ -58,13 +58,13 @@ public:
                 auto extension = it->path().extension().string();
                 std::transform(extension.begin(), extension.end(), extension.begin(),
                     [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                if (extension == ".iso" || extension == ".xex") {
+                if (extension == ".iso" || extension == ".xex" || extension == ".xbe") {
                     std::error_code canonical_error;
                     auto identity = std::filesystem::weakly_canonical(it->path(), canonical_error);
                     if (canonical_error) identity = it->path().lexically_normal();
                     if (std::find(visited.begin(), visited.end(), identity) == visited.end()) {
                         visited.push_back(std::move(identity));
-                        games.push_back({it->path(), extension == ".iso" ? "ISO" : "XEX"});
+                        games.push_back({it->path(), extension == ".iso" ? "ISO" : (extension == ".xbe" ? "XBE" : "XEX")});
                     }
                 }
             }
