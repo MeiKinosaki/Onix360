@@ -295,12 +295,12 @@ public:
         std::optional<memory::PhysicalMemory> staged_guest_memory;
         if (image.header.has_import_libraries) {
             if (physical_base > std::numeric_limits<std::size_t>::max() ||
-                transformed.size() >
+                image.format.image_size >
                     std::numeric_limits<std::size_t>::max() -
                         static_cast<std::size_t>(physical_base))
                 return fail();
             const auto staging_size =
-                static_cast<std::size_t>(physical_base) + transformed.size();
+                static_cast<std::size_t>(physical_base) + image.format.image_size;
             try {
                 staged_guest_memory.emplace(staging_size);
             } catch (...) {
