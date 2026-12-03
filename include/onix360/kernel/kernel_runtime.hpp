@@ -617,8 +617,13 @@ private:
         }
         const auto virtual_base64 = 0x90000000ULL +
             static_cast<std::uint64_t>(*physical_base);
-        if (virtual_base64 > UINT32_MAX ||
-            virtual_base64 + stack_size > (std::uint64_t{1} << 32U)) {
+        // The 0x90000000-0x9FFFFFFF window is the modeled 4 KiB XEX
+        // virtual region. At 0xA0000000 the Xenon layout switches to
+        // physical aliases; do not accidentally install a thread stack there.
+        constexpr std::uint64_t stack_virtual_limit = 0xA0000000ULL;
+        if (virtual_base64 < 0x90000000ULL ||
+            virtual_base64 >= stack_virtual_limit ||
+            stack_size > stack_virtual_limit - virtual_base64) {
             (void)runtime.thread_heap_->release(*physical_base);
             state.gpr[3] = 0xC0000017U;
             return;
