@@ -92,8 +92,8 @@ int main() {
        unsigned_word_max.lane[3]==0x80000000U,
        "VMX unsigned word maximum compares lanes as uint32");
  auto signed_word_max=vmx::max_s32(s.vr[10],s.vr[11]);
- check(signed_word_max.lane[0]==0xFFFFFFFFU &&
-       signed_word_max.lane[1]==0x80000000U &&
+ check(signed_word_max.lane[0]==0x7FFFFFFFU &&
+       signed_word_max.lane[1]==0xFFFFFFFFU &&
        signed_word_max.lane[2]==0x00000002U &&
        signed_word_max.lane[3]==0x7FFFFFFFU,
        "VMX signed word maximum handles signed boundary values");
