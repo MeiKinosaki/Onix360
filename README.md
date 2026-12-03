@@ -2,12 +2,23 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.14b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.15b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
 
+
+## Marco v1.0.15b — redução de memória temporária no loader XEX
+
+- O loader agora consulta o campo PE `SizeOfImage` sem alocar o buffer completo de imagem mapeada.
+- A memória física temporária da transação é dimensionada pelo prefixo necessário até o fim da imagem mapeada, em vez de usar o tamanho do conteúdo transformado do XEX como estimativa.
+- A mudança evita uma reserva excessiva em casos nos quais o conteúdo transformado e o tamanho da imagem mapeada diferem. Não representa redução global de RAM do emulador nem resolve todos os casos de pressão de memória.
+- CI #47030157375 concluiu com sucesso em Windows e Ubuntu: build e CTest aprovados em ambas as plataformas; Windows também gerou o pacote portátil.
+- Windows: **60/60 testes aprovados**; o teste sintético `onix360_xex_synthetic_boot_tests` passou novamente.
+- Artefato: `Onix360-Windows-x64-Portable`, SHA-256 `d73c0f0393f626633596fa86c1910136969175ac48c5296f1a712330c377158d`.
+- Esta validação cobre código e fixtures sintéticas. Não comprova boot de XEX comercial nem compatibilidade de jogos.
+- Progresso global registrado: **75%**. O ponto adicional representa a melhoria delimitada no uso de memória temporária e a validação multiplataforma, não uma medida de jogos funcionais.
 
 ## Marco v1.0.14b — validação cruzada de build e testes
 
