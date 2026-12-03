@@ -9,6 +9,15 @@
 
 
 
+## Validação complementar v1.0.17b — correção do reconhecimento de ISO Xbox clássico
+
+- Commit: `8761a33b7389f43ef8a4cc5969e9d25c2a54b36c`.
+- Corrigida a chamada ao leitor XDVDFS: o caminho ISO é convertido explicitamente para `std::string`, conforme a assinatura da interface `IsoImage::open`.
+- CI #47091116000: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu; no Windows também passaram o diagnóstico de integração Xenon e a geração/upload do ZIP portátil.
+- Artefato Windows: [Onix360-Windows-x64-Portable](https://github.com/MeiKinosaki/Onix360/actions/runs/47091116000/artifacts/15711285748); SHA-256: `8d16b11ae681f0acf402b4e7427accf708d71ed5eab4555d5806a3100ae2e324`.
+- Esta validação confirma a correção de compilação e os testes automatizados do commit. A inspeção XBE continua limitada ao reconhecimento do cabeçalho; não comprova carregamento/execução XBE, boot de jogos Xbox original ou compatibilidade comercial.
+- A versão permanece **v1.0.17b** e o progresso registrado permanece **77%**; esta é uma correção de build/integração, sem novo marco funcional independente.
+
 ## Marco v1.0.17b — Save State v6 com VSCR validado em Windows e Linux
 
 - Commit de implementação/correção validado: `77639abf41d9672c59ed4d024746a4bf7b521fac`.
