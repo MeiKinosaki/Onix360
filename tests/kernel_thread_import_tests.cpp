@@ -176,6 +176,66 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Two simultaneously-live child threads must receive disjoint stack
+    // virtual ranges. This catches aliasing caused by deriving every stack VA
+    // from the heap base rather than from its own physical allocation.
+    const auto create_child = [&](std::uint32_t output, std::uint32_t context) {
+        core.state.reset(0x82000100U);
+        core.state.lr = caller_return;
+        core.state.gpr[3] = output;
+        core.state.gpr[4] = 0x8000U;
+        core.state.gpr[5] = output + 4U;
+        core.state.gpr[6] = 0U;
+        core.state.gpr[7] = start_routine;
+        core.state.gpr[8] = context;
+        core.state.gpr[9] = 0U;
+        return core.step(ram) == machine::RunResult::Executed &&
+            core.state.gpr[3] == 0U &&
+            core.step(ram) == machine::RunResult::Executed &&
+            core.state.pc == caller_return;
+    };
+    const auto read_id = [&](std::uint32_t address) {
+        std::array<std::uint8_t, 4> bytes{};
+        if (ram.read(address, bytes) != memory::MemoryResult::Ok) return 0U;
+        return decode_be32(bytes);
+    };
+    if (!create_child(0x82000048U, 0x11111111U) ||
+        !create_child(0x82000050U, 0x22222222U)) {
+        std::cerr << "Could not create two concurrent guest threads\n";
+        return EXIT_FAILURE;
+    }
+    const auto first_child_id = read_id(0x1048U);
+    const auto second_child_id = read_id(0x1050U);
+    const auto* first_child = runtime.thread_scheduler().find(first_child_id);
+    const auto* second_child = runtime.thread_scheduler().find(second_child_id);
+    if (first_child_id == 0U || second_child_id == 0U ||
+        first_child_id == second_child_id || !first_child || !second_child ||
+        first_child->context.gpr[1] == second_child->context.gpr[1] ||
+        heap.allocation_count() != 2U) {
+        std::cerr << "Concurrent guest threads did not receive distinct stacks\n";
+        return EXIT_FAILURE;
+    }
+    if (!runtime.yield_guest_thread(core.state) ||
+        runtime.thread_scheduler().current_id() != first_child_id ||
+        core.state.gpr[3] != 0x11111111U) {
+        std::cerr << "First concurrent guest thread was not dispatched\n";
+        return EXIT_FAILURE;
+    }
+    core.state.pc = exit_thunk_guest;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.thread_scheduler().current_id() != second_child_id ||
+        heap.allocation_count() != 1U) {
+        std::cerr << "First concurrent thread did not exit cleanly to second\n";
+        return EXIT_FAILURE;
+    }
+    core.state.pc = exit_thunk_guest;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.thread_scheduler().current_id() != parent_id ||
+        heap.allocation_count() != 0U || !heap.validate()) {
+        std::cerr << "Second concurrent thread did not exit and restore parent\n";
+        return EXIT_FAILURE;
+    }
+
     std::cout << "Onix360 ExCreateThread guest import, scheduling and exit test passed\n";
     return EXIT_SUCCESS;
 }
