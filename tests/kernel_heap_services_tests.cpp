@@ -105,15 +105,17 @@ int main() {
           partition_heap.free_bytes() == before_failed_allocation &&
           partition_heap.validate(),
           "failed allocation preserves all free and allocated extents");
-    check(!partition_heap.release(*first + 1U) && partition_heap.validate(),
-          "interior pointer cannot release an allocation or corrupt the heap");
-    check(partition_heap.release(*first) && partition_heap.validate(),
-          "valid release preserves heap partition invariants");
-    check(partition_heap.release(*second) && partition_heap.validate() &&
-          partition_heap.allocation_count() == 0 &&
-          partition_heap.free_bytes() == partition_heap.size() &&
-          partition_heap.largest_free_block() == partition_heap.size(),
-          "adjacent free extents coalesce back into the original heap");
+    if (first && second) {
+        check(!partition_heap.release(*first + 1U) && partition_heap.validate(),
+              "interior pointer cannot release an allocation or corrupt the heap");
+        check(partition_heap.release(*first) && partition_heap.validate(),
+              "valid release preserves heap partition invariants");
+        check(partition_heap.release(*second) && partition_heap.validate() &&
+              partition_heap.allocation_count() == 0 &&
+              partition_heap.free_bytes() == partition_heap.size() &&
+              partition_heap.largest_free_block() == partition_heap.size(),
+              "adjacent free extents coalesce back into the original heap");
+    }
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
