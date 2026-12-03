@@ -79,6 +79,7 @@ int main() {
     check(XenosCommandProcessor::decode_one(malformed_type2, cursor, packet) ==
               Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
           "rejects Type-2 packet with reserved header bits set");
+    cursor = 4;
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type3 && packet.opcode == 0x4AU &&
           packet.predicate && packet.payload.size() == 2,
