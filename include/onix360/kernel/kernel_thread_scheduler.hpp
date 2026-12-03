@@ -114,7 +114,11 @@ public:
         thread.priority = priority;
         thread.status = ThreadStatus::Running;
         thread.context = live_context;
-        threads_.emplace(id, thread);
+        try {
+            if (!threads_.emplace(id, thread).second) return std::nullopt;
+        } catch (...) {
+            return std::nullopt;
+        }
         current_ = id;
         return id;
     }
@@ -130,8 +134,17 @@ public:
         thread.priority = priority;
         thread.status = ThreadStatus::Ready;
         thread.context = initial;
-        threads_.emplace(id, thread);
-        ready_.push_back(id);
+        try {
+            if (!threads_.emplace(id, thread).second) return std::nullopt;
+            try {
+                ready_.push_back(id);
+            } catch (...) {
+                threads_.erase(id);
+                return std::nullopt;
+            }
+        } catch (...) {
+            return std::nullopt;
+        }
         return id;
     }
 
@@ -140,9 +153,13 @@ public:
             auto it = threads_.find(*current_);
             if (it == threads_.end() || it->second.status != ThreadStatus::Running)
                 return false;
+            try {
+                ready_.push_back(it->first);
+            } catch (...) {
+                return false;
+            }
             it->second.context = live_context;
             it->second.status = ThreadStatus::Ready;
-            ready_.push_back(it->first);
             current_.reset();
         }
         return schedule(live_context);
@@ -194,8 +211,12 @@ public:
         auto it = threads_.find(id);
         if (it == threads_.end() || it->second.status != ThreadStatus::Blocked)
             return false;
+        try {
+            ready_.push_back(id);
+        } catch (...) {
+            return false;
+        }
         it->second.status = ThreadStatus::Ready;
-        ready_.push_back(id);
         return true;
     }
 
