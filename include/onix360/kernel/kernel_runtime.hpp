@@ -665,8 +665,23 @@ private:
             state.gpr[3] = 0xC0000017U;
             return;
         }
-        runtime.guest_thread_stacks_.emplace(*thread_id,
-            GuestThreadStack{*physical_base, virtual_base, stack_size});
+        // The service is noexcept: container allocation must not be allowed
+        // to escape and terminate the emulator. Keep scheduler, stack mapping,
+        // and ownership registry transactional if registry insertion fails.
+        bool stack_registered = false;
+        try {
+            stack_registered = runtime.guest_thread_stacks_.emplace(*thread_id,
+                GuestThreadStack{*physical_base, virtual_base, stack_size}).second;
+        } catch (...) {
+            stack_registered = false;
+        }
+        if (!stack_registered) {
+            (void)runtime.threads_.discard_ready_thread(*thread_id);
+            (void)runtime.thread_heap_->release_mapped_pages(
+                *runtime.thread_address_space_, virtual_base, *physical_base, stack_size);
+            state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
+            return;
+        }
 
         const std::array<std::uint8_t, 4> id_bytes{
             static_cast<std::uint8_t>(*thread_id >> 24U),
