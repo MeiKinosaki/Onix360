@@ -62,20 +62,26 @@ public:
     [[nodiscard]] std::uint64_t guest_entry_point() const noexcept { return guest_entry_point_; }
     [[nodiscard]] std::uint32_t stack_reserve_size() const noexcept { return stack_reserve_size_; }
     [[nodiscard]] std::uint32_t stack_commit_size() const noexcept { return stack_commit_size_; }
+    [[nodiscard]] std::uint32_t default_stack_size() const noexcept { return default_stack_size_; }
+    [[nodiscard]] bool has_default_stack_size() const noexcept { return has_default_stack_size_; }
     [[nodiscard]] std::span<const memory::AddressSpace::PageMapping> page_mappings() const noexcept {
         return page_mappings_;
     }
 private:
     explicit ValidatedXexImage(std::uint64_t entry, std::uint64_t guest_entry,
         std::uint32_t stack_reserve, std::uint32_t stack_commit,
+        std::uint32_t default_stack_size, bool has_default_stack_size,
         std::vector<memory::AddressSpace::PageMapping> mappings)
         : mapped_entry_point_(entry), guest_entry_point_(guest_entry),
           stack_reserve_size_(stack_reserve), stack_commit_size_(stack_commit),
+          default_stack_size_(default_stack_size), has_default_stack_size_(has_default_stack_size),
           page_mappings_(std::move(mappings)) {}
     std::uint64_t mapped_entry_point_{};
     std::uint64_t guest_entry_point_{};
     std::uint32_t stack_reserve_size_{};
     std::uint32_t stack_commit_size_{};
+    std::uint32_t default_stack_size_{};
+    bool has_default_stack_size_{};
     std::vector<memory::AddressSpace::PageMapping> page_mappings_{};
     friend class XexImageLoader;
 };
@@ -441,6 +447,7 @@ public:
         return ValidatedXexImage(mapped.mapped_entry,
                                  static_cast<std::uint64_t>(mapped.image_base) + mapped.entry_rva,
                                  mapped.stack_reserve_size, mapped.stack_commit_size,
+                                 image.header.default_stack_size, image.header.has_default_stack_size,
                                  mapped.page_mappings);
     }
 
