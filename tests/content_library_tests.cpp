@@ -81,8 +81,8 @@ int main() {
     }
 
     const auto entries = onix360::storage::ContentLibrary::scan(root);
-    if (entries.size() != 8) {
-        std::cerr << "Expected four content folders, three named STFS candidates and one extensionless XBLA package; got "
+    if (entries.size() != 5) {
+        std::cerr << "Expected four content folders and one valid extensionless XBLA package; invalid named STFS placeholders must be ignored; got "
                   << entries.size() << "\n";
         ++failures;
     }
@@ -92,7 +92,7 @@ int main() {
         return result;
     };
     if (count("GOD") != 1 || count("XBLA") != 1 || count("DLC") != 1 ||
-        count("Title Update") != 1 || count("STFS Package") != 3) {
+        count("Title Update") != 1 || count("STFS Package") != 0) {
         std::cerr << "Content type identification failed\n";
         ++failures;
     }
