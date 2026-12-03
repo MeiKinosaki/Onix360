@@ -35,7 +35,8 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe() {
     put16(image, coff + 2, 1); put16(image, coff + 16, 224);
     put16(image, optional, 0x010B); put32(image, optional + 16, 0x1000);
     put32(image, optional + 28, 0x82000000); put32(image, optional + 32, 0x1000);
-    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x2000);
+    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x2000); put32(image, optional + 72, 0x10000);
+    put32(image, optional + 76, 0x1000);
     put32(image, optional + 60, 0x200); put16(image, optional + 68, 14);
     put32(image, optional + 92, 16);
     image[section] = '.'; image[section + 1] = 't'; image[section + 2] = 'e';
@@ -128,6 +129,11 @@ int main() {
         complete_image, ram, physical_base, guest_base);
     if (!validated) {
         std::cerr << "Synthetic XEX2 integrity validation or PE mapping failed\n";
+        return EXIT_FAILURE;
+    }
+    if (validated->stack_reserve_size() != 0x10000U ||
+        validated->stack_commit_size() != 0x1000U) {
+        std::cerr << "Validated XEX did not preserve PE32 stack sizing metadata\n";
         return EXIT_FAILURE;
     }
     machine::XenonCore core;
