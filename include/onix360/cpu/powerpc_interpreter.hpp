@@ -1067,8 +1067,29 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     : (((x & 0xFFFFU) - (y & 0xFFFFU)) & 0xFFFFU);
                 out.lane[lane] = (hi << 16U) | lo;
             }
-        } else if (xo == 576U || xo == 1600U) { // vaddshs / vsubshs
-            // Signed halfword arithmetic saturates independently per element.
+        } else if (xo == 576U || xo == 1600U) { // vadduhs / vsubuhs
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                std::uint32_t packed = 0;
+                for (unsigned half = 0; half < 2; ++half) {
+                    const unsigned shift = 16U - half * 16U;
+                    const std::uint32_t lhs = (a.lane[lane] >> shift) & 0xFFFFU;
+                    const std::uint32_t rhs = (b.lane[lane] >> shift) & 0xFFFFU;
+                    std::uint32_t value = 0;
+                    if (xo == 576U) {
+                        const std::uint32_t wide = lhs + rhs;
+                        saturated_any |= wide > 0xFFFFU;
+                        value = wide > 0xFFFFU ? 0xFFFFU : wide;
+                    } else {
+                        saturated_any |= lhs < rhs;
+                        value = lhs < rhs ? 0U : lhs - rhs;
+                    }
+                    packed |= value << shift;
+                }
+                out.lane[lane] = packed;
+            }
+            if (saturated_any) state.vscr |= 0x1U;
+        } else if (xo == 832U || xo == 1856U) { // vaddshs / vsubshs
             bool saturated_any = false;
             for (unsigned lane = 0; lane < 4; ++lane) {
                 std::uint32_t packed = 0;
@@ -1078,31 +1099,48 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                         static_cast<std::uint16_t>(a.lane[lane] >> shift));
                     const auto rhs = std::bit_cast<std::int16_t>(
                         static_cast<std::uint16_t>(b.lane[lane] >> shift));
-                    const std::int32_t wide = xo == 576U
+                    const std::int32_t wide = xo == 832U
                         ? static_cast<std::int32_t>(lhs) + rhs
                         : static_cast<std::int32_t>(lhs) - rhs;
                     saturated_any |= wide > 32767 || wide < -32768;
                     const std::int32_t saturated = wide > 32767 ? 32767
                         : (wide < -32768 ? -32768 : wide);
-                    const auto result = std::bit_cast<std::uint16_t>(
+                    const auto value = std::bit_cast<std::uint16_t>(
                         static_cast<std::int16_t>(saturated));
-                    packed |= static_cast<std::uint32_t>(result) << shift;
+                    packed |= static_cast<std::uint32_t>(value) << shift;
                 }
                 out.lane[lane] = packed;
             }
             if (saturated_any) state.vscr |= 0x1U;
-        } else if (xo == 640U || xo == 1664U) { // vaddsws / vsubsws
+        } else if (xo == 640U || xo == 1664U) { // vadduws / vsubuws
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const std::uint64_t lhs = a.lane[lane];
+                const std::uint64_t rhs = b.lane[lane];
+                if (xo == 640U) {
+                    const std::uint64_t wide = lhs + rhs;
+                    saturated_any |= wide > UINT32_MAX;
+                    out.lane[lane] = wide > UINT32_MAX
+                        ? UINT32_MAX : static_cast<std::uint32_t>(wide);
+                } else {
+                    saturated_any |= lhs < rhs;
+                    out.lane[lane] = lhs < rhs ? 0U
+                        : static_cast<std::uint32_t>(lhs - rhs);
+                }
+            }
+            if (saturated_any) state.vscr |= 0x1U;
+        } else if (xo == 896U || xo == 1920U) { // vaddsws / vsubsws
             bool saturated_any = false;
             for (unsigned lane = 0; lane < 4; ++lane) {
                 const auto lhs = std::bit_cast<std::int32_t>(a.lane[lane]);
                 const auto rhs = std::bit_cast<std::int32_t>(b.lane[lane]);
-                const std::int64_t wide = xo == 640U
+                const std::int64_t wide = xo == 896U
                     ? static_cast<std::int64_t>(lhs) + rhs
                     : static_cast<std::int64_t>(lhs) - rhs;
                 saturated_any |= wide > INT32_MAX || wide < INT32_MIN;
-                const auto saturated = wide > INT32_MAX ? INT32_MAX
+                const auto value = wide > INT32_MAX ? INT32_MAX
                     : (wide < INT32_MIN ? INT32_MIN : static_cast<std::int32_t>(wide));
-                out.lane[lane] = std::bit_cast<std::uint32_t>(saturated);
+                out.lane[lane] = std::bit_cast<std::uint32_t>(value);
             }
             if (saturated_any) state.vscr |= 0x1U;
         } else if (xo == 128U || xo == 1152U) { // vadduwm / vsubuwm
