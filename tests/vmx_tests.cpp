@@ -82,6 +82,22 @@ int main() {
 
 
 
+ // Unsigned word maximum must compare the full 32-bit values, not signed lanes.
+ s.vr[10].lane={0xFFFFFFFFU,0x80000000U,0x00000001U,0x7FFFFFFFU};
+ s.vr[11].lane={0x7FFFFFFFU,0xFFFFFFFFU,0x00000002U,0x80000000U};
+ auto unsigned_word_max=vmx::max_u32(s.vr[10],s.vr[11]);
+ check(unsigned_word_max.lane[0]==0xFFFFFFFFU &&
+       unsigned_word_max.lane[1]==0xFFFFFFFFU &&
+       unsigned_word_max.lane[2]==0x00000002U &&
+       unsigned_word_max.lane[3]==0x80000000U,
+       "VMX unsigned word maximum compares lanes as uint32");
+ auto signed_word_max=vmx::max_s32(s.vr[10],s.vr[11]);
+ check(signed_word_max.lane[0]==0xFFFFFFFFU &&
+       signed_word_max.lane[1]==0x80000000U &&
+       signed_word_max.lane[2]==0x00000002U &&
+       signed_word_max.lane[3]==0x7FFFFFFFU,
+       "VMX signed word maximum handles signed boundary values");
+
  s.set_fpscr_exception(0x10U);
  check((s.fpscr&0x10U)!=0,"FPSCR exception flag can be set");
  s.clear_fpscr_exceptions();
