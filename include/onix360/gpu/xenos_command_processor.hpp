@@ -120,6 +120,11 @@ public:
             return Pm4DecodeResult::Ok;
         }
 
+        // Type-3 reserves bits 7:1; only bit 0 is the predicate flag.
+        // Reject malformed headers before consuming any payload.
+        if (raw_type == 3U && (header & 0x000000FEU) != 0U)
+            return Pm4DecodeResult::UnsupportedPacketType;
+
         const std::size_t encoded_count =
             static_cast<std::size_t>((header >> 16U) & 0x3FFFU);
         const std::size_t payload_count =
