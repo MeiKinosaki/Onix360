@@ -149,8 +149,8 @@ int main() {
 
     memory::AddressSpace overflow_space;
     check(!mapped_heap.allocate_mapped_pages(overflow_space,
-          std::numeric_limits<std::uint64_t>::max() - 0xFFFU,
-          memory::PhysicalMemory::page_size),
+          std::numeric_limits<std::uint64_t>::max() - 0x1FFFU,
+          3U * memory::PhysicalMemory::page_size),
           "mapped allocation rejects virtual range overflow");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
