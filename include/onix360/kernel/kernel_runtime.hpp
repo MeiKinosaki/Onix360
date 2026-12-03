@@ -637,10 +637,10 @@ private:
         }
         if (runtime.thread_address_space_->map_pages(stack_mappings) !=
                 memory::MemoryResult::Ok) {
-            for (const auto& mapping : stack_mappings)
-                if (runtime.thread_address_space_->has_page_mapping(
-                        mapping.virtual_address))
-                    runtime.thread_address_space_->unmap_page(mapping.virtual_address);
+            // AddressSpace::map_pages validates the full batch before
+            // mutation. On collision it has installed nothing; unmapping
+            // matching VAs here would destroy mappings owned by another
+            // subsystem, so only release this attempt's physical allocation.
             (void)runtime.thread_heap_->release(*physical_base);
             state.gpr[3] = 0xC0000017U;
             return;
