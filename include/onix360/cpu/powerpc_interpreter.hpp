@@ -1068,7 +1068,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 out.lane[lane] = (hi << 16U) | lo;
             }
         } else if (xo == 576U || xo == 1600U) { // vaddshs / vsubshs
-            // Signed halfword arithmetic saturates independently per lane.
+            // Signed halfword arithmetic saturates independently per element.
+            bool saturated_any = false;
             for (unsigned lane = 0; lane < 4; ++lane) {
                 std::uint32_t packed = 0;
                 for (unsigned half = 0; half < 2; ++half) {
@@ -1080,6 +1081,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     const std::int32_t wide = xo == 576U
                         ? static_cast<std::int32_t>(lhs) + rhs
                         : static_cast<std::int32_t>(lhs) - rhs;
+                    saturated_any |= wide > 32767 || wide < -32768;
                     const std::int32_t saturated = wide > 32767 ? 32767
                         : (wide < -32768 ? -32768 : wide);
                     const auto result = std::bit_cast<std::uint16_t>(
@@ -1088,6 +1090,21 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 }
                 out.lane[lane] = packed;
             }
+            if (saturated_any) state.vscr |= 0x1U;
+        } else if (xo == 640U || xo == 1664U) { // vaddsws / vsubsws
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const auto lhs = std::bit_cast<std::int32_t>(a.lane[lane]);
+                const auto rhs = std::bit_cast<std::int32_t>(b.lane[lane]);
+                const std::int64_t wide = xo == 640U
+                    ? static_cast<std::int64_t>(lhs) + rhs
+                    : static_cast<std::int64_t>(lhs) - rhs;
+                saturated_any |= wide > INT32_MAX || wide < INT32_MIN;
+                const auto saturated = wide > INT32_MAX ? INT32_MAX
+                    : (wide < INT32_MIN ? INT32_MIN : static_cast<std::int32_t>(wide));
+                out.lane[lane] = std::bit_cast<std::uint32_t>(saturated);
+            }
+            if (saturated_any) state.vscr |= 0x1U;
         } else if (xo == 128U || xo == 1152U) { // vadduwm / vsubuwm
             for (unsigned lane = 0; lane < 4; ++lane)
                 out.lane[lane] = xo == 128U ? a.lane[lane] + b.lane[lane]
