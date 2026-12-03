@@ -758,8 +758,8 @@ int main() {
           "keeps machine paused while every guest thread is blocked");
     check(idle_kernel.set_guest_event(*resume_event),
           "signals event to wake blocked guest thread");
-    const auto resumed_batch = idle_core.run(scheduler_ram, 1);
-    check(resumed_batch.instructions_executed == 1 &&
+    const auto scheduler_resumed_batch = idle_core.run(scheduler_ram, 1);
+    check(scheduler_resumed_batch.instructions_executed == 1 &&
           idle_core.state.pc == 0x1004,
           "resumes signaled guest thread on the next execution batch");
 
