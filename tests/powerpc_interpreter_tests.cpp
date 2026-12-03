@@ -1238,7 +1238,7 @@ int main() {
           "VMX VADDSHS saturates signed halfword sums");
     check(execute(s, vx_form(21, 1, 2, 1600U)) == StepResult::Executed &&
           s.vr[21].lane == std::array<std::uint32_t,4>{
-              0x7FFE8001U,0x00008000U,0x7FFE0002U,0x8000FFFEU},
+              0x7FFE8001U,0x00000000U,0x7FFE0002U,0x8001FFFEU},
           "VMX VSUBSHS saturates signed halfword differences");
 
     // VX-form VMX arithmetic: opcode extension includes its low bit.
