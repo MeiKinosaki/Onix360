@@ -26,6 +26,27 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    {
+        const std::array<std::uint8_t, 8> records{
+            0x00, 0x00, 0x01, 0x23, 0x01, 0x00, 0x01, 0x23
+        };
+        if (ram.write(0x500U, records) != memory::MemoryResult::Ok) return EXIT_FAILURE;
+        xex::ImportTable table;
+        xex::ImportLibraryRecord library;
+        library.name = "XBOXKRNL";
+        library.import_thunks = {0x500U, 0x504U};
+        table.libraries.push_back(library);
+        std::vector<kernel::XexImport> decoded;
+        if (xex::decode_import_records(table, ram, decoded) != xex::ImportTableError::Ok ||
+            decoded.size() != 1U || decoded[0].library != "xboxkrnl.exe" ||
+            decoded[0].ordinal != 0x0123U ||
+            decoded[0].kind != kernel::ImportKind::Function ||
+            decoded[0].thunk_address != 0x504U) {
+            std::cerr << "Uppercase xboxkrnl import alias did not normalize correctly\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     constexpr std::uint16_t ordinal = 0x0123U;
     constexpr std::uint16_t service_id = 0x0042U;
     constexpr std::uint32_t registered_stub_physical = 0x1800U;
