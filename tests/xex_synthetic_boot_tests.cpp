@@ -40,7 +40,7 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe() {
     put32(image, optional + 92, 16);
     image[section] = '.'; image[section + 1] = 't'; image[section + 2] = 'e';
     image[section + 3] = 'x'; image[section + 4] = 't';
-    put32(image, section + 8, 0x100); put32(image, section + 12, 0x1000);
+    put32(image, section + 8, 0x200); put32(image, section + 12, 0x1000);
     put32(image, section + 16, 0x200); put32(image, section + 20, static_cast<std::uint32_t>(raw));
     put32(image, section + 36, 0xE0000020); // writable executable synthetic test page
     // XEX import records used by the loader-to-kernel integration test.
