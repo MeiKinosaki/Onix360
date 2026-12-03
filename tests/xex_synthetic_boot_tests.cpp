@@ -327,6 +327,17 @@ int main() {
         std::cerr << "GameSession did not execute arithmetic and guest memory instructions\\n";
         return EXIT_FAILURE;
     }
+    // An unhandled development syscall is delivered as a guest program
+    // exception. GameSession must remain Running so a mapped guest handler
+    // can execute on a subsequent batch; delivery alone is not title exit.
+    const auto exception_batch = session.run_batch(2);
+    if (exception_batch.stop_reason != machine::RunResult::ExceptionTaken ||
+        session.status() != machine::GameSession::Status::Running ||
+        !session.core().state.exception_pending ||
+        session.core().state.pc != 0xC00U) {
+        std::cerr << "GameSession treated a delivered guest exception as title termination\\n";
+        return EXIT_FAILURE;
+    }
     session.stop();
 
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
