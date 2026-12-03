@@ -301,15 +301,16 @@ int main() {
         std::cerr << "GameSession failed to launch the validated synthetic XEX\\n";
         return EXIT_FAILURE;
     }
-    const auto session_batch = session.run_batch(2);
-    if (session_batch.instructions_executed != 2 ||
+    const auto session_batch = session.run_batch(4);
+    if (session_batch.instructions_executed != 4 ||
         !session_batch.instruction_limit_reached ||
         session_batch.stop_reason != machine::RunResult::Executed ||
         session.core().state.gpr[3] != 42U ||
         session.core().state.gpr[4] != 7U ||
-        session.core().state.pc != 0x82001008U ||
+        session.core().state.gpr[5] != 42U ||
+        session.core().state.pc != 0x82001010U ||
         session.status() != machine::GameSession::Status::Running) {
-        std::cerr << "GameSession did not execute and retain its initial guest thread\\n";
+        std::cerr << "GameSession did not execute arithmetic and guest memory instructions\\n";
         return EXIT_FAILURE;
     }
     session.stop();
