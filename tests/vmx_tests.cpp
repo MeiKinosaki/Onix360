@@ -119,6 +119,33 @@ int main() {
        boundary_max_u.lane[2]==0x80000000U && boundary_max_u.lane[3]==0xFFFFFFFFU,
        "unsigned word maximum compares full uint32 boundary values");
 
+
+ // 16-bit VMX lanes: exercise signed/unsigned ordering and independent wrap.
+ s.vr[14].lane={0x7FFF8000U,0xFFFF0001U,0x80007FFFU,0x1234FEDCU};
+ s.vr[15].lane={0x0001FFFFU,0x0001FFFFU,0x7FFF8000U,0xFEDC1234U};
+ const auto half_add=vmx::add_u16(s.vr[14],s.vr[15]);
+ check(half_add.lane[0]==0x80007FFFU && half_add.lane[1]==0x00000000U,
+       "VMX halfword addition wraps each 16-bit lane independently");
+ const auto half_sub=vmx::sub_u16(s.vr[14],s.vr[15]);
+ check(half_sub.lane[0]==0x7FFE8001U && half_sub.lane[1]==0xFFFE0002U,
+       "VMX halfword subtraction wraps each 16-bit lane independently");
+ const auto half_min_s=vmx::min_s16(s.vr[14],s.vr[15]);
+ const auto half_max_s=vmx::max_s16(s.vr[14],s.vr[15]);
+ check(half_min_s.lane[0]==0x00018000U && half_min_s.lane[1]==0xFFFFFFFFU &&
+       half_min_s.lane[2]==0x80008000U && half_min_s.lane[3]==0xFEDCFEDCU,
+       "VMX signed halfword minimum handles signed boundaries");
+ check(half_max_s.lane[0]==0x7FFFFFFFU && half_max_s.lane[1]==0x00010001U &&
+       half_max_s.lane[2]==0x7FFF7FFFU && half_max_s.lane[3]==0x12341234U,
+       "VMX signed halfword maximum handles signed boundaries");
+ const auto half_min_u=vmx::min_u16(s.vr[14],s.vr[15]);
+ const auto half_max_u=vmx::max_u16(s.vr[14],s.vr[15]);
+ check(half_min_u.lane[0]==0x00018000U && half_min_u.lane[1]==0x00010001U &&
+       half_min_u.lane[2]==0x7FFF7FFFU && half_min_u.lane[3]==0x12341234U,
+       "VMX unsigned halfword minimum compares uint16 lanes");
+ check(half_max_u.lane[0]==0x7FFFFFFFU && half_max_u.lane[1]==0xFFFFFFFFU &&
+       half_max_u.lane[2]==0x80008000U && half_max_u.lane[3]==0xFEDCFEDCU,
+       "VMX unsigned halfword maximum compares uint16 lanes");
+
  s.set_fpscr_exception(0x10U);
  check((s.fpscr&0x10U)!=0,"FPSCR exception flag can be set");
  s.clear_fpscr_exceptions();
