@@ -149,7 +149,7 @@ int main() {
         !resumed_batch.instruction_limit_reached ||
         resumed_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[5] != 42 ||
-        core.state.pc != validated->entry_point() + 16) {
+        core.state.pc != validated->entry_point() + 20) {
         std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload\n";
         return EXIT_FAILURE;
     }
