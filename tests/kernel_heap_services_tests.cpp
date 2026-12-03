@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 int main() {
     using namespace onix360;
@@ -116,6 +117,41 @@ int main() {
               partition_heap.largest_free_block() == partition_heap.size(),
               "adjacent free extents coalesce back into the original heap");
     }
+
+    memory::AddressSpace mapped_space;
+    kernel::KernelHeap mapped_heap(ram, 0x8000, 0x8000);
+    const auto mapped = mapped_heap.allocate_mapped_pages(
+        mapped_space, 0x20000000ULL, 2U * memory::PhysicalMemory::page_size);
+    check(mapped.has_value() && mapped_heap.validate() &&
+          mapped_space.has_page_mapping(0x20000000ULL) &&
+          mapped_space.has_page_mapping(0x20001000ULL),
+          "mapped heap allocation installs all requested guest pages");
+    check(!mapped_heap.allocate_mapped_pages(mapped_space, 0x20000000ULL,
+          memory::PhysicalMemory::page_size),
+          "mapped heap rejects virtual-address collisions without consuming RAM");
+    check(mapped_heap.validate() && mapped_heap.allocation_count() == 1,
+          "failed mapped allocation preserves heap ownership");
+    if (mapped) {
+        check(!mapped_heap.release_mapped_pages(mapped_space, 0x20000000ULL,
+              *mapped + memory::PhysicalMemory::page_size,
+              2U * memory::PhysicalMemory::page_size),
+              "mapped release rejects a mismatched physical base");
+        check(mapped_heap.validate() && mapped_space.has_page_mapping(0x20000000ULL),
+              "rejected mapped release preserves both heap and address space");
+        check(mapped_heap.release_mapped_pages(mapped_space, 0x20000000ULL,
+              *mapped, 2U * memory::PhysicalMemory::page_size),
+              "mapped release removes exact mappings and returns physical pages");
+        check(mapped_heap.validate() && mapped_heap.allocation_count() == 0 &&
+              !mapped_space.has_page_mapping(0x20000000ULL) &&
+              !mapped_space.has_page_mapping(0x20001000ULL),
+              "mapped release leaves no stale guest page mappings");
+    }
+
+    memory::AddressSpace overflow_space;
+    check(!mapped_heap.allocate_mapped_pages(overflow_space,
+          std::numeric_limits<std::uint64_t>::max() - 0xFFFU,
+          memory::PhysicalMemory::page_size),
+          "mapped allocation rejects virtual range overflow");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
