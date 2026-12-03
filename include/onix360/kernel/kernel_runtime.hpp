@@ -41,6 +41,16 @@ public:
 
     // Cooperative guest-thread lifecycle; scheduling occurs at explicit
     // guest yield/block/termination boundaries, never on arbitrary host timing.
+    [[nodiscard]] bool set_default_guest_stack_size(std::uint32_t bytes) noexcept {
+        constexpr std::uint32_t minimum = 16U * 1024U;
+        constexpr std::uint32_t maximum = 16U * 1024U * 1024U;
+        if (bytes < minimum || bytes > maximum) return false;
+        default_guest_stack_size_ = bytes;
+        return true;
+    }
+    [[nodiscard]] std::uint32_t default_guest_stack_size() const noexcept {
+        return default_guest_stack_size_;
+    }
     [[nodiscard]] std::optional<std::uint32_t> create_guest_thread(
         const cpu::XenonThreadState& initial, std::uint8_t priority = 16) {
         return threads_.create(initial, priority);
@@ -563,7 +573,7 @@ private:
         constexpr std::uint32_t page_size =
             static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
         constexpr std::uint32_t minimum_stack = 16U * 1024U;
-        constexpr std::uint32_t default_stack = 64U * 1024U;
+        const std::uint32_t default_stack = runtime.default_guest_stack_size_;
         constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
 
         if (start_routine == 0 || start_routine > UINT32_MAX ||
@@ -783,6 +793,7 @@ private:
     memory::PhysicalMemory* thread_ram_{};
     memory::AddressSpace* thread_address_space_{};
     std::uint32_t thread_exit_thunk_guest_{};
+    std::uint32_t default_guest_stack_size_{64U * 1024U};
     std::uint16_t thread_exit_service_{};
     std::optional<std::uint16_t> guest_thread_create_service_{};
     std::map<std::uint32_t, GuestThreadStack> guest_thread_stacks_;
