@@ -154,4 +154,49 @@ using Vector = XenonThreadState::VectorRegister;
   r.lane[i]=std::bit_cast<std::uint32_t>(std::fmax(x,y));
  } return r;
 }
+
+[[nodiscard]] inline Vector add_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= ((x+y)&0xFFFFU)<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector sub_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= ((x-y)&0xFFFFU)<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector min_s16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=static_cast<std::int16_t>((a.lane[i]>>shift)&0xFFFFU);
+  const auto y=static_cast<std::int16_t>((b.lane[i]>>shift)&0xFFFFU);
+  r.lane[i] |= static_cast<std::uint32_t>(static_cast<std::uint16_t>(x<y?x:y))<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector max_s16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=static_cast<std::int16_t>((a.lane[i]>>shift)&0xFFFFU);
+  const auto y=static_cast<std::int16_t>((b.lane[i]>>shift)&0xFFFFU);
+  r.lane[i] |= static_cast<std::uint32_t>(static_cast<std::uint16_t>(x>y?x:y))<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector min_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= (x<y?x:y)<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector max_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= (x>y?x:y)<<shift;
+ } return r;
+}
 } // namespace onix360::cpu::vmx
