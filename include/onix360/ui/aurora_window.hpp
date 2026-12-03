@@ -124,10 +124,6 @@ private:
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU emulation_menu = CreatePopupMenu();
-  AppendMenuW(emulation_menu, MF_STRING, CmdCpuInterpreter, L"CPU: Interpretador");
-  AppendMenuW(emulation_menu, MF_STRING, CmdCpuInstrumented, L"CPU: Instrumentado");
-  AppendMenuW(emulation_menu, MF_STRING, CmdCpuExperimental, L"CPU: Experimental");
-  AppendMenuW(emulation_menu, MF_SEPARATOR, 0, nullptr);
   HMENU save_state = CreatePopupMenu();
   AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
   AppendMenuW(save_state, MF_STRING, CmdLoadState, L"Carregar estado do slot selecionado");
