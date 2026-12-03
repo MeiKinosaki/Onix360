@@ -9,7 +9,7 @@ int main(){
  using namespace onix360;
  state::Snapshot source; source.cpu.pc=0x123456789ABCDEF0ULL;source.cpu.gpr[3]=0xDEADBEEF12345678ULL;
  source.cpu.lr=0x1000;source.cpu.ctr=77;source.cpu.xer=0x20000000;source.cpu.cr=0xA1234567;
- source.cpu.msr=0x8000000000000000ULL;source.cpu.fpscr=0xCAFEBABE;
+ source.cpu.msr=0x8000000000000000ULL;source.cpu.fpscr=0xCAFEBABE;source.cpu.vscr=0x00010001U;
  source.cpu.fpr[5]=0x3FF0000000000000ULL;source.cpu.vr[127].lane={1U,2U,3U,4U};
  source.cpu.segment_registers[2]=0x81234567U;source.cpu.srr0=0x1234;source.cpu.srr1=0x5678;source.cpu.dar=0x9ABC;
  source.cpu.exception_pending=true;source.cpu.external_interrupt_pending=true;source.cpu.decrementer_interrupt_pending=true;
@@ -22,6 +22,7 @@ int main(){
  check(restored.cpu.pc==source.cpu.pc&&restored.cpu.gpr[3]==source.cpu.gpr[3],"restores PC and GPR");
  check(restored.cpu.lr==source.cpu.lr&&restored.cpu.ctr==source.cpu.ctr&&restored.cpu.xer==source.cpu.xer,"restores Xenon special registers");
  check(restored.cpu.cr==source.cpu.cr&&restored.cpu.msr==source.cpu.msr&&restored.cpu.fpscr==source.cpu.fpscr,"restores control registers");
+  check(restored.cpu.vscr==source.cpu.vscr,"v6 restores VSCR control state");
  check(restored.cpu.fpr[5]==source.cpu.fpr[5]&&restored.cpu.vr[127].lane==source.cpu.vr[127].lane,"restores FPU and VMX register files");
  check(restored.cpu.segment_registers[2]==source.cpu.segment_registers[2]&&restored.cpu.srr0==source.cpu.srr0&&restored.cpu.srr1==source.cpu.srr1&&restored.cpu.dar==source.cpu.dar,"restores segment and exception registers");
  check(restored.cpu.exception_pending&&restored.cpu.external_interrupt_pending&&restored.cpu.decrementer_interrupt_pending,"restores pending exception and interrupt state");
@@ -32,7 +33,7 @@ int main(){
  // Version 5 persists the complete guest scheduler and synchronization graph.
  kernel::KernelRuntime runtime;
  cpu::XenonThreadState blocked_context;blocked_context.reset(0x8200);
- blocked_context.gpr[6]=0x12345678U;
+ blocked_context.gpr[6]=0x12345678U;blocked_context.vscr=0x00010001U;
  const auto thread_id=runtime.create_guest_thread(blocked_context,7);
  const auto event_id=runtime.create_guest_event(true,false);
  cpu::XenonThreadState live_context;
@@ -51,7 +52,8 @@ int main(){
  if(thread_id&&event_id){
   const auto* blocked=restored_runtime.thread_scheduler().find(*thread_id);
   check(blocked&&blocked->status==kernel::ThreadStatus::Blocked&&
-        blocked->context.gpr[6]==0x12345678U,
+        blocked->context.gpr[6]==0x12345678U&&
+         blocked->context.vscr==0x00010001U,
         "v5 preserves blocked guest thread status and CPU context");
   check(restored_runtime.set_guest_event(*event_id),
         "restored event signals after disk round trip");
