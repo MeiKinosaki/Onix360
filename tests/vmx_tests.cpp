@@ -98,6 +98,27 @@ int main() {
        signed_word_max.lane[3]==0x7FFFFFFFU,
        "VMX signed word maximum handles signed boundary values");
 
+ // Cross-check all signed and unsigned word min/max operations with the same
+ // boundary vectors. These values distinguish signed from unsigned ordering.
+ s.vr[12].lane={0xFFFFFFFFU,0x80000000U,0x7FFFFFFFU,0x00000000U};
+ s.vr[13].lane={0x7FFFFFFFU,0xFFFFFFFFU,0x80000000U,0xFFFFFFFFU};
+ const auto boundary_min_s=vmx::min_s32(s.vr[12],s.vr[13]);
+ const auto boundary_max_s=vmx::max_s32(s.vr[12],s.vr[13]);
+ const auto boundary_min_u=vmx::min_u32(s.vr[12],s.vr[13]);
+ const auto boundary_max_u=vmx::max_u32(s.vr[12],s.vr[13]);
+ check(boundary_min_s.lane[0]==0xFFFFFFFFU && boundary_min_s.lane[1]==0x80000000U &&
+       boundary_min_s.lane[2]==0x80000000U && boundary_min_s.lane[3]==0xFFFFFFFFU,
+       "signed word minimum orders INT_MIN, -1, zero and INT_MAX correctly");
+ check(boundary_max_s.lane[0]==0x7FFFFFFFU && boundary_max_s.lane[1]==0xFFFFFFFFU &&
+       boundary_max_s.lane[2]==0x7FFFFFFFU && boundary_max_s.lane[3]==0x00000000U,
+       "signed word maximum orders INT_MIN, -1, zero and INT_MAX correctly");
+ check(boundary_min_u.lane[0]==0x7FFFFFFFU && boundary_min_u.lane[1]==0x80000000U &&
+       boundary_min_u.lane[2]==0x7FFFFFFFU && boundary_min_u.lane[3]==0x00000000U,
+       "unsigned word minimum compares full uint32 boundary values");
+ check(boundary_max_u.lane[0]==0xFFFFFFFFU && boundary_max_u.lane[1]==0xFFFFFFFFU &&
+       boundary_max_u.lane[2]==0x80000000U && boundary_max_u.lane[3]==0xFFFFFFFFU,
+       "unsigned word maximum compares full uint32 boundary values");
+
  s.set_fpscr_exception(0x10U);
  check((s.fpscr&0x10U)!=0,"FPSCR exception flag can be set");
  s.clear_fpscr_exceptions();
