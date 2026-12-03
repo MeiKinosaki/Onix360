@@ -1189,9 +1189,9 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 }
                 out.lane[word] = packed;
             }
-        } else if (xo == 2U || xo == 130U || xo == 258U || xo == 386U) {
-            // vminub, vminuw, vminsb and vminsw. Compare lanes at their
-            // architectural element width; vector words are stored big-endian.
+        } else if (xo == 2U || xo == 130U || xo == 194U || xo == 258U || xo == 386U || xo == 450U) {
+            // vminub, vminuh, vminuw, vminsb, vminsh and vminsw. Compare
+            // lanes at their architectural element width; words are big-endian.
             for (unsigned lane = 0; lane < 4; ++lane) {
                 if (xo == 2U) { // unsigned byte minimum
                     std::uint32_t value = 0;
@@ -1215,6 +1215,22 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                             std::bit_cast<std::uint8_t>(minimum)) << shift;
                     }
                     out.lane[lane] = value;
+                } else if (xo == 194U || xo == 450U) { // unsigned/signed halfword minimum
+                    std::uint32_t value = 0;
+                    for (unsigned half = 0; half < 2; ++half) {
+                        const unsigned shift = 16U - half * 16U;
+                        const auto ux = static_cast<std::uint16_t>(a.lane[lane] >> shift);
+                        const auto uy = static_cast<std::uint16_t>(b.lane[lane] >> shift);
+                        std::uint16_t minimum{};
+                        if (xo == 194U) minimum = ux < uy ? ux : uy;
+                        else {
+                            const auto x = std::bit_cast<std::int16_t>(ux);
+                            const auto y = std::bit_cast<std::int16_t>(uy);
+                            minimum = std::bit_cast<std::uint16_t>(x < y ? x : y);
+                        }
+                        value |= static_cast<std::uint32_t>(minimum) << shift;
+                    }
+                    out.lane[lane] = value;
                 } else if (xo == 130U) { // unsigned word minimum
                     out.lane[lane] = a.lane[lane] < b.lane[lane]
                         ? a.lane[lane] : b.lane[lane];
@@ -1224,10 +1240,26 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     out.lane[lane] = std::bit_cast<std::uint32_t>(x < y ? x : y);
                 }
             }
-        } else if (xo == 514U || xo == 642U || xo == 770U || xo == 898U) {
-            // vmaxub, vmaxuw, vmaxsb and vmaxsw.
+        } else if (xo == 514U || xo == 642U || xo == 706U || xo == 770U || xo == 898U || xo == 962U) {
+            // vmaxub, vmaxuh, vmaxuw, vmaxsb, vmaxsh and vmaxsw.
             for (unsigned lane = 0; lane < 4; ++lane) {
-                if (xo == 642U) {
+                if (xo == 706U || xo == 962U) { // unsigned/signed halfword maximum
+                    std::uint32_t value = 0;
+                    for (unsigned half = 0; half < 2; ++half) {
+                        const unsigned shift = 16U - half * 16U;
+                        const auto ux = static_cast<std::uint16_t>(a.lane[lane] >> shift);
+                        const auto uy = static_cast<std::uint16_t>(b.lane[lane] >> shift);
+                        std::uint16_t maximum{};
+                        if (xo == 706U) maximum = ux > uy ? ux : uy;
+                        else {
+                            const auto x = std::bit_cast<std::int16_t>(ux);
+                            const auto y = std::bit_cast<std::int16_t>(uy);
+                            maximum = std::bit_cast<std::uint16_t>(x > y ? x : y);
+                        }
+                        value |= static_cast<std::uint32_t>(maximum) << shift;
+                    }
+                    out.lane[lane] = value;
+                } else if (xo == 642U) {
                     out.lane[lane] = a.lane[lane] > b.lane[lane]
                         ? a.lane[lane] : b.lane[lane];
                 } else if (xo == 898U) {
