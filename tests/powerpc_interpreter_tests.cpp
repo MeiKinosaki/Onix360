@@ -1213,6 +1213,22 @@ int main() {
           indexed_ram[4] == 0xCD && indexed_ram[5] == 0xAB,
           "STHBRX stores indexed halfword in reversed byte order");
 
+    // Halfword min/max instructions distinguish signed from unsigned lanes.
+    s.vr[1].lane = {0x7FFF8000U, 0xFFFF0001U, 0x80007FFFU, 0x1234FEDCU};
+    s.vr[2].lane = {0x0001FFFFU, 0x0001FFFFU, 0x7FFF8000U, 0xFEDC1234U};
+    check(execute(s, vx_form(12, 1, 2, 194U)) == StepResult::Executed &&
+          s.vr[12].lane == std::array<std::uint32_t,4>{0x00018000U,0x00010001U,0x7FFF7FFFU,0x12341234U},
+          "VMX VMINUH compares unsigned halfword lanes");
+    check(execute(s, vx_form(13, 1, 2, 450U)) == StepResult::Executed &&
+          s.vr[13].lane == std::array<std::uint32_t,4>{0x00018000U,0xFFFFFFFFU,0x80008000U,0xFEDCFEDCU},
+          "VMX VMINSH compares signed halfword lanes");
+    check(execute(s, vx_form(14, 1, 2, 706U)) == StepResult::Executed &&
+          s.vr[14].lane == std::array<std::uint32_t,4>{0x7FFFFFFFU,0xFFFFFFFFU,0x80008000U,0xFEDCFEDCU},
+          "VMX VMAXUH compares unsigned halfword lanes");
+    check(execute(s, vx_form(15, 1, 2, 962U)) == StepResult::Executed &&
+          s.vr[15].lane == std::array<std::uint32_t,4>{0x7FFF8000U,0x00010001U,0x7FFF7FFFU,0x12341234U},
+          "VMX VMAXSH compares signed halfword lanes");
+
     // VX-form VMX arithmetic: opcode extension includes its low bit.
     s.vr[1].lane = {0xFF01FE02U, 0xFFFFFFFFU, 0xFFFF0001U, 0x3F800000U};
     s.vr[2].lane = {0x01020304U, 0x00000002U, 0x00020003U, 0x40000000U};
