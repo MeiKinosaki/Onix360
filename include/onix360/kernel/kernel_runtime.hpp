@@ -655,9 +655,14 @@ private:
             runtime.thread_ram_->write(id_physical, id_bytes) ==
                 memory::MemoryResult::Ok;
         if (!handle_written || !id_written) {
-            // The validated mappings make this path defensive; the scheduler
-            // retains the created thread for safe cleanup at runtime shutdown.
-            state.gpr[3] = 0xC0000005U;
+            // Do not leave an unreachable runnable thread behind when the
+            // guest cannot receive its handle/ID. Roll back both scheduler
+            // visibility and the stack mapping as one failed API operation.
+            (void)runtime.threads_.discard_ready_thread(*thread_id);
+            runtime.guest_thread_stacks_.erase(*thread_id);
+            (void)runtime.thread_heap_->release_mapped_pages(
+                *runtime.thread_address_space_, virtual_base, *physical_base, stack_size);
+            state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
             return;
         }
         state.gpr[3] = 0U; // STATUS_SUCCESS
