@@ -42,19 +42,21 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe() {
     image[section + 3] = 'x'; image[section + 4] = 't';
     put32(image, section + 8, 0x100); put32(image, section + 12, 0x1000);
     put32(image, section + 16, 0x200); put32(image, section + 20, static_cast<std::uint32_t>(raw));
-    put32(image, section + 36, 0x60000020);
+    put32(image, section + 36, 0xE0000020); // writable executable synthetic test page
     // XEX import records used by the loader-to-kernel integration test.
     // They are included before page hashing so the synthetic image remains
     // integrity-valid when loaded through the production path.
     put_be32(image, raw + 0x40, 0x00000123U); // type 0: descriptor, ordinal 0x123
     put_be32(image, raw + 0x44, 0x01000123U); // type 1: callable thunk, same ordinal
-    // Synthetic PPC payload: ADDI r3,0,42; ADDI r4,0,7; STW r3,0x20(0); LWZ r5,0x20(0).
-    put_be32(image, raw, 0x3860002AU);
-    put_be32(image, raw + 4U, 0x38800007U);
-    put_be32(image, raw + 8U, 0x90600020U);
-    put_be32(image, raw + 12U, 0x80A00020U);
-    put_be32(image, raw + 16U, 0x38000042U); // li r0, 0x42
-    put_be32(image, raw + 20U, 0x44000002U); // sc -> host-backed test service
+    // Synthetic PPC payload: LIS r6,0x8200; initialize r3/r4; STW/LWZ through
+    // the mapped guest image page; then invoke the development test service.
+    put_be32(image, raw, 0x3CC08200U);       // lis r6, 0x8200
+    put_be32(image, raw + 4U, 0x3860002AU);  // li r3, 42
+    put_be32(image, raw + 8U, 0x38800007U);  // li r4, 7
+    put_be32(image, raw + 12U, 0x90661100U); // stw r3, 0x1100(r6)
+    put_be32(image, raw + 16U, 0x80A61100U); // lwz r5, 0x1100(r6)
+    put_be32(image, raw + 20U, 0x38000042U); // li r0, 0x42
+    put_be32(image, raw + 24U, 0x44000002U); // sc -> host-backed test service
     return image;
 }
 std::vector<std::uint8_t> make_synthetic_xex2(const std::vector<std::uint8_t>& pe) {
@@ -133,12 +135,12 @@ int main() {
         std::cerr << "XenonCore rejected the loader-validated synthetic XEX2\n";
         return EXIT_FAILURE;
     }
-    const auto first_batch = core.run(ram, 2);
-    if (first_batch.instructions_executed != 2 ||
+    const auto first_batch = core.run(ram, 3);
+    if (first_batch.instructions_executed != 3 ||
         !first_batch.instruction_limit_reached ||
         first_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[3] != 42 || core.state.gpr[4] != 7 ||
-        core.state.pc != validated->entry_point() + 8) {
+        core.state.pc != validated->entry_point() + 12) {
         std::cerr << "Bounded Xenon batch did not execute first two XEX instructions\n";
         return EXIT_FAILURE;
     }
@@ -165,17 +167,17 @@ int main() {
         std::cerr << "Automatic PE-section MMU mapping or XEX entry validation failed\n";
         return EXIT_FAILURE;
     }
-    const auto mmu_batch = mmu_core.run(ram, 4);
-    if (mmu_batch.instructions_executed != 4 || core.state.gpr[3] != 42 ||
+    const auto mmu_batch = mmu_core.run(ram, 5);
+    if (mmu_batch.instructions_executed != 5 || core.state.gpr[3] != 42 ||
         mmu_core.state.gpr[3] != 42 || mmu_core.state.gpr[4] != 7 ||
-        mmu_core.state.gpr[5] != 42 || mmu_core.state.pc != 0x82001010) {
+        mmu_core.state.gpr[5] != 42 || mmu_core.state.pc != 0x82001014) {
         std::cerr << "MMU-backed XEX code/data execution failed\n";
         return EXIT_FAILURE;
     }
     const auto kernel_batch = mmu_core.run(ram, 2);
     if (kernel_batch.instructions_executed != 2 ||
         mmu_core.state.gpr[3] != 0xBEEFU ||
-        mmu_core.state.pc != 0x82001018) {
+        mmu_core.state.pc != 0x8200101C) {
         std::cerr << "XEX guest system-call dispatch failed\n";
         return EXIT_FAILURE;
     }
@@ -301,14 +303,14 @@ int main() {
         std::cerr << "GameSession failed to launch the validated synthetic XEX\\n";
         return EXIT_FAILURE;
     }
-    const auto session_batch = session.run_batch(4);
-    if (session_batch.instructions_executed != 4 ||
+    const auto session_batch = session.run_batch(5);
+    if (session_batch.instructions_executed != 5 ||
         !session_batch.instruction_limit_reached ||
         session_batch.stop_reason != machine::RunResult::Executed ||
         session.core().state.gpr[3] != 42U ||
         session.core().state.gpr[4] != 7U ||
         session.core().state.gpr[5] != 42U ||
-        session.core().state.pc != 0x82001010U ||
+        session.core().state.pc != 0x82001014U ||
         session.status() != machine::GameSession::Status::Running) {
         std::cerr << "GameSession did not execute arithmetic and guest memory instructions\\n";
         return EXIT_FAILURE;
