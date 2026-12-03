@@ -86,7 +86,8 @@ public:
     [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
         if (packet.type != Pm4PacketType::Type0 || packet.payload.empty() ||
             packet.register_index >= registers_.size() ||
-            packet.payload.size() > registers_.size() - packet.register_index)
+            (!packet.one_register_write &&
+             packet.payload.size() > registers_.size() - packet.register_index))
             return false;
         if (packet.one_register_write) {
             for (const auto value : packet.payload)
