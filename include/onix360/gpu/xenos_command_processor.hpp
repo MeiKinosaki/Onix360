@@ -111,6 +111,10 @@ public:
         if (raw_type == 1U) return Pm4DecodeResult::UnsupportedPacketType;
 
         if (raw_type == 2U) {
+            // Type-2 is the one-dword NOP/padding packet. Its remaining
+            // header bits are reserved and must not be silently discarded.
+            if (header != 0x80000000U)
+                return Pm4DecodeResult::UnsupportedPacketType;
             packet = {Pm4PacketType::Type2, 0, 0, false, {}, 1};
             ++cursor;
             return Pm4DecodeResult::Ok;
