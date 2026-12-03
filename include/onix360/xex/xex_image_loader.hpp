@@ -261,16 +261,24 @@ public:
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
             if (offset > image.bytes.size()) return fail();
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
+            PageHashResult normal_hash_result{PageHashResult::Ok};
             const auto normal_result = transform_normal_lzx_verified(
                 image.security, key_set, image.format, payload, transformed,
-                load_diagnostics ? reinterpret_cast<PageHashResult*>(nullptr) : nullptr);
+                &normal_hash_result);
             if (normal_result != NormalTransformError::Ok) {
                 if (load_diagnostics) {
                     if (normal_result == NormalTransformError::PageHashFailed) {
-                        // The transform completed; report integrity failure in its own field.
+                        mark_stage(LoadStage::PageHashes);
                         load_diagnostics->page_hash_error_code =
-                            static_cast<std::uint8_t>(PageHashResult::DigestMismatch);
+                            static_cast<std::uint8_t>(normal_hash_result);
                     } else {
+                        load_diagnostics->transform_error_code =
+                            static_cast<std::uint8_t>(normal_result);
+                    }
+                }
+                return fail();
+            }
+        } else {
                         load_diagnostics->transform_error_code =
                             static_cast<std::uint8_t>(normal_result);
                     }
