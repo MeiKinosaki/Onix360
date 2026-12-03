@@ -230,6 +230,15 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     state.set_condition_field(0, field);
 }
 
+// Xenon guest code starts in 32-bit effective-address mode (MSR[SF]=0).
+// Keep the architectural 64-bit GPR result, but truncate memory EAs until SF is set.
+[[nodiscard]] constexpr std::uint64_t normalize_effective_address(
+    const XenonThreadState& state, std::uint64_t address) noexcept {
+    constexpr std::uint64_t msr_sf = std::uint64_t{1} << 63U;
+    return (state.msr & msr_sf) != 0U
+        ? address : static_cast<std::uint32_t>(address);
+}
+
 [[nodiscard]] constexpr DecodedInstruction decode(std::uint32_t word) noexcept {
     return {
         word,
@@ -346,7 +355,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     case 40: case 41: case 42: case 43: case 44: case 45: { // D-form byte/halfword/word loads and stores
         const std::int64_t displacement = d.immediate;
         const std::uint64_t base = d.ra == 0 ? 0 : state.gpr[d.ra];
-        const std::uint64_t address = base + static_cast<std::uint64_t>(displacement);
+        const std::uint64_t address = normalize_effective_address(
+            state, base + static_cast<std::uint64_t>(displacement));
         const bool word_access = d.primary_opcode == 32 || d.primary_opcode == 33 ||
                                  d.primary_opcode == 36 || d.primary_opcode == 37;
         const bool halfword_access = d.primary_opcode >= 40 && d.primary_opcode <= 45;
@@ -405,8 +415,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     }
     case 46: case 47: { // lmw/stmw: transfer GPR[RT..31] as big-endian words.
         const std::uint64_t base = d.ra == 0 ? 0U : state.gpr[d.ra];
-        const std::uint64_t address = base +
-            static_cast<std::uint64_t>(static_cast<std::int64_t>(d.immediate));
+        const std::uint64_t address = normalize_effective_address(state, base +
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(d.immediate)));
         const std::size_t count = static_cast<std::size_t>(32U - d.rt) * 4U;
         if ((address & 3U) != 0U) {
             if (fault_address) *fault_address = address;
@@ -1502,8 +1512,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         case 20: { // lwarx: load word and establish a reservation.
-            const std::uint64_t address = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
-                                          state.gpr[d.rb];
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
             if ((address & 3U) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
@@ -1523,8 +1533,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         }
         case 150: { // stwcx.: conditional word store; Rc must be set.
             if (!d.record) return StepResult::UnsupportedInstruction;
-            const std::uint64_t address = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
-                                          state.gpr[d.rb];
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
             if ((address & 3U) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
@@ -1568,8 +1578,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             if (update && (d.ra == 0 || (!store && d.ra == d.rt)))
                 return StepResult::UnsupportedInstruction;
             const std::size_t width = byte_access ? 1U : (half_access ? 2U : 4U);
-            const std::uint64_t address = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
-                                          state.gpr[d.rb];
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
             if (width > 1U && (address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
