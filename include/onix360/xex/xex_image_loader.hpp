@@ -292,12 +292,24 @@ public:
         mark_stage(LoadStage::PeMapping);
         if (transformed.size() != image.format.image_size)
             return fail();
-        // Imports require a transactional image load. Use a private RAM
-        // snapshot so bad imports cannot leave partially mapped PE bytes.
+        // Imports require a transactional image load. The staging address
+        // space only needs the physical prefix through this image: XexPeMapper
+        // writes inside [physical_base, physical_base + image_size), and the
+        // import resolver patches only mapped image pages. Copying the entire
+        // 512 MiB guest RAM here doubled peak memory for every import-bearing
+        // title. A compact zeroed staging RAM preserves rollback while keeping
+        // temporary host memory proportional to the executable size.
         std::optional<memory::PhysicalMemory> staged_guest_memory;
         if (image.header.has_import_libraries) {
+            if (physical_base > std::numeric_limits<std::size_t>::max() ||
+                transformed.size() >
+                    std::numeric_limits<std::size_t>::max() -
+                        static_cast<std::size_t>(physical_base))
+                return fail();
+            const auto staging_size =
+                static_cast<std::size_t>(physical_base) + transformed.size();
             try {
-                staged_guest_memory.emplace(guest_memory);
+                staged_guest_memory.emplace(staging_size);
             } catch (...) {
                 return fail();
             }
