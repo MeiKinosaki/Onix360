@@ -260,8 +260,12 @@ public:
             return result;
         }
         auto result = core_.run(*ram_, instruction_budget);
+        // A delivered guest exception transfers control to its vector;
+        // it is not itself proof that the title has terminated. Keep the
+        // session runnable so the next batch can execute the guest handler.
         if (result.stop_reason != RunResult::Executed &&
-            result.stop_reason != RunResult::Paused) {
+            result.stop_reason != RunResult::Paused &&
+            result.stop_reason != RunResult::ExceptionTaken) {
             status_ = Status::GuestStopped;
         }
         return result;
