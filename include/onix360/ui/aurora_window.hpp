@@ -515,7 +515,8 @@ private:
        const auto& entry = self->content_entries_[index];
        self->selected_game_path_ = entry.path;
        self->select_game_state_directory(entry.path);
-       if (entry.kind == storage::ContentKind::StfsPackage) {
+       if (entry.kind == storage::ContentKind::StfsPackage ||
+           (entry.kind == storage::ContentKind::XboxLiveArcade && entry.stfs_header_valid)) {
         self->launch_content_package(entry.path);
        } else {
         self->xex_message_ = L"Item " + std::wstring(entry.format.begin(), entry.format.end()) +
@@ -875,60 +876,19 @@ private:
    return;
   }
 
-  const auto package = storage::StfsPackageParser::parse(path);
-  if (!package) {
-   xex_message_ = L"Pacote Content invalido ou formato ainda nao suportado.";
-   return;
-  }
-  const auto table = storage::StfsPackageParser::read_file_table(path, package.header);
-  if (!table) {
-   xex_message_ = L"Pacote reconhecido, mas a tabela STFS nao pode ser montada neste formato.";
-   return;
-  }
-
-  const auto tree = storage::StfsDirectoryTree::build(table.entries);
-  if (!tree) {
-   xex_message_ = L"Pacote reconhecido, mas a hierarquia de diretorios STFS e invalida.";
-   return;
-  }
-  const storage::StfsFileEntry* executable = nullptr;
-  for (const auto& node : tree.entries) {
-   if (node.directory || node.relative_path.empty()) continue;
-   std::string name = node.relative_path.filename().string();
-   std::transform(name.begin(), name.end(), name.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-   if (name == "default.xex") {
-    executable = &table.entries[node.entry_index];
-    break;
-   }
-  }
-  if (!executable) {
-   const auto title = package.header.title_name.empty()
-       ? path.filename().wstring()
-       : std::wstring(package.header.title_name.begin(), package.header.title_name.end());
-   xex_message_ = L"Content identificado: " + title +
-       L". Nenhum default.xex encontrado na hierarquia STFS; DLC e atualizacoes nao iniciam como jogos.";
-   return;
-  }
-
-  storage::StfsParseError read_error{};
-  auto bytes = storage::StfsPackageParser::read_file(path, package.header,
-                                                       *executable, read_error);
-  if (read_error != storage::StfsParseError::None || bytes.empty()) {
-   xex_message_ = L"Falha ao ler default.xex do pacote STFS. Codigo: " +
-       std::to_wstring(static_cast<unsigned>(read_error));
-   return;
-  }
-  const auto result = game_session_.start_xex_bytes(bytes, path);
+  const auto result = game_session_.start_stfs_package(path);
   if (result) {
    active_game_path_ = path;
    select_game_state_directory(active_game_path_);
-   emulation_status_ = L"Content: default.xex carregado; sessao Xenon iniciada.";
+   emulation_status_ = L"STFS: default.xex passou pelo carregador e a sessao Xenon foi criada.";
    xex_message_ = emulation_status_;
   } else {
-   emulation_status_ = L"Content lido, mas o executavel falhou na validacao/inicializacao.";
-   xex_message_ = emulation_status_ + L" Erro: " +
-       std::to_wstring(static_cast<unsigned>(result.load_error));
+   emulation_status_ = L"STFS reconhecido, mas a extracao/carregamento/inicializacao do XEX falhou.";
+   xex_message_ = emulation_status_ + L" Erro XEX: " +
+       std::to_wstring(static_cast<unsigned>(result.load_error)) +
+       L" | erro STFS: " +
+       std::to_wstring(static_cast<unsigned>(result.package_error));
+  }
   }
  }
  void run_game_frame(HWND owner) {
