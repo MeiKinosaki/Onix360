@@ -31,6 +31,13 @@ int main() {
         std::cerr << "Could not register ExCreateThread guest export\n";
         return EXIT_FAILURE;
     }
+    if (!runtime.set_default_guest_stack_size(0x20000U) ||
+        runtime.default_guest_stack_size() != 0x20000U ||
+        runtime.set_default_guest_stack_size(0x1000U) ||
+        runtime.default_guest_stack_size() != 0x20000U) {
+        std::cerr << "Default guest stack size validation failed\n";
+        return EXIT_FAILURE;
+    }
 
     const std::array imports{
         kernel::XexImport{"xboxkrnl.exe", 0x000DU, 0x82000100U,
@@ -233,6 +240,46 @@ int main() {
         runtime.thread_scheduler().current_id() != parent_id ||
         heap.allocation_count() != 0U || !heap.validate()) {
         std::cerr << "Second concurrent thread did not exit and restore parent\n";
+        return EXIT_FAILURE;
+    }
+
+    // A zero requested stack size uses the XEX-configured default, not
+    // the hard-coded fallback. The configured 128 KiB stack starts at the
+    // first heap page (0x20000) and leaves the ABI 16-byte top alignment.
+    core.state.reset(0x82000100U);
+    core.state.lr = caller_return;
+    core.state.gpr[3] = 0x82000058U;
+    core.state.gpr[4] = 0U;
+    core.state.gpr[5] = 0x8200005CU;
+    core.state.gpr[6] = 0U;
+    core.state.gpr[7] = start_routine;
+    core.state.gpr[8] = 0x33333333U;
+    core.state.gpr[9] = 0U;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != 0U ||
+        core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != caller_return) {
+        std::cerr << "Default-sized ExCreateThread call failed\n";
+        return EXIT_FAILURE;
+    }
+    const auto default_thread_id = read_id(0x105CU);
+    const auto* default_thread = runtime.thread_scheduler().find(default_thread_id);
+    if (!default_thread || default_thread->context.gpr[1] != 0x9003FFF0U ||
+        (default_thread->context.gpr[1] & 15U) != 0U ||
+        heap.allocation_count() != 1U) {
+        std::cerr << "ExCreateThread ignored XEX-configured default stack size\n";
+        return EXIT_FAILURE;
+    }
+    if (!runtime.yield_guest_thread(core.state) ||
+        runtime.thread_scheduler().current_id() != default_thread_id) {
+        std::cerr << "Default-sized guest thread was not dispatched\n";
+        return EXIT_FAILURE;
+    }
+    core.state.pc = exit_thunk_guest;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.thread_scheduler().current_id() != parent_id ||
+        heap.allocation_count() != 0U || !heap.validate()) {
+        std::cerr << "Default-sized guest thread did not exit cleanly\n";
         return EXIT_FAILURE;
     }
 
