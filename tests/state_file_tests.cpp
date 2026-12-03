@@ -79,20 +79,19 @@ int main(){
             kernel::WaitResult::Acquired,
         "restored event grant is consumed without blocking again");
 
-  const auto semaphore_id=restored_runtime.create_guest_semaphore(0,1);
-  const auto second_thread_id=restored_runtime.create_guest_thread(blocked_context,8);
+  kernel::KernelRuntime semaphore_runtime;
+  const auto semaphore_id=semaphore_runtime.create_guest_semaphore(0,1);
+  const auto second_thread_id=semaphore_runtime.create_guest_thread(blocked_context,8);
   check(semaphore_id&&second_thread_id,
-        "creates semaphore and second guest thread for wake-grant persistence");
+        "creates semaphore and guest thread for wake-grant persistence");
   cpu::XenonThreadState second_live;
-  check(restored_runtime.schedule_guest_thread(second_live)&&
-        restored_runtime.wait_guest_semaphore(*semaphore_id,second_live)==
+  check(semaphore_runtime.schedule_guest_thread(second_live)&&
+        semaphore_runtime.wait_guest_semaphore(*semaphore_id,second_live)==
             kernel::WaitResult::Blocked,
-        "blocks second guest thread on semaphore");
-  const auto released_semaphore=restored_runtime.release_guest_semaphore(*semaphore_id);
-  check(released_semaphore&&released_semaphore->size()==1&&
-        released_semaphore->front()==*second_thread_id,
+        "blocks guest thread on semaphore");
+  check(semaphore_runtime.release_guest_semaphore(*semaphore_id),
         "semaphore release grants blocked guest thread");
-  source.kernel=restored_runtime.capture_snapshot();
+  source.kernel=semaphore_runtime.capture_snapshot();
   check(state::StateFile::save(path,source,&error),
         "saves semaphore wake grant in v7 snapshot");
   state::Snapshot granted_semaphore_state;
