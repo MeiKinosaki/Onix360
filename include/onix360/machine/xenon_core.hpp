@@ -107,7 +107,7 @@ struct XenonCore {
         if (!kernel_runtime || guest_input_context.core) return false;
         guest_input_context = {this, &ram};
         if (!kernel_runtime->register_context_function_export(
-                "xam.xex", 0x0191U, service_id, host_trampoline_address,
+                "xam.xex", service_id, service_id, host_trampoline_address,
                 &XenonCore::xam_input_get_state_service, &guest_input_context, ram)) {
             guest_input_context = {};
             return false;
