@@ -126,7 +126,8 @@ public:
             bool found = false;
             for (const auto& entry : entries_) {
                 if (entry.vpn != vpn) continue;
-                if (entry.ppn != ppn || entry.permissions != mapping.permissions)
+                if (entry.ppn != ppn ||
+                    (mapping.permissions != 0U && entry.permissions != mapping.permissions))
                     return false;
                 found = true;
                 break;
