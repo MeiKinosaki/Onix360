@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <chrono>
 #include <cwctype>
 #include <filesystem>
 #include <functional>
@@ -292,7 +293,7 @@ private:
    case CmdScale150: resolution_scale_ = 4; save_settings(); break;
    case CmdToggleVsync: vsync_ = !vsync_; save_settings(); break;
    case CmdToggleLogging: logging_enabled_ = !logging_enabled_; save_settings(); break;
-   case CmdToggleOsd: osd_enabled_ = !osd_enabled_; break;
+   case CmdToggleOsd: osd_enabled_ = !osd_enabled_; save_settings(); InvalidateRect(h, nullptr, FALSE); break;
    case CmdControllerNextAction:
     selected_controller_action_ = (selected_controller_action_ + 1) % static_cast<int>(input::ControllerMapping::action_count);
     break;
@@ -923,6 +924,16 @@ private:
  void run_game_frame(HWND owner) {
   if (game_session_.status() != machine::GameSession::Status::Running) return;
   const auto batch = game_session_.run_batch(20000);
+  const auto telemetry_now = std::chrono::steady_clock::now();
+  if (telemetry_window_start_.time_since_epoch().count() == 0) telemetry_window_start_ = telemetry_now;
+  telemetry_instruction_count_ += batch.instructions_executed;
+  const auto telemetry_elapsed = std::chrono::duration<double>(telemetry_now - telemetry_window_start_).count();
+  if (telemetry_elapsed >= 1.0) {
+   guest_instructions_per_second_ = static_cast<std::uint64_t>(telemetry_instruction_count_ / telemetry_elapsed);
+   telemetry_instruction_count_ = 0;
+   telemetry_window_start_ = telemetry_now;
+  }
+  if (osd_enabled_) InvalidateRect(owner, nullptr, FALSE);
   if (batch.stop_reason != machine::RunResult::Executed &&
       batch.stop_reason != machine::RunResult::Paused) {
    emulation_status_ = L"Execucao convidada interrompida. Codigo: " +
@@ -951,6 +962,7 @@ private:
    resolution_scale_ = saved.resolution_scale;
    vsync_ = saved.vsync;
    logging_enabled_ = saved.logging_enabled;
+   osd_enabled_ = saved.osd_enabled;
    controller_mapping_ = saved.controller_mapping;
   }
  }
@@ -965,6 +977,7 @@ private:
   saved.resolution_scale = resolution_scale_;
   saved.vsync = vsync_;
   saved.logging_enabled = logging_enabled_;
+  saved.osd_enabled = osd_enabled_;
   saved.controller_mapping = controller_mapping_;
   (void)SettingsStore::save(settings_path_, saved);
  }
@@ -1543,9 +1556,9 @@ private:
    const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
    const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
    draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
-   draw_text(dc, ox, 99, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
-   draw_text(dc, ox, 124, L"RAM / frame time: N/D", RGB(190, 205, 220));
-   draw_text(dc, ox, 149, L"Telemetria real ainda nao conectada", RGB(245, 190, 125));
+   draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
+   draw_text(dc, ox, 124, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
+   draw_text(dc, ox, 149, L"FPS / velocidade / frame time: N/D", RGB(245, 190, 125));
    RestoreDC(dc, saved_dc);
   }
   if (session_menu_open_) {
@@ -1593,6 +1606,9 @@ private:
  int controller_deadzone_ = 2;
  bool logging_enabled_ = false;
  bool osd_enabled_ = true;
+ std::chrono::steady_clock::time_point telemetry_window_start_{};
+ std::uint64_t telemetry_instruction_count_ = 0;
+ std::uint64_t guest_instructions_per_second_ = 0;
  int selected_slot_ = -1;
  std::array<std::wstring, state::StateSlots::kSlotCount> slot_labels_{};
  std::wstring slot_message_;
