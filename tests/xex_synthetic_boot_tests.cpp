@@ -1,4 +1,5 @@
 #include "onix360/machine/xenon_core.hpp"
+#include "onix360/machine/game_session.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/crypto/sha1.hpp"
 
@@ -286,6 +287,32 @@ int main() {
         std::cerr << "Unknown XEX kernel import was accepted or leaked MMU mappings\n";
         return EXIT_FAILURE;
     }
+
+    // Exercise the actual GameSession launch path, including its 512 MiB
+    // guest RAM ownership, validated loader mapping, initial guest-thread
+    // adoption, scheduler gate, and first bounded CPU batch. This is a
+    // synthetic executable test, not a claim of commercial-game compatibility.
+    machine::GameSession session;
+    const auto session_start = session.start_xex_bytes(
+        xex_bytes, "synthetic-session-test.xex");
+    if (!session_start || session.status() != machine::GameSession::Status::Running ||
+        !session.core().guest_scheduler_enabled ||
+        session.core().state.pc != 0x82001000U) {
+        std::cerr << "GameSession failed to launch the validated synthetic XEX\\n";
+        return EXIT_FAILURE;
+    }
+    const auto session_batch = session.run_batch(2);
+    if (session_batch.instructions_executed != 2 ||
+        !session_batch.instruction_limit_reached ||
+        session_batch.stop_reason != machine::RunResult::Executed ||
+        session.core().state.gpr[3] != 42U ||
+        session.core().state.gpr[4] != 7U ||
+        session.core().state.pc != 0x82001008U ||
+        session.status() != machine::GameSession::Status::Running) {
+        std::cerr << "GameSession did not execute and retain its initial guest thread\\n";
+        return EXIT_FAILURE;
+    }
+    session.stop();
 
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;
