@@ -118,6 +118,12 @@ using Vector = XenonThreadState::VectorRegister;
  Vector r{}; for(unsigned i=0;i<4;++i) r.lane[i]=a.lane[i]<b.lane[i]?a.lane[i]:b.lane[i];
  return r;
 }
+[[nodiscard]] inline Vector max_u32(const Vector& a,const Vector& b) noexcept {
+ Vector r{};
+ for(unsigned i=0;i<4;++i)
+  r.lane[i]=a.lane[i]>b.lane[i]?a.lane[i]:b.lane[i];
+ return r;
+}
 [[nodiscard]] inline Vector max_s32(const Vector& a,const Vector& b) noexcept {
  Vector r{}; for(unsigned i=0;i<4;++i) {
   const auto x=static_cast<std::int32_t>(a.lane[i]), y=static_cast<std::int32_t>(b.lane[i]);
