@@ -29,6 +29,21 @@
 - Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos comerciais**.
 - O progresso global permanece em **73%**: a validação estabiliza o subsistema, mas não transforma o snapshot parcial em save state integral nem adiciona execução de jogos.
 
+## Frente permanente: estabilidade e redução de pressão de memória
+
+O desenvolvimento geral do Onix360 passa a incluir, em paralelo à CPU Xenon, GPU Xenos, kernel, áudio, controles e interface, uma frente dedicada a reduzir travamentos e encerramentos causados por falta de memória.
+
+Objetivos técnicos:
+- Medir o uso de memória do próprio processo e acompanhar picos, crescimento ao longo da sessão e falhas de alocação, sem confundir RAM livre do sistema com memória efetivamente usada pelo emulador.
+- Evitar cópias de buffers e alocações temporárias repetidas nos caminhos de carregamento XEX, memória guest, renderização, áudio e biblioteca.
+- Definir limites e políticas de cache para capas, metadados, shaders e outros recursos; liberar recursos que não estejam em uso.
+- Tratar falhas de alocação e pressão de memória com erros recuperáveis, rollback seguro e mensagens claras, evitando corrupção de estado ou encerramento inesperado.
+- Revisar dimensionamento e crescimento de RAM guest, snapshots/save states e buffers de I/O para impedir reservas desnecessárias e picos abruptos.
+- Criar testes de stress e de falha de alocação, incluindo sessões longas, carregamento repetido de títulos e limites artificiais de memória.
+- Validar consumo, estabilidade e regressões em builds Windows x64; manter compatibilidade com computadores modestos de até 4 GB de RAM e não introduzir dependência de AVX/AVX2.
+
+Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste reproduzível, CI aprovada e distinção explícita entre redução de uso, tratamento de falha e estabilidade observada. A inclusão desta frente no plano **não significa que a otimização já esteja implementada ou comprovada**.
+
 ## Interface: configurações transferidas para os menus superiores
 
 - A tela central de configurações deixou de exibir abas e controles de ajuste; agora informa que as opções estão nos menus superiores.
