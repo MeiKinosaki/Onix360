@@ -20,6 +20,7 @@ struct Settings {
     int resolution_scale = 1;
     bool vsync = true;
     bool logging_enabled = false;
+    bool osd_enabled = true;
     input::ControllerMapping controller_mapping{};
 
     friend bool operator==(const Settings&, const Settings&) = default;
@@ -54,6 +55,7 @@ public:
                 candidate.resolution_scale = number;
             else if (key == "vsync") candidate.vsync = raw == "1";
             else if (key == "logging_enabled") candidate.logging_enabled = raw == "1";
+            else if (key == "osd_enabled") candidate.osd_enabled = raw == "1";
             else if (key.rfind("controller_binding_", 0) == 0) {
                 int index = -1;
                 if (parse_int(key.substr(19), index) && index >= 0 &&
@@ -91,6 +93,7 @@ public:
                    << "resolution_scale=" << value.resolution_scale << '\n'
                    << "vsync=" << (value.vsync ? 1 : 0) << '\n'
                    << "logging_enabled=" << (value.logging_enabled ? 1 : 0) << '\n';
+                   << "osd_enabled=" << (value.osd_enabled ? 1 : 0) << '\n';
             const auto& bindings = value.controller_mapping.bindings();
             for (std::size_t i = 0; i < bindings.size(); ++i) {
                 const auto& binding = bindings[i];
