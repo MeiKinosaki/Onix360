@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -34,6 +35,24 @@ public:
     static constexpr std::uint16_t kPowerPcBeMachine = 0x01F2;
     static constexpr std::uint16_t kPe32Magic = 0x010B;
     static constexpr std::uint16_t kXboxSubsystem = 14;
+
+    // Read PE SizeOfImage without allocating the mapped image.
+    [[nodiscard]] static std::optional<std::uint32_t> image_size(
+        std::span<const std::uint8_t> image) noexcept {
+        if (image.size() < 0x40 || le16(image, 0) != 0x5A4D) return std::nullopt;
+        const auto pe_offset = le32(image, 0x3C);
+        if (!range(image.size(), pe_offset, 24) ||
+            le32(image, static_cast<std::size_t>(pe_offset)) != 0x00004550)
+            return std::nullopt;
+        const auto coff = static_cast<std::size_t>(pe_offset) + 4;
+        const auto optional_size = le16(image, coff + 16);
+        const auto optional = coff + 20;
+        if (optional_size < 60 || !range(image.size(), optional, optional_size) ||
+            le16(image, optional) != kPe32Magic) return std::nullopt;
+        const auto size = le32(image, optional + 56);
+        if (size == 0 || size > 512u * 1024u * 1024u) return std::nullopt;
+        return size;
+    }
 
     [[nodiscard]] static PeMapResult map(
         std::span<const std::uint8_t> image,
