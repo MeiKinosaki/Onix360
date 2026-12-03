@@ -1229,38 +1229,66 @@ int main() {
           s.vr[15].lane == std::array<std::uint32_t,4>{0x7FFFFFFFU,0x00010001U,0x7FFF7FFFU,0x12341234U},
           "VMX VMAXSH compares signed halfword lanes");
 
-    // Signed saturating halfword add/subtract: both limits and mixed lanes.
-    s.vr[1].lane = {0x7FFF8000U, 0x4000C000U, 0x7FFF0001U, 0x8000FFFFU};
-    s.vr[2].lane = {0x0001FFFFU, 0x4000C000U, 0x0001FFFFU, 0xFFFF0001U};
-    check(execute(s, vx_form(20, 1, 2, 576U)) == StepResult::Executed &&
+    // Unsigned and signed saturating halfword operations.
+    s.vr[1].lane = {0xFFFF0000U,0x7FFF8000U,0x00010002U,0xFFFF0001U};
+    s.vr[2].lane = {0x00010001U,0x0001FFFFU,0xFFFF0003U,0x00010002U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(18,1,2,576U)) == StepResult::Executed &&
+          s.vr[18].lane == std::array<std::uint32_t,4>{
+              0xFFFF0001U,0x8000FFFFU,0xFFFF0005U,0xFFFF0003U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDUHS saturates unsigned halfwords and sets VSCR[SAT]");
+    s.vscr = 0U;
+    check(execute(s, vx_form(19,1,2,1600U)) == StepResult::Executed &&
+          s.vr[19].lane == std::array<std::uint32_t,4>{
+              0xFFFE0000U,0x7FFE0000U,0x00000000U,0xFFFE0000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBUHS saturates unsigned halfword underflow");
+    s.vr[1].lane = {0x7FFF8000U,0x4000C000U,0x7FFF0001U,0x8000FFFFU};
+    s.vr[2].lane = {0x0001FFFFU,0x4000C000U,0x0001FFFFU,0xFFFF0001U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(20,1,2,832U)) == StepResult::Executed &&
           s.vr[20].lane == std::array<std::uint32_t,4>{
-              0x7FFF8000U,0x7FFF8000U,0x7FFF0000U,0x80000000U},
+              0x7FFF8000U,0x7FFF8000U,0x7FFF0000U,0x80000000U} &&
+          (s.vscr & 1U) != 0U,
           "VMX VADDSHS saturates signed halfword sums");
-    check(execute(s, vx_form(21, 1, 2, 1600U)) == StepResult::Executed &&
+    s.vscr = 0U;
+    check(execute(s, vx_form(21,1,2,1856U)) == StepResult::Executed &&
           s.vr[21].lane == std::array<std::uint32_t,4>{
-              0x7FFE8001U,0x00000000U,0x7FFE0002U,0x8001FFFEU},
+              0x7FFE8001U,0x00000000U,0x7FFE0002U,0x8001FFFEU} &&
+          (s.vscr & 1U) != 0U,
           "VMX VSUBSHS saturates signed halfword differences");
 
+    // Signed and unsigned saturating word operations.
+    s.vr[1].lane = {0x7FFFFFFFU,0x80000000U,0x00000064U,0xFFFFFF9CU};
+    s.vr[2].lane = {0x00000001U,0xFFFFFFFFU,0x000000C8U,0xFFFFFFCEU};
     s.vscr = 0U;
-    check((execute(s, vx_form(20, 1, 2, 576U)) == StepResult::Executed) &&
-          (s.vscr & 1U) != 0U,
-          "VMX VADDSHS sets sticky VSCR[SAT] on signed halfword overflow");
-    s.vr[1].lane = {0x80007FFFU, 0x7FFFFFFFU, 0x00000064U, 0xFFFFFF9CU};
-    s.vr[2].lane = {0xFFFFFFFFU, 0xFFFFFFFFU, 0x000000C8U, 0xFFFFFFCEU};
-    s.vscr = 0U;
-    check(execute(s, vx_form(29, 1, 2, 640U)) == StepResult::Executed &&
+    check(execute(s, vx_form(29,1,2,896U)) == StepResult::Executed &&
           s.vr[29].lane == std::array<std::uint32_t,4>{
-              0x80000000U,0x7FFFFFFFU,0x0000012CU,0xFFFFFF6AU} &&
+              0x7FFFFFFFU,0x80000000U,0x0000012CU,0xFFFFFF6AU} &&
           (s.vscr & 1U) != 0U,
-          "VMX VADDSWS saturates signed word overflow and underflow");
+          "VMX VADDSWS saturates signed word overflow");
+    s.vr[2].lane = {0xFFFFFFFFU,0x00000001U,0xFFFFFF38U,0x00000032U};
     s.vscr = 0U;
-    s.vr[2].lane = {0x00000001U, 0xFFFFFFFFU, 0xFFFFFF38U, 0x00000032U};
-    s.vscr = 0U;
-    check(execute(s, vx_form(30, 1, 2, 1664U)) == StepResult::Executed &&
+    check(execute(s, vx_form(30,1,2,1920U)) == StepResult::Executed &&
           s.vr[30].lane == std::array<std::uint32_t,4>{
-              0x80000000U,0x7FFFFFFFU,0x0000012CU,0xFFFFFF6AU} &&
+              0x7FFFFFFFU,0x80000000U,0x0000012CU,0xFFFFFF6AU} &&
           (s.vscr & 1U) != 0U,
-          "VMX VSUBSWS saturates signed word overflow and underflow");
+          "VMX VSUBSWS saturates signed word overflow");
+    s.vr[1].lane = {0xFFFFFFFFU,0x00000000U,0x00000064U,0xFFFFFF9CU};
+    s.vr[2].lane = {0x00000001U,0x00000001U,0x000000C8U,0xFFFFFFCEU};
+    s.vscr = 0U;
+    check(execute(s, vx_form(31,1,2,640U)) == StepResult::Executed &&
+          s.vr[31].lane == std::array<std::uint32_t,4>{
+              0xFFFFFFFFU,0x00000001U,0x0000012CU,0xFFFFFF6AU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDUWS saturates unsigned word overflow");
+    s.vscr = 0U;
+    check(execute(s, vx_form(17,1,2,1664U)) == StepResult::Executed &&
+          s.vr[17].lane == std::array<std::uint32_t,4>{
+              0xFFFFFFFEU,0x00000000U,0x00000000U,0x00000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBUWS saturates unsigned word underflow");
 
     // Saturating byte arithmetic and sticky VSCR[SAT].
     s.vr[1].lane = {0xFF010203U, 0xFEFF0001U, 0x01020304U, 0xF0F0F0F0U};
