@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <optional>
@@ -195,6 +196,19 @@ public:
             return false;
         it->second.status = ThreadStatus::Ready;
         ready_.push_back(id);
+        return true;
+    }
+
+    // Roll back a newly-created thread before it becomes runnable. This is
+    // used when a kernel API cannot publish its output handle/ID to guest RAM.
+    [[nodiscard]] bool discard_ready_thread(std::uint32_t id) noexcept {
+        const auto thread = threads_.find(id);
+        if (thread == threads_.end() || thread->second.status != ThreadStatus::Ready)
+            return false;
+        const auto queued = std::find(ready_.begin(), ready_.end(), id);
+        if (queued == ready_.end()) return false;
+        ready_.erase(queued);
+        threads_.erase(thread);
         return true;
     }
 
