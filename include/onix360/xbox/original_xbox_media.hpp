@@ -1,6 +1,7 @@
 #pragma once
 #include "onix360/disc/iso_image.hpp"
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
