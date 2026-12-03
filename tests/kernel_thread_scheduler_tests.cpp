@@ -93,5 +93,30 @@ int main() {
           restored.thread_count() == before_invalid_restore.threads.size(),
           "invalid scheduler snapshot leaves live scheduler unchanged");
 
+    // Failed ExCreateThread publication must be able to remove a child
+    // before it is dispatched, without disturbing the running parent.
+    kernel::KernelThreadScheduler rollback_scheduler(2);
+    cpu::XenonThreadState parent{}, unpublished{}, rollback_live{};
+    parent.reset(0x4000U);
+    unpublished.reset(0x5000U);
+    const auto parent_id = rollback_scheduler.adopt_current(parent);
+    const auto unpublished_id = rollback_scheduler.create(unpublished, 16U);
+    check(parent_id && unpublished_id &&
+          rollback_scheduler.thread_count() == 2U &&
+          rollback_scheduler.ready_count() == 1U,
+          "creates a ready child pending guest handle publication");
+    check(rollback_scheduler.discard_ready_thread(*unpublished_id) &&
+          rollback_scheduler.thread_count() == 1U &&
+          rollback_scheduler.ready_count() == 0U &&
+          rollback_scheduler.find(*unpublished_id) == nullptr &&
+          rollback_scheduler.current_id() == parent_id &&
+          rollback_scheduler.find(*parent_id)->status == kernel::ThreadStatus::Running,
+          "rolls back unpublished child without changing running parent");
+    check(!rollback_scheduler.discard_ready_thread(*unpublished_id),
+          "rejects duplicate rollback of an already discarded thread");
+    const auto replacement_id = rollback_scheduler.create(unpublished, 16U);
+    check(replacement_id && *replacement_id > *unpublished_id,
+          "keeps thread IDs monotonic after rollback");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
