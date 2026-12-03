@@ -93,6 +93,33 @@ int main() {
     check(execute(s, crxor) == StepResult::Executed &&
           ((s.cr >> (31U - 10U)) & 1U) == 1U,
           "CRXOR writes the exclusive-or of selected CR bits");
+    // SRAWI sign-extends the 32-bit word and sets XER[CA] only when
+    // discarded low bits include a one from a negative source.
+    s.reset(0x1A00U);
+    s.gpr[3] = 0x80000003U;
+    s.xer = 0;
+    const std::uint32_t srawi_shift2 = (31U << 26U) | (3U << 21U) |
+        (4U << 16U) | (2U << 11U) | (824U << 1U);
+    check(execute(s, srawi_shift2) == StepResult::Executed &&
+          s.gpr[4] == 0xFFFFFFFFE0000000ULL &&
+          (s.xer & xer_ca) != 0U && s.pc == 0x1A04U,
+          "SRAWI sign-extends a negative word and sets carry for discarded one bits");
+    s.reset(0x1A10U);
+    s.gpr[3] = 0x80000000U;
+    s.xer = xer_ca;
+    check(execute(s, srawi_shift2) == StepResult::Executed &&
+          s.gpr[4] == 0xFFFFFFFFE0000000ULL &&
+          (s.xer & xer_ca) == 0U,
+          "SRAWI clears carry when all discarded bits are zero");
+    s.reset(0x1A20U);
+    s.gpr[3] = 0x7FFFFFFFU;
+    const std::uint32_t srawi_zero = (31U << 26U) | (3U << 21U) |
+        (4U << 16U) | (0U << 11U) | (824U << 1U) | 1U;
+    check(execute(s, srawi_zero) == StepResult::Executed &&
+          s.gpr[4] == 0x7FFFFFFFU && (s.xer & xer_ca) == 0U &&
+          s.condition_field(0) == 0x4U,
+          "SRAWI shift zero preserves value and Rc updates CR0");
+
     s.gpr[1] = 0xA5A5A5A5U;
     s.gpr[2] = 0x12345678U;
     const std::uint32_t rlwimi = (20U << 26U) | (2U << 21U) | (1U << 16U) |
