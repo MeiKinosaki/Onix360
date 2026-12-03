@@ -121,7 +121,7 @@ int main() {
     memory::AddressSpace mapped_space;
     kernel::KernelHeap mapped_heap(ram, 0x8000, 0x8000);
     const auto mapped = mapped_heap.allocate_mapped_pages(
-        mapped_space, 0x20000000ULL, 2U * memory::PhysicalMemory::page_size);
+        mapped_space, 0x20000000ULL, 2U * memory::PhysicalMemory::page_size, 1U);
     check(mapped.has_value() && mapped_heap.validate() &&
           mapped_space.has_page_mapping(0x20000000ULL) &&
           mapped_space.has_page_mapping(0x20001000ULL),
