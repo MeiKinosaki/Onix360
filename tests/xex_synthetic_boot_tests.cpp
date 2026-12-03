@@ -131,7 +131,8 @@ int main() {
         return EXIT_FAILURE;
     }
     machine::XenonCore core;
-    if (core.start_xex(*validated, ram) != machine::LaunchResult::Started) {
+    if (core.map_validated_xex(*validated) != memory::MemoryResult::Ok ||
+        core.start_xex(*validated, ram) != machine::LaunchResult::Started) {
         std::cerr << "XenonCore rejected the loader-validated synthetic XEX2\n";
         return EXIT_FAILURE;
     }
@@ -140,7 +141,7 @@ int main() {
         !first_batch.instruction_limit_reached ||
         first_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[3] != 42 || core.state.gpr[4] != 7 ||
-        core.state.pc != validated->entry_point() + 12) {
+        core.state.pc != validated->guest_entry_point() + 12) {
         std::cerr << "Bounded Xenon batch did not execute first two XEX instructions\n";
         return EXIT_FAILURE;
     }
@@ -149,7 +150,7 @@ int main() {
         !resumed_batch.instruction_limit_reached ||
         resumed_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[5] != 42 ||
-        core.state.pc != validated->entry_point() + 20) {
+        core.state.pc != validated->guest_entry_point() + 20) {
         std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload\n";
         return EXIT_FAILURE;
     }
