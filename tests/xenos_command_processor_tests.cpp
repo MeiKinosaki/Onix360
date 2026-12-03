@@ -48,6 +48,16 @@ int main() {
     check(!processor.execute_type0(overflow) &&
           processor.register_value(0x7FFFU) == 0U,
           "rejects Type-0 register range overflow without partial writes");
+
+    const std::array<std::uint32_t, 2> last_register_repeat{
+        (0U << 30U) | 0x8000U | 0x7FFFU, 0x12345678U
+    };
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(last_register_repeat, cursor, packet) ==
+              Pm4DecodeResult::Ok && packet.one_register_write &&
+          processor.execute_type0(packet) &&
+          processor.register_value(0x7FFFU) == 0x12345678U,
+          "ONE_REG_WR permits multiple writes to the final valid register");
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type2 && packet.dword_count == 1,
           "decodes Type-2 padding packet");
