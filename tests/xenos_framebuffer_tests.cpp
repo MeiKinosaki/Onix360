@@ -31,5 +31,7 @@ int main(){
  check(!fb.blit_rgba8(texture,3,2,100,100,4,4),
        "rejects texture dimensions inconsistent with source storage");
  check(!fb.resize(4096,4096),"rejects excessive framebuffer dimensions");
+ check(fb.width()==640U && fb.height()==480U && fb.pixels().size()==640U*480U,
+       "rejected resize preserves the previous framebuffer state");
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
