@@ -90,7 +90,16 @@ private:
   CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
   CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout,
-  CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite
+  CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
+  CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
+  CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware,
+  CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
+  CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
+  CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
+  CmdScale50 = 41160, CmdScale75, CmdScale100, CmdScale125, CmdScale150,
+  CmdToggleVsync = 41170, CmdToggleLogging,
+  CmdControllerNextAction = 41180, CmdControllerPreviousBinding, CmdControllerNextBinding
  };
 
  static HMENU build_menu_bar() {
@@ -126,7 +135,58 @@ private:
   AppendMenuW(settings, MF_STRING, CmdAudio, L"Audio...");
   AppendMenuW(settings, MF_STRING, CmdController, L"Controles...");
   AppendMenuW(settings, MF_STRING, CmdLibraryPaths, L"Biblioteca e pastas...");
-  AppendMenuW(settings, MF_STRING, CmdAdvanced, L"Avancado...");
+  HMENU compatibility = CreatePopupMenu();
+  AppendMenuW(compatibility, MF_STRING, CmdCompatSafe, L"Seguro");
+  AppendMenuW(compatibility, MF_STRING, CmdCompatDefault, L"Padrao");
+  AppendMenuW(compatibility, MF_STRING, CmdCompatExperimental, L"Experimental");
+  AppendMenuW(compatibility, MF_STRING, CmdCompatCustom, L"Personalizado");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(compatibility), L"Perfil de compatibilidade");
+  HMENU performance = CreatePopupMenu();
+  AppendMenuW(performance, MF_STRING, CmdPerfEco, L"Economia");
+  AppendMenuW(performance, MF_STRING, CmdPerfBalanced, L"Equilibrado");
+  AppendMenuW(performance, MF_STRING, CmdPerfFast, L"Rapido");
+  AppendMenuW(performance, MF_STRING, CmdPerfUnlimited, L"Sem limite");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(performance), L"Perfil de desempenho");
+  HMENU graphics = CreatePopupMenu();
+  HMENU renderers = CreatePopupMenu();
+  AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11");
+  AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
+  AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
+  AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
+  AppendMenuW(graphics, MF_STRING, CmdScale75, L"Escala 75%");
+  AppendMenuW(graphics, MF_STRING, CmdScale100, L"Escala 100%");
+  AppendMenuW(graphics, MF_STRING, CmdScale125, L"Escala 125%");
+  AppendMenuW(graphics, MF_STRING, CmdScale150, L"Escala 150%");
+  AppendMenuW(graphics, MF_STRING, CmdToggleVsync, L"Alternar VSync");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(graphics), L"Graficos e video");
+  HMENU emulation = CreatePopupMenu();
+  AppendMenuW(emulation, MF_STRING, CmdCpuInterpreter, L"CPU: Interpretador");
+  AppendMenuW(emulation, MF_STRING, CmdCpuInstrumented, L"CPU: Instrumentado");
+  AppendMenuW(emulation, MF_STRING, CmdCpuExperimental, L"CPU: Experimental");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(emulation), L"Emulacao");
+  HMENU audio = CreatePopupMenu();
+  AppendMenuW(audio, MF_STRING, CmdAudioVeryLow, L"Latencia muito baixa");
+  AppendMenuW(audio, MF_STRING, CmdAudioLow, L"Latencia baixa");
+  AppendMenuW(audio, MF_STRING, CmdAudioNormal, L"Latencia normal");
+  AppendMenuW(audio, MF_STRING, CmdAudioHigh, L"Latencia alta");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(audio), L"Audio");
+  HMENU controls = CreatePopupMenu();
+  AppendMenuW(controls, MF_STRING, CmdDeadzone0, L"Zona morta 0%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone10, L"Zona morta 10%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone20, L"Zona morta 20%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone30, L"Zona morta 30%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone40, L"Zona morta 40%");
+  AppendMenuW(controls, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(controls, MF_STRING, CmdControllerNextAction, L"Selecionar proxima acao");
+  AppendMenuW(controls, MF_STRING, CmdControllerPreviousBinding, L"Mapeamento anterior");
+  AppendMenuW(controls, MF_STRING, CmdControllerNextBinding, L"Proximo mapeamento");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(controls), L"Controles");
+  HMENU advanced = CreatePopupMenu();
+  AppendMenuW(advanced, MF_STRING, CmdToggleLogging, L"Alternar registro detalhado");
+  AppendMenuW(advanced, MF_STRING, CmdAdvanced, L"Painel avancado (informativo)");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(advanced), L"Avancado");
+  AppendMenuW(settings, MF_STRING, CmdLibraryPaths, L"Biblioteca e pastas...");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"Configuracoes");
 
   HMENU view = CreatePopupMenu();
@@ -197,15 +257,46 @@ private:
    case CmdContent: selected_nav_ = 2; break;
    case CmdStates: selected_nav_ = 3; state_manager_open_ = true; refresh_slots(); break;
    case CmdFavorites: selected_nav_ = 4; break;
-   case CmdSettings: selected_nav_ = 5; break;
-   case CmdCompatibility: selected_nav_ = 5; selected_settings_page_ = 0; break;
-   case CmdPerformance: selected_nav_ = 5; selected_settings_page_ = 1; break;
-   case CmdGraphics: selected_nav_ = 5; selected_settings_page_ = 2; break;
-   case CmdEmulation: selected_nav_ = 5; selected_settings_page_ = 3; break;
-   case CmdController: selected_nav_ = 5; selected_settings_page_ = 9; break;
-   case CmdAudio: selected_nav_ = 5; selected_settings_page_ = 5; break;
+   case CmdSettings: selected_nav_ = 0; break;
+   case CmdCompatibility: case CmdPerformance: case CmdGraphics:
+   case CmdEmulation: case CmdController: case CmdAudio: selected_nav_ = 0; break;
    case CmdLibraryPaths: open_library_path_dialog(h); break;
-   case CmdAdvanced: selected_nav_ = 5; selected_settings_page_ = 8; break;
+   case CmdAdvanced: selected_nav_ = 0; break;
+   case CmdCompatSafe: compatibility_profile_ = 0; save_settings(); break;
+   case CmdCompatDefault: compatibility_profile_ = 1; save_settings(); break;
+   case CmdCompatExperimental: compatibility_profile_ = 2; save_settings(); break;
+   case CmdCompatCustom: compatibility_profile_ = 3; save_settings(); break;
+   case CmdPerfEco: performance_preset_ = 0; save_settings(); break;
+   case CmdPerfBalanced: performance_preset_ = 1; save_settings(); break;
+   case CmdPerfFast: performance_preset_ = 2; save_settings(); break;
+   case CmdPerfUnlimited: performance_preset_ = 3; save_settings(); break;
+   case CmdRendererAuto: renderer_ = 0; save_settings(); break;
+   case CmdRendererD3D11: renderer_ = 1; save_settings(); break;
+   case CmdRendererSoftware: renderer_ = 2; save_settings(); break;
+   case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
+   case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
+   case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
+   case CmdDeadzone0: controller_deadzone_ = 0; save_settings(); break;
+   case CmdDeadzone10: controller_deadzone_ = 1; save_settings(); break;
+   case CmdDeadzone20: controller_deadzone_ = 2; save_settings(); break;
+   case CmdDeadzone30: controller_deadzone_ = 3; save_settings(); break;
+   case CmdDeadzone40: controller_deadzone_ = 4; save_settings(); break;
+   case CmdAudioVeryLow: audio_latency_ = 0; save_settings(); break;
+   case CmdAudioLow: audio_latency_ = 1; save_settings(); break;
+   case CmdAudioNormal: audio_latency_ = 2; save_settings(); break;
+   case CmdAudioHigh: audio_latency_ = 3; save_settings(); break;
+   case CmdScale50: resolution_scale_ = 0; save_settings(); break;
+   case CmdScale75: resolution_scale_ = 1; save_settings(); break;
+   case CmdScale100: resolution_scale_ = 2; save_settings(); break;
+   case CmdScale125: resolution_scale_ = 3; save_settings(); break;
+   case CmdScale150: resolution_scale_ = 4; save_settings(); break;
+   case CmdToggleVsync: vsync_ = !vsync_; save_settings(); break;
+   case CmdToggleLogging: logging_enabled_ = !logging_enabled_; save_settings(); break;
+   case CmdControllerNextAction:
+    selected_controller_action_ = (selected_controller_action_ + 1) % static_cast<int>(input::ControllerMapping::action_count);
+    break;
+   case CmdControllerPreviousBinding: cycle_controller_binding(-1); save_settings(); break;
+   case CmdControllerNextBinding: cycle_controller_binding(1); save_settings(); break;
    case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
    case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
    case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
@@ -399,13 +490,6 @@ private:
       if (index == 3) self->refresh_slots();
       InvalidateRect(h, nullptr, FALSE);
      }
-    } else if (self->selected_nav_ == 5 && y >= 270 && y < 318) {
-     self->selected_settings_page_ = std::clamp((x - 245) / 88, 0, kSettingsPageCount - 1);
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && y >= 335 && y < 385) {
-     self->adjust_setting(1);
-     self->save_settings();
-     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
      if (x >= 250 && y >= 300) {
       const int col = (x - 250) / 158;
@@ -1452,23 +1536,13 @@ private:
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
-   static const wchar_t* pages[] = {L"COMPAT.", L"DESEMP.", L"GRAF.", L"EMUL.", L"CONTROLE", L"AUDIO", L"BIBLIO.", L"VIDEO", L"AVANC.", L"MAPA CTRL"};
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
-   for (int i = 0; i < kSettingsPageCount; ++i) {
-    const int x = 250 + i * 88;
-    if (i == selected_settings_page_) panel(dc, x, 270, 84, 42, RGB(0, 116, 153));
-    draw_text(dc, x + 4, 282, pages[i], RGB(235, 244, 255));
-   }
-   draw_text(dc, 280, 205, selected_settings_page_ == 9 ?
-       L"CONTROLES: ↑/↓ escolhe a acao; + / - alterna o botao." :
-       L"Use ←/→ para escolher a categoria e + / - ou ESPACO para alterar.", RGB(174, 197, 215));
-   draw_text(dc, 280, 350, setting_description().c_str(), RGB(240, 247, 255));
-   draw_text(dc, 280, 395, setting_value().c_str(), RGB(105, 225, 245));
-   if (selected_settings_page_ == 9)
-    draw_text(dc, 280, 470, L"Mapeamento usado na navegacao do dashboard; entrada dentro dos jogos ainda pendente.", RGB(190, 205, 220));
-   else
-    draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
-   draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
+   draw_text(dc, 280, 205, L"Todas as configuracoes ficam agora nos menus superiores.", RGB(174, 197, 215));
+   draw_text(dc, 280, 250, L"Use Configuracoes para compatibilidade, desempenho, graficos,", RGB(190, 205, 220));
+   draw_text(dc, 280, 280, L"emulacao, video, audio, controles, biblioteca e opcoes avancadas.", RGB(190, 205, 220));
+   draw_text(dc, 280, 345, L"As escolhas sao salvas automaticamente em settings.ini.", RGB(105, 225, 245));
+   draw_text(dc, 280, 390, L"Algumas opcoes ainda aguardam integracao com os backends reais;", RGB(190, 205, 220));
+   draw_text(dc, 280, 420, L"selecionar uma opcao nao significa que o recurso ja esteja funcional.", RGB(190, 205, 220));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (session_menu_open_) {
