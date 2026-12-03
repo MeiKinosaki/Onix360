@@ -115,7 +115,7 @@ public:
 
         const auto extracted = staging / "default.xex";
         if (!storage::ContentLoader::extract_default_xex_from_stfs(
-                package, extracted, result.package_error)) {
+                package, staging, result.package_error)) {
             std::filesystem::remove_all(staging, ec);
             stop();
             status_ = Status::LoadFailed;
