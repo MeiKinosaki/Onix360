@@ -87,7 +87,7 @@ private:
  enum MenuCommand : UINT {
   CmdOpenIso = 41001, CmdOpenXex, CmdOpenContent, CmdOpenContentFolder, CmdRefresh, CmdExit,
   CmdBoot = 41010, CmdStop, CmdPause, CmdSaveState, CmdLoadState,
-  CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
+  CmdHome = 41019, CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
   CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
   CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout,
   CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
@@ -183,11 +183,14 @@ private:
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"Configuracoes");
 
   HMENU view = CreatePopupMenu();
-  AppendMenuW(view, MF_STRING, CmdGameList, L"Lista de jogos");
+  AppendMenuW(view, MF_STRING, CmdHome, L"Pagina inicial");
+  AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(view, MF_STRING, CmdGameList, L"Biblioteca de jogos");
   AppendMenuW(view, MF_STRING, CmdContent, L"Conteudo instalado");
+  AppendMenuW(view, MF_STRING, CmdStates, L"Gerenciador de Save States");
   AppendMenuW(view, MF_STRING, CmdFavorites, L"Favoritos");
-  AppendMenuW(view, MF_STRING, CmdSettings, L"Painel de configuracoes");
-  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Visualizar");
+  AppendMenuW(view, MF_STRING, CmdSettings, L"Visao geral das configuracoes");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Navegacao");
 
   HMENU library = CreatePopupMenu();
   AppendMenuW(library, MF_STRING, CmdLibrarySort, L"Alternar ordenacao A-Z / Z-A / formato");
@@ -246,11 +249,12 @@ private:
     break;
    case CmdSaveState: state_manager_open_ = true; selected_nav_ = 3; save_selected_state(); break;
    case CmdLoadState: state_manager_open_ = true; selected_nav_ = 3; load_selected_state(); break;
-   case CmdGameList: selected_nav_ = 1; break;
-   case CmdContent: selected_nav_ = 2; break;
+   case CmdHome: selected_nav_ = 0; state_manager_open_ = false; break;
+   case CmdGameList: selected_nav_ = 1; state_manager_open_ = false; break;
+   case CmdContent: selected_nav_ = 2; state_manager_open_ = false; break;
    case CmdStates: selected_nav_ = 3; state_manager_open_ = true; refresh_slots(); break;
-   case CmdFavorites: selected_nav_ = 4; break;
-   case CmdSettings: selected_nav_ = 0; break;
+   case CmdFavorites: selected_nav_ = 4; state_manager_open_ = false; break;
+   case CmdSettings: selected_nav_ = 5; state_manager_open_ = false; break;
    case CmdCompatibility: case CmdPerformance: case CmdGraphics:
    case CmdEmulation: case CmdController: case CmdAudio: selected_nav_ = 0; break;
    case CmdLibraryPaths: open_library_path_dialog(h); break;
@@ -440,25 +444,15 @@ private:
      self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_DOWN || w == VK_RIGHT) {
-     self->selected_nav_ = (self->selected_nav_ + 1) % kNavCount;
-     self->state_manager_open_ = (self->selected_nav_ == 3);
-     if (self->state_manager_open_) self->refresh_slots();
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_UP || w == VK_LEFT) {
-     self->selected_nav_ = (self->selected_nav_ + kNavCount - 1) % kNavCount;
-     self->state_manager_open_ = (self->selected_nav_ == 3);
-     if (self->state_manager_open_) self->refresh_slots();
-     InvalidateRect(h, nullptr, FALSE);
     } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->state_manager_open_) {
      self->delete_selected_state(h);
      InvalidateRect(h, nullptr, FALSE);
     }
     return 0;
    case WM_LBUTTONDOWN: {
-    const int x = static_cast<short>(LOWORD(l));
+    const int x = static_cast<short>(LOWORD(l)) + 210;
     const int y = static_cast<short>(HIWORD(l));
-    if (self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
+    if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
      const int tile = row * 3 + col;
@@ -475,7 +469,7 @@ private:
      }
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (x < 210 && y >= 105 && y < 105 + kNavCount * 48) {
+    else if (false && x < 210 && y >= 105 && y < 105 + kNavCount * 48) {
      const int index = (y - 105) / 48;
      if (index >= 0 && index < kNavCount) {
       self->selected_nav_ = index;
@@ -594,7 +588,7 @@ private:
     selected_controller_action_ = (selected_controller_action_ +
         static_cast<int>(input::ControllerMapping::action_count) - 1) %
         static_cast<int>(input::ControllerMapping::action_count);
-   else selected_nav_ = (selected_nav_ + kNavCount - 1) % kNavCount;
+   else { /* Page navigation is handled by the top menu bar. */ }
    InvalidateRect(h, nullptr, FALSE);
   }
   if (move_down) {
@@ -602,7 +596,7 @@ private:
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ + 1) %
         static_cast<int>(input::ControllerMapping::action_count);
-   else selected_nav_ = (selected_nav_ + 1) % kNavCount;
+   else { /* Page navigation is handled by the top menu bar. */ }
    InvalidateRect(h, nullptr, FALSE);
   }
   if (!session_menu_open_ && selected_nav_ == 5 &&
@@ -1321,7 +1315,8 @@ private:
   RECT r{};
   GetClientRect(h, &r);
   panel(dc, 0, 0, r.right, r.bottom, RGB(30, 30, 30));
-  panel(dc, 0, 0, 210, r.bottom, RGB(38, 38, 38));
+  // The former left navigation rail is removed; all page navigation is in the top menu bar.
+  SetViewportOrgEx(dc, -210, 0, nullptr);
   SetBkMode(dc, TRANSPARENT);
   HFONT title = CreateFontW(30, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -1333,14 +1328,9 @@ private:
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
   HGDIOBJ old = SelectObject(dc, title);
-  draw_text(dc, 28, 28, L"Onix360", RGB(235, 244, 255));
+  draw_text(dc, 250, 28, L"Onix360", RGB(235, 244, 255));
   SelectObject(dc, normal);
-  const wchar_t* nav[] = {L"INICIO", L"JOGOS", L"ARQUIVOS", L"SISTEMA", L"FAVORITOS", L"CONFIGURACOES", L"SAIR"};
-  for (int i = 0; i < kNavCount; ++i) {
-   if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(70, 105, 145));
-   draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
-  }
-  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SISTEMA", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
+  const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
   draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
   SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
