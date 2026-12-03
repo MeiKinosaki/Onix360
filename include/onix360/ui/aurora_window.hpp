@@ -889,7 +889,6 @@ private:
        L" | erro STFS: " +
        std::to_wstring(static_cast<unsigned>(result.package_error));
   }
-  }
  }
  void run_game_frame(HWND owner) {
   if (game_session_.status() != machine::GameSession::Status::Running) return;
