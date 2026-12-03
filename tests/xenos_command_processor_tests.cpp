@@ -63,6 +63,7 @@ int main() {
     check(stream_registers.execute_stream(last_register_repeat) &&
           stream_registers.register_value(0x7FFFU) == 0x12345678U,
           "PM4 stream executes ONE_REG_WR at the final valid register");
+    cursor = 3;
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type2 && packet.dword_count == 1,
           "decodes Type-2 padding packet");
