@@ -102,7 +102,7 @@ int main() {
         complete_image.bytes.size() != xex_bytes.size() ||
         complete_image.security.image_size != pe.size() ||
         complete_image.format.compression != xex::XexCompression::None) {
-        std::cerr << "Complete synthetic XEX2 read/SecurityInfo parse failed\\n";
+        std::cerr << "Complete synthetic XEX2 read/SecurityInfo parse failed\n";
         return EXIT_FAILURE;
     }
     if (!inspected || inspected.plan.entry_point != 0x82001000) {
@@ -138,7 +138,7 @@ int main() {
         first_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[3] != 42 || core.state.gpr[4] != 7 ||
         core.state.pc != validated->entry_point() + 8) {
-        std::cerr << "Bounded Xenon batch did not execute first two XEX instructions\\n";
+        std::cerr << "Bounded Xenon batch did not execute first two XEX instructions\n";
         return EXIT_FAILURE;
     }
     const auto resumed_batch = core.run(ram, 2);
@@ -147,7 +147,7 @@ int main() {
         resumed_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[5] != 42 ||
         core.state.pc != validated->entry_point() + 16) {
-        std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload\\n";
+        std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload\n";
         return EXIT_FAILURE;
     }
     // Launch the same validated image through its guest virtual entry.
@@ -161,21 +161,21 @@ int main() {
         mmu_core.map_guest_page(0x00000000, 0x6000, 7) != memory::MemoryResult::Ok ||
         mmu_core.start_xex(*validated, ram) != machine::LaunchResult::Started ||
         mmu_core.state.pc != validated->guest_entry_point()) {
-        std::cerr << "Automatic PE-section MMU mapping or XEX entry validation failed\\n";
+        std::cerr << "Automatic PE-section MMU mapping or XEX entry validation failed\n";
         return EXIT_FAILURE;
     }
     const auto mmu_batch = mmu_core.run(ram, 4);
     if (mmu_batch.instructions_executed != 4 || core.state.gpr[3] != 42 ||
         mmu_core.state.gpr[3] != 42 || mmu_core.state.gpr[4] != 7 ||
         mmu_core.state.gpr[5] != 42 || mmu_core.state.pc != 0x82001010) {
-        std::cerr << "MMU-backed XEX code/data execution failed\\n";
+        std::cerr << "MMU-backed XEX code/data execution failed\n";
         return EXIT_FAILURE;
     }
     const auto kernel_batch = mmu_core.run(ram, 2);
     if (kernel_batch.instructions_executed != 2 ||
         mmu_core.state.gpr[3] != 0xBEEFU ||
         mmu_core.state.pc != 0x82001018) {
-        std::cerr << "XEX guest system-call dispatch failed\\n";
+        std::cerr << "XEX guest system-call dispatch failed\n";
         return EXIT_FAILURE;
     }
     // Verify guest data translation independently across the same address space.
@@ -184,7 +184,7 @@ int main() {
     if (mmu_core.write_guest(ram, 0x24, guest_data) != memory::MemoryResult::Ok ||
         mmu_core.read_guest(ram, 0x24, guest_readback) != memory::MemoryResult::Ok ||
         guest_readback != guest_data) {
-        std::cerr << "Guest virtual data read/write translation failed\\n";
+        std::cerr << "Guest virtual data read/write translation failed\n";
         return EXIT_FAILURE;
     }
 
@@ -202,7 +202,7 @@ int main() {
         !mmu_core.execute_gpu_command_buffer(ram, 0x82004000, 4) ||
         mmu_core.gpu.framebuffer().present_count() != 1 ||
         mmu_core.gpu.framebuffer().pixels().front() != 0xFF336699U) {
-        std::cerr << "MMU-backed guest PM4 clear/present bridge failed\\n";
+        std::cerr << "MMU-backed guest PM4 clear/present bridge failed\n";
         return EXIT_FAILURE;
     }
     // End-to-end production loader integration: XEX type-0/type-1
@@ -217,7 +217,7 @@ int main() {
     constexpr std::uint16_t import_service_id = 0x0043U;
     if (!import_kernel.register_function_export("xboxkrnl.exe", import_ordinal,
             import_service_id, 0x1000U, &synthetic_kernel_service, import_ram)) {
-        std::cerr << "Could not register synthetic production kernel export\\n";
+        std::cerr << "Could not register synthetic production kernel export\n";
         return EXIT_FAILURE;
     }
     auto import_image = complete_image;
@@ -234,12 +234,12 @@ int main() {
         import_image, import_ram, 0x2000U, 0x82000000U,
         crypto::XexKeySet::Retail, &import_kernel, &import_core.address_space);
     if (!import_validated) {
-        std::cerr << "Production XEX loader failed to resolve synthetic imports\\n";
+        std::cerr << "Production XEX loader failed to resolve synthetic imports\n";
         return EXIT_FAILURE;
     }
     import_core.mmu_enabled = true;
     if (import_core.start_xex(*import_validated, import_ram) != machine::LaunchResult::Started) {
-        std::cerr << "Validated import-bearing XEX could not be installed through session MMU path\\n";
+        std::cerr << "Validated import-bearing XEX could not be installed through session MMU path\n";
         return EXIT_FAILURE;
     }
     std::array<std::uint8_t, 4> patched_descriptor{};
@@ -249,7 +249,7 @@ int main() {
         patched_descriptor != std::array<std::uint8_t,4>{0xDE,0xAD,0xC0,0xDE} ||
         patched_thunk != std::array<std::uint8_t,8>{
             0x44,0x00,0x00,0x42, 0x4E,0x80,0x00,0x20}) {
-        std::cerr << "Production loader did not patch the XEX import descriptor/thunk\\n";
+        std::cerr << "Production loader did not patch the XEX import descriptor/thunk\n";
         return EXIT_FAILURE;
     }
     import_core.state.reset(0x82001044U);
@@ -259,7 +259,7 @@ int main() {
         import_core.state.pc != 0x82001048U ||
         import_core.step(import_ram) != machine::RunResult::Executed ||
         import_core.state.pc != 0x82000200U) {
-        std::cerr << "Loader-resolved XEX import did not dispatch and return\\n";
+        std::cerr << "Loader-resolved XEX import did not dispatch and return\n";
         return EXIT_FAILURE;
     }
 
@@ -283,7 +283,7 @@ int main() {
             crypto::XexKeySet::Retail, &rejected_kernel,
             &rejected_address_space).has_value() ||
         rejected_address_space.has_page_mapping(0x82001000U)) {
-        std::cerr << "Unknown XEX kernel import was accepted or leaked MMU mappings\\n";
+        std::cerr << "Unknown XEX kernel import was accepted or leaked MMU mappings\n";
         return EXIT_FAILURE;
     }
 
