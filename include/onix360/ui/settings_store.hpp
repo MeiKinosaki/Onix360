@@ -92,7 +92,7 @@ public:
                    << "audio_latency=" << value.audio_latency << '\n'
                    << "resolution_scale=" << value.resolution_scale << '\n'
                    << "vsync=" << (value.vsync ? 1 : 0) << '\n'
-                   << "logging_enabled=" << (value.logging_enabled ? 1 : 0) << '\n';
+                   << "logging_enabled=" << (value.logging_enabled ? 1 : 0) << '\n'
                    << "osd_enabled=" << (value.osd_enabled ? 1 : 0) << '\n';
             const auto& bindings = value.controller_mapping.bindings();
             for (std::size_t i = 0; i < bindings.size(); ++i) {
