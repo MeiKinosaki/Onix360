@@ -12,7 +12,15 @@ int main(){
  check(fb.present(),"presents frame");
  check(fb.front_buffer().size()==640U*480U &&
        fb.front_buffer()[4U*640U+3U]==0xFFAABBCCU,"front buffer receives rendered frame");
+ const auto first_present_count=fb.present_count();
  fb.clear(0xFF000000U);
+ check(fb.front_buffer()[4U*640U+3U]==0xFFAABBCCU &&
+       fb.present_count()==first_present_count,
+       "drawing next frame does not mutate last presented snapshot");
+ check(fb.present(),"presents subsequent frame");
+ check(fb.front_buffer()[4U*640U+3U]==0xFF000000U &&
+       fb.present_count()==first_present_count+1U,
+       "successful present atomically publishes next frame");
  check(fb.draw_triangle(10.0F,10.0F,30.0F,10.0F,10.0F,30.0F,0xFFFF0000U),
        "rasterizes a bounded software triangle");
  check(fb.pixels()[15U*640U+15U]==0xFFFF0000U,
@@ -33,5 +41,8 @@ int main(){
  check(!fb.resize(4096,4096),"rejects excessive framebuffer dimensions");
  check(fb.width()==640U && fb.height()==480U && fb.pixels().size()==640U*480U,
        "rejected resize preserves the previous framebuffer state");
+ check(fb.front_buffer().size()==640U*480U &&
+       fb.front_buffer()[0]==0xFF000000U && fb.present_count()==first_present_count+1U,
+       "rejected resize preserves the last presented snapshot and count");
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
