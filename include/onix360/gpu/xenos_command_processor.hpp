@@ -38,6 +38,10 @@ public:
         return framebuffer_.resize(width, height);
     }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
+        // Predicated PM4 execution depends on GPU predicate state. Until that
+        // state is modeled, fail closed instead of executing commands whose
+        // condition has not been evaluated.
+        if (packet.predicate) return false;
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
         if (packet.type == Pm4PacketType::Type2) return packet.payload.empty();
         if (packet.type != Pm4PacketType::Type3) return false;
