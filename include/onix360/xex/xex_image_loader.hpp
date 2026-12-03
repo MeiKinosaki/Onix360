@@ -60,16 +60,22 @@ class ValidatedXexImage {
 public:
     [[nodiscard]] std::uint64_t entry_point() const noexcept { return mapped_entry_point_; }
     [[nodiscard]] std::uint64_t guest_entry_point() const noexcept { return guest_entry_point_; }
+    [[nodiscard]] std::uint32_t stack_reserve_size() const noexcept { return stack_reserve_size_; }
+    [[nodiscard]] std::uint32_t stack_commit_size() const noexcept { return stack_commit_size_; }
     [[nodiscard]] std::span<const memory::AddressSpace::PageMapping> page_mappings() const noexcept {
         return page_mappings_;
     }
 private:
     explicit ValidatedXexImage(std::uint64_t entry, std::uint64_t guest_entry,
+        std::uint32_t stack_reserve, std::uint32_t stack_commit,
         std::vector<memory::AddressSpace::PageMapping> mappings)
         : mapped_entry_point_(entry), guest_entry_point_(guest_entry),
+          stack_reserve_size_(stack_reserve), stack_commit_size_(stack_commit),
           page_mappings_(std::move(mappings)) {}
     std::uint64_t mapped_entry_point_{};
     std::uint64_t guest_entry_point_{};
+    std::uint32_t stack_reserve_size_{};
+    std::uint32_t stack_commit_size_{};
     std::vector<memory::AddressSpace::PageMapping> page_mappings_{};
     friend class XexImageLoader;
 };
@@ -434,6 +440,7 @@ public:
         mark_stage(LoadStage::Complete);
         return ValidatedXexImage(mapped.mapped_entry,
                                  static_cast<std::uint64_t>(mapped.image_base) + mapped.entry_rva,
+                                 mapped.stack_reserve_size, mapped.stack_commit_size,
                                  mapped.page_mappings);
     }
 
