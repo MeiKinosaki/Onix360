@@ -212,6 +212,16 @@ private:
             return result;
         }
 
+        // Register the XEX entry context as the initial guest thread. Kernel
+        // thread imports must see a live caller context before creating,
+        // yielding, blocking, or terminating child threads.
+        if (!kernel_runtime_.adopt_current_guest_thread(core_.state)) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
         image_path_ = source;
         status_ = Status::Running;
         result.status = status_;
