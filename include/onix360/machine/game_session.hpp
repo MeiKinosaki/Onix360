@@ -221,6 +221,7 @@ private:
             result.status = status_;
             return result;
         }
+        core_.guest_scheduler_enabled = true;
 
         image_path_ = source;
         status_ = Status::Running;
