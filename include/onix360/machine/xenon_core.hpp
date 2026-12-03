@@ -504,7 +504,8 @@ struct XenonCore {
                 // Never continue executing the outgoing context when the
                 // scheduler has no runnable thread; run() will retry dispatch
                 // on the next batch so a later signal can wake a blocked one.
-                if (!kernel_runtime->thread_scheduler().current_id())
+                if (guest_scheduler_enabled &&
+                    !kernel_runtime->thread_scheduler().current_id())
                     return RunResult::Paused;
                 if (state.pc == call_pc) state.pc += 4U;
                 return RunResult::Executed;
