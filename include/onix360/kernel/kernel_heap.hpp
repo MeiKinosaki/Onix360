@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace onix360::kernel {
 
@@ -150,22 +151,29 @@ public:
         memory::AddressSpace& address_space, std::uint64_t virtual_base,
         std::uint32_t bytes, std::uint8_t permissions = 3U) {
         if (bytes == 0 || (bytes % memory::PhysicalMemory::page_size) != 0 ||
-            (virtual_base % memory::PhysicalMemory::page_size) != 0)
+            (virtual_base % memory::PhysicalMemory::page_size) != 0 ||
+            virtual_base > std::numeric_limits<std::uint64_t>::max() - (bytes - 1U) ||
+            (permissions & 7U) == 0U || (permissions & ~7U) != 0U)
             return std::nullopt;
-        const auto physical = allocate(bytes,
-            static_cast<std::uint32_t>(memory::PhysicalMemory::page_size));
-        if (!physical) return std::nullopt;
         std::vector<memory::AddressSpace::PageMapping> mappings;
         try {
             mappings.reserve(bytes / memory::PhysicalMemory::page_size);
             for (std::uint32_t offset = 0; offset < bytes;
                  offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size))
-                mappings.push_back({virtual_base + offset,
-                    static_cast<std::uint64_t>(*physical) + offset, permissions});
+                mappings.push_back({virtual_base + offset, 0, permissions});
         } catch (...) {
-            (void)release(*physical);
             return std::nullopt;
         }
+        for (const auto& mapping : mappings)
+            if (address_space.has_page_mapping(mapping.virtual_address))
+                return std::nullopt;
+
+        const auto physical = allocate(bytes,
+            static_cast<std::uint32_t>(memory::PhysicalMemory::page_size));
+        if (!physical) return std::nullopt;
+        for (std::size_t i = 0; i < mappings.size(); ++i)
+            mappings[i].physical_address = static_cast<std::uint64_t>(*physical) +
+                i * memory::PhysicalMemory::page_size;
         if (address_space.map_pages(mappings) != memory::MemoryResult::Ok) {
             (void)release(*physical);
             return std::nullopt;
@@ -179,15 +187,27 @@ public:
         std::uint32_t bytes) {
         if (bytes == 0 || (bytes % memory::PhysicalMemory::page_size) != 0 ||
             (virtual_base % memory::PhysicalMemory::page_size) != 0 ||
+            virtual_base > std::numeric_limits<std::uint64_t>::max() - (bytes - 1U) ||
             !allocated_.contains(physical_base) || allocated_.at(physical_base) != bytes)
             return false;
-        for (std::uint32_t offset = 0; offset < bytes;
-             offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size))
-            if (!address_space.has_page_mapping(virtual_base + offset)) return false;
-        for (std::uint32_t offset = 0; offset < bytes;
-             offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size))
-            address_space.unmap_page(virtual_base + offset);
-        return release(physical_base);
+        std::vector<memory::AddressSpace::PageMapping> mappings;
+        try {
+            mappings.reserve(bytes / memory::PhysicalMemory::page_size);
+            for (std::uint32_t offset = 0; offset < bytes;
+                 offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)) {
+                mappings.push_back({virtual_base + offset,
+                    static_cast<std::uint64_t>(physical_base) + offset, 3U});
+            }
+        } catch (...) {
+            return false;
+        }
+        if (!address_space.has_exact_page_mappings(mappings)) return false;
+
+        // Release can fail without changing heap ownership. Once it succeeds,
+        // exact unmapping is allocation-free and cannot fail absent concurrent
+        // mutation of this AddressSpace.
+        if (!release(physical_base)) return false;
+        return address_space.unmap_pages_exact(mappings);
     }
 
     // Only the exact base of a live allocation may be released.
