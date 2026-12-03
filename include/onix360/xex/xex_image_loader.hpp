@@ -279,13 +279,6 @@ public:
                 return fail();
             }
         } else {
-                        load_diagnostics->transform_error_code =
-                            static_cast<std::uint8_t>(normal_result);
-                    }
-                }
-                return fail();
-            }
-        } else {
             return fail();
         }
 
