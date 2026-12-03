@@ -2,12 +2,22 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.15b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.16b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
 
+
+## Marco v1.0.16b — validação VMX em Windows e Linux
+
+- Commit validado: `51caa9bdf87143d9f4103091a55584a5693c5c6e`.
+- Corrigidos os vetores esperados dos testes de `VMAXSH` e `VSUBSHS`; esta alteração corrigiu expectativas dos testes, sem modificar a implementação das instruções.
+- CI #47038341332: Windows e Ubuntu concluíram Configure, Build e Test com sucesso.
+- Windows também concluiu o diagnóstico de integração Xenon e gerou/enviou o pacote portátil `Onix360-Windows-x64-Portable`.
+- Artefato #15686591950; SHA-256: `6846e47f4f8ad0bc43016614721b98bb68e77eb724b971ba9793c134a5d7e412`.
+- Esta promoção registra a validação multiplataforma do conjunto de testes VMX existente. Não significa cobertura completa de VMX/VMX128, não comprova FPU completa e não comprova boot de XEX ou jogos comerciais.
+- Progresso global registrado: **76%**. O ponto adicional representa a validação automatizada do subconjunto VMX e do pacote Windows, não compatibilidade de jogos.
 
 ## Marco v1.0.15b — redução de memória temporária no loader XEX
 
