@@ -18,6 +18,14 @@
 - Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos comerciais**.
 - O progresso global permanece em **73%**: a validação estabiliza o subsistema, mas não transforma o snapshot parcial em save state integral nem adiciona execução de jogos.
 
+## Interface: configurações transferidas para os menus superiores
+
+- A tela central de configurações deixou de exibir abas e controles de ajuste; agora informa que as opções estão nos menus superiores.
+- O menu **Configurações** agrupa perfis de compatibilidade e desempenho, renderer/escala/VSync, modo de CPU, latência de áudio, zona morta e mapeamento de controles, além do registro detalhado e caminhos da biblioteca.
+- As seleções atualizam os valores mantidos pelo frontend e são gravadas em `Onix360-data/configs/settings.ini`.
+- Limite importante: vários valores ainda não estão conectados a backends efetivos de CPU, GPU, áudio e execução; a transferência para os menus não transforma esses subsistemas em recursos funcionais.
+- A alteração visual ainda precisa de validação manual no Windows; a CI verifica compilação e testes automatizados, não a aparência real da janela.
+
 ## Sessão XEX: isolamento de estado por título
 
 - `GameSession::stop()` agora descarta primeiro o `XenonCore` e reinicializa o `KernelRuntime` antes de liberar a RAM, evitando que serviços, imports/thunks e contextos de threads de um título anterior permaneçam ativos ao abrir outro.
