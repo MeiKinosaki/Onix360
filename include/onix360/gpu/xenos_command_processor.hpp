@@ -24,6 +24,7 @@ struct Pm4PacketView {
     bool predicate{};
     std::span<const std::uint32_t> payload{};
     std::size_t dword_count{}; // Header plus payload.
+    bool one_register_write{}; // Type-0 ONE_REG_WR: repeat the same MMIO index.
 };
 
 class XenosCommandProcessor {
@@ -87,8 +88,13 @@ public:
             packet.register_index >= registers_.size() ||
             packet.payload.size() > registers_.size() - packet.register_index)
             return false;
-        for (std::size_t i = 0; i < packet.payload.size(); ++i)
-            registers_[packet.register_index + i] = packet.payload[i];
+        if (packet.one_register_write) {
+            for (const auto value : packet.payload)
+                registers_[packet.register_index] = value;
+        } else {
+            for (std::size_t i = 0; i < packet.payload.size(); ++i)
+                registers_[packet.register_index + i] = packet.payload[i];
+        }
         return true;
     }
 
@@ -119,7 +125,8 @@ public:
         if (raw_type == 0U) {
             packet = {Pm4PacketType::Type0, 0,
                       static_cast<std::uint16_t>(header & 0x7FFFU), false,
-                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U};
+                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U,
+                      (header & 0x00008000U) != 0U};
         } else {
             packet = {Pm4PacketType::Type3,
                       static_cast<std::uint8_t>((header >> 8U) & 0xFFU), 0,
