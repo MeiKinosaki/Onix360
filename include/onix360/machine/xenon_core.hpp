@@ -49,6 +49,8 @@ struct XenonCore {
     cpu::XenonThreadState state{};
     kernel::KernelRuntime* kernel_runtime{nullptr};
     gpu::XenosCommandProcessor gpu{};
+    // Reusable guest PM4 staging buffer; transient and excluded from save states.
+    std::vector<std::uint32_t> gpu_command_scratch{};
     input::ControllerState controller{};
     input::XInputBackend xinput{};
 
@@ -200,18 +202,25 @@ struct XenonCore {
         if (dword_count == 0 || dword_count > max_command_dwords ||
             guest_address > std::numeric_limits<std::uint64_t>::max() - dword_count * 4U)
             return false;
-        std::vector<std::uint32_t> commands;
-        commands.reserve(dword_count);
+        // Reuse per-machine storage instead of allocating a fresh vector for
+        // every guest submission. This bounds repeated allocation churn on
+        // low-memory hosts; failed reads never submit a partially filled stream.
+        try {
+            gpu_command_scratch.resize(dword_count);
+        } catch (...) {
+            return false;
+        }
         std::array<std::uint8_t, 4> bytes{};
         for (std::size_t i = 0; i < dword_count; ++i) {
             if (read_guest(ram, guest_address + i * 4U, bytes) != memory::MemoryResult::Ok)
                 return false;
-            commands.push_back((static_cast<std::uint32_t>(bytes[0]) << 24U) |
+            gpu_command_scratch[i] =
+                (static_cast<std::uint32_t>(bytes[0]) << 24U) |
                 (static_cast<std::uint32_t>(bytes[1]) << 16U) |
                 (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                static_cast<std::uint32_t>(bytes[3]));
+                static_cast<std::uint32_t>(bytes[3]);
         }
-        return gpu.execute_stream(commands);
+        return gpu.execute_stream(gpu_command_scratch);
     }
 
     [[nodiscard]] bool submit_audio_pcm16(
