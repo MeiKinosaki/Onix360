@@ -112,6 +112,12 @@ int main() {
           stream_gpu.framebuffer().front_buffer()[0] == 0xFF123456U &&
           stream_gpu.framebuffer().present_count() == 1U,
           "clear and present update front buffer");
+    const Pm4PacketView predicated_clear{
+        Pm4PacketType::Type3, XenosCommandProcessor::onix360_clear_opcode,
+        0, true, std::span<const std::uint32_t>(clear_present.data() + 1, 1), 2};
+    check(!stream_gpu.execute_packet(predicated_clear) &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "rejects predicated packet until GPU predicate state is implemented");
     const std::array<std::uint32_t, 2> unknown_stream{
         (3U << 30U) | (0xE1U << 8U), 0U
     };
