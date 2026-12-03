@@ -10,6 +10,28 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
+    // A successfully launched XEX entry must be adoptable as the initial
+    // running guest thread before any child-thread import is dispatched.
+    kernel::KernelThreadScheduler boot_scheduler(2);
+    cpu::XenonThreadState boot_context{}, boot_live{};
+    boot_context.reset(0x82001000U);
+    boot_context.gpr[1] = 0x90001000U;
+    const auto boot_id = boot_scheduler.adopt_current(boot_context);
+    check(boot_id && boot_scheduler.current_id() == boot_id &&
+          boot_scheduler.find(*boot_id)->status == kernel::ThreadStatus::Running &&
+          boot_scheduler.find(*boot_id)->context.pc == 0x82001000U &&
+          boot_scheduler.find(*boot_id)->context.gpr[1] == 0x90001000U,
+          "adopts XEX entry context as the initial running guest thread");
+    check(!boot_scheduler.adopt_current(boot_context),
+          "rejects adopting a second initial guest thread");
+    cpu::XenonThreadState child{};
+    child.reset(0x82002000U);
+    const auto child_id = boot_scheduler.create(child, 20);
+    check(child_id && boot_scheduler.yield(boot_live = boot_context) &&
+          boot_live.pc == 0x82002000U &&
+          boot_scheduler.current_id() == child_id,
+          "initial XEX thread can yield to a newly created guest thread");
+
     kernel::KernelThreadScheduler scheduler(3);
     cpu::XenonThreadState a{}, b{}, c{}, live{};
     a.reset(0x1000); b.reset(0x2000); c.reset(0x3000);
