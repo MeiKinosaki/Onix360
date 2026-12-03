@@ -28,6 +28,25 @@ struct ImportTable {
     std::vector<ImportLibraryRecord> libraries;
 };
 
+[[nodiscard]] inline std::string normalize_import_library_name(std::string_view name) {
+    const auto equals_ascii_case_insensitive = [](std::string_view left,
+                                                   std::string_view right) {
+        if (left.size() != right.size()) return false;
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            const auto lower = [](unsigned char ch) {
+                return ch >= 'A' && ch <= 'Z'
+                    ? static_cast<unsigned char>(ch + ('a' - 'A')) : ch;
+            };
+            if (lower(static_cast<unsigned char>(left[i])) !=
+                lower(static_cast<unsigned char>(right[i]))) return false;
+        }
+        return true;
+    };
+    if (equals_ascii_case_insensitive(name, "xboxkrnl")) return "xboxkrnl.exe";
+    if (equals_ascii_case_insensitive(name, "xam")) return "xam.xex";
+    return std::string(name);
+}
+
 [[nodiscard]] inline ImportTableError parse_import_table(
     std::span<const std::uint8_t> file, std::uint32_t offset,
     ImportTable& output) {
@@ -88,9 +107,7 @@ struct ImportTable {
     std::vector<kernel::XexImport>& output) {
     std::vector<kernel::XexImport> decoded;
     for (const auto& library : table.libraries) {
-        std::string library_name = library.name;
-        if (library_name == "xboxkrnl") library_name = "xboxkrnl.exe";
-        else if (library_name == "xam") library_name = "xam.xex";
+        const std::string library_name = normalize_import_library_name(library.name);
         // XEX records are consumed in sequence: a type-0 value
         // descriptor for a function is immediately followed by its type-1
         // executable thunk with the same ordinal. This matches the loader
@@ -145,9 +162,7 @@ struct ImportTable {
     std::vector<kernel::XexImport>& output) {
     std::vector<kernel::XexImport> decoded;
     for (const auto& library : table.libraries) {
-        std::string library_name = library.name;
-        if (library_name == "xboxkrnl") library_name = "xboxkrnl.exe";
-        else if (library_name == "xam") library_name = "xam.xex";
+        const std::string library_name = normalize_import_library_name(library.name);
         std::optional<std::size_t> pending_function_descriptor;
         for (const auto address : library.import_thunks) {
             if ((address & 3U) != 0)
