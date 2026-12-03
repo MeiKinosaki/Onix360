@@ -29,6 +29,18 @@ int main() {
           processor.register_value(0x123U) == 0xAABBCCDDU &&
           processor.register_value(0x124U) == 0x01020304U,
           "executes Type-0 consecutive register writes");
+
+    const std::array<std::uint32_t, 3> repeated_register_stream{
+        (0U << 30U) | (1U << 16U) | 0x8000U | 0x234U,
+        0x11111111U, 0x22222222U
+    };
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(repeated_register_stream, cursor, packet) ==
+              Pm4DecodeResult::Ok && packet.one_register_write &&
+          processor.execute_type0(packet) &&
+          processor.register_value(0x234U) == 0x22222222U &&
+          processor.register_value(0x235U) == 0U,
+          "Type-0 ONE_REG_WR repeats writes to the same register");
     Pm4PacketView overflow{};
     overflow.type = Pm4PacketType::Type0;
     overflow.register_index = 0x7FFFU;
