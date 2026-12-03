@@ -38,7 +38,7 @@ public:
   if(ext==".xex") { out.platform=Platform::Xbox360; out.kind=MediaKind::XexExecutable; out.detail="XEX candidate; full validation remains with XEX loader"; return out; }
   if(ext!=".iso") return out;
   disc::IsoImage iso;
-  if(!iso.open(path)) { out.detail="ISO is not recognized as XDVDFS"; return out; }
+  if(!iso.open(path.string())) { out.detail="ISO is not recognized as XDVDFS"; return out; }
   disc::XdvdfsFileEntry entry{};
   if(iso.find_file("default.xbe",entry)&&!entry.is_directory) {
    out.platform=Platform::OriginalXbox; out.kind=MediaKind::IsoImage; out.detail="XDVDFS image contains default.xbe";
