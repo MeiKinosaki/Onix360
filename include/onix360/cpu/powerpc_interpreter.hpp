@@ -1923,25 +1923,6 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             destination = d.ra;
             writes_result = true;
             break;
-        case 824: { // srawi: arithmetic right shift of a 32-bit word.
-            const unsigned shift = static_cast<unsigned>((instruction >> 11U) & 0x1FU);
-            const std::uint32_t source = static_cast<std::uint32_t>(state.gpr[d.rt]);
-            const bool negative = (source & 0x80000000U) != 0;
-            std::uint32_t shifted = shift == 0U ? source : source >> shift;
-            if (negative && shift != 0U)
-                shifted |= (~std::uint32_t{0}) << (32U - shift);
-            constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
-            const std::uint32_t discarded_mask = shift == 0U
-                ? 0U : ((std::uint32_t{1} << shift) - 1U);
-            const bool carry = negative && (source & discarded_mask) != 0U;
-            state.xer = carry ? (state.xer | xer_ca) : (state.xer & ~xer_ca);
-            result = static_cast<std::uint64_t>(
-                static_cast<std::int64_t>(static_cast<std::int32_t>(shifted)));
-            destination = d.ra;
-            writes_result = true;
-            record_32bit = true;
-            break;
-        }
         case 986: // extsw
             result = static_cast<std::uint64_t>(
                 static_cast<std::int64_t>(static_cast<std::int32_t>(state.gpr[d.rt])));
