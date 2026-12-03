@@ -66,6 +66,12 @@ int main() {
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type2 && packet.dword_count == 1,
           "decodes Type-2 padding packet");
+
+    const std::array<std::uint32_t, 1> malformed_type2{0x80000001U};
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(malformed_type2, cursor, packet) ==
+              Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
+          "rejects Type-2 packet with reserved header bits set");
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type3 && packet.opcode == 0x4AU &&
           packet.predicate && packet.payload.size() == 2,
