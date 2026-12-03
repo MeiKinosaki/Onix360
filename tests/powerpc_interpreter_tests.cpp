@@ -1241,6 +1241,25 @@ int main() {
               0x7FFE8001U,0x00000000U,0x7FFE0002U,0x8001FFFEU},
           "VMX VSUBSHS saturates signed halfword differences");
 
+    s.vscr = 0U;
+    check((execute(s, vx_form(20, 1, 2, 576U)) == StepResult::Executed) &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDSHS sets sticky VSCR[SAT] on signed halfword overflow");
+    s.vr[1].lane = {0x80007FFFU, 0x7FFFFFFFU, 0x00000064U, 0xFFFFFF9CU};
+    s.vr[2].lane = {0xFFFFFFFFU, 0xFFFFFFFFU, 0x000000C8U, 0xFFFFFFCEU};
+    s.vscr = 0U;
+    check(execute(s, vx_form(29, 1, 2, 640U)) == StepResult::Executed &&
+          s.vr[29].lane == std::array<std::uint32_t,4>{
+              0x80000000U,0x7FFFFFFFU,0x0000012CU,0xFFFFFF6AU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDSWS saturates signed word overflow and underflow");
+    s.vscr = 0U;
+    check(execute(s, vx_form(30, 1, 2, 1664U)) == StepResult::Executed &&
+          s.vr[30].lane == std::array<std::uint32_t,4>{
+              0x80000000U,0x7FFFFFFFU,0xFFFFFF9CU,0xFFFFFFCEU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBSWS saturates signed word overflow and underflow");
+
     // Saturating byte arithmetic and sticky VSCR[SAT].
     s.vr[1].lane = {0xFF010203U, 0xFEFF0001U, 0x01020304U, 0xF0F0F0F0U};
     s.vr[2].lane = {0x0102FE04U, 0x020101FFU, 0x01020304U, 0x10101010U};
