@@ -294,13 +294,14 @@ public:
         // temporary host memory proportional to the executable size.
         std::optional<memory::PhysicalMemory> staged_guest_memory;
         if (image.header.has_import_libraries) {
-            if (physical_base > std::numeric_limits<std::size_t>::max() ||
-                image.format.image_size >
-                    std::numeric_limits<std::size_t>::max() -
-                        static_cast<std::size_t>(physical_base))
+            const auto mapped_image_size = XexPeMapper::image_size(transformed);
+            if (!mapped_image_size ||
+                physical_base > std::numeric_limits<std::size_t>::max() ||
+                *mapped_image_size > std::numeric_limits<std::size_t>::max() -
+                    static_cast<std::size_t>(physical_base))
                 return fail();
             const auto staging_size =
-                static_cast<std::size_t>(physical_base) + image.format.image_size;
+                static_cast<std::size_t>(physical_base) + *mapped_image_size;
             try {
                 staged_guest_memory.emplace(staging_size);
             } catch (...) {
