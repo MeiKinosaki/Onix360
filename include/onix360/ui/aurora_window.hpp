@@ -121,13 +121,20 @@ private:
   AppendMenuW(system, MF_STRING, CmdBoot, L"Iniciar jogo selecionado");
   AppendMenuW(system, MF_STRING, CmdStop, L"Parar emulacao\tF6");
   AppendMenuW(system, MF_STRING, CmdPause, L"Pausar / continuar");
-  HMENU save_state = CreatePopupMenu();
-  AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar no slot selecionado");
-  AppendMenuW(save_state, MF_STRING, CmdLoadState, L"Carregar slot selecionado");
-  AppendMenuW(save_state, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(save_state, MF_STRING, CmdStates, L"Gerenciar slots deste jogo...");
-  AppendMenuW(system, MF_POPUP, reinterpret_cast<UINT_PTR>(save_state), L"Save State");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
+
+  HMENU emulation_menu = CreatePopupMenu();
+  AppendMenuW(emulation_menu, MF_STRING, CmdCpuInterpreter, L"CPU: Interpretador");
+  AppendMenuW(emulation_menu, MF_STRING, CmdCpuInstrumented, L"CPU: Instrumentado");
+  AppendMenuW(emulation_menu, MF_STRING, CmdCpuExperimental, L"CPU: Experimental");
+  AppendMenuW(emulation_menu, MF_SEPARATOR, 0, nullptr);
+  HMENU save_state = CreatePopupMenu();
+  AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
+  AppendMenuW(save_state, MF_STRING, CmdLoadState, L"Carregar estado do slot selecionado");
+  AppendMenuW(save_state, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(save_state, MF_STRING, CmdStates, L"Gerenciar estados deste jogo...");
+  AppendMenuW(emulation_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(save_state), L"Estados");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(emulation_menu), L"Emulação");
 
   HMENU settings = CreatePopupMenu();
   HMENU compatibility = CreatePopupMenu();
@@ -155,11 +162,11 @@ private:
   AppendMenuW(graphics, MF_STRING, CmdScale150, L"Escala 150%");
   AppendMenuW(graphics, MF_STRING, CmdToggleVsync, L"Alternar VSync");
   AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(graphics), L"Graficos e video");
-  HMENU emulation = CreatePopupMenu();
-  AppendMenuW(emulation, MF_STRING, CmdCpuInterpreter, L"CPU: Interpretador");
-  AppendMenuW(emulation, MF_STRING, CmdCpuInstrumented, L"CPU: Instrumentado");
-  AppendMenuW(emulation, MF_STRING, CmdCpuExperimental, L"CPU: Experimental");
-  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(emulation), L"Emulacao");
+  HMENU cpu = CreatePopupMenu();
+  AppendMenuW(cpu, MF_STRING, CmdCpuInterpreter, L"Interpretador");
+  AppendMenuW(cpu, MF_STRING, CmdCpuInstrumented, L"Instrumentado");
+  AppendMenuW(cpu, MF_STRING, CmdCpuExperimental, L"Experimental");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(cpu), L"CPU");
   HMENU audio = CreatePopupMenu();
   AppendMenuW(audio, MF_STRING, CmdAudioVeryLow, L"Latencia muito baixa");
   AppendMenuW(audio, MF_STRING, CmdAudioLow, L"Latencia baixa");
@@ -191,7 +198,6 @@ private:
   AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(view, MF_STRING, CmdGameList, L"Biblioteca de jogos");
   AppendMenuW(view, MF_STRING, CmdContent, L"Conteudo instalado");
-  AppendMenuW(view, MF_STRING, CmdStates, L"Gerenciador de Save States");
   AppendMenuW(view, MF_STRING, CmdFavorites, L"Favoritos");
   AppendMenuW(view, MF_STRING, CmdSettings, L"Visao geral das configuracoes");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Navegacao");
