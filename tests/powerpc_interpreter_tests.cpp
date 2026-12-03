@@ -1245,7 +1245,7 @@ int main() {
           (s.vscr & 1U) != 0U,
           "VMX VSUBUHS saturates unsigned halfword underflow");
     s.vr[1].lane = {0x7FFF8000U,0x4000C000U,0x7FFF0001U,0x8000FFFFU};
-    s.vr[2].lane = {0x0001FFFFU,0x4000C000U,0xFFFFFFFFU,0xFFFF0001U};
+    s.vr[2].lane = {0x0001FFFFU,0x4000C000U,0x0001FFFFU,0xFFFF0001U};
     s.vscr = 0U;
     check(execute(s, vx_form(20,1,2,832U)) == StepResult::Executed &&
           s.vr[20].lane == std::array<std::uint32_t,4>{
