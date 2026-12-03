@@ -1275,18 +1275,20 @@ int main() {
               0x7FFFFFFFU,0x80000000U,0x0000012CU,0xFFFFFF6AU} &&
           (s.vscr & 1U) != 0U,
           "VMX VSUBSWS saturates signed word overflow");
-    s.vr[1].lane = {0xFFFFFFFFU,0x00000000U,0x00000064U,0xFFFFFF9CU};
-    s.vr[2].lane = {0x00000001U,0x00000001U,0x000000C8U,0xFFFFFFCEU};
+    s.vr[1].lane = {0xFFFFFFFFU,0x00000000U,0x00000064U,0x00000001U};
+    s.vr[2].lane = {0x00000001U,0x00000001U,0x000000C8U,0x00000002U};
     s.vscr = 0U;
     check(execute(s, vx_form(31,1,2,640U)) == StepResult::Executed &&
           s.vr[31].lane == std::array<std::uint32_t,4>{
-              0xFFFFFFFFU,0x00000001U,0x0000012CU,0xFFFFFF6AU} &&
+              0xFFFFFFFFU,0x00000001U,0x0000012CU,0x00000003U} &&
           (s.vscr & 1U) != 0U,
           "VMX VADDUWS saturates unsigned word overflow");
+    s.vr[1].lane = {0x00000000U,0xFFFFFFFFU,0x00000064U,0x00000001U};
+    s.vr[2].lane = {0x00000001U,0x00000001U,0x000000C8U,0x00000002U};
     s.vscr = 0U;
     check(execute(s, vx_form(17,1,2,1664U)) == StepResult::Executed &&
           s.vr[17].lane == std::array<std::uint32_t,4>{
-              0xFFFFFFFEU,0x00000000U,0x00000000U,0x00000000U} &&
+              0x00000000U,0xFFFFFFFEU,0x00000000U,0x00000000U} &&
           (s.vscr & 1U) != 0U,
           "VMX VSUBUWS saturates unsigned word underflow");
 
