@@ -1,6 +1,8 @@
 #include "onix360/machine/game_session.hpp"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -39,6 +41,25 @@ int main() {
     if (session.status() != GameSession::Status::Stopped ||
         !session.image_path().empty()) {
         std::cerr << "Stopping a failed session did not clear its state\\n";
+        return EXIT_FAILURE;
+    }
+
+    // An invalid STFS package must be rejected by the package launch
+    // entry point without leaving a running session or allocating guest RAM.
+    const auto bad_package = std::filesystem::temp_directory_path() /
+        "onix360_invalid_stfs_launch_test.bin";
+    {
+        std::ofstream out(bad_package, std::ios::binary);
+        out << "not an STFS package";
+    }
+    const auto package_failed = session.start_stfs_package(bad_package);
+    std::error_code cleanup_error;
+    std::filesystem::remove(bad_package, cleanup_error);
+    if (package_failed.status != GameSession::Status::LoadFailed ||
+        package_failed.package_error == onix360::storage::StfsParseError::None ||
+        session.status() != GameSession::Status::LoadFailed ||
+        !session.image_path().empty()) {
+        std::cerr << "Invalid STFS package did not fail cleanly before launch\\n";
         return EXIT_FAILURE;
     }
 
