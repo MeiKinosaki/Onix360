@@ -726,6 +726,43 @@ int main() {
               kernel::ThreadStatus::Ready,
           "restored event can release restored guest thread");
 
+    // A machine with an attached kernel must not execute a stale CPU
+    // context when the scheduler has no runnable guest thread. A later event
+    // signal must make the blocked context eligible for the next run batch.
+    memory::PhysicalMemory scheduler_ram(0x4000);
+    const std::array<std::uint8_t, 4> guest_nop{0x60, 0x00, 0x00, 0x00};
+    check(scheduler_ram.write(0x1000, guest_nop) == memory::MemoryResult::Ok,
+          "write guest NOP for scheduler idle/resume test");
+    kernel::KernelRuntime idle_kernel;
+    machine::XenonCore idle_core;
+    idle_core.attach_kernel_runtime(idle_kernel);
+    idle_core.state.reset(0x1000);
+    const auto idle_batch = idle_core.run(scheduler_ram, 4);
+    check(idle_batch.stop_reason == machine::RunResult::Paused &&
+          idle_batch.instructions_executed == 0 &&
+          idle_core.state.pc == 0x1000 &&
+          idle_core.state.timebase_ticks == 0,
+          "does not execute stale CPU state when no guest thread is runnable");
+    cpu::XenonThreadState blocked_context{};
+    blocked_context.reset(0x1000);
+    const auto blocked_id = idle_kernel.create_guest_thread(blocked_context);
+    const auto resume_event = idle_kernel.create_guest_event(true, false);
+    check(blocked_id && resume_event && idle_core.schedule_guest_thread(),
+          "creates and schedules guest thread for idle wakeup test");
+    check(idle_kernel.wait_guest_event(*resume_event, idle_core.state) ==
+              kernel::WaitResult::Blocked,
+          "blocks only runnable guest thread on an event");
+    const auto blocked_batch = idle_core.run(scheduler_ram, 4);
+    check(blocked_batch.stop_reason == machine::RunResult::Paused &&
+          blocked_batch.instructions_executed == 0,
+          "keeps machine paused while every guest thread is blocked");
+    check(idle_kernel.set_guest_event(*resume_event),
+          "signals event to wake blocked guest thread");
+    const auto resumed_batch = idle_core.run(scheduler_ram, 1);
+    check(resumed_batch.instructions_executed == 1 &&
+          idle_core.state.pc == 0x1004,
+          "resumes signaled guest thread on the next execution batch");
+
     auto corrupt_machine_snapshot = machine_snapshot;
     corrupt_machine_snapshot.address_space.pages[0].permissions = 0x80U;
     snapshot_core.state.gpr[7] = 0x55U;
