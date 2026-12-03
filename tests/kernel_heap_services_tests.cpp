@@ -90,5 +90,30 @@ int main() {
           free_stub[0] == 0x38 && free_stub[1] == 0 && free_stub[2] == 1 &&
           free_stub[3] == 1, "emits guest trampoline for free export");
 
+    // Exercise allocator partition invariants across alignment padding,
+    // exhaustion, invalid frees, and coalescing back to one free extent.
+    kernel::KernelHeap partition_heap(ram, 0x4000, 0x4000);
+    const auto first = partition_heap.allocate(0x101, 0x100);
+    const auto second = partition_heap.allocate(0x200, 0x1000);
+    check(first.has_value() && second.has_value() &&
+          (*first % 0x100U) == 0 && (*second % 0x1000U) == 0,
+          "allocations honor requested power-of-two alignment");
+    check(partition_heap.validate(),
+          "heap partition remains complete after aligned allocations");
+    const auto before_failed_allocation = partition_heap.free_bytes();
+    check(!partition_heap.allocate(0x5000, 16) &&
+          partition_heap.free_bytes() == before_failed_allocation &&
+          partition_heap.validate(),
+          "failed allocation preserves all free and allocated extents");
+    check(!partition_heap.release(*first + 1U) && partition_heap.validate(),
+          "interior pointer cannot release an allocation or corrupt the heap");
+    check(partition_heap.release(*first) && partition_heap.validate(),
+          "valid release preserves heap partition invariants");
+    check(partition_heap.release(*second) && partition_heap.validate() &&
+          partition_heap.allocation_count() == 0 &&
+          partition_heap.free_bytes() == partition_heap.size() &&
+          partition_heap.largest_free_block() == partition_heap.size(),
+          "adjacent free extents coalesce back into the original heap");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
