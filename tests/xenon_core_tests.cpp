@@ -736,6 +736,7 @@ int main() {
     kernel::KernelRuntime idle_kernel;
     machine::XenonCore idle_core;
     idle_core.attach_kernel_runtime(idle_kernel);
+    idle_core.guest_scheduler_enabled = true;
     idle_core.state.reset(0x1000);
     const auto idle_batch = idle_core.run(scheduler_ram, 4);
     check(idle_batch.stop_reason == machine::RunResult::Paused &&
