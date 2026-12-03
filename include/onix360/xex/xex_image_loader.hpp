@@ -113,7 +113,7 @@ enum class NormalDecompressError : std::uint8_t {
 };
 
 enum class NormalTransformError : std::uint8_t {
-    Ok, WrongCompression, InvalidImageSize, KeyUnavailable, DecryptionFailed, DecompressionFailed
+    Ok, WrongCompression, InvalidImageSize, KeyUnavailable, DecryptionFailed, DecompressionFailed, PageHashFailed
 };
 
 class XexImageLoader {
@@ -262,9 +262,19 @@ public:
             if (offset > image.bytes.size()) return fail();
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
             const auto normal_result = transform_normal_lzx_verified(
-                image.security, key_set, image.format, payload, transformed);
+                image.security, key_set, image.format, payload, transformed,
+                load_diagnostics ? reinterpret_cast<PageHashResult*>(nullptr) : nullptr);
             if (normal_result != NormalTransformError::Ok) {
-                if (load_diagnostics) load_diagnostics->transform_error_code = static_cast<std::uint8_t>(normal_result);
+                if (load_diagnostics) {
+                    if (normal_result == NormalTransformError::PageHashFailed) {
+                        // The transform completed; report integrity failure in its own field.
+                        load_diagnostics->page_hash_error_code =
+                            static_cast<std::uint8_t>(PageHashResult::DigestMismatch);
+                    } else {
+                        load_diagnostics->transform_error_code =
+                            static_cast<std::uint8_t>(normal_result);
+                    }
+                }
                 return fail();
             }
         } else {
@@ -584,13 +594,18 @@ public:
         const SecurityInfo& security, crypto::XexKeySet key_set,
         const FileFormatInfo& format,
         std::span<const std::uint8_t> payload,
-        std::vector<std::uint8_t>& output) {
+        std::vector<std::uint8_t>& output,
+        PageHashResult* page_hash_result = nullptr) {
+        if (page_hash_result) *page_hash_result = PageHashResult::Ok;
         std::vector<std::uint8_t> transformed;
         const auto status = transform_normal_lzx_payload(
             security, key_set, format, payload, transformed);
         if (status != NormalTransformError::Ok) return status;
-        if (verify_page_hashes(transformed, security) != PageHashResult::Ok)
-            return NormalTransformError::DecompressionFailed;
+        const auto hash_result = verify_page_hashes(transformed, security);
+        if (hash_result != PageHashResult::Ok) {
+            if (page_hash_result) *page_hash_result = hash_result;
+            return NormalTransformError::PageHashFailed;
+        }
         output = std::move(transformed);
         return NormalTransformError::Ok;
     }
