@@ -60,6 +60,54 @@ int main(){
   const auto* released=restored_runtime.thread_scheduler().find(*thread_id);
   check(released&&released->status==kernel::ThreadStatus::Ready,
         "restored event releases the restored blocked thread");
+
+  // Version 7 must persist the wake grant itself, not only the ready status.
+  source.kernel=restored_runtime.capture_snapshot();
+  check(state::StateFile::save(path,source,&error),
+        "saves event wake grant in v7 snapshot");
+  state::Snapshot granted_event_state;
+  check(state::StateFile::load(path,granted_event_state,&error)&&
+        granted_event_state.kernel.has_value(),
+        "loads event wake grant from v7 snapshot");
+  kernel::KernelRuntime granted_event_runtime;
+  check(granted_event_state.kernel&&
+        granted_event_runtime.restore_snapshot(*granted_event_state.kernel),
+        "restores event wake grant graph");
+  cpu::XenonThreadState resumed_context;
+  check(granted_event_runtime.schedule_guest_thread(resumed_context)&&
+        granted_event_runtime.wait_guest_event(*event_id,resumed_context)==
+            kernel::WaitResult::Acquired,
+        "restored event grant is consumed without blocking again");
+
+  const auto semaphore_id=restored_runtime.create_guest_semaphore(0,1);
+  const auto second_thread_id=restored_runtime.create_guest_thread(blocked_context,8);
+  check(semaphore_id&&second_thread_id,
+        "creates semaphore and second guest thread for wake-grant persistence");
+  cpu::XenonThreadState second_live;
+  check(restored_runtime.schedule_guest_thread(second_live)&&
+        restored_runtime.wait_guest_semaphore(*semaphore_id,second_live)==
+            kernel::WaitResult::Blocked,
+        "blocks second guest thread on semaphore");
+  const auto released_semaphore=restored_runtime.release_guest_semaphore(*semaphore_id);
+  check(released_semaphore&&released_semaphore->size()==1&&
+        released_semaphore->front()==*second_thread_id,
+        "semaphore release grants blocked guest thread");
+  source.kernel=restored_runtime.capture_snapshot();
+  check(state::StateFile::save(path,source,&error),
+        "saves semaphore wake grant in v7 snapshot");
+  state::Snapshot granted_semaphore_state;
+  check(state::StateFile::load(path,granted_semaphore_state,&error)&&
+        granted_semaphore_state.kernel.has_value(),
+        "loads semaphore wake grant from v7 snapshot");
+  kernel::KernelRuntime granted_semaphore_runtime;
+  check(granted_semaphore_state.kernel&&
+        granted_semaphore_runtime.restore_snapshot(*granted_semaphore_state.kernel),
+        "restores semaphore wake grant graph");
+  cpu::XenonThreadState semaphore_resumed;
+  check(granted_semaphore_runtime.schedule_guest_thread(semaphore_resumed)&&
+        granted_semaphore_runtime.wait_guest_semaphore(*semaphore_id,semaphore_resumed)==
+            kernel::WaitResult::Acquired,
+        "restored semaphore grant is consumed without blocking again");
  }
  auto invalid_kernel=source;
  if(invalid_kernel.kernel)invalid_kernel.kernel->threads.next_id=0;
