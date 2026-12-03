@@ -179,6 +179,16 @@ private:
 
         core_ = XenonCore{};
         core_.attach_kernel_runtime(kernel_runtime_);
+        // GameSession reuses its KernelRuntime across title launches. Reset
+        // per-image defaults before parsing the next XEX so a title without
+        // DefaultStackSize cannot inherit the previous title's setting.
+        constexpr std::uint32_t fallback_guest_stack_size = 64U * 1024U;
+        if (!kernel_runtime_.set_default_guest_stack_size(fallback_guest_stack_size)) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
