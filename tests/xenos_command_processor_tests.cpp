@@ -118,6 +118,13 @@ int main() {
     check(!stream_gpu.execute_packet(predicated_clear) &&
           stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
           "rejects predicated packet until GPU predicate state is implemented");
+    const std::array<std::uint32_t, 2> predicated_stream{
+        (3U << 30U) | (1U << 16U) | (0xF1U << 8U) | 1U,
+        0xFFABCDEFU
+    };
+    check(!stream_gpu.execute_stream(predicated_stream) &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "decoded predicated stream is rejected without changing framebuffer");
     const std::array<std::uint32_t, 2> unknown_stream{
         (3U << 30U) | (0xE1U << 8U), 0U
     };
