@@ -99,7 +99,8 @@ private:
   CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
   CmdScale50 = 41160, CmdScale75, CmdScale100, CmdScale125, CmdScale150,
   CmdToggleVsync = 41170, CmdToggleLogging,
-  CmdControllerNextAction = 41180, CmdControllerPreviousBinding, CmdControllerNextBinding
+  CmdControllerNextAction = 41180, CmdControllerPreviousBinding, CmdControllerNextBinding,
+  CmdToggleOsd = 41190
  };
 
  static HMENU build_menu_bar() {
@@ -178,6 +179,8 @@ private:
   HMENU advanced = CreatePopupMenu();
   AppendMenuW(advanced, MF_STRING, CmdToggleLogging, L"Alternar registro detalhado");
   AppendMenuW(advanced, MF_STRING, CmdAdvanced, L"Painel avancado (informativo)");
+  AppendMenuW(advanced, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(advanced, MF_STRING, CmdToggleOsd, L"Mostrar / ocultar OSD durante o jogo");
   AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(advanced), L"Avancado");
   AppendMenuW(settings, MF_STRING, CmdLibraryPaths, L"Biblioteca e pastas...");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"Configuracoes");
@@ -289,6 +292,7 @@ private:
    case CmdScale150: resolution_scale_ = 4; save_settings(); break;
    case CmdToggleVsync: vsync_ = !vsync_; save_settings(); break;
    case CmdToggleLogging: logging_enabled_ = !logging_enabled_; save_settings(); break;
+   case CmdToggleOsd: osd_enabled_ = !osd_enabled_; break;
    case CmdControllerNextAction:
     selected_controller_action_ = (selected_controller_action_ + 1) % static_cast<int>(input::ControllerMapping::action_count);
     break;
@@ -1528,6 +1532,22 @@ private:
    draw_text(dc, 280, 420, L"selecionar uma opcao nao significa que o recurso ja esteja funcional.", RGB(190, 205, 220));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
+  if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
+   const int saved_dc = SaveDC(dc);
+   SetViewportOrgEx(dc, 0, 0, nullptr);
+   panel(dc, (std::max)(12, static_cast<int>(r.right) - 292), 12, 280, 166, RGB(12, 20, 30));
+   panel(dc, (std::max)(12, static_cast<int>(r.right) - 292), 12, 4, 166, RGB(0, 166, 204));
+   const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
+   draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
+   draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
+   const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
+   const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
+   draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
+   draw_text(dc, ox, 99, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
+   draw_text(dc, ox, 124, L"RAM / frame time: N/D", RGB(190, 205, 220));
+   draw_text(dc, ox, 149, L"Telemetria real ainda nao conectada", RGB(245, 190, 125));
+   RestoreDC(dc, saved_dc);
+  }
   if (session_menu_open_) {
    panel(dc, 0, 0, r.right, r.bottom, RGB(5, 9, 16));
    panel(dc, 260, 70, 620, r.bottom - 140, RGB(19, 31, 47));
@@ -1572,6 +1592,7 @@ private:
  int compatibility_profile_ = 0;
  int controller_deadzone_ = 2;
  bool logging_enabled_ = false;
+ bool osd_enabled_ = true;
  int selected_slot_ = -1;
  std::array<std::wstring, state::StateSlots::kSlotCount> slot_labels_{};
  std::wstring slot_message_;
