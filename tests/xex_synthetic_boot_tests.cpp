@@ -211,7 +211,8 @@ int main() {
     // XenonCore at the guest thunk PC.
     memory::PhysicalMemory import_ram(0x10000);
     kernel::KernelRuntime import_kernel;
-    memory::AddressSpace import_address_space;
+    machine::XenonCore import_core;
+    import_core.attach_kernel_runtime(import_kernel);
     constexpr std::uint16_t import_ordinal = 0x0123U;
     constexpr std::uint16_t import_service_id = 0x0043U;
     if (!import_kernel.register_function_export("xboxkrnl.exe", import_ordinal,
@@ -226,18 +227,19 @@ int main() {
     import_library.import_count = 2;
     import_library.import_thunks = {0x82001040U, 0x82001044U};
     import_image.imports.libraries.push_back(std::move(import_library));
+    // Mirror GameSession: load_validated commits the import-bearing image
+    // mappings directly into the core's own address space. The session then
+    // enables the MMU and starts the guest entry without a second map pass.
     const auto import_validated = xex::XexImageLoader::load_validated(
         import_image, import_ram, 0x2000U, 0x82000000U,
-        crypto::XexKeySet::Retail, &import_kernel, &import_address_space);
+        crypto::XexKeySet::Retail, &import_kernel, &import_core.address_space);
     if (!import_validated) {
         std::cerr << "Production XEX loader failed to resolve synthetic imports\\n";
         return EXIT_FAILURE;
     }
-    machine::XenonCore import_core;
-    import_core.attach_kernel_runtime(import_kernel);
-    if (import_core.map_validated_xex(*import_validated) != memory::MemoryResult::Ok ||
-        import_core.start_xex(*import_validated, import_ram) != machine::LaunchResult::Started) {
-        std::cerr << "Validated import-bearing XEX could not be installed\\n";
+    import_core.mmu_enabled = true;
+    if (import_core.start_xex(*import_validated, import_ram) != machine::LaunchResult::Started) {
+        std::cerr << "Validated import-bearing XEX could not be installed through session MMU path\\n";
         return EXIT_FAILURE;
     }
     std::array<std::uint8_t, 4> patched_descriptor{};
