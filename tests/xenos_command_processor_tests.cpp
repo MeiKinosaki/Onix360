@@ -67,6 +67,12 @@ int main() {
           packet.type == Pm4PacketType::Type2 && packet.dword_count == 1,
           "decodes Type-2 padding packet");
 
+    const std::array<std::uint32_t, 2> malformed_type3{0xC0000102U, 0x12345678U};
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(malformed_type3, cursor, packet) ==
+              Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
+          "rejects Type-3 reserved header bits without consuming packet");
+
     const std::array<std::uint32_t, 1> malformed_type2{0x80000001U};
     cursor = 0;
     check(XenosCommandProcessor::decode_one(malformed_type2, cursor, packet) ==
