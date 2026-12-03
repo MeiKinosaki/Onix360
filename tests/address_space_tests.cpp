@@ -1,6 +1,7 @@
 #include "onix360/memory/address_space.hpp"
 #include <cstdlib>
 #include <iostream>
+#include <vector>
 int main() {
  using namespace onix360::memory;
  PhysicalMemory ram(2U * 1024U * 1024U); AddressSpace mmu; int failures=0;
@@ -57,5 +58,38 @@ int main() {
        "invalid restore leaves live address space unchanged");
  mmu.flush();
  check(mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Unmapped,"flush invalidates TLB");
+
+ // Exact ownership checks are used by the kernel heap when returning guest
+ // backing pages. A mismatch must never unmap another subsystem's page.
+ AddressSpace owned;
+ const std::vector<AddressSpace::PageMapping> owned_pages{
+     {0x30000000ULL, 0x10000ULL, 1U},
+     {0x30001000ULL, 0x11000ULL, 1U}};
+ check(owned.map_pages(owned_pages)==MemoryResult::Ok,
+       "installs owned read-only pages as one batch");
+ check(owned.has_exact_page_mappings(owned_pages),
+       "recognizes exact physical backing and permissions");
+ auto wrong_backing=owned_pages;
+ wrong_backing[1].physical_address=0x21000ULL;
+ check(!owned.has_exact_page_mappings(wrong_backing),
+       "rejects mismatched physical backing");
+ check(!owned.unmap_pages_exact(wrong_backing) &&
+       owned.has_page_mapping(0x30000000ULL) &&
+       owned.has_page_mapping(0x30001000ULL),
+       "failed exact unmap preserves every live page");
+ auto wrong_permissions=owned_pages;
+ wrong_permissions[0].permissions=3U;
+ check(!owned.has_exact_page_mappings(wrong_permissions),
+       "rejects mismatched mapping permissions");
+ check(owned.map_bat(0,0x30000000ULL,0x40000ULL,
+       AddressSpace::minimum_bat_size,3U)==MemoryResult::Ok,
+       "installs BAT window over software page mapping");
+ check(!owned.has_exact_page_mappings(owned_pages),
+       "does not claim ownership of page hidden by higher-priority BAT");
+ owned.unmap_bat(0);
+ check(owned.unmap_pages_exact(owned_pages) &&
+       !owned.has_page_mapping(0x30000000ULL) &&
+       !owned.has_page_mapping(0x30001000ULL),
+       "exact unmap removes only verified owned pages");
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
