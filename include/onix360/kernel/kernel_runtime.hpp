@@ -606,17 +606,42 @@ private:
             return;
         }
 
-        const auto virtual_base64 = 0x90000000ULL +
-            static_cast<std::uint64_t>(runtime.thread_heap_->base());
-        if (virtual_base64 > UINT32_MAX ||
-            virtual_base64 + stack_size > (std::uint64_t{1} << 32U)) {
+        // Give every stack a distinct virtual range derived from its
+        // actual physical allocation. Using heap_->base() here aliases all
+        // guest thread stacks at one VA and makes the second creation fail.
+        const auto physical_base = runtime.thread_heap_->allocate(
+            stack_size, page_size);
+        if (!physical_base) {
             state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
             return;
         }
+        const auto virtual_base64 = 0x90000000ULL +
+            static_cast<std::uint64_t>(*physical_base);
+        if (virtual_base64 > UINT32_MAX ||
+            virtual_base64 + stack_size > (std::uint64_t{1} << 32U)) {
+            (void)runtime.thread_heap_->release(*physical_base);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
         const auto virtual_base = static_cast<std::uint32_t>(virtual_base64);
-        const auto physical_base = runtime.thread_heap_->allocate_mapped_pages(
-            *runtime.thread_address_space_, virtual_base, stack_size, 3U);
-        if (!physical_base) {
+        std::vector<memory::AddressSpace::PageMapping> stack_mappings;
+        try {
+            stack_mappings.reserve(stack_size / page_size);
+            for (std::uint32_t offset = 0; offset < stack_size; offset += page_size)
+                stack_mappings.push_back({virtual_base + offset,
+                    static_cast<std::uint64_t>(*physical_base) + offset, 3U});
+        } catch (...) {
+            (void)runtime.thread_heap_->release(*physical_base);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        if (runtime.thread_address_space_->map_pages(stack_mappings) !=
+                memory::MemoryResult::Ok) {
+            for (const auto& mapping : stack_mappings)
+                if (runtime.thread_address_space_->has_page_mapping(
+                        mapping.virtual_address))
+                    runtime.thread_address_space_->unmap_page(mapping.virtual_address);
+            (void)runtime.thread_heap_->release(*physical_base);
             state.gpr[3] = 0xC0000017U;
             return;
         }
