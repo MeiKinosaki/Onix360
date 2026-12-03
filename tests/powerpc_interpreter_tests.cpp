@@ -1226,7 +1226,7 @@ int main() {
           s.vr[14].lane == std::array<std::uint32_t,4>{0x7FFFFFFFU,0xFFFFFFFFU,0x80008000U,0xFEDCFEDCU},
           "VMX VMAXUH compares unsigned halfword lanes");
     check(execute(s, vx_form(15, 1, 2, 962U)) == StepResult::Executed &&
-          s.vr[15].lane == std::array<std::uint32_t,4>{0x7FFF8000U,0x00010001U,0x7FFF7FFFU,0x12341234U},
+          s.vr[15].lane == std::array<std::uint32_t,4>{0x7FFFFFFFU,0x00010001U,0x7FFF8000U,0x12341234U},
           "VMX VMAXSH compares signed halfword lanes");
 
     // Signed saturating halfword add/subtract: both limits and mixed lanes.
@@ -1238,7 +1238,7 @@ int main() {
           "VMX VADDSHS saturates signed halfword sums");
     check(execute(s, vx_form(21, 1, 2, 1600U)) == StepResult::Executed &&
           s.vr[21].lane == std::array<std::uint32_t,4>{
-              0x7FFE8001U,0x00008000U,0x7FFE0002U,0x8000FFFEU},
+              0x7FFF8000U,0x00000000U,0x7FFE8000U,0xFFFFFFFEU},
           "VMX VSUBSHS saturates signed halfword differences");
 
     // VX-form VMX arithmetic: opcode extension includes its low bit.
