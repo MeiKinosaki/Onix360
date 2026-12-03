@@ -23,6 +23,8 @@ struct PeMapResult {
     std::uint32_t image_base{};
     std::uint32_t image_size{};
     std::uint32_t entry_rva{};
+    std::uint32_t stack_reserve_size{};
+    std::uint32_t stack_commit_size{};
     std::uint64_t mapped_entry{};
     std::vector<memory::AddressSpace::PageMapping> page_mappings{};
     [[nodiscard]] explicit operator bool() const noexcept {
@@ -80,6 +82,10 @@ public:
         const auto preferred_base = le32(image, optional + 28);
         const auto size_of_image = le32(image, optional + 56);
         const auto size_of_headers = le32(image, optional + 60);
+        // Preserve PE32 stack sizing for guest ABI setup; mapping does not
+        // allocate or assume a guest stack.
+        const auto stack_reserve_size = le32(image, optional + 72);
+        const auto stack_commit_size = le32(image, optional + 76);
         const auto directory_count = le32(image, optional + 92);
         const auto selected_entry_rva = xex_entry_point == 0 ? entry_rva :
             (xex_entry_point >= guest_image_base ? xex_entry_point - guest_image_base : 0xFFFFFFFFu);
@@ -205,6 +211,8 @@ public:
         result.image_base = guest_image_base;
         result.image_size = size_of_image;
         result.entry_rva = selected_entry_rva;
+        result.stack_reserve_size = stack_reserve_size;
+        result.stack_commit_size = stack_commit_size;
         result.mapped_entry = physical_base + selected_entry_rva;
         result.page_mappings.reserve(page_access.size());
         for (std::size_t page = 0; page < page_access.size(); ++page) {
