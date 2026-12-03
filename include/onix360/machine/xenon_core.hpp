@@ -498,9 +498,12 @@ struct XenonCore {
         if (instruction == 0x44000042U) { // sc 2: XEX kernel import thunk
             const auto call_pc = state.pc;
             if (kernel_runtime && kernel_runtime->dispatch_import_thunk(state.pc, state)) {
-                // Thread services may replace the live context. Advance only
-                // when the handler left the caller's PC untouched (including
-                // a final thread exit with no runnable context).
+                // A thread service may block or terminate the current guest.
+                // Never continue executing the outgoing context when the
+                // scheduler has no runnable thread; run() will retry dispatch
+                // on the next batch so a later signal can wake a blocked one.
+                if (!kernel_runtime->thread_scheduler().current_id())
+                    return RunResult::Paused;
                 if (state.pc == call_pc) state.pc += 4U;
                 return RunResult::Executed;
             }
@@ -547,6 +550,13 @@ struct XenonCore {
         memory::PhysicalMemory& ram, std::size_t instruction_budget) noexcept {
         RunBatchResult batch{};
         if (execution_paused) {
+            batch.stop_reason = RunResult::Paused;
+            return batch;
+        }
+        // If a guest thread blocked or exited after the previous batch,
+        // resume only by selecting a genuinely runnable guest context.
+        if (kernel_runtime && !kernel_runtime->thread_scheduler().current_id() &&
+            !kernel_runtime->schedule_guest_thread(state)) {
             batch.stop_reason = RunResult::Paused;
             return batch;
         }
