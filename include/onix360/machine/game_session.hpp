@@ -6,9 +6,11 @@
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/state/state_file.hpp"
 #include "onix360/disc/iso_image.hpp"
+#include "onix360/storage/content_loader.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -38,6 +40,7 @@ public:
         xex::LoadError load_error{xex::LoadError::None};
         xex::LoadDiagnostics diagnostics{};
         LaunchResult launch_result{LaunchResult::EntryPointNotExecutable};
+        storage::StfsParseError package_error{storage::StfsParseError::None};
         [[nodiscard]] explicit operator bool() const noexcept {
             return status == Status::Running;
         }
@@ -71,6 +74,59 @@ public:
             return result;
         }
         return start_loaded_image(image, source_label, result);
+    }
+
+    // Extracts default.xex from a read-only STFS package (including XBLA
+    // packages without a filename extension) and sends the resulting image
+    // through the same validated XEX launch path as a loose executable.
+    // The temporary extraction is removed after the image has been loaded.
+    [[nodiscard]] StartResult start_stfs_package(const std::filesystem::path& package) {
+        StartResult result{};
+        std::error_code ec;
+        const auto temp_root = std::filesystem::temp_directory_path(ec);
+        if (ec) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.package_error = storage::StfsParseError::CannotOpen;
+            return result;
+        }
+
+        static std::atomic<std::uint64_t> sequence{0};
+        std::filesystem::path staging;
+        bool created = false;
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            staging = temp_root / ("onix360-stfs-launch-" +
+                std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)));
+            ec.clear();
+            if (std::filesystem::create_directory(staging, ec)) {
+                created = true;
+                break;
+            }
+            if (ec && ec != std::errc::file_exists) break;
+        }
+        if (!created) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.package_error = storage::StfsParseError::CannotOpen;
+            return result;
+        }
+
+        const auto extracted = staging / "default.xex";
+        if (!storage::ContentLoader::extract_default_xex_from_stfs(
+                package, extracted, result.package_error)) {
+            std::filesystem::remove_all(staging, ec);
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+
+        result = start_xex(extracted);
+        if (result.status == Status::Running) image_path_ = package;
+        std::filesystem::remove_all(staging, ec);
+        return result;
     }
 
     // Boots the root default.xex directly from an Xbox XDVDFS ISO.
