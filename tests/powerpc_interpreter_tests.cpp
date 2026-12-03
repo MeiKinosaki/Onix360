@@ -1254,9 +1254,11 @@ int main() {
           (s.vscr & 1U) != 0U,
           "VMX VADDSWS saturates signed word overflow and underflow");
     s.vscr = 0U;
+    s.vr[2].lane = {0x00000001U, 0xFFFFFFFFU, 0xFFFFFF38U, 0x00000032U};
+    s.vscr = 0U;
     check(execute(s, vx_form(30, 1, 2, 1664U)) == StepResult::Executed &&
           s.vr[30].lane == std::array<std::uint32_t,4>{
-              0x80000000U,0x7FFFFFFFU,0xFFFFFF9CU,0xFFFFFFCEU} &&
+              0x80000000U,0x7FFFFFFFU,0x0000012CU,0xFFFFFF6AU} &&
           (s.vscr & 1U) != 0U,
           "VMX VSUBSWS saturates signed word overflow and underflow");
 
