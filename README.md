@@ -2,12 +2,23 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.16b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.17b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
 
+
+## Marco v1.0.17b — Save State v6 com VSCR validado em Windows e Linux
+
+- Commit de implementação/correção validado: `77639abf41d9672c59ed4d024746a4bf7b521fac`.
+- Corrigida a validação do tamanho mínimo do payload v6: o VSCR já estava contabilizado no tamanho do bloco CPU, evitando contar os mesmos quatro bytes novamente.
+- A leitura/escrita v6 mantém o VSCR do estado CPU e dos contextos de threads; a leitura dos formatos antigos v1–v5 permanece condicional e sem consumir o campo novo.
+- CI Push #47041000789 e CI do PR #47041007216: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu.
+- Windows também concluiu o diagnóstico de integração Xenon e gerou/enviou o pacote portátil `Onix360-Windows-x64-Portable`.
+- Artefato Windows: [ZIP portátil](https://github.com/MeiKinosaki/Onix360/actions/runs/47041000789/artifacts/15687218888); SHA-256: `ce60b224b5bacab3fb14266c1eab57d2067c5ac046bfe485ff7186f35ca658eb`.
+- A validação comprova compilação, testes automatizados e empacotamento para este commit. Não comprova save state integral de todos os dispositivos, boot de XEX comercial ou compatibilidade de jogos.
+- Progresso global registrado: **77%**. O ponto adicional representa a correção e validação multiplataforma da serialização v6/VSCR, não uma medida de jogos funcionais.
 
 ## Marco v1.0.16b — validação VMX em Windows e Linux
 
