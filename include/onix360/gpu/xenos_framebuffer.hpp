@@ -100,8 +100,17 @@ public:
         return true;
     }
     [[nodiscard]] bool present() {
-        if(pixels_.empty()) return false;
-        front_buffer_=pixels_;++present_count_;return true;
+        if (pixels_.empty()) return false;
+        // Build the next front buffer separately so an allocation failure
+        // cannot destroy the last successfully presented frame.
+        try {
+            std::vector<std::uint32_t> next_front(pixels_);
+            front_buffer_.swap(next_front);
+        } catch (...) {
+            return false;
+        }
+        ++present_count_;
+        return true;
     }
     [[nodiscard]] const std::vector<std::uint32_t>& pixels() const noexcept{return pixels_;}
     [[nodiscard]] const std::vector<std::uint32_t>& front_buffer() const noexcept{return front_buffer_;}
