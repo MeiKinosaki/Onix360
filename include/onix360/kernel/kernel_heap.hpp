@@ -24,8 +24,14 @@ public:
             valid_ = false;
             return;
         }
-        free_.emplace(base, size);
-        valid_ = true;
+        // The constructor is noexcept because heap creation is part of
+        // machine setup. A host allocation failure must leave an invalid,
+        // empty heap rather than terminate the emulator.
+        try {
+            valid_ = free_.emplace(base, size).second;
+        } catch (...) {
+            valid_ = false;
+        }
     }
 
     [[nodiscard]] bool valid() const noexcept { return valid_; }
