@@ -64,9 +64,10 @@ std::vector<std::uint8_t> make_synthetic_xex2(const std::vector<std::uint8_t>& p
     constexpr std::size_t format_info = 0x80, security_info = 0x100, pe_offset = 0x300;
     std::vector<std::uint8_t> xex(pe_offset + pe.size(), 0);
     xex[0] = 'X'; xex[1] = 'E'; xex[2] = 'X'; xex[3] = '2';
-    put_be32(xex, 8, pe_offset); put_be32(xex, 16, security_info); put_be32(xex, 20, 2);
+    put_be32(xex, 8, pe_offset); put_be32(xex, 16, security_info); put_be32(xex, 20, 3);
     put_be32(xex, 24, 0x00010100); put_be32(xex, 28, 0x82001000);
     put_be32(xex, 32, 0x000003FF); put_be32(xex, 36, format_info);
+    put_be32(xex, 40, 0x00020200); put_be32(xex, 44, 0x00020000); // XEX DefaultStackSize
     put_be32(xex, format_info, 8);
     put_be32(xex, security_info, 0x184 + 24);
     put_be32(xex, security_info + 4, static_cast<std::uint32_t>(pe.size()));
@@ -109,7 +110,9 @@ int main() {
         std::cerr << "Complete synthetic XEX2 read/SecurityInfo parse failed\n";
         return EXIT_FAILURE;
     }
-    if (!inspected || inspected.plan.entry_point != 0x82001000) {
+    if (!inspected || inspected.plan.entry_point != 0x82001000 ||
+        !complete_image.header.has_default_stack_size ||
+        complete_image.header.default_stack_size != 0x00020000U) {
         std::cerr << "Synthetic XEX2 header inspection failed\n"; return EXIT_FAILURE;
     }
     xex::Header header{};
@@ -132,7 +135,9 @@ int main() {
         return EXIT_FAILURE;
     }
     if (validated->stack_reserve_size() != 0x10000U ||
-        validated->stack_commit_size() != 0x1000U) {
+        validated->stack_commit_size() != 0x1000U ||
+        !validated->has_default_stack_size() ||
+        validated->default_stack_size() != 0x00020000U) {
         std::cerr << "Validated XEX did not preserve PE32 stack sizing metadata\n";
         return EXIT_FAILURE;
     }
