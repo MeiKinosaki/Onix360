@@ -1252,6 +1252,8 @@ int main() {
               0x7FFF8000U,0x7FFF8000U,0x7FFF0000U,0x80000000U} &&
           (s.vscr & 1U) != 0U,
           "VMX VADDSHS saturates signed halfword sums");
+    // Use a distinct RHS vector to force signed subtraction saturation.
+    s.vr[2].lane = {0x0001FFFFU,0x4000C000U,0xFFFFFFFFU,0xFFFF0001U};
     s.vscr = 0U;
     check(execute(s, vx_form(21,1,2,1856U)) == StepResult::Executed &&
           s.vr[21].lane == std::array<std::uint32_t,4>{
