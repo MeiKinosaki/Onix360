@@ -187,9 +187,36 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - Meta de otimização para computadores com até 4 GB de RAM; isso não garante que jogos completos rodem nessa capacidade.
 - Arquitetura modular para CPU Xenon, memória, GPU Xenos, áudio e kernel.
 
+## Escopo adicional: Xbox original (Xbox Clássico)
+
+O projeto passa a incluir, além da emulação do Xbox 360, uma frente planejada para compatibilidade com jogos do primeiro Xbox. Esta ampliação de escopo **não significa que o Xbox original já esteja emulado ou que arquivos XBE estejam executáveis**.
+
+### Formatos e identificação de plataforma
+
+- `.xbe`: adicionar detecção, inspeção segura de cabeçalhos/entry point e carregamento de executáveis do Xbox original.
+- `.iso`: identificar o tipo de mídia e a plataforma antes de encaminhar o arquivo ao leitor correto; distinguir imagens do Xbox original (incluindo o sistema de arquivos XDVDFS) das imagens Xbox 360 (estruturas de mídia próprias, como XGD).
+- Biblioteca: futuramente listar e classificar separadamente jogos Xbox original e Xbox 360, sem confundir um XBE com XEX nem tratar toda ISO como se fosse da mesma plataforma.
+- Preservar a leitura dos formatos Xbox 360 já existentes e evitar regressões no carregamento XEX/ISO atual.
+
+### Componentes necessários para emulação do Xbox original
+
+1. CPU x86 compatível com o Pentium III personalizado do console, incluindo instruções, exceções, interrupções e temporização.
+2. Memória unificada, mapa de endereços, DMA e dispositivos do chipset MCPX.
+3. GPU NVIDIA NV2A, comandos gráficos, shaders e memória de vídeo.
+4. Kernel do Xbox original, chamadas de sistema, threads, sincronização, APIs XAPI e serviços de sistema.
+5. Áudio, controles, armazenamento, mídia XDVDFS e inicialização/autenticação do executável.
+6. Testes separados para parsing XBE, inspeção de ISO/XDVDFS, boot de homebrew e, somente quando houver evidência, compatibilidade de jogos comerciais.
+
+### Estado desta ampliação
+
+- **Planejado:** suporte a XBE, identificação de ISO por plataforma e emulação do hardware/kernel do Xbox original.
+- **Já existente no projeto:** núcleo experimental voltado ao Xbox 360, incluindo leitor/inspeção de XEX e leitores de mídia já documentados nas seções anteriores.
+- **Ainda não implementado nem validado por esta alteração:** carregamento/execução de XBE, emulação completa do Pentium III/NV2A/MCPX, boot de jogos do Xbox original e compatibilidade comercial.
+- Esta ampliação de escopo não altera a versão v1.0.17b nem o progresso registrado de 77%; esses números só mudam após implementação e validação técnica real.
+
 ## Biblioteca de jogos em unidades USB
 
-- A biblioteca pesquisa arquivos `.iso` e `.xex` na pasta portátil `Onix360-data/roms` e também nas raízes de unidades removíveis montadas pelo Windows (incluindo pendrives USB).
+- Atualmente, a biblioteca pesquisa arquivos `.iso` e `.xex` na pasta portátil `Onix360-data/roms` e também nas raízes de unidades removíveis montadas pelo Windows (incluindo pendrives USB). A inclusão de `.xbe` e a classificação de ISO por plataforma fazem parte da ampliação planejada para Xbox original; ainda não estão implementadas.
 - A lista combina várias raízes, evita entradas duplicadas e ignora diretórios sem permissão.
 - A biblioteca é atualizada ao conectar/remover uma unidade removível e manualmente com **F5** na tela Biblioteca.
 - A detecção automática cobre unidades que o Windows classifica como removíveis; discos USB classificados como fixos e compartilhamentos de rede não são varridos automaticamente.
