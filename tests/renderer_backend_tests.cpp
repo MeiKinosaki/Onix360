@@ -63,6 +63,16 @@ int main() {
           "software backend retains presented pixels and frame count");
     check(!software.present({1, 4, pixels}),
           "software backend rejects mismatched frame dimensions");
+    check(software.front_buffer()[2] == 0xFF000003U &&
+          software.present_count() == 1,
+          "rejected frame leaves last software presentation unchanged");
+    const std::array<std::uint32_t,3> short_pixels{
+        0xFF00000AU, 0xFF00000BU, 0xFF00000CU};
+    check(!software.present({2, 2, short_pixels}),
+          "software backend rejects frame storage with incorrect pixel count");
+    check(software.front_buffer()[2] == 0xFF000003U &&
+          software.present_count() == 1,
+          "invalid pixel storage does not publish a partial frame");
     check(!software.initialize(0, 2),
           "software backend rejects zero-sized target");
     XenosFramebuffer framebuffer;
