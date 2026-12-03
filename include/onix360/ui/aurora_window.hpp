@@ -128,13 +128,6 @@ private:
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU settings = CreatePopupMenu();
-  AppendMenuW(settings, MF_STRING, CmdEmulation, L"Configuracoes de emulacao...");
-  AppendMenuW(settings, MF_STRING, CmdCompatibility, L"Compatibilidade...");
-  AppendMenuW(settings, MF_STRING, CmdPerformance, L"Desempenho...");
-  AppendMenuW(settings, MF_STRING, CmdGraphics, L"Graficos...");
-  AppendMenuW(settings, MF_STRING, CmdAudio, L"Audio...");
-  AppendMenuW(settings, MF_STRING, CmdController, L"Controles...");
-  AppendMenuW(settings, MF_STRING, CmdLibraryPaths, L"Biblioteca e pastas...");
   HMENU compatibility = CreatePopupMenu();
   AppendMenuW(compatibility, MF_STRING, CmdCompatSafe, L"Seguro");
   AppendMenuW(compatibility, MF_STRING, CmdCompatDefault, L"Padrao");
