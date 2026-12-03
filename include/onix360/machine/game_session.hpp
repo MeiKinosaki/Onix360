@@ -191,6 +191,18 @@ private:
             return result;
         }
 
+        // XEX DefaultStackSize configures the default stack requested by
+        // subsequent ExCreateThread calls (r4 == 0). Keep the runtime's
+        // conservative 64 KiB fallback when the optional header is absent.
+        if (validated->has_default_stack_size() &&
+            !kernel_runtime_.set_default_guest_stack_size(
+                validated->default_stack_size())) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
         // Import-bearing images commit their staged address-space mappings
         // inside load_validated(); images without imports need the explicit
         // validated mapping step here.
