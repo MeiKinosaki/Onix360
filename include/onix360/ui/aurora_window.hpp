@@ -253,8 +253,14 @@ private:
      else { game_session_.pause(); xex_message_ = L"Emulacao pausada."; }
     } else xex_message_ = L"Nenhuma sessao ativa para pausar.";
     break;
-   case CmdSaveState: state_manager_open_ = true; selected_nav_ = 3; save_selected_state(); break;
-   case CmdLoadState: state_manager_open_ = true; selected_nav_ = 3; load_selected_state(); break;
+   case CmdSaveState:
+    state_manager_open_ = true; selected_nav_ = 3;
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    save_selected_state(); refresh_slots(); break;
+   case CmdLoadState:
+    state_manager_open_ = true; selected_nav_ = 3;
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    load_selected_state(); refresh_slots(); break;
    case CmdHome: selected_nav_ = 0; state_manager_open_ = false; break;
    case CmdGameList: selected_nav_ = 1; state_manager_open_ = false; break;
    case CmdContent: selected_nav_ = 2; state_manager_open_ = false; break;
@@ -633,6 +639,7 @@ private:
    case 1:
     selected_nav_ = 3;
     if (selected_slot_ < 0) selected_slot_ = 0;
+    refresh_slots();
     save_selected_state();
     session_menu_open_ = false;
     break;
@@ -640,6 +647,7 @@ private:
     selected_nav_ = 3;
     session_menu_open_ = false;
     if (selected_slot_ < 0) selected_slot_ = 0;
+    refresh_slots();
     load_selected_state();
     break;
    case 3: selected_settings_page_ = 4; selected_nav_ = 5; session_menu_open_ = false; break;
