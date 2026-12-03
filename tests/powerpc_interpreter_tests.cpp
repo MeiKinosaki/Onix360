@@ -1241,6 +1241,48 @@ int main() {
               0x7FFE8001U,0x00000000U,0x7FFE0002U,0x8001FFFEU},
           "VMX VSUBSHS saturates signed halfword differences");
 
+    // Saturating byte arithmetic and sticky VSCR[SAT].
+    s.vr[1].lane = {0xFF010203U, 0xFEFF0001U, 0x01020304U, 0xF0F0F0F0U};
+    s.vr[2].lane = {0x0102FE04U, 0x020101FFU, 0x01020304U, 0x10101010U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(22, 1, 2, 512U)) == StepResult::Executed &&
+          s.vr[22].lane == std::array<std::uint32_t,4>{
+              0xFFFF0407U,0xFFFFFFFFU,0x02040608U,0xFFFFFFFFU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDUBS saturates unsigned bytes and sets VSCR[SAT]");
+    s.vr[1].lane = {0x000102FFU, 0xFF010203U, 0x807F0001U, 0x01020304U};
+    s.vr[2].lane = {0x01010001U, 0x01020304U, 0x01010002U, 0x01020304U};
+    check(execute(s, vx_form(23, 1, 2, 1536U)) == StepResult::Executed &&
+          s.vr[23].lane == std::array<std::uint32_t,4>{
+              0x000001FEU,0xFEFF00FFU,0x807E0000U,0x00000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBUBS clamps unsigned underflow and preserves sticky VSCR[SAT]");
+    s.vr[1].lane = {0x7F80FE01U, 0x01020304U, 0x807F0001U, 0x10203040U};
+    s.vr[2].lane = {0x0101FF01U, 0xFFFE0102U, 0x80FF0001U, 0x01020304U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(24, 1, 2, 768U)) == StepResult::Executed &&
+          s.vr[24].lane == std::array<std::uint32_t,4>{
+              0x7F81FF02U,0x00000106U,0x80000002U,0x11223344U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDSBS clamps signed byte overflow and underflow");
+    s.vr[1].lane = {0x807F0102U, 0x7F80FF00U, 0x10203040U, 0x00000000U};
+    s.vr[2].lane = {0x0101FF01U, 0xFF0101FFU, 0x01020304U, 0x00000000U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(25, 1, 2, 1792U)) == StepResult::Executed &&
+          s.vr[25].lane == std::array<std::uint32_t,4>{
+              0x807E0201U,0x7F7FFE01U,0x0F1E2D3CU,0x00000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBSBS clamps signed byte overflow and underflow");
+    s.vr[26].lane = {0xFFFFFFFFU,0xFFFFFFFFU,0xFFFFFFFFU,0x00000001U};
+    check(execute(s, vx_form(27, 0, 26, 1604U)) == StepResult::Executed &&
+          s.vscr == 1U, "VMX MTVSCR writes and can clear VSCR[SAT]");
+    check(execute(s, vx_form(28, 0, 0, 1540U)) == StepResult::Executed &&
+          s.vr[28].lane == std::array<std::uint32_t,4>{0U,0U,0U,1U},
+          "VMX MFVSCR right-justifies VSCR in the destination vector");
+    s.vr[26].lane[3] = 0U;
+    check(execute(s, vx_form(27, 0, 26, 1604U)) == StepResult::Executed &&
+          s.vscr == 0U, "VMX MTVSCR clears sticky VSCR[SAT]");
+
     // VX-form VMX arithmetic: opcode extension includes its low bit.
     s.vr[1].lane = {0xFF01FE02U, 0xFFFFFFFFU, 0xFFFF0001U, 0x3F800000U};
     s.vr[2].lane = {0x01020304U, 0x00000002U, 0x00020003U, 0x40000000U};
