@@ -232,6 +232,8 @@ struct XenonCore {
     memory::PowerPcHashedPageTable hashed_page_table{};
     bool hashed_mmu_enabled{false};
     bool execution_paused{false};
+    // Only sessions that explicitly adopt a guest thread enforce scheduler gating.
+    bool guest_scheduler_enabled{false};
 
     // First unified machine checkpoint: CPU architectural context, physical
     // RAM/permissions, software address translations and hashed-HTAB config.
@@ -555,7 +557,8 @@ struct XenonCore {
         }
         // If a guest thread blocked or exited after the previous batch,
         // resume only by selecting a genuinely runnable guest context.
-        if (kernel_runtime && !kernel_runtime->thread_scheduler().current_id() &&
+        if (kernel_runtime && guest_scheduler_enabled &&
+            !kernel_runtime->thread_scheduler().current_id() &&
             !kernel_runtime->schedule_guest_thread(state)) {
             batch.stop_reason = RunResult::Paused;
             return batch;
