@@ -151,7 +151,7 @@ int main() {
         resumed_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[5] != 42 ||
         core.state.pc != validated->guest_entry_point() + 20) {
-        std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload\n";
+        std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload: executed=" << resumed_batch.instructions_executed << " limit=" << resumed_batch.instruction_limit_reached << " reason=" << static_cast<int>(resumed_batch.stop_reason) << " r5=" << core.state.gpr[5] << " pc=0x" << std::hex << core.state.pc << " expected=0x" << (validated->guest_entry_point() + 20) << std::dec << "\n";
         return EXIT_FAILURE;
     }
     // Launch the same validated image through its guest virtual entry.
