@@ -77,6 +77,13 @@ int main() {
        owned.has_page_mapping(0x30000000ULL) &&
        owned.has_page_mapping(0x30001000ULL),
        "failed exact unmap preserves every live page");
+ auto duplicate_pages=owned_pages;
+ duplicate_pages[1].virtual_address=duplicate_pages[0].virtual_address;
+ check(!owned.has_exact_page_mappings(duplicate_pages) &&
+       !owned.unmap_pages_exact(duplicate_pages) &&
+       owned.has_page_mapping(0x30000000ULL) &&
+       owned.has_page_mapping(0x30001000ULL),
+       "duplicate virtual page request cannot partially unmap live pages");
  auto wrong_permissions=owned_pages;
  wrong_permissions[0].permissions=3U;
  check(!owned.has_exact_page_mappings(wrong_permissions),
