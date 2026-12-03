@@ -195,8 +195,10 @@ public:
             mappings.reserve(bytes / memory::PhysicalMemory::page_size);
             for (std::uint32_t offset = 0; offset < bytes;
                  offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)) {
+                // Zero permissions requests an ownership-only check;
+                // the original access flags may be read-only or execute-only.
                 mappings.push_back({virtual_base + offset,
-                    static_cast<std::uint64_t>(physical_base) + offset, 3U});
+                    static_cast<std::uint64_t>(physical_base) + offset, 0U});
             }
         } catch (...) {
             return false;
