@@ -1026,6 +1026,27 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     : (((x & 0xFFFFU) - (y & 0xFFFFU)) & 0xFFFFU);
                 out.lane[lane] = (hi << 16U) | lo;
             }
+        } else if (xo == 576U || xo == 1600U) { // vaddshs / vsubshs
+            // Signed halfword arithmetic saturates independently per lane.
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                std::uint32_t packed = 0;
+                for (unsigned half = 0; half < 2; ++half) {
+                    const unsigned shift = 16U - half * 16U;
+                    const auto lhs = std::bit_cast<std::int16_t>(
+                        static_cast<std::uint16_t>(a.lane[lane] >> shift));
+                    const auto rhs = std::bit_cast<std::int16_t>(
+                        static_cast<std::uint16_t>(b.lane[lane] >> shift));
+                    const std::int32_t wide = xo == 576U
+                        ? static_cast<std::int32_t>(lhs) + rhs
+                        : static_cast<std::int32_t>(lhs) - rhs;
+                    const std::int32_t saturated = wide > 32767 ? 32767
+                        : (wide < -32768 ? -32768 : wide);
+                    const auto result = std::bit_cast<std::uint16_t>(
+                        static_cast<std::int16_t>(saturated));
+                    packed |= static_cast<std::uint32_t>(result) << shift;
+                }
+                out.lane[lane] = packed;
+            }
         } else if (xo == 128U || xo == 1152U) { // vadduwm / vsubuwm
             for (unsigned lane = 0; lane < 4; ++lane)
                 out.lane[lane] = xo == 128U ? a.lane[lane] + b.lane[lane]
