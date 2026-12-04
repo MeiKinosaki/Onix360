@@ -88,6 +88,16 @@ int main() {
     check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
           heap.allocation_count() == allocation_count,
           "rejects overlapping fixed-address allocation");
+    put_be32(ram, 0x8000, 0U);
+    put_be32(ram, 0x8004, 0x10000U);
+    cpu::XenonThreadState large_pages{};
+    large_pages.gpr[0] = 22; large_pages.gpr[3] = 0x21000U;
+    large_pages.gpr[4] = 0x21004U; large_pages.gpr[5] = 0x20003000U;
+    large_pages.gpr[6] = 0x04U; large_pages.gpr[7] = 0U;
+    check(runtime.dispatch(large_pages) && large_pages.gpr[3] == 0U &&
+          get_be32(ram, 0x8000) == 0x70000000U &&
+          get_be32(ram, 0x8004) == 0x10000U,
+          "accepts 64 KiB X_MEM_LARGE_PAGES allocation and preserves page alignment");
     check(heap.validate(), "preserves kernel heap partition integrity");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
