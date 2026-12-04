@@ -2096,15 +2096,19 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             break;
         }
-        case 233: case 745: { // mulld: low 64 bits of the doubleword product.
-            result = state.gpr[d.ra] * state.gpr[d.rb];
+        case 233: case 745: { // mulld: low 64 bits; OE reports signed overflow.
+            const auto lhs = state.gpr[d.ra];
+            const auto rhs = state.gpr[d.rb];
+            result = lhs * rhs;
             if (d.xo == 745U) {
                 constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
                 constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
-                // A doubleword product always has a representable low half;
-                // OE is architecturally reserved for this operation.
-                state.xer &= ~xer_ov;
-                (void)xer_so;
+                const auto high = multiply_high_signed(lhs, rhs);
+                const auto expected_high = (result >> 63U) != 0U
+                    ? UINT64_MAX : std::uint64_t{0};
+                const bool overflow = high != expected_high;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
             }
             destination = d.rt;
             writes_result = true;
