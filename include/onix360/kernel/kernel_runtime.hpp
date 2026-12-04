@@ -572,6 +572,11 @@ private:
         const auto creation_flags = state.gpr[9];
         constexpr std::uint32_t page_size =
             static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
+        // Xenia models the 0x40000000-0x7EFFFFFF virtual region with
+        // 64 KiB allocation granularity. Keep stack bases and extents aligned
+        // to that guest allocation granularity, while the current software
+        // AddressSpace records the backing as 4 KiB pages.
+        constexpr std::uint32_t stack_allocation_granularity = 64U * 1024U;
         constexpr std::uint32_t minimum_stack = 16U * 1024U;
         const std::uint32_t default_stack = runtime.default_guest_stack_size_;
         constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
@@ -585,8 +590,8 @@ private:
         }
         std::uint64_t stack_size64 = requested_stack == 0
             ? default_stack : requested_stack;
-        stack_size64 = (stack_size64 + page_size - 1U) &
-            ~static_cast<std::uint64_t>(page_size - 1U);
+        stack_size64 = (stack_size64 + stack_allocation_granularity - 1U) &
+            ~static_cast<std::uint64_t>(stack_allocation_granularity - 1U);
         stack_size64 = (std::max)(stack_size64,
             static_cast<std::uint64_t>(minimum_stack));
         if (stack_size64 > maximum_stack) {
@@ -620,7 +625,7 @@ private:
         // actual physical allocation. Using heap_->base() here aliases all
         // guest thread stacks at one VA and makes the second creation fail.
         const auto physical_base = runtime.thread_heap_->allocate(
-            stack_size, page_size);
+            stack_size, stack_allocation_granularity);
         if (!physical_base) {
             state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
             return;
