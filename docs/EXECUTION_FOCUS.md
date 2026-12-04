@@ -21,6 +21,8 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
 3. **CPU Xenon**
    - Expandir PowerPC de 64 bits, exceções/interrupções, branches, loads/stores, FPU/FPSCR e VMX/VMX128.
    - Criar testes de instruções com vetores independentes e testes de integração com código guest.
+   - Fechar cobertura PowerPC/Xenon por grupos de instruções, validar semântica de FPU/FPSCR e VMX/VMX128, exceções, interrupções, timebase/DEC e comportamento multicore; a presença do interpretador não significa ISA completa.
+   - Medir ciclos guest por instrução/bloco e preservar sincronização com temporizadores e scheduler ao aplicar ajustes de clock.
    - Não confundir cobertura de instruções isoladas com execução de um jogo.
 
 4. **GPU Xenos — prioridade gráfica principal**
@@ -29,6 +31,7 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
    - Avançar estado de GPU, render targets, formatos de superfície, tiling/swizzle, texturas, vertex fetch, primitivas e sincronização.
    - Implementar tradução de shaders Xenos para o backend host e validar pixels com testes de referência.
    - Integrar apresentação real na janela; uma textura off-screen ou framebuffer sintético não comprova renderização de jogo.
+   - Concluir decodificação PM4 nativa, registros com side effects, draw/dispatch, vertex/index fetch, rasterização, depth/stencil/blend, formatos e tiling reais, cache e tradução de shaders; extensões de desenho internas não são comandos de jogo.
 
 5. **Áudio e controles**
    - Áudio: caminho XMA, decodificação, mixagem, buffers limitados e sincronização com o relógio do jogo.
@@ -49,6 +52,7 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
    - Persistir configurações e validar leitura/escrita, valores inválidos e restauração de padrões.
    - Exibir estado real do jogo, formato detectado, fase de carregamento e diagnóstico de erro.
    - Não apresentar controles decorativos como opções funcionais se ainda não alteram o backend.
+   - Controles de desempenho: limite de FPS/sem limite, VSync, frame skip, ajuste de clock guest (underclock/normal/overclock) e perfil por jogo; distinguir pacing de apresentação de aumento real da velocidade de simulação.
 
 ## Critérios de validação
 
@@ -68,4 +72,4 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
 5. Conectar áudio, controles e opções de menu ao ciclo real de execução.
 6. Expandir a matriz de testes de XEX, ISO, GOD/SVOD e XBLA/STFS; manter XBE em trilha própria do Xbox original.
 
-A versão e o percentual global só avançam após marcos técnicos implementados e validados. Nenhum item deste plano, isoladamente, comprova que um jogo comercial já funciona.
+A versão e o percentual global só avançam após marcos técnicos implementados e validados. O controlador inicial de desempenho oferece escala do orçamento de instruções e pacing/frame skip, mas ainda não é um overclock físico do Xenon nem garante mais FPS; sua integração ao loop de apresentação e temporizadores guest requer validação. Nenhum item deste plano, isoladamente, comprova que um jogo comercial já funciona.
