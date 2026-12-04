@@ -119,15 +119,11 @@ int main() {
  aligned_free.gpr[0]=21; aligned_free.gpr[3]=aligned_pool.gpr[3];
  check(runtime.dispatch(aligned_free) && heap.allocation_count()==1,
        "frees cache-aligned pool allocation through ExFreePool");
- cpu::XenonThreadState contiguous_pool{};
- contiguous_pool.gpr[0]=22; contiguous_pool.gpr[3]=2; contiguous_pool.gpr[4]=32;
- check(runtime.dispatch(contiguous_pool) && contiguous_pool.gpr[3]!=0 &&
-       heap.allocation_count()==2,
-       "accepts contiguous Xbox pool variant");
- cpu::XenonThreadState contiguous_free{};
- contiguous_free.gpr[0]=21; contiguous_free.gpr[3]=contiguous_pool.gpr[3];
- check(runtime.dispatch(contiguous_free) && heap.allocation_count()==1,
-       "frees contiguous pool allocation");
+ cpu::XenonThreadState unsupported_pool{};
+ unsupported_pool.gpr[0]=22; unsupported_pool.gpr[3]=2; unsupported_pool.gpr[4]=32;
+ check(runtime.dispatch(unsupported_pool) && unsupported_pool.gpr[3]==0 &&
+       heap.allocation_count()==1,
+       "rejects contiguous pool class until its physical guarantees are implemented");
  cpu::XenonThreadState bad_pool{};
  bad_pool.gpr[0]=22; bad_pool.gpr[3]=3; bad_pool.gpr[4]=96;
  check(runtime.dispatch(bad_pool) && bad_pool.gpr[3]==0 &&
