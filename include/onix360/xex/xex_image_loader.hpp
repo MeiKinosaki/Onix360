@@ -329,7 +329,7 @@ public:
         auto& load_memory = staged_guest_memory ? *staged_guest_memory : guest_memory;
         const auto mapped = XexPeMapper::map(
             transformed, load_memory, physical_base, guest_image_base,
-            image.header.entry_point, PeImageLayout::Auto);
+            image.header.entry_point, PeImageLayout::MemoryImage);
         if (!mapped) {
             if (load_diagnostics) load_diagnostics->pe_map_error_code = static_cast<std::uint8_t>(mapped.error);
             return fail();
