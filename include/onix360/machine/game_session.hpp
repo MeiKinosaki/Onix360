@@ -13,6 +13,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <span>
 
@@ -215,7 +216,9 @@ private:
         // Reserve a small, fixed kernel bootstrap area below the XEX image.
         // These are emulator-owned physical pages, not guessed title addresses:
         // 0x2000 hosts the ExCreateThread export stub and 0x3000 backs its
-        // guest-visible exit thunk. The heap is isolated at 16-32 MiB.
+        // guest-visible exit thunk. The kernel heap occupies the final 16 MiB
+        // of guest RAM (0x1F000000-0x1FFFFFFF), and XEX mappings are checked
+        // against that physical interval before execution.
         constexpr std::uint32_t create_thread_stub_physical = 0x00002000U;
         constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
         constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
