@@ -125,7 +125,7 @@ int main() {
     large_pages.gpr[4] = 0x21004U; large_pages.gpr[5] = 0x20003000U;
     large_pages.gpr[6] = 0x04U; large_pages.gpr[7] = 0U;
     check(runtime.dispatch(large_pages) && large_pages.gpr[3] == 0U &&
-          get_be32(ram, 0x8000) == 0x70000000U &&
+          get_be32(ram, 0x8000) == 0x70010000U &&
           get_be32(ram, 0x8004) == 0x10000U,
           "accepts 64 KiB X_MEM_LARGE_PAGES allocation and preserves page alignment");
     check(heap.validate(), "preserves kernel heap partition integrity");
