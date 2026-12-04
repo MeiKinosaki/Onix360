@@ -45,6 +45,13 @@ int main() {
     check(runtime.register_nt_allocate_virtual_memory_export(
               22, 0x5000, heap, ram, address_space),
           "registers source-verified NtAllocateVirtualMemory export");
+    check(runtime.register_ke_get_current_process_type_export(
+              23, 0x6000, ram),
+          "registers source-verified KeGetCurrentProcessType export");
+    cpu::XenonThreadState process_type{};
+    process_type.gpr[0] = 23;
+    check(runtime.dispatch(process_type) && process_type.gpr[3] == 1U,
+          "returns X_PROCTYPE_USER for a retail game process");
     put_be32(ram, 0x8000, 0U);
     put_be32(ram, 0x8004, 0x3000U);
     cpu::XenonThreadState guest{};
