@@ -233,6 +233,22 @@ int main() {
         }
     }
 
+    // Explicit MemoryImage mode must reject a truncated section payload rather
+    // than silently zero-filling bytes that the section header says are present.
+    {
+        auto truncated = pe;
+        truncated.resize(0x1100, 0);
+        onix360::memory::PhysicalMemory truncated_ram(0x10000);
+        const auto truncated_result = onix360::xex::XexPeMapper::map(
+            truncated, truncated_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::MemoryImage);
+        if (truncated_result ||
+            truncated_result.error != onix360::xex::PeMapError::InvalidSectionTable) {
+            std::cerr << "Truncated MemoryImage section payload was not rejected\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // A zero-filled relocation directory is harmless at the preferred base:
     // no relocation records need to be consumed when the delta is zero.
     {
