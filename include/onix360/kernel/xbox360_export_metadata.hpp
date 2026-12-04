@@ -19,7 +19,7 @@ struct ExportMetadata {
     ExportMetadataKind kind;
 };
 
-inline constexpr std::array<ExportMetadata, 26> kKnownExportMetadata{{
+inline constexpr std::array<ExportMetadata, 25> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0001, "DbgBreakPoint", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0002, "DbgBreakPointWithStatus", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0003, "DbgPrint", ExportMetadataKind::Function},
