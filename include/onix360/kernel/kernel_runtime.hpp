@@ -921,7 +921,7 @@ private:
 
     [[nodiscard]] static constexpr bool is_supported_pool_type(
         std::uint64_t pool_type) noexcept {
-        return pool_type == 0U || pool_type == 1U || pool_type == 2U ||
+        return pool_type == 0U || pool_type == 1U ||
                pool_type == 4U || pool_type == 5U || pool_type == 6U;
     }
     [[nodiscard]] static constexpr bool is_cache_aligned_pool_type(
@@ -934,9 +934,9 @@ private:
         if (heap_ && id == allocate_pool_service_) {
             const auto pool_type = state.gpr[3];
             const auto bytes = state.gpr[4];
-            // Xbox pool types 0,1,2,4,5,6 are supported by the unified guest
-            // RAM allocator. Type 3 is reserved and 7 is the MaxPoolType
-            // sentinel. Cache-aligned variants require a cache-line boundary.
+            // The current guest allocator implements the basic and cache-aligned
+            // pool classes. Must-succeed/contiguous variants are rejected
+            // until their Xbox-specific allocation guarantees are modeled.
             if (!is_supported_pool_type(pool_type) || bytes == 0 || bytes > UINT32_MAX) {
                 state.gpr[3] = 0;
                 return true;
