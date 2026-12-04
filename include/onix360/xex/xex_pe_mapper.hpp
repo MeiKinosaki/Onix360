@@ -18,6 +18,12 @@ enum class PeMapError : std::uint8_t {
     InvalidRelocations, UnsupportedRelocation, MemoryFailure, MissingRelocations
 };
 
+// RawSections reads each section from PointerToRawData, as in a conventional PE file.
+// MemoryImage treats the transformed XEX payload as an image already laid out by RVA.
+// Auto selects MemoryImage only when every section's raw byte range is present at its RVA;
+// otherwise it retains the conventional RawSections behavior.
+enum class PeImageLayout : std::uint8_t { RawSections, MemoryImage, Auto };
+
 struct PeMapResult {
     PeMapError error{PeMapError::None};
     std::uint32_t image_base{};
@@ -61,7 +67,7 @@ public:
         memory::PhysicalMemory& memory,
         std::uint64_t physical_base,
         std::uint32_t guest_image_base,
-        std::uint32_t xex_entry_point = 0) {
+        std::uint32_t xex_entry_point = 0,\n        PeImageLayout layout = PeImageLayout::RawSections) {
         PeMapResult result;
         if (image.size() < 0x40) return fail(PeMapError::TooSmall);
         if (le16(image, 0) != 0x5A4D) return fail(PeMapError::BadDosSignature);
@@ -98,6 +104,20 @@ public:
         if (section_count == 0 || section_count > 96 ||
             !range(image.size(), section_table, section_bytes))
             return fail(PeMapError::InvalidSectionTable);
+        if (layout == PeImageLayout::Auto) {
+            bool memory_image_ranges_fit = true;
+            for (std::uint16_t i = 0; i < section_count; ++i) {
+                const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
+                const auto virtual_address = le32(image, sh + 12);
+                const auto raw_size = le32(image, sh + 16);
+                if (raw_size != 0 && !range(image.size(), virtual_address, raw_size)) {
+                    memory_image_ranges_fit = false;
+                    break;
+                }
+            }
+            layout = memory_image_ranges_fit ? PeImageLayout::MemoryImage
+                                             : PeImageLayout::RawSections;
+        }
         if (physical_base > memory.size() || size_of_image > memory.size() - physical_base ||
             guest_image_base > std::numeric_limits<std::uint32_t>::max() - size_of_image)
             return fail(PeMapError::MemoryFailure);
@@ -110,6 +130,9 @@ public:
 
         std::vector<std::uint8_t> mapped(size_of_image, 0);
         std::copy_n(image.begin(), size_of_headers, mapped.begin());
+        if (layout == PeImageLayout::MemoryImage)
+            std::copy_n(image.begin(), std::min<std::size_t>(image.size(), size_of_image),
+                        mapped.begin());
         std::vector<std::uint8_t> page_access(
             (static_cast<std::size_t>(size_of_image) + memory::PhysicalMemory::page_size - 1) /
                 memory::PhysicalMemory::page_size,
@@ -129,9 +152,10 @@ public:
             const auto copy_size = raw_size;
             if (virtual_address > size_of_image ||
                 std::max(virtual_size, raw_size) > size_of_image - virtual_address ||
-                !range(image.size(), raw_offset, copy_size))
+                (layout == PeImageLayout::RawSections &&
+                 !range(image.size(), raw_offset, copy_size)))
                 return fail(PeMapError::InvalidSectionTable);
-            if (copy_size)
+            if (copy_size && layout == PeImageLayout::RawSections)
                 std::copy_n(image.begin() + raw_offset, copy_size, mapped.begin() + virtual_address);
             const auto first_page = virtual_address / memory::PhysicalMemory::page_size;
             const auto last_page = (virtual_address + std::max(virtual_size, 1u) - 1u) /
@@ -164,7 +188,10 @@ public:
             const auto reloc_size = le32(image, optional + 96 + 5 * 8 + 4);
             if (!reloc_rva && !reloc_size && relocation_delta != 0)
                 return fail(PeMapError::MissingRelocations);
-            if (reloc_rva || reloc_size) {
+            // No rebasing is required at the preferred image base. Some retail
+            // payloads carry a non-empty but zero-filled relocation directory;
+            // do not parse an unused directory unless its contents are needed.
+            if ((reloc_rva || reloc_size) && relocation_delta != 0) {
                 if (!reloc_rva || reloc_size < 8 ||
                     reloc_rva > mapped.size() || reloc_size > mapped.size() - reloc_rva)
                     return fail(PeMapError::InvalidRelocations);
