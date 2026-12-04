@@ -24,6 +24,7 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
    - Não confundir cobertura de instruções isoladas com execução de um jogo.
 
 4. **GPU Xenos — prioridade gráfica principal**
+   - Manter backends host Vulkan 1.2, OpenGL 4.6 Core e Direct3D 11; requisitos, seleção, fallback e critérios de validação estão em `docs/GRAPHICS_BACKENDS.md`. Vulkan/OpenGL permanecem não implementados até haver código nativo, build e testes aprovados.
    - Substituir extensões gráficas internas de teste por decodificação documentada de pacotes PM4 e semântica real dos registros.
    - Avançar estado de GPU, render targets, formatos de superfície, tiling/swizzle, texturas, vertex fetch, primitivas e sincronização.
    - Implementar tradução de shaders Xenos para o backend host e validar pixels com testes de referência.
