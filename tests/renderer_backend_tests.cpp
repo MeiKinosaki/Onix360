@@ -14,8 +14,10 @@ int main() {
     check(compiled.software, "software renderer is always compiled");
 #ifdef _WIN32
     check(compiled.direct3d11, "Direct3D 11 backend is compiled on Windows");
+    check(compiled.direct3d12, "Direct3D 12 backend is compiled on Windows");
 #else
     check(!compiled.direct3d11, "Direct3D 11 is not advertised on non-Windows hosts");
+    check(!compiled.direct3d12, "Direct3D 12 is not advertised on non-Windows hosts");
 #endif
     const RendererAvailability software_only{};
     auto selected = select_renderer(RendererBackend::Automatic, software_only);
