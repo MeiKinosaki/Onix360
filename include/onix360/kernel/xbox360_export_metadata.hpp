@@ -19,7 +19,7 @@ struct ExportMetadata {
     ExportMetadataKind kind;
 };
 
-inline constexpr std::array<ExportMetadata, 25> kKnownExportMetadata{{
+inline constexpr std::array<ExportMetadata, 29> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0001, "DbgBreakPoint", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0002, "DbgBreakPointWithStatus", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0003, "DbgPrint", ExportMetadataKind::Function},
@@ -32,6 +32,10 @@ inline constexpr std::array<ExportMetadata, 25> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0010, "ExGetXConfigSetting", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0066, "KeGetCurrentProcessType", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00CC, "NtAllocateVirtualMemory", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0125, "RtlEnterCriticalSection", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x012E, "RtlInitializeCriticalSection", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x012F, "RtlInitializeCriticalSectionAndSpinCount", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0130, "RtlLeaveCriticalSection", ExportMetadataKind::Function},
     {"xam.xex", 0x0001, "NetDll_WSAStartup", ExportMetadataKind::Function},
     {"xam.xex", 0x0002, "NetDll_WSACleanup", ExportMetadataKind::Function},
     {"xam.xex", 0x0003, "NetDll_socket", ExportMetadataKind::Function},
