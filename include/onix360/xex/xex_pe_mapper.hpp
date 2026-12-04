@@ -154,7 +154,9 @@ public:
             if (virtual_address > size_of_image ||
                 std::max(virtual_size, raw_size) > size_of_image - virtual_address ||
                 (layout == PeImageLayout::RawSections &&
-                 !range(image.size(), raw_offset, copy_size)))
+                 !range(image.size(), raw_offset, copy_size)) ||
+                (layout == PeImageLayout::MemoryImage &&
+                 !range(image.size(), virtual_address, copy_size)))
                 return fail(PeMapError::InvalidSectionTable);
             if (copy_size && layout == PeImageLayout::RawSections)
                 std::copy_n(image.begin() + raw_offset, copy_size, mapped.begin() + virtual_address);
