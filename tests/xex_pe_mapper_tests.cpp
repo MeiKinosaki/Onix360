@@ -204,6 +204,7 @@ int main() {
         flat.resize(0x2000, 0);
         flat[0x1000] = 0x38; flat[0x1001] = 0x60;
         flat[0x1002] = 0; flat[0x1003] = 99;
+        put32(flat, sh + 20, 0xFFFFFF00); // stale raw pointer in flat XEX layout
         onix360::memory::PhysicalMemory flat_ram(0x10000);
         const auto flat_result = onix360::xex::XexPeMapper::map(
             flat, flat_ram, 0x2000, 0x82000000, 0,
@@ -213,6 +214,26 @@ int main() {
             flat_ram.read(0x3000, flat_word) != onix360::memory::MemoryResult::Ok ||
             flat_word != std::array<std::uint8_t, 4>{{0x38, 0x60, 0, 99}}) {
             std::cerr << "Auto layout did not map a flat XEX payload by RVA\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // When both layouts are plausible, Auto must prefer conventional PE
+    // semantics; it must not guess that an ordinary PE is a flat XEX image.
+    {
+        auto ambiguous = pe;
+        ambiguous.resize(0x2000, 0);
+        ambiguous[0x1000] = 0xAA;
+        onix360::memory::PhysicalMemory ambiguous_ram(0x10000);
+        const auto ambiguous_result = onix360::xex::XexPeMapper::map(
+            ambiguous, ambiguous_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::Auto);
+        std::uint32_t ambiguous_instruction = 0;
+        if (!ambiguous_result ||
+            ambiguous_ram.fetch_u32(0x3000, ambiguous_instruction) !=
+                onix360::memory::MemoryResult::Ok ||
+            ambiguous_instruction != 0x3860002A) {
+            std::cerr << "Auto did not prefer raw sections when layout was ambiguous\\n";
             return EXIT_FAILURE;
         }
     }
