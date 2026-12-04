@@ -121,7 +121,7 @@ int main() {
     if (!runtime.yield_guest_thread(core.state) ||
         core.state.pc != start_routine ||
         core.state.gpr[3] != start_context ||
-        core.state.gpr[1] != 0x7002FFF0U || (core.state.gpr[1] & 15U) != 0U ||
+        core.state.gpr[1] != 0x70027FF0U || (core.state.gpr[1] & 15U) != 0U ||
         core.state.lr != exit_thunk_guest) {
         std::cerr << "Scheduler did not restore the expected guest entry context\n";
         return EXIT_FAILURE;
