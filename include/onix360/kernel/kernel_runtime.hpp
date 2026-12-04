@@ -541,6 +541,40 @@ public:
             &KernelRuntime::guest_get_current_process_type_service, ram);
     }
 
+    // RTL critical sections use a 28-byte Xbox dispatch-header layout.
+    // Contended waits are not yet scheduled; the handlers below support
+    // initialization, recursive ownership and uncontended lock transitions.
+    [[nodiscard]] bool register_critical_section_exports(
+        std::uint16_t first_service, std::uint32_t first_thunk,
+        memory::PhysicalMemory& ram) {
+        if (first_service > 0x7FFBU || first_thunk == 0 ||
+            (first_thunk & 3U) != 0) return false;
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
+            {0x0125U, first_service}, {0x012EU, static_cast<std::uint16_t>(first_service + 1U)},
+            {0x012FU, static_cast<std::uint16_t>(first_service + 2U)},
+            {0x0130U, static_cast<std::uint16_t>(first_service + 3U)}}};
+        for (const auto& item : exports)
+            if (services_.contains(item.second) || context_services_.contains(item.second) ||
+                imports_.has_export("xboxkrnl.exe", item.first)) return false;
+        const auto base = first_thunk;
+        if (!register_context_function_export("xboxkrnl.exe", 0x0125,
+                exports[0].second, base, &KernelRuntime::guest_enter_critical_section, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x012E,
+                exports[1].second, base + 0x10U, &KernelRuntime::guest_initialize_critical_section, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x012F,
+                exports[2].second, base + 0x20U, &KernelRuntime::guest_initialize_critical_section_spin, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x0130,
+                exports[3].second, base + 0x30U, &KernelRuntime::guest_leave_critical_section, this, ram)) {
+            for (const auto& item : exports) {
+                context_services_.erase(item.second);
+                services_.erase(item.second);
+                export_services_.erase(make_export_key("xboxkrnl.exe", item.first));
+            }
+            return false;
+        }
+        return true;
+    }
+
     // Resolve guest-virtual XEX imports as one transaction. Validate every
     // registered service and executable thunk mapping before the resolver
     // writes any guest bytes; stage dispatch entries before committing patches.
@@ -1178,6 +1212,78 @@ private:
             fail(status_access_denied); return;
         }
         fail(status_success);
+    }
+
+    [[nodiscard]] bool read_guest_critical_section(
+        std::uint64_t address, std::array<std::uint32_t,7>& words) const noexcept {
+        if (address > 0xFFFFFFE3ULL) return false;
+        for (std::size_t i = 0; i < words.size(); ++i)
+            if (!read_guest_u32(address + i * 4U, words[i])) return false;
+        return true;
+    }
+    [[nodiscard]] bool write_guest_critical_section(
+        std::uint64_t address, const std::array<std::uint32_t,7>& words) const noexcept {
+        if (address > 0xFFFFFFE3ULL) return false;
+        for (std::size_t i = 0; i < words.size(); ++i)
+            if (!write_guest_u32(address + i * 4U, words[i])) return false;
+        return true;
+    }
+    static void guest_initialize_critical_section(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        words[0] = 1U; words[4] = 0xFFFFFFFFU;
+        if (!self.write_guest_critical_section(state.gpr[3], words))
+            state.gpr[3] = 0xC0000005U;
+    }
+    static void guest_initialize_critical_section_spin(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        const auto spin = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto rounded = std::min<std::uint32_t>((spin + 255U) >> 8U, 255U);
+        words[0] = 1U | (rounded << 8U);
+        words[4] = 0xFFFFFFFFU;
+        if (!self.write_guest_critical_section(state.gpr[3], words))
+            state.gpr[3] = 0xC0000005U;
+        else state.gpr[3] = 0U;
+    }
+    static void guest_enter_critical_section(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        if (!self.read_guest_critical_section(state.gpr[3], words)) return;
+        const auto current = self.threads_.current_id().value_or(1U);
+        auto lock_count = static_cast<std::int32_t>(words[4]);
+        const auto recursion = words[5];
+        const auto owner = words[6];
+        if (owner == current && owner != 0) {
+            if (recursion == UINT32_MAX || lock_count == INT32_MAX) return;
+            words[4] = static_cast<std::uint32_t>(lock_count + 1);
+            words[5] = recursion + 1U;
+        } else if (owner == 0 && lock_count == -1) {
+            words[4] = 0U; words[5] = 1U; words[6] = current;
+        } else {
+            // A contended critical section needs a scheduler wait queue.
+            // Do not steal ownership or corrupt the guest lock state.
+            return;
+        }
+        (void)self.write_guest_critical_section(state.gpr[3], words);
+    }
+    static void guest_leave_critical_section(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        if (!self.read_guest_critical_section(state.gpr[3], words)) return;
+        const auto current = self.threads_.current_id().value_or(1U);
+        if (words[6] != current || words[5] == 0) return;
+        if (words[5] > 1U) {
+            --words[5];
+            --words[4];
+        } else {
+            words[4] = 0xFFFFFFFFU; words[5] = 0U; words[6] = 0U;
+        }
+        (void)self.write_guest_critical_section(state.gpr[3], words);
     }
 
     static void guest_get_current_process_type_service(
