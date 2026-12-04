@@ -2287,6 +2287,39 @@ int main() {
           (s.xer & (std::uint64_t{1} << 30U)) != 0U,
           "DIVDUO reports divide-by-zero overflow");
 
+    s.reset(0x6490U);
+    s.gpr[4] = std::uint64_t{1} << 63U;
+    s.gpr[5] = 2U;
+    check(execute(s, x_form(3, 4, 5, 745)) == StepResult::Executed &&
+          s.gpr[3] == 0U &&
+          (s.xer & (std::uint64_t{1} << 30U)) != 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "MULLDO detects signed doubleword multiplication overflow");
+    s.reset(0x64A0U);
+    s.gpr[4] = 6U;
+    s.gpr[5] = 7U;
+    s.xer = (std::uint64_t{1} << 30U) | (std::uint64_t{1} << 31U);
+    check(execute(s, x_form(3, 4, 5, 745)) == StepResult::Executed &&
+          s.gpr[3] == 42U &&
+          (s.xer & (std::uint64_t{1} << 30U)) == 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "MULLDO clears OV after a non-overflowing product and preserves sticky SO");
+    s.reset(0x64B0U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(INT64_MIN);
+    s.gpr[5] = UINT64_MAX;
+    check(execute(s, x_form(3, 4, 5, 1001)) == StepResult::Executed &&
+          s.gpr[3] == 0U &&
+          (s.xer & (std::uint64_t{1} << 30U)) != 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "DIVDO detects the signed INT64_MIN divided by -1 overflow case");
+    s.reset(0x64C0U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(-100LL);
+    s.gpr[5] = 9U;
+    check(execute(s, x_form(3, 4, 5, 1001)) == StepResult::Executed &&
+          s.gpr[3] == std::bit_cast<std::uint64_t>(-11LL) &&
+          (s.xer & (std::uint64_t{1} << 30U)) == 0U,
+          "DIVDO performs signed division and clears OV on success");
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
