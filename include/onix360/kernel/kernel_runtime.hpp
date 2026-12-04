@@ -1056,6 +1056,9 @@ private:
         constexpr std::uint32_t mem_commit = 0x00001000U;
         constexpr std::uint32_t mem_reserve = 0x00002000U;
         constexpr std::uint32_t mem_top_down = 0x00100000U;
+        constexpr std::uint32_t mem_private = 0x00020000U;
+        constexpr std::uint32_t mem_nozero = 0x00800000U;
+        constexpr std::uint32_t mem_heap = 0x40000000U;
         constexpr std::uint32_t mem_large_pages = 0x20000000U;
         constexpr std::uint32_t mem_reset = 0x00080000U;
         constexpr std::uint32_t page_readonly = 0x02U;
@@ -1078,7 +1081,8 @@ private:
         const auto allocation = static_cast<std::uint32_t>(state.gpr[5]);
         if ((allocation & (mem_commit | mem_reserve | mem_reset)) == 0 ||
             (allocation & mem_reset) != 0 || (allocation & mem_large_pages) != 0 ||
-            (allocation & ~(mem_commit | mem_reserve | mem_top_down)) != 0) {
+            (allocation & ~(mem_commit | mem_reserve | mem_top_down |
+                           mem_private | mem_nozero | mem_heap)) != 0) {
             fail(status_invalid_parameter); return;
         }
         const auto protection = static_cast<std::uint32_t>(state.gpr[6]);
@@ -1130,15 +1134,19 @@ private:
         const auto physical = self.virtual_memory_heap_->allocate_mapped_pages(
             *self.thread_address_space_, base, rounded, permissions);
         if (!physical) { fail(status_no_memory); return; }
-        if ((allocation & 0x00800000U) == 0) {
-            std::vector<std::uint8_t> zeroes;
-            try { zeroes.assign(rounded, 0); }
-            catch (...) {
-                (void)self.virtual_memory_heap_->release_mapped_pages(
-                    *self.thread_address_space_, base, *physical, rounded);
-                fail(status_no_memory); return;
+        if ((allocation & mem_nozero) == 0) {
+            std::array<std::uint8_t, memory::PhysicalMemory::page_size> zeroes{};
+            bool zeroed = true;
+            for (std::uint32_t offset = 0; offset < rounded;
+                 offset += static_cast<std::uint32_t>(zeroes.size())) {
+                if (self.thread_ram_->write(
+                        static_cast<std::uint64_t>(*physical) + offset, zeroes) !=
+                    memory::MemoryResult::Ok) {
+                    zeroed = false;
+                    break;
+                }
             }
-            if (self.thread_ram_->write(*physical, zeroes) != memory::MemoryResult::Ok) {
+            if (!zeroed) {
                 (void)self.virtual_memory_heap_->release_mapped_pages(
                     *self.thread_address_space_, base, *physical, rounded);
                 fail(status_no_memory); return;
