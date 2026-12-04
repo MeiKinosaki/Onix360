@@ -249,7 +249,9 @@ private:
             !kernel_runtime_.register_xconfig_export(
                 0x0065U, xconfig_stub_physical, *ram_) ||
             !kernel_runtime_.register_nt_allocate_virtual_memory_export(
-                0x0066U, 0x00008000U, *kernel_heap_, *ram_, core_.address_space)) {
+                0x0066U, 0x00008000U, *kernel_heap_, *ram_, core_.address_space) ||
+            !kernel_runtime_.register_ke_get_current_process_type_export(
+                0x0067U, 0x00009000U, *ram_)) {
             kernel_runtime_ = kernel::KernelRuntime{};
             kernel_heap_.reset();
             ram_.reset();
