@@ -51,7 +51,7 @@ int main() {
     guest.gpr[0] = 22;
     guest.gpr[3] = 0x21000U;
     guest.gpr[4] = 0x21004U;
-    guest.gpr[5] = 0x3000U;
+    guest.gpr[5] = 0x00023000U;
     guest.gpr[6] = 0x04U;
     guest.gpr[7] = 0U;
     check(runtime.dispatch(guest) && guest.gpr[3] == 0U,
@@ -71,13 +71,13 @@ int main() {
     const auto allocation_count = heap.allocation_count();
     cpu::XenonThreadState invalid{};
     invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
-    invalid.gpr[5] = 0x3000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
+    invalid.gpr[5] = 0x00023000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
     check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC000000DU &&
           heap.allocation_count() == allocation_count,
           "rejects devkit debug-memory request without leaking pages");
     cpu::XenonThreadState overlap{};
     overlap.gpr[0] = 22; overlap.gpr[3] = 0x21000U; overlap.gpr[4] = 0x21004U;
-    overlap.gpr[5] = 0x3000U; overlap.gpr[6] = 0x04U; overlap.gpr[7] = 0U;
+    overlap.gpr[5] = 0x00023000U; overlap.gpr[6] = 0x04U; overlap.gpr[7] = 0U;
     check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
           heap.allocation_count() == allocation_count,
           "rejects overlapping fixed-address allocation");
