@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace onix360::machine {
 
@@ -26,6 +27,28 @@ public:
     static constexpr std::uint64_t kPhysicalImageBase = 0x00100000U;
     static constexpr std::uint32_t kGuestImageBase = 0x82000000U;
     static constexpr std::size_t kDefaultInstructionBudget = 20000U;
+    // Keep kernel allocations at the top of guest RAM, away from the normal
+    // low-address XEX image load region. The loader's final page map is checked
+    // before the guest is allowed to execute.
+    static constexpr std::uint32_t kKernelHeapBase = 0x1F000000U;
+    static constexpr std::uint32_t kKernelHeapSize = 0x01000000U;
+
+    [[nodiscard]] static bool image_mappings_overlap_kernel_heap(
+        std::span<const memory::AddressSpace::PageMapping> mappings) noexcept {
+        constexpr std::uint64_t page_size = memory::AddressSpace::page_size;
+        constexpr std::uint64_t heap_begin = kKernelHeapBase;
+        constexpr std::uint64_t heap_end =
+            static_cast<std::uint64_t>(kKernelHeapBase) + kKernelHeapSize;
+        for (const auto& mapping : mappings) {
+            if (mapping.physical_address >
+                (std::numeric_limits<std::uint64_t>::max)() - page_size)
+                return true;
+            const auto page_end = mapping.physical_address + page_size;
+            if (mapping.physical_address < heap_end && heap_begin < page_end)
+                return true;
+        }
+        return false;
+    }
 
     enum class Status : std::uint8_t {
         Stopped,
@@ -193,14 +216,12 @@ private:
         // These are emulator-owned physical pages, not guessed title addresses:
         // 0x2000 hosts the ExCreateThread export stub and 0x3000 backs its
         // guest-visible exit thunk. The heap is isolated at 16-32 MiB.
-        constexpr std::uint32_t kernel_heap_base = 0x01000000U;
-        constexpr std::uint32_t kernel_heap_size = 0x01000000U;
         constexpr std::uint32_t create_thread_stub_physical = 0x00002000U;
         constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
         constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
         try {
             kernel_heap_ = std::make_unique<kernel::KernelHeap>(
-                *ram_, kernel_heap_base, kernel_heap_size);
+                *ram_, kKernelHeapBase, kKernelHeapSize);
         } catch (...) {
             ram_.reset();
             status_ = Status::LoadFailed;
@@ -238,6 +259,17 @@ private:
             status_ = Status::LoadFailed;
             result.status = status_;
             result.load_error = result.diagnostics.error;
+            return result;
+        }
+
+        // XexPeMapper maps the complete PE virtual image, including zero-filled
+        // sections. Its physical extent can therefore exceed the raw XEX
+        // payload size. Reject any collision with the kernel heap before
+        // allowing guest code or kernel allocations to run.
+        if (image_mappings_overlap_kernel_heap(validated->page_mappings())) {
+            stop();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
             return result;
         }
 
