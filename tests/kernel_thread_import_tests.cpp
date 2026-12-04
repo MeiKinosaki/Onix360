@@ -121,7 +121,7 @@ int main() {
     if (!runtime.yield_guest_thread(core.state) ||
         core.state.pc != start_routine ||
         core.state.gpr[3] != start_context ||
-        core.state.gpr[1] != 0x90027FF0U || (core.state.gpr[1] & 15U) != 0U ||
+        core.state.gpr[1] != 0x7002FFF0U || (core.state.gpr[1] & 15U) != 0U ||
         core.state.lr != exit_thunk_guest) {
         std::cerr << "Scheduler did not restore the expected guest entry context\n";
         return EXIT_FAILURE;
@@ -264,7 +264,7 @@ int main() {
     }
     const auto default_thread_id = read_id(0x105CU);
     const auto* default_thread = runtime.thread_scheduler().find(default_thread_id);
-    if (!default_thread || default_thread->context.gpr[1] != 0x9003FFF0U ||
+    if (!default_thread || default_thread->context.gpr[1] != 0x7003FFF0U ||
         (default_thread->context.gpr[1] & 15U) != 0U ||
         heap.allocation_count() != 1U) {
         std::cerr << "ExCreateThread ignored XEX-configured default stack size\n";
