@@ -1070,6 +1070,7 @@ private:
         constexpr std::uint32_t mem_nozero = 0x00800000U;
         constexpr std::uint32_t mem_heap = 0x40000000U;
         constexpr std::uint32_t mem_large_pages = 0x20000000U;
+        constexpr std::uint32_t mem_16mb_pages = 0x80000000U;
         constexpr std::uint32_t mem_reset = 0x00080000U;
         constexpr std::uint32_t page_readonly = 0x02U;
         constexpr std::uint32_t page_readwrite = 0x04U;
@@ -1090,9 +1091,9 @@ private:
         }
         const auto allocation = static_cast<std::uint32_t>(state.gpr[5]);
         if ((allocation & (mem_commit | mem_reserve | mem_reset)) == 0 ||
-            (allocation & mem_reset) != 0 || (allocation & mem_large_pages) != 0 ||
+            (allocation & mem_reset) != 0 || (allocation & mem_16mb_pages) != 0 ||
             (allocation & ~(mem_commit | mem_reserve | mem_top_down |
-                           mem_private | mem_nozero | mem_heap)) != 0) {
+                           mem_private | mem_nozero | mem_large_pages | mem_heap)) != 0) {
             fail(status_invalid_parameter); return;
         }
         const auto protection = static_cast<std::uint32_t>(state.gpr[6]);
@@ -1104,7 +1105,15 @@ private:
         else if (protection == page_execute_readwrite) permissions = 7U;
         else { fail(status_access_denied); return; }
         constexpr std::uint32_t page = static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
-        const std::uint64_t rounded64 = (static_cast<std::uint64_t>(requested_size) + page - 1U) & ~(static_cast<std::uint64_t>(page) - 1U);
+        // X_MEM_LARGE_PAGES selects 64 KiB granularity for allocations whose
+        // base is chosen by the kernel. A caller-supplied base uses the page
+        // size of its existing guest heap (4 KiB in this runtime).
+        const std::uint32_t allocation_page =
+            requested_base == 0 && (allocation & mem_large_pages) != 0
+                ? 64U * 1024U : page;
+        const std::uint64_t rounded64 =
+            (static_cast<std::uint64_t>(requested_size) + allocation_page - 1U) &
+            ~(static_cast<std::uint64_t>(allocation_page) - 1U);
         if (rounded64 == 0 || rounded64 > 64U * 1024U * 1024U) {
             fail(status_invalid_parameter); return;
         }
@@ -1115,16 +1124,16 @@ private:
             constexpr std::uint32_t high = 0x7F000000U;
             bool found = false;
             if ((allocation & mem_top_down) != 0) {
-                for (std::uint64_t candidate = high; candidate >= low + rounded; candidate -= page) {
+                for (std::uint64_t candidate = high; candidate >= low + rounded; candidate -= allocation_page) {
                     const auto start = static_cast<std::uint32_t>(candidate - rounded);
                     bool free = true;
                     for (std::uint32_t off = 0; off < rounded; off += page)
                         if (self.thread_address_space_->has_page_mapping(static_cast<std::uint64_t>(start) + off)) { free = false; break; }
                     if (free) { base = start; found = true; break; }
-                    if (candidate < low + rounded + page) break;
+                    if (candidate < low + rounded + allocation_page) break;
                 }
             } else {
-                for (std::uint64_t candidate = low; candidate + rounded <= high; candidate += page) {
+                for (std::uint64_t candidate = low; candidate + rounded <= high; candidate += allocation_page) {
                     bool free = true;
                     for (std::uint32_t off = 0; off < rounded; off += page)
                         if (self.thread_address_space_->has_page_mapping(candidate + off)) { free = false; break; }
