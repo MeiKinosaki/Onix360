@@ -2,6 +2,7 @@
 
 #include "onix360/kernel/kernel_runtime.hpp"
 #include "onix360/machine/xenon_core.hpp"
+#include "onix360/machine/performance_controller.hpp"
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/state/state_file.hpp"
@@ -354,7 +355,7 @@ public:
             result.stop_reason = RunResult::Paused;
             return result;
         }
-        auto result = core_.run(*ram_, instruction_budget);
+        auto result = core_.run(*ram_, performance_.scale_instruction_budget(instruction_budget));
         // A delivered guest exception transfers control to its vector;
         // it is not itself proof that the title has terminated. Keep the
         // session runnable so the next batch can execute the guest handler.
@@ -440,6 +441,15 @@ public:
         ram_.reset();
     }
 
+    void set_cpu_clock_percent(unsigned percent) noexcept {
+        performance_.set_cpu_clock_percent(percent);
+    }
+    [[nodiscard]] unsigned cpu_clock_percent() const noexcept {
+        return performance_.cpu_clock_percent();
+    }
+    [[nodiscard]] PerformanceController& performance() noexcept { return performance_; }
+    [[nodiscard]] const PerformanceController& performance() const noexcept { return performance_; }
+
     [[nodiscard]] Status status() const noexcept { return status_; }
     [[nodiscard]] const std::filesystem::path& image_path() const noexcept {
         return image_path_;
@@ -450,6 +460,7 @@ private:
     kernel::KernelRuntime kernel_runtime_{};
     std::unique_ptr<kernel::KernelHeap> kernel_heap_{};
     XenonCore core_{};
+    PerformanceController performance_{};
     std::unique_ptr<memory::PhysicalMemory> ram_{};
     std::filesystem::path image_path_{};
     Status status_{Status::Stopped};
