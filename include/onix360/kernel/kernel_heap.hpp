@@ -205,11 +205,14 @@ public:
         }
         if (!address_space.has_exact_page_mappings(mappings)) return false;
 
-        // Release can fail without changing heap ownership. Once it succeeds,
-        // exact unmapping is allocation-free and cannot fail absent concurrent
-        // mutation of this AddressSpace.
-        if (!release(physical_base)) return false;
-        return address_space.unmap_pages_exact(mappings);
+        // Remove the guest-visible aliases before returning their physical
+        // backing to the allocator. Releasing first creates a dangerous window:
+        // another guest allocation could reuse the pages while stale VAs still
+        // translate to them. If host allocation pressure makes release fail,
+        // the pages remain reserved but safely unmapped and can be released by
+        // their owner later.
+        if (!address_space.unmap_pages_exact(mappings)) return false;
+        return release(physical_base);
     }
 
     // Only the exact base of a live allocation may be released.
