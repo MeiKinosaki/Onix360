@@ -315,7 +315,7 @@ int main() {
         session.core().state.gpr[1] == 0U ||
         (session.core().state.gpr[1] & 15U) != 0U ||
         !session.core().address_space.has_page_mapping(
-            session.core().state.gpr[1] - 16U)) {
+            (session.core().state.gpr[1] - 16U) & ~0xFFFULL)) {
         std::cerr << "GameSession failed to launch the validated synthetic XEX"
                   << " status=" << static_cast<int>(session_start.status)
                   << " load_error=" << static_cast<int>(session_start.load_error)
