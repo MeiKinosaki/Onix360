@@ -210,6 +210,13 @@ private:
         if (!kernel_heap_->valid() ||
             core_.address_space.map_page(exit_thunk_guest, exit_thunk_physical, 7U) !=
                 memory::MemoryResult::Ok ||
+            // These ordinals are checked against the source-listed Xbox
+            // kernel export catalog. Service IDs are private Onix360 IDs.
+            !kernel_runtime_.register_kernel_heap_exports(
+                *kernel_heap_, 0x0062U, 0x0063U,
+                0x00004000U, 0x00005000U, *ram_) ||
+            !kernel_runtime_.register_kernel_heap_tagged_export(
+                *kernel_heap_, 0x0064U, 0x00006000U, *ram_) ||
             !kernel_runtime_.register_kernel_thread_exports(
                 *kernel_heap_, 0x0060U, 0x0061U,
                 create_thread_stub_physical, exit_thunk_guest,
