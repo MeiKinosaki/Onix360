@@ -1232,7 +1232,7 @@ private:
         cpu::XenonThreadState& state, void* opaque) noexcept {
         auto& self = *static_cast<KernelRuntime*>(opaque);
         std::array<std::uint32_t,7> words{};
-        words[0] = 1U; words[4] = 0xFFFFFFFFU;
+        words[0] = 0x01000000U; words[4] = 0xFFFFFFFFU;
         if (!self.write_guest_critical_section(state.gpr[3], words))
             state.gpr[3] = 0xC0000005U;
     }
@@ -1242,7 +1242,7 @@ private:
         std::array<std::uint32_t,7> words{};
         const auto spin = static_cast<std::uint32_t>(state.gpr[4]);
         const auto rounded = std::min<std::uint32_t>((spin + 255U) >> 8U, 255U);
-        words[0] = 1U | (rounded << 8U);
+        words[0] = 0x01000000U | (rounded << 16U);
         words[4] = 0xFFFFFFFFU;
         if (!self.write_guest_critical_section(state.gpr[3], words))
             state.gpr[3] = 0xC0000005U;
