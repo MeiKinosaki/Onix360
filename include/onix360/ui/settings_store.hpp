@@ -20,7 +20,8 @@ struct Settings {
     int resolution_scale = 1;
     int cpu_clock_percent = 100; // 50-99 underclock; 100 normal; 101-200 overclock.
     int target_fps = 60; // 0 = uncapped.
-    int frame_skip = 0; // 0 = disabled; positive values skip presentation frames.
+    int frame_skip = 0; // Video frame skipping.
+    int cpu_cycle_skip = 0; // 0 = disabled; 1-3 reduce guest work per scheduling slice.
     bool frame_limiter = true;
     bool vsync = true;
     bool logging_enabled = false;
@@ -63,6 +64,8 @@ public:
                 candidate.target_fps = number;
             else if (key == "frame_skip" && parse_int(raw, number) && number >= 0 && number <= 5)
                 candidate.frame_skip = number;
+            else if (key == "cpu_cycle_skip" && parse_int(raw, number) && number >= 0 && number <= 3)
+                candidate.cpu_cycle_skip = number;
             else if (key == "frame_limiter") candidate.frame_limiter = raw == "1";
             else if (key == "vsync") candidate.vsync = raw == "1";
             else if (key == "logging_enabled") candidate.logging_enabled = raw == "1";
@@ -105,6 +108,7 @@ public:
                    << "cpu_clock_percent=" << value.cpu_clock_percent << '\n'
                    << "target_fps=" << value.target_fps << '\n'
                    << "frame_skip=" << value.frame_skip << '\n'
+                   << "cpu_cycle_skip=" << value.cpu_cycle_skip << '\n'
                    << "frame_limiter=" << (value.frame_limiter ? 1 : 0) << '\n'
                    << "vsync=" << (value.vsync ? 1 : 0) << '\n'
                    << "logging_enabled=" << (value.logging_enabled ? 1 : 0) << '\n'
@@ -150,6 +154,7 @@ public:
                value.cpu_clock_percent >= 50 && value.cpu_clock_percent <= 200 &&
                (value.target_fps == 0 || (value.target_fps >= 15 && value.target_fps <= 360)) &&
                value.frame_skip >= 0 && value.frame_skip <= 5 &&
+               value.cpu_cycle_skip >= 0 && value.cpu_cycle_skip <= 3 &&
                valid_mapping(value.controller_mapping);
     }
 
