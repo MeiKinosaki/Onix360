@@ -52,14 +52,14 @@ int main() {
           "registers four source-verified RTL critical section exports");
     cpu::XenonThreadState init_cs{};
     init_cs.gpr[0] = 25; init_cs.gpr[3] = 0x21020U;
-    check(runtime.dispatch(init_cs) && get_be32(ram, 0x8020) == 1U &&
+    check(runtime.dispatch(init_cs) && get_be32(ram, 0x8020) == 0x01000000U &&
           get_be32(ram, 0x8030) == 0xFFFFFFFFU &&
           get_be32(ram, 0x8034) == 0U && get_be32(ram, 0x8038) == 0U,
           "initializes Xbox RTL critical section fields");
     cpu::XenonThreadState init_spin{};
     init_spin.gpr[0] = 26; init_spin.gpr[3] = 0x21020U; init_spin.gpr[4] = 10000U;
     check(runtime.dispatch(init_spin) && init_spin.gpr[3] == 0U &&
-          ((get_be32(ram, 0x8020) >> 8U) & 0xFFU) == 40U,
+          ((get_be32(ram, 0x8020) >> 16U) & 0xFFU) == 40U,
           "initializes critical section spin count rounded to 256 intervals");
     cpu::XenonThreadState enter_cs{};
     enter_cs.gpr[0] = 24; enter_cs.gpr[3] = 0x21020U;
