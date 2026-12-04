@@ -189,6 +189,39 @@ private:
             result.status = status_;
             return result;
         }
+        // Reserve a small, fixed kernel bootstrap area below the XEX image.
+        // These are emulator-owned physical pages, not guessed title addresses:
+        // 0x2000 hosts the ExCreateThread export stub and 0x3000 backs its
+        // guest-visible exit thunk. The heap is isolated at 16-32 MiB.
+        constexpr std::uint32_t kernel_heap_base = 0x01000000U;
+        constexpr std::uint32_t kernel_heap_size = 0x01000000U;
+        constexpr std::uint32_t create_thread_stub_physical = 0x00002000U;
+        constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
+        constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
+        try {
+            kernel_heap_ = std::make_unique<kernel::KernelHeap>(
+                *ram_, kernel_heap_base, kernel_heap_size);
+        } catch (...) {
+            ram_.reset();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+        if (!kernel_heap_->valid() ||
+            core_.address_space.map_page(exit_thunk_guest, exit_thunk_physical, 7U) !=
+                memory::MemoryResult::Ok ||
+            !kernel_runtime_.register_kernel_thread_exports(
+                *kernel_heap_, 0x0060U, 0x0061U,
+                create_thread_stub_physical, exit_thunk_guest,
+                *ram_, core_.address_space)) {
+            kernel_runtime_ = kernel::KernelRuntime{};
+            kernel_heap_.reset();
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
@@ -234,15 +267,26 @@ private:
             return result;
         }
 
-        // Register the XEX entry context as the initial guest thread. Kernel
-        // thread imports must see a live caller context before creating,
-        // yielding, blocking, or terminating child threads.
-        if (!kernel_runtime_.adopt_current_guest_thread(core_.state)) {
+        // The PE stack reserve is the best per-image startup hint exposed
+        // by the current validated loader. Map it fully for now; guard-page
+        // and reserve-vs-commit semantics remain future kernel work.
+        std::uint32_t boot_stack_size = validated->stack_reserve_size();
+        if (boot_stack_size < 16U * 1024U ||
+            boot_stack_size > 16U * 1024U * 1024U)
+            boot_stack_size = validated->has_default_stack_size()
+                ? validated->default_stack_size() : fallback_guest_stack_size;
+        boot_stack_size = (boot_stack_size + 0xFFFU) & ~0xFFFU;
+        // Register the XEX entry context as the initial guest thread with a
+        // real mapped stack and a 16-byte aligned r1 before scheduling starts.
+        if (!kernel_runtime_.adopt_current_guest_thread_with_stack(
+                core_.state, boot_stack_size, 0x70000000U)) {
             stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
         }
+        core_.state = kernel_runtime_.thread_scheduler().find(
+            *kernel_runtime_.thread_scheduler().current_id())->context;
         core_.guest_scheduler_enabled = true;
 
         image_path_ = source;
@@ -341,6 +385,7 @@ public:
         // into the previous game's RAM.
         core_ = XenonCore{};
         kernel_runtime_ = kernel::KernelRuntime{};
+        kernel_heap_.reset();
         ram_.reset();
     }
 
@@ -352,6 +397,7 @@ public:
 
 private:
     kernel::KernelRuntime kernel_runtime_{};
+    std::unique_ptr<kernel::KernelHeap> kernel_heap_{};
     XenonCore core_{};
     std::unique_ptr<memory::PhysicalMemory> ram_{};
     std::filesystem::path image_path_{};
