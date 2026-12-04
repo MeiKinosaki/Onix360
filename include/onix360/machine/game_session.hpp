@@ -221,6 +221,7 @@ private:
         // against that physical interval before execution.
         constexpr std::uint32_t create_thread_stub_physical = 0x00002000U;
         constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
+        constexpr std::uint32_t xconfig_stub_physical = 0x00007000U;
         constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
         try {
             kernel_heap_ = std::make_unique<kernel::KernelHeap>(
@@ -244,7 +245,9 @@ private:
             !kernel_runtime_.register_kernel_thread_exports(
                 *kernel_heap_, 0x0060U, 0x0061U,
                 create_thread_stub_physical, exit_thunk_guest,
-                *ram_, core_.address_space)) {
+                *ram_, core_.address_space) ||
+            !kernel_runtime_.register_xconfig_export(
+                0x0065U, xconfig_stub_physical, *ram_)) {
             kernel_runtime_ = kernel::KernelRuntime{};
             kernel_heap_.reset();
             ram_.reset();
