@@ -67,7 +67,8 @@ public:
         memory::PhysicalMemory& memory,
         std::uint64_t physical_base,
         std::uint32_t guest_image_base,
-        std::uint32_t xex_entry_point = 0,\n        PeImageLayout layout = PeImageLayout::RawSections) {
+        std::uint32_t xex_entry_point = 0,
+        PeImageLayout layout = PeImageLayout::RawSections) {
         PeMapResult result;
         if (image.size() < 0x40) return fail(PeMapError::TooSmall);
         if (le16(image, 0) != 0x5A4D) return fail(PeMapError::BadDosSignature);
