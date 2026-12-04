@@ -1,0 +1,70 @@
+# Onix360 — plano de execução integrado
+
+Este documento define a ordem de trabalho para aproximar o Onix360 da execução comprovada de jogos comerciais. É um plano técnico de implementação; itens listados como prioridade não devem ser tratados como já implementados.
+
+## Prioridade máxima: caminho completo até a primeira imagem
+
+1. **Mídia e executáveis**
+   - XEX solto: validar cabeçalho, segurança/criptografia, transformações LZX, hashes de páginas, mapeamento PE, relocations e imports.
+   - ISO Xbox 360: identificar a mídia, ler XDVDFS/XGD conforme aplicável, localizar o executável e transmitir os dados sem carregar a imagem inteira na RAM.
+   - GOD/SVOD: validar cabeçalho e fragmentos, reconstruir o fluxo de dados com limites, localizar `default.xex` e evitar extração integral desnecessária.
+   - XBLA/STFS: validar pacote, árvore de diretórios, metadados e extração/streaming seguro do executável e conteúdo necessário.
+   - XBE: manter como formato separado do Xbox original. Primeiro implementar identificação e inspeção segura; execução exige CPU x86 do Xbox, NV2A, MCPX, kernel e APIs próprios. Não encaminhar XBE ao loader XEX.
+   - Outros formatos: detectar por conteúdo/assinatura e metadados, não confiar somente na extensão. Rejeitar formatos desconhecidos com diagnóstico claro.
+
+2. **Kernel Xbox 360 / XAM**
+   - Conferir ordinais, assinaturas, convenções de chamada e estruturas big-endian com referências confiáveis.
+   - Completar imports essenciais para inicialização, memória virtual, threads, sincronização, TLS, arquivos, temporizadores e serviços XAM.
+   - Implementar espera/bloqueio entre threads com scheduler e filas reais; não simular sincronização concorrente.
+   - Preservar isolamento e rollback de sessão ao falhar ou trocar de título.
+
+3. **CPU Xenon**
+   - Expandir PowerPC de 64 bits, exceções/interrupções, branches, loads/stores, FPU/FPSCR e VMX/VMX128.
+   - Criar testes de instruções com vetores independentes e testes de integração com código guest.
+   - Não confundir cobertura de instruções isoladas com execução de um jogo.
+
+4. **GPU Xenos — prioridade gráfica principal**
+   - Substituir extensões gráficas internas de teste por decodificação documentada de pacotes PM4 e semântica real dos registros.
+   - Avançar estado de GPU, render targets, formatos de superfície, tiling/swizzle, texturas, vertex fetch, primitivas e sincronização.
+   - Implementar tradução de shaders Xenos para o backend host e validar pixels com testes de referência.
+   - Integrar apresentação real na janela; uma textura off-screen ou framebuffer sintético não comprova renderização de jogo.
+
+5. **Áudio e controles**
+   - Áudio: caminho XMA, decodificação, mixagem, buffers limitados e sincronização com o relógio do jogo.
+   - Controles: XInput, mapeamento configurável, gatilhos, sticks, deadzones e encaminhamento dos estados para APIs guest.
+   - Testar latência, overflow, reconexão e sessões longas.
+
+## Frentes permanentes
+
+6. **Memória e estabilidade**
+   - Medir memória residente/comprometida do processo e picos por subsistema.
+   - Reduzir cópias e alocações temporárias no loader, mídia, RAM guest, GPU e áudio.
+   - Usar leitura em blocos para ISO/GOD/STFS quando possível; impor limites e liberar buffers após cada estágio.
+   - Tratar falhas de alocação com erro recuperável e rollback, sem deixar estado parcial.
+   - Criar testes de stress, limites artificiais, carregamentos repetidos e sessões longas. A meta de 4 GB é uma meta de otimização, não garantia de que todo jogo caiba nessa RAM.
+
+7. **Menus e configurações**
+   - Conectar cada opção de menu ao subsistema real: renderer, escala, VSync, modo CPU, limite de memória/cache, áudio, controles e caminhos de biblioteca.
+   - Persistir configurações e validar leitura/escrita, valores inválidos e restauração de padrões.
+   - Exibir estado real do jogo, formato detectado, fase de carregamento e diagnóstico de erro.
+   - Não apresentar controles decorativos como opções funcionais se ainda não alteram o backend.
+
+## Critérios de validação
+
+- **Código implementado:** alteração existe no repositório.
+- **Build validada:** compilação concluída na CI para a plataforma indicada.
+- **Testes validados:** testes automatizados concluídos, com totais e falhas registrados.
+- **Boot de homebrew:** executável de teste real inicia e progride.
+- **Jogo comercial:** título comercial inicia com evidência reproduzível; imagem, áudio, controles e estabilidade são avaliados separadamente.
+- **Compatibilidade jogável:** só declarar quando houver sessão jogável observada, não apenas carregamento do arquivo.
+
+## Ordem operacional das próximas entregas
+
+1. Fechar a CI atual e corrigir regressões antes de empilhar mudanças.
+2. Auditar o loader XEX e o fluxo de imports/kernel com foco no primeiro ponto de falha real.
+3. Auditar o processador Xenos e separar claramente PM4 nativo suportado de comandos internos de teste.
+4. Reduzir o pico de RAM no caminho de mídia e na criação da sessão guest.
+5. Conectar áudio, controles e opções de menu ao ciclo real de execução.
+6. Expandir a matriz de testes de XEX, ISO, GOD/SVOD e XBLA/STFS; manter XBE em trilha própria do Xbox original.
+
+A versão e o percentual global só avançam após marcos técnicos implementados e validados. Nenhum item deste plano, isoladamente, comprova que um jogo comercial já funciona.
