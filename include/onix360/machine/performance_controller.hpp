@@ -21,11 +21,16 @@ public:
     [[nodiscard]] unsigned cpu_clock_percent() const noexcept {
         return cpu_clock_percent_;
     }
+    void set_cpu_cycle_skip(unsigned level) noexcept {
+        cpu_cycle_skip_ = (std::min)(level, 3U);
+    }
+    [[nodiscard]] unsigned cpu_cycle_skip() const noexcept { return cpu_cycle_skip_; }
+
     [[nodiscard]] std::size_t scale_instruction_budget(
         std::size_t base_budget) const noexcept {
         if (base_budget == 0) return 0;
         const auto scaled = (static_cast<std::uint64_t>(base_budget) *
-            cpu_clock_percent_) / 100U;
+            cpu_clock_percent_) / (100U * (cpu_cycle_skip_ + 1U));
         return static_cast<std::size_t>((std::max)(std::uint64_t{1}, scaled));
     }
 
@@ -62,6 +67,7 @@ public:
 
 private:
     unsigned cpu_clock_percent_{100};
+    unsigned cpu_cycle_skip_{};
     unsigned target_fps_{60};
     unsigned frame_skip_{};
     unsigned frames_since_present_{};
