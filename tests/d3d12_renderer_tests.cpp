@@ -1,0 +1,25 @@
+#include "onix360/gpu/renderer_d3d12.hpp"
+#include <array>
+#include <cstdlib>
+#include <iostream>
+
+int main() {
+#ifdef _WIN32
+    onix360::gpu::Direct3D12RendererBackend renderer;
+    if (!renderer.initialize(16, 16)) {
+        std::cerr << "D3D12 device/queue/texture initialization failed\n";
+        return EXIT_FAILURE;
+    }
+    std::array<std::uint32_t, 256> pixels{};
+    pixels.fill(0xFF336699U);
+    if (!renderer.present({16, 16, pixels}) || renderer.present_count() != 1) {
+        std::cerr << "D3D12 frame upload/copy/fence failed\n";
+        return EXIT_FAILURE;
+    }
+    if (!renderer.present({16, 16, pixels}) || renderer.present_count() != 2) {
+        std::cerr << "D3D12 repeated frame synchronization failed\n";
+        return EXIT_FAILURE;
+    }
+#endif
+    return EXIT_SUCCESS;
+}
