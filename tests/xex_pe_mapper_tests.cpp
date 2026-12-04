@@ -104,6 +104,31 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // The same HIGHLOW relocation must work when the transformed XEX
+    // payload is already laid out by RVA instead of raw section offsets.
+    {
+        auto flat_reloc = reloc_pe;
+        flat_reloc.resize(0x2000, 0);
+        put_be32(flat_reloc, 0x1020, 0x82000123);
+        put32(flat_reloc, 0x1100, 0x1000); // relocation block page RVA
+        put32(flat_reloc, 0x1104, 10);
+        put16(flat_reloc, 0x1108, 0x3020);
+        onix360::memory::PhysicalMemory flat_relocated_ram(0x10000);
+        const auto flat_relocated = onix360::xex::XexPeMapper::map(
+            flat_reloc, flat_relocated_ram, 0x2000, 0x83000000, 0,
+            onix360::xex::PeImageLayout::MemoryImage);
+        const auto flat_relocated_bytes = flat_relocated_ram.raw_bytes();
+        const auto flat_relocated_pointer =
+            (static_cast<std::uint32_t>(flat_relocated_bytes[0x3020]) << 24U) |
+            (static_cast<std::uint32_t>(flat_relocated_bytes[0x3021]) << 16U) |
+            (static_cast<std::uint32_t>(flat_relocated_bytes[0x3022]) << 8U) |
+            static_cast<std::uint32_t>(flat_relocated_bytes[0x3023]);
+        if (!flat_relocated || flat_relocated_pointer != 0x83000123) {
+            std::cerr << "MemoryImage HIGHLOW relocation failed\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Unknown relocation types are rejected and must not commit the staged PE.
     auto unsupported_reloc_pe = reloc_pe;
     put16(unsupported_reloc_pe, 0x308, 0x5020);
