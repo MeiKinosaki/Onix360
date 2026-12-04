@@ -59,6 +59,69 @@ public:
         const cpu::XenonThreadState& live, std::uint8_t priority = 16) {
         return threads_.adopt_current(live, priority);
     }
+
+    // Adopt the XEX boot context only after installing a real guest stack.
+    // The stack is owned by the same heap/map registry as ExCreateThread
+    // stacks, so normal thread termination releases it through the same path.
+    [[nodiscard]] bool adopt_current_guest_thread_with_stack(
+        const cpu::XenonThreadState& live, std::uint32_t stack_size,
+        std::uint32_t virtual_base, std::uint8_t priority = 16) {
+        if (!thread_heap_ || !thread_ram_ || !thread_address_space_ ||
+            !thread_heap_->valid() || threads_.current_id() ||
+            stack_size < 16U * 1024U ||
+            (stack_size % memory::PhysicalMemory::page_size) != 0U ||
+            (virtual_base % memory::PhysicalMemory::page_size) != 0U ||
+            virtual_base >= 0x7F000000U ||
+            stack_size > 0x7F000000U - virtual_base)
+            return false;
+
+        const std::uint32_t alignment =
+            (stack_size & 0xF000U) != 0U
+                ? static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)
+                : 64U * 1024U;
+        const auto physical_base = thread_heap_->allocate(stack_size, alignment);
+        if (!physical_base) return false;
+
+        std::vector<memory::AddressSpace::PageMapping> mappings;
+        try {
+            mappings.reserve(stack_size / memory::PhysicalMemory::page_size);
+            for (std::uint32_t offset = 0; offset < stack_size;
+                 offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size))
+                mappings.push_back({static_cast<std::uint64_t>(virtual_base) + offset,
+                    static_cast<std::uint64_t>(*physical_base) + offset, 3U});
+        } catch (...) {
+            (void)thread_heap_->release(*physical_base);
+            return false;
+        }
+        if (thread_address_space_->map_pages(mappings) != memory::MemoryResult::Ok) {
+            (void)thread_heap_->release(*physical_base);
+            return false;
+        }
+
+        auto initial = live;
+        initial.gpr[1] = (static_cast<std::uint64_t>(virtual_base) +
+            stack_size - 16U) & ~std::uint64_t{15U};
+        const auto thread_id = threads_.adopt_current(initial, priority);
+        if (!thread_id) {
+            (void)thread_heap_->release_mapped_pages(
+                *thread_address_space_, virtual_base, *physical_base, stack_size);
+            return false;
+        }
+        bool registered = false;
+        try {
+            registered = guest_thread_stacks_.emplace(*thread_id,
+                GuestThreadStack{*physical_base, virtual_base, stack_size}).second;
+        } catch (...) {
+            registered = false;
+        }
+        if (!registered) {
+            (void)threads_.terminate_current(initial);
+            (void)thread_heap_->release_mapped_pages(
+                *thread_address_space_, virtual_base, *physical_base, stack_size);
+            return false;
+        }
+        return true;
+    }
     [[nodiscard]] bool schedule_guest_thread(cpu::XenonThreadState& live) noexcept {
         return threads_.schedule(live);
     }
@@ -502,6 +565,31 @@ private:
         std::uint32_t size{};
     };
 
+    [[nodiscard]] static std::optional<std::uint32_t>
+    find_guest_stack_virtual_base(std::uint32_t size,
+        const memory::AddressSpace& address_space) noexcept {
+        constexpr std::uint32_t first = 0x70000000U;
+        constexpr std::uint32_t limit = 0x7F000000U;
+        constexpr std::uint32_t granularity = 64U * 1024U;
+        constexpr std::uint32_t page = static_cast<std::uint32_t>(
+            memory::PhysicalMemory::page_size);
+        if (size == 0U || size > limit - first) return std::nullopt;
+        for (std::uint32_t base = first; base <= limit - size;
+             base += granularity) {
+            bool available = true;
+            for (std::uint32_t offset = 0; offset < size; offset += page) {
+                if (address_space.has_page_mapping(
+                        static_cast<std::uint64_t>(base) + offset)) {
+                    available = false;
+                    break;
+                }
+            }
+            if (available) return base;
+            if (base > limit - granularity) break;
+        }
+        return std::nullopt;
+    }
+
     void clear_thread_export_context() noexcept {
         thread_heap_ = nullptr;
         thread_ram_ = nullptr;
@@ -630,20 +718,17 @@ private:
             state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
             return;
         }
-        // Xenia's Xbox 360 memory model allocates guest thread stacks in
-        // 0x70000000-0x7EFFFFFF. Keep stacks out of the XEX image windows
-        // (0x80000000/0x90000000) and the physical-memory aliases (>=0xA0000000).
-        const auto virtual_base64 = 0x70000000ULL +
-            static_cast<std::uint64_t>(*physical_base);
-        constexpr std::uint64_t stack_virtual_limit = 0x7F000000ULL;
-        if (virtual_base64 < 0x70000000ULL ||
-            virtual_base64 >= stack_virtual_limit ||
-            stack_size > stack_virtual_limit - virtual_base64) {
+        // Find a free guest stack window independently of its physical
+        // backing. Physical heap placement must not dictate a virtual address.
+        const auto virtual_base_candidate =
+            runtime.find_guest_stack_virtual_base(stack_size,
+                *runtime.thread_address_space_);
+        if (!virtual_base_candidate) {
             (void)runtime.thread_heap_->release(*physical_base);
             state.gpr[3] = 0xC0000017U;
             return;
         }
-        const auto virtual_base = static_cast<std::uint32_t>(virtual_base64);
+        const auto virtual_base = *virtual_base_candidate;
         std::vector<memory::AddressSpace::PageMapping> stack_mappings;
         try {
             stack_mappings.reserve(stack_size / page_size);
