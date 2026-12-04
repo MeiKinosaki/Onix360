@@ -444,6 +444,18 @@ public:
     void set_cpu_clock_percent(unsigned percent) noexcept {
         performance_.set_cpu_clock_percent(percent);
     }
+    void set_cpu_cycle_skip(unsigned level) noexcept {
+        performance_.set_cpu_cycle_skip(level);
+    }
+    void configure_frame_pacing(bool limiter_enabled, unsigned target_fps,
+                                unsigned frame_skip) noexcept {
+        performance_.configure_frame_pacing(limiter_enabled, target_fps,
+                                             frame_skip);
+    }
+    [[nodiscard]] bool should_present_frame() noexcept {
+        return performance_.should_present();
+    }
+    void pace_frame() noexcept { performance_.pace_frame(); }
     [[nodiscard]] unsigned cpu_clock_percent() const noexcept {
         return performance_.cpu_clock_percent();
     }
