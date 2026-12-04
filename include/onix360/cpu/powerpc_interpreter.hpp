@@ -220,6 +220,30 @@ struct DecodedInstruction {
     return mask;
 }
 
+// Portable high-half multiplication for compilers without a native 128-bit integer
+// type (notably MSVC). The 32-bit limbs keep every intermediate in uint64_t.
+[[nodiscard]] constexpr std::uint64_t multiply_high_unsigned(
+    std::uint64_t lhs, std::uint64_t rhs) noexcept {
+    const std::uint64_t lhs_low = static_cast<std::uint32_t>(lhs);
+    const std::uint64_t lhs_high = lhs >> 32U;
+    const std::uint64_t rhs_low = static_cast<std::uint32_t>(rhs);
+    const std::uint64_t rhs_high = rhs >> 32U;
+    const std::uint64_t low_product = lhs_low * rhs_low;
+    const std::uint64_t middle = lhs_high * rhs_low + (low_product >> 32U);
+    const std::uint64_t middle_low = static_cast<std::uint32_t>(middle);
+    const std::uint64_t middle_high = middle >> 32U;
+    const std::uint64_t cross = middle_low + lhs_low * rhs_high;
+    return lhs_high * rhs_high + middle_high + (cross >> 32U);
+}
+
+[[nodiscard]] constexpr std::uint64_t multiply_high_signed(
+    std::uint64_t lhs, std::uint64_t rhs) noexcept {
+    std::uint64_t high = multiply_high_unsigned(lhs, rhs);
+    if ((lhs >> 63U) != 0U) high -= rhs;
+    if ((rhs >> 63U) != 0U) high -= lhs;
+    return high;
+}
+
 inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                        std::uint64_t sign_bit) noexcept {
     std::uint8_t field = 0;
@@ -2065,6 +2089,64 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 const bool overflow = carry_in == 0 &&
                     (addme ? state.gpr[d.ra] == 0x8000000000000000ULL
                            : state.gpr[d.ra] == 0x7FFFFFFFFFFFFFFFULL);
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 233: case 745: { // mulld: low 64 bits of the doubleword product.
+            result = state.gpr[d.ra] * state.gpr[d.rb];
+            if (d.xo == 745U) {
+                constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+                constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+                // A doubleword product always has a representable low half;
+                // OE is architecturally reserved for this operation.
+                state.xer &= ~xer_ov;
+                (void)xer_so;
+            }
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 9: case 521: { // mulhdu: unsigned high half of a 64x64 product.
+            result = multiply_high_unsigned(state.gpr[d.ra], state.gpr[d.rb]);
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 73: case 585: { // mulhd: signed high half of a 64x64 product.
+            result = multiply_high_signed(state.gpr[d.ra], state.gpr[d.rb]);
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 489: case 1001: { // divd: signed doubleword division.
+            const auto dividend = std::bit_cast<std::int64_t>(state.gpr[d.ra]);
+            const auto divisor = std::bit_cast<std::int64_t>(state.gpr[d.rb]);
+            const bool overflow = divisor == 0 ||
+                (dividend == INT64_MIN && divisor == -1);
+            const std::int64_t quotient = overflow ? 0 : dividend / divisor;
+            if (d.xo == 1001U) {
+                constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+                constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            result = std::bit_cast<std::uint64_t>(quotient);
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 457: case 969: { // divdu: unsigned doubleword division.
+            const auto dividend = state.gpr[d.ra];
+            const auto divisor = state.gpr[d.rb];
+            const bool overflow = divisor == 0U;
+            result = overflow ? 0U : dividend / divisor;
+            if (d.xo == 969U) {
+                constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+                constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
                 state.xer = overflow ? (state.xer | xer_ov | xer_so)
                                      : (state.xer & ~xer_ov);
             }
