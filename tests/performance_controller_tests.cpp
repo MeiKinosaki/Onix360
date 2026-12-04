@@ -9,6 +9,13 @@ int main() {
     if (performance.scale_instruction_budget(20000) != 30000) return EXIT_FAILURE;
     performance.set_cpu_clock_percent(50);
     if (performance.scale_instruction_budget(20000) != 10000) return EXIT_FAILURE;
+    performance.set_cpu_cycle_skip(1);
+    if (performance.scale_instruction_budget(20000) != 5000) return EXIT_FAILURE;
+    performance.set_cpu_cycle_skip(3);
+    if (performance.scale_instruction_budget(20000) != 2500) return EXIT_FAILURE;
+    performance.set_cpu_cycle_skip(999);
+    if (performance.cpu_cycle_skip() != 3) return EXIT_FAILURE;
+    performance.set_cpu_cycle_skip(0);
     performance.set_cpu_clock_percent(999);
     if (performance.cpu_clock_percent() != 200) return EXIT_FAILURE;
     performance.set_cpu_clock_percent(0);
