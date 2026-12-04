@@ -508,6 +508,29 @@ public:
         return true;
     }
 
+    // Register the retail NtAllocateVirtualMemory export. Guest pointers are
+    // translated through the active Xenon address space; all allocations are
+    // page-backed by the bounded kernel heap and rolled back on writeback failure.
+    [[nodiscard]] bool register_nt_allocate_virtual_memory_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        KernelHeap& heap, memory::PhysicalMemory& ram,
+        memory::AddressSpace& address_space) {
+        if (!heap.valid() || !thread_ram_ || thread_ram_ != &ram ||
+            thread_address_space_ != &address_space || virtual_memory_service_ ||
+            services_.contains(service_id) || context_services_.contains(service_id) ||
+            imports_.has_export("xboxkrnl.exe", 0x00CC)) return false;
+        virtual_memory_heap_ = &heap;
+        virtual_memory_service_ = service_id;
+        if (!register_context_function_export("xboxkrnl.exe", 0x00CC,
+                service_id, guest_thunk,
+                &KernelRuntime::guest_nt_allocate_virtual_memory_service, this, ram)) {
+            virtual_memory_heap_ = nullptr;
+            virtual_memory_service_.reset();
+            return false;
+        }
+        return true;
+    }
+
     // Resolve guest-virtual XEX imports as one transaction. Validate every
     // registered service and executable thunk mapping before the resolver
     // writes any guest bytes; stage dispatch entries before committing patches.
@@ -981,6 +1004,10 @@ private:
             if (heap_->release(address)) tagged_allocations_.erase(address);
             return true;
         }
+        if (virtual_memory_service_ && id == *virtual_memory_service_) {
+            guest_nt_allocate_virtual_memory_service(state, const_cast<KernelRuntime*>(this));
+            return true;
+        }
         const auto context_it = context_services_.find(id);
         if (context_it != context_services_.end()) {
             context_it->second.handler(state, context_it->second.context);
@@ -990,6 +1017,140 @@ private:
         if (it == services_.end()) return false;
         it->second(state);
         return true;
+    }
+
+    [[nodiscard]] bool read_guest_u32(std::uint64_t address,
+        std::uint32_t& value) const noexcept {
+        if (!thread_ram_ || !thread_address_space_) return false;
+        const auto translated = thread_address_space_->translate_range(
+            address, 4, memory::Access::Read, *thread_ram_);
+        if (translated.result != memory::MemoryResult::Ok) return false;
+        std::array<std::uint8_t,4> bytes{};
+        if (thread_ram_->read(translated.physical_address, bytes) != memory::MemoryResult::Ok)
+            return false;
+        value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+        return true;
+    }
+    [[nodiscard]] bool write_guest_u32(std::uint64_t address,
+        std::uint32_t value) const noexcept {
+        if (!thread_ram_ || !thread_address_space_) return false;
+        const auto translated = thread_address_space_->translate_range(
+            address, 4, memory::Access::Write, *thread_ram_);
+        if (translated.result != memory::MemoryResult::Ok) return false;
+        const std::array<std::uint8_t,4> bytes{
+            static_cast<std::uint8_t>(value >> 24U),
+            static_cast<std::uint8_t>(value >> 16U),
+            static_cast<std::uint8_t>(value >> 8U),
+            static_cast<std::uint8_t>(value)};
+        return thread_ram_->write(translated.physical_address, bytes) == memory::MemoryResult::Ok;
+    }
+    static void guest_nt_allocate_virtual_memory_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        constexpr std::uint32_t status_success = 0x00000000U;
+        constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
+        constexpr std::uint32_t status_no_memory = 0xC0000017U;
+        constexpr std::uint32_t status_access_denied = 0xC0000022U;
+        constexpr std::uint32_t mem_commit = 0x00001000U;
+        constexpr std::uint32_t mem_reserve = 0x00002000U;
+        constexpr std::uint32_t mem_top_down = 0x00100000U;
+        constexpr std::uint32_t mem_large_pages = 0x20000000U;
+        constexpr std::uint32_t mem_reset = 0x00080000U;
+        constexpr std::uint32_t page_readonly = 0x02U;
+        constexpr std::uint32_t page_readwrite = 0x04U;
+        constexpr std::uint32_t page_execute = 0x10U;
+        constexpr std::uint32_t page_execute_read = 0x20U;
+        constexpr std::uint32_t page_execute_readwrite = 0x40U;
+        auto fail = [&](std::uint32_t status) { state.gpr[3] = status; };
+        if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
+            !self.thread_address_space_ || state.gpr[7] != 0 ||
+            state.gpr[3] == 0 || state.gpr[4] == 0) {
+            fail(status_invalid_parameter); return;
+        }
+        std::uint32_t requested_base = 0, requested_size = 0;
+        if (!self.read_guest_u32(state.gpr[3], requested_base) ||
+            !self.read_guest_u32(state.gpr[4], requested_size) || requested_size == 0 ||
+            requested_size > 64U * 1024U * 1024U) {
+            fail(status_invalid_parameter); return;
+        }
+        const auto allocation = static_cast<std::uint32_t>(state.gpr[5]);
+        if ((allocation & (mem_commit | mem_reserve | mem_reset)) == 0 ||
+            (allocation & mem_reset) != 0 || (allocation & mem_large_pages) != 0 ||
+            (allocation & ~(mem_commit | mem_reserve | mem_top_down)) != 0) {
+            fail(status_invalid_parameter); return;
+        }
+        const auto protection = static_cast<std::uint32_t>(state.gpr[6]);
+        std::uint8_t permissions = 0;
+        if (protection == page_readonly) permissions = 1U;
+        else if (protection == page_readwrite) permissions = 3U;
+        else if (protection == page_execute) permissions = 4U;
+        else if (protection == page_execute_read) permissions = 5U;
+        else if (protection == page_execute_readwrite) permissions = 7U;
+        else { fail(status_access_denied); return; }
+        constexpr std::uint32_t page = static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
+        const std::uint64_t rounded64 = (static_cast<std::uint64_t>(requested_size) + page - 1U) & ~(static_cast<std::uint64_t>(page) - 1U);
+        if (rounded64 == 0 || rounded64 > 64U * 1024U * 1024U) {
+            fail(status_invalid_parameter); return;
+        }
+        const auto rounded = static_cast<std::uint32_t>(rounded64);
+        std::uint32_t base = requested_base == 0 ? 0U : (requested_base & ~(page - 1U));
+        if (base == 0) {
+            constexpr std::uint32_t low = 0x70000000U;
+            constexpr std::uint32_t high = 0x7F000000U;
+            bool found = false;
+            if ((allocation & mem_top_down) != 0) {
+                for (std::uint64_t candidate = high; candidate >= low + rounded; candidate -= page) {
+                    const auto start = static_cast<std::uint32_t>(candidate - rounded);
+                    bool free = true;
+                    for (std::uint32_t off = 0; off < rounded; off += page)
+                        if (self.thread_address_space_->has_page_mapping(static_cast<std::uint64_t>(start) + off)) { free = false; break; }
+                    if (free) { base = start; found = true; break; }
+                    if (candidate < low + rounded + page) break;
+                }
+            } else {
+                for (std::uint64_t candidate = low; candidate + rounded <= high; candidate += page) {
+                    bool free = true;
+                    for (std::uint32_t off = 0; off < rounded; off += page)
+                        if (self.thread_address_space_->has_page_mapping(candidate + off)) { free = false; break; }
+                    if (free) { base = static_cast<std::uint32_t>(candidate); found = true; break; }
+                }
+            }
+            if (!found) { fail(status_no_memory); return; }
+        } else {
+            if (static_cast<std::uint64_t>(base) + rounded > 0x100000000ULL) {
+                fail(status_invalid_parameter); return;
+            }
+            for (std::uint32_t off = 0; off < rounded; off += page)
+                if (self.thread_address_space_->has_page_mapping(static_cast<std::uint64_t>(base) + off)) {
+                    fail(status_access_denied); return;
+                }
+        }
+        const auto physical = self.virtual_memory_heap_->allocate_mapped_pages(
+            *self.thread_address_space_, base, rounded, permissions);
+        if (!physical) { fail(status_no_memory); return; }
+        if ((allocation & 0x00800000U) == 0) {
+            std::vector<std::uint8_t> zeroes;
+            try { zeroes.assign(rounded, 0); }
+            catch (...) {
+                (void)self.virtual_memory_heap_->release_mapped_pages(
+                    *self.thread_address_space_, base, *physical, rounded);
+                fail(status_no_memory); return;
+            }
+            if (self.thread_ram_->write(*physical, zeroes) != memory::MemoryResult::Ok) {
+                (void)self.virtual_memory_heap_->release_mapped_pages(
+                    *self.thread_address_space_, base, *physical, rounded);
+                fail(status_no_memory); return;
+            }
+        }
+        if (!self.write_guest_u32(state.gpr[3], base) ||
+            !self.write_guest_u32(state.gpr[4], rounded)) {
+            (void)self.virtual_memory_heap_->release_mapped_pages(
+                *self.thread_address_space_, base, *physical, rounded);
+            fail(status_access_denied); return;
+        }
+        fail(status_success);
     }
 
     [[nodiscard]] static std::string make_export_key(
@@ -1020,6 +1181,8 @@ private:
     std::uint16_t allocate_pool_service_{};
     std::uint16_t free_pool_service_{};
     std::optional<std::uint16_t> tagged_allocate_pool_service_{};
+    KernelHeap* virtual_memory_heap_{};
+    std::optional<std::uint16_t> virtual_memory_service_{};
     // address -> (allocation size, caller-supplied pool tag)
     mutable std::map<std::uint32_t,std::pair<std::uint32_t,std::uint32_t>> tagged_allocations_;
     std::map<std::uint16_t,Handler> services_;
