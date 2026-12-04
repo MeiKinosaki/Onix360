@@ -196,5 +196,59 @@ int main() {
         std::cerr << "PE section permissions were not preserved by virtual MMU mappings\n";
         return EXIT_FAILURE;
     }
+    // Transformed retail XEX payloads may already be laid out by RVA. Auto
+    // must recognize that layout from the complete section byte range and
+    // must not consult stale PointerToRawData values.
+    {
+        auto flat = pe;
+        flat.resize(0x2000, 0);
+        flat[0x1000] = 0x38; flat[0x1001] = 0x60;
+        flat[0x1002] = 0; flat[0x1003] = 99;
+        onix360::memory::PhysicalMemory flat_ram(0x10000);
+        const auto flat_result = onix360::xex::XexPeMapper::map(
+            flat, flat_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::Auto);
+        std::array<std::uint8_t, 4> flat_word{};
+        if (!flat_result ||
+            flat_ram.read(0x3000, flat_word) != onix360::memory::MemoryResult::Ok ||
+            flat_word != std::array<std::uint8_t, 4>{{0x38, 0x60, 0, 99}}) {
+            std::cerr << "Auto layout did not map a flat XEX payload by RVA\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // A short conventional PE file cannot contain the section at its RVA;
+    // Auto must retain PointerToRawData copying for this input.
+    {
+        onix360::memory::PhysicalMemory raw_ram(0x10000);
+        const auto raw_result = onix360::xex::XexPeMapper::map(
+            pe, raw_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::Auto);
+        std::uint32_t raw_instruction = 0;
+        if (!raw_result ||
+            raw_ram.fetch_u32(0x3000, raw_instruction) != onix360::memory::MemoryResult::Ok ||
+            raw_instruction != 0x3860002A) {
+            std::cerr << "Auto layout did not retain raw PE section mapping\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // A zero-filled relocation directory is harmless at the preferred base:
+    // no relocation records need to be consumed when the delta is zero.
+    {
+        auto flat = pe;
+        flat.resize(0x2000, 0);
+        put32(flat, opt + 96 + 5 * 8, 0x1100);
+        put32(flat, opt + 96 + 5 * 8 + 4, 0x40);
+        onix360::memory::PhysicalMemory zero_reloc_ram(0x10000);
+        const auto zero_reloc = onix360::xex::XexPeMapper::map(
+            flat, zero_reloc_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::MemoryImage);
+        if (!zero_reloc) {
+            std::cerr << "Unused zero-filled relocation directory was rejected\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
