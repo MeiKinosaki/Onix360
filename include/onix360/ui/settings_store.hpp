@@ -18,6 +18,10 @@ struct Settings {
     int controller_deadzone = 2;
     int audio_latency = 1;
     int resolution_scale = 1;
+    int cpu_clock_percent = 100; // 50-99 underclock; 100 normal; 101-200 overclock.
+    int target_fps = 60; // 0 = uncapped.
+    int frame_skip = 0; // 0 = disabled; positive values skip presentation frames.
+    bool frame_limiter = true;
     bool vsync = true;
     bool logging_enabled = false;
     bool osd_enabled = true;
@@ -53,6 +57,13 @@ public:
                 candidate.audio_latency = number;
             else if (key == "resolution_scale" && parse_int(raw, number) && number >= 0 && number < 5)
                 candidate.resolution_scale = number;
+            else if (key == "cpu_clock_percent" && parse_int(raw, number) && number >= 50 && number <= 200)
+                candidate.cpu_clock_percent = number;
+            else if (key == "target_fps" && parse_int(raw, number) && (number == 0 || (number >= 15 && number <= 360)))
+                candidate.target_fps = number;
+            else if (key == "frame_skip" && parse_int(raw, number) && number >= 0 && number <= 5)
+                candidate.frame_skip = number;
+            else if (key == "frame_limiter") candidate.frame_limiter = raw == "1";
             else if (key == "vsync") candidate.vsync = raw == "1";
             else if (key == "logging_enabled") candidate.logging_enabled = raw == "1";
             else if (key == "osd_enabled") candidate.osd_enabled = raw == "1";
@@ -91,6 +102,10 @@ public:
                    << "controller_deadzone=" << value.controller_deadzone << '\n'
                    << "audio_latency=" << value.audio_latency << '\n'
                    << "resolution_scale=" << value.resolution_scale << '\n'
+                   << "cpu_clock_percent=" << value.cpu_clock_percent << '\n'
+                   << "target_fps=" << value.target_fps << '\n'
+                   << "frame_skip=" << value.frame_skip << '\n'
+                   << "frame_limiter=" << (value.frame_limiter ? 1 : 0) << '\n'
                    << "vsync=" << (value.vsync ? 1 : 0) << '\n'
                    << "logging_enabled=" << (value.logging_enabled ? 1 : 0) << '\n'
                    << "osd_enabled=" << (value.osd_enabled ? 1 : 0) << '\n';
@@ -132,6 +147,9 @@ public:
                value.controller_deadzone >= 0 && value.controller_deadzone < 5 &&
                value.audio_latency >= 0 && value.audio_latency < 4 &&
                value.resolution_scale >= 0 && value.resolution_scale < 5 &&
+               value.cpu_clock_percent >= 50 && value.cpu_clock_percent <= 200 &&
+               (value.target_fps == 0 || (value.target_fps >= 15 && value.target_fps <= 360)) &&
+               value.frame_skip >= 0 && value.frame_skip <= 5 &&
                valid_mapping(value.controller_mapping);
     }
 
