@@ -316,7 +316,14 @@ int main() {
         (session.core().state.gpr[1] & 15U) != 0U ||
         !session.core().address_space.has_page_mapping(
             session.core().state.gpr[1] - 16U)) {
-        std::cerr << "GameSession failed to launch the validated synthetic XEX\\n";
+        std::cerr << "GameSession failed to launch the validated synthetic XEX"
+                  << " status=" << static_cast<int>(session_start.status)
+                  << " load_error=" << static_cast<int>(session_start.load_error)
+                  << " launch_result=" << static_cast<int>(session_start.launch_result)
+                  << " diagnostic=" << static_cast<int>(session_start.diagnostics.error)
+                  << " pc=0x" << std::hex << session.core().state.pc << std::dec
+                  << " r1=0x" << std::hex << session.core().state.gpr[1] << std::dec
+                  << "\\n";
         return EXIT_FAILURE;
     }
     const auto session_batch = session.run_batch(5);
