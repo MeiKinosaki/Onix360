@@ -531,6 +531,16 @@ public:
         return true;
     }
 
+    // Retail titles query the current process type during startup.
+    // X_PROCTYPE_USER is the normal executable process context (value 1).
+    [[nodiscard]] bool register_ke_get_current_process_type_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram) {
+        return register_known_function_export("xboxkrnl.exe", 0x0066,
+            service_id, guest_thunk,
+            &KernelRuntime::guest_get_current_process_type_service, ram);
+    }
+
     // Resolve guest-virtual XEX imports as one transaction. Validate every
     // registered service and executable thunk mapping before the resolver
     // writes any guest bytes; stage dispatch entries before committing patches.
@@ -1159,6 +1169,11 @@ private:
             fail(status_access_denied); return;
         }
         fail(status_success);
+    }
+
+    static void guest_get_current_process_type_service(
+        cpu::XenonThreadState& state) noexcept {
+        state.gpr[3] = 1U; // X_PROCTYPE_USER, matching the retail kernel default.
     }
 
     [[nodiscard]] static std::string make_export_key(
