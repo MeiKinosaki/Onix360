@@ -2227,6 +2227,66 @@ int main() {
           s.srr0 == 0x6320U && !s.decrementer_interrupt_pending,
           "latched DEC interrupt is delivered after external interrupt");
 
+    // 64-bit integer multiply/divide subset. High-half multiplication uses
+    // portable 32-bit limbs and is therefore valid on MSVC as well as GCC/Clang.
+    s.reset(0x6400U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 2U;
+    check(execute(s, x_form(3, 4, 5, 233)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX - 1U,
+          "MULLD returns the low 64 bits without compiler-specific wide integers");
+    s.reset(0x6410U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = UINT64_MAX;
+    check(execute(s, x_form(3, 4, 5, 9)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX - 1U,
+          "MULHDU returns the unsigned high half of a 64-bit product");
+    s.reset(0x6420U);
+    s.gpr[4] = UINT64_MAX; // -1
+    s.gpr[5] = 3U;
+    check(execute(s, x_form(3, 4, 5, 73)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX,
+          "MULHD returns the signed high half of a negative product");
+    s.reset(0x6430U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(INT64_MIN);
+    s.gpr[5] = 2U;
+    check(execute(s, x_form(3, 4, 5, 73)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX,
+          "MULHD handles the most-negative signed operand without overflow");
+    s.reset(0x6440U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(INT64_MIN);
+    s.gpr[5] = UINT64_MAX; // -1
+    check(execute(s, x_form(3, 4, 5, 489)) == StepResult::Executed &&
+          s.gpr[3] == 0U,
+          "DIVD avoids signed overflow for INT64_MIN divided by -1");
+    s.reset(0x6450U);
+    s.gpr[4] = 100U;
+    s.gpr[5] = 9U;
+    check(execute(s, x_form(3, 4, 5, 489)) == StepResult::Executed &&
+          s.gpr[3] == 11U,
+          "DIVD performs signed doubleword division");
+    s.reset(0x6460U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 3U;
+    check(execute(s, x_form(3, 4, 5, 457)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX / 3U,
+          "DIVDU performs unsigned doubleword division");
+    s.reset(0x6470U);
+    s.gpr[4] = 99U;
+    s.gpr[5] = 0U;
+    s.xer = std::uint64_t{1} << 31U;
+    check(execute(s, x_form(3, 4, 5, 1001)) == StepResult::Executed &&
+          s.gpr[3] == 0U && (s.xer & (std::uint64_t{1} << 30U)) != 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "DIVDO reports divide-by-zero overflow and preserves sticky SO");
+    s.reset(0x6480U);
+    s.gpr[4] = 99U;
+    s.gpr[5] = 0U;
+    check(execute(s, x_form(3, 4, 5, 969)) == StepResult::Executed &&
+          s.gpr[3] == 0U &&
+          (s.xer & (std::uint64_t{1} << 30U)) != 0U,
+          "DIVDUO reports divide-by-zero overflow");
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
