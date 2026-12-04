@@ -355,6 +355,19 @@ public:
             service_id, guest_address, handler, ram);
     }
 
+    // ExGetXConfigSetting is used by retail titles during startup (for
+    // language, country and video configuration). It writes only to guest
+    // buffers validated through the active address space.
+    [[nodiscard]] bool register_xconfig_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram) {
+        if (!thread_ram_ || !thread_address_space_ || thread_ram_ != &ram)
+            return false;
+        return register_context_function_export(
+            "xboxkrnl.exe", 0x0010, service_id, guest_thunk,
+            &KernelRuntime::guest_xconfig_service, this, ram);
+    }
+
     [[nodiscard]] bool emit_trampoline(std::string library, std::uint16_t ordinal,
         std::uint16_t service_id, std::uint32_t guest_address,
         memory::PhysicalMemory& ram) {
@@ -628,6 +641,92 @@ private:
             static_cast<std::uint8_t>(value >> 8U),
             static_cast<std::uint8_t>(value)};
         return ram.write(physical, bytes) == memory::MemoryResult::Ok;
+    }
+
+    [[nodiscard]] static bool write_guest_bytes(
+        std::uint64_t guest_address, std::span<const std::uint8_t> bytes,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        if (guest_address == 0 || bytes.empty()) return false;
+        const auto translated = address_space.translate_range(
+            guest_address, bytes.size(), memory::Access::Write, ram);
+        if (translated.result == memory::MemoryResult::Ok)
+            return ram.write(translated.physical_address, bytes) == memory::MemoryResult::Ok;
+        if (ram.check_access(guest_address, bytes.size(), memory::Access::Write) ==
+            memory::MemoryResult::Ok)
+            return ram.write(guest_address, bytes) == memory::MemoryResult::Ok;
+        return false;
+    }
+
+    static void guest_xconfig_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& runtime = *static_cast<KernelRuntime*>(opaque);
+        if (!runtime.thread_ram_ || !runtime.thread_address_space_) {
+            state.gpr[3] = 0xC0000001U;
+            return;
+        }
+        const auto category = static_cast<std::uint16_t>(state.gpr[3]);
+        const auto setting = static_cast<std::uint16_t>(state.gpr[4]);
+        const auto buffer = static_cast<std::uint32_t>(state.gpr[5]);
+        const auto buffer_size = static_cast<std::uint16_t>(state.gpr[6]);
+        const auto required_size_ptr = static_cast<std::uint32_t>(state.gpr[7]);
+
+        std::array<std::uint8_t, 4> value{};
+        std::size_t value_size = 0;
+        if (category == 0x0002U && setting == 0x0002U) {
+            value = {0x00, 0x00, 0x10, 0x00}; // secured AV region
+            value_size = 4;
+        } else if (category == 0x0003U) {
+            switch (setting) {
+            case 0x0001: case 0x0002: case 0x0003: case 0x0004:
+            case 0x0005: case 0x0006: case 0x0007:
+            case 0x000C:
+                value_size = 4; // time-zone and retail flags default to zero
+                break;
+            case 0x0009:
+                value = {0x00, 0x00, 0x00, 0x09}; // Portuguese
+                value_size = 4;
+                break;
+            case 0x000A:
+                value = {0x00, 0x04, 0x00, 0x00}; // 480p/video flags
+                value_size = 4;
+                break;
+            case 0x000E:
+                value[0] = 13U; // Brazil
+                value_size = 1;
+                break;
+            default:
+                state.gpr[3] = 0xC000000FU; // STATUS_INVALID_PARAMETER_2
+                return;
+            }
+        } else {
+            state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER_1
+            return;
+        }
+
+        if (buffer == 0) {
+            if (buffer_size != 0) {
+                state.gpr[3] = 0xC000000DU; // invalid buffer argument
+                return;
+            }
+        } else {
+            if (buffer_size < value_size) {
+                state.gpr[3] = 0xC0000023U; // STATUS_BUFFER_TOO_SMALL
+                return;
+            }
+            if (!write_guest_bytes(buffer,
+                    std::span<const std::uint8_t>(value.data(), value_size),
+                    *runtime.thread_address_space_, *runtime.thread_ram_)) {
+                state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+                return;
+            }
+        }
+        if (required_size_ptr != 0 &&
+            !write_guest_u32(required_size_ptr, static_cast<std::uint32_t>(value_size),
+                *runtime.thread_address_space_, *runtime.thread_ram_)) {
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        state.gpr[3] = 0; // STATUS_SUCCESS
     }
 
     static void guest_create_thread_service(
