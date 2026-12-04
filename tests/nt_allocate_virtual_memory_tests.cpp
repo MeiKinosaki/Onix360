@@ -30,9 +30,9 @@ int main() {
     const auto check = [&](bool ok, const char* message) {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
-    memory::PhysicalMemory ram(0x30000);
+    memory::PhysicalMemory ram(0x50000);
     memory::AddressSpace address_space;
-    kernel::KernelHeap heap(ram, 0x10000, 0x20000);
+    kernel::KernelHeap heap(ram, 0x10000, 0x40000);
     kernel::KernelRuntime runtime;
     check(heap.valid(), "creates bounded virtual-memory backing heap");
     check(address_space.map_page(0x20000, 0x3000, 7U) == memory::MemoryResult::Ok,
