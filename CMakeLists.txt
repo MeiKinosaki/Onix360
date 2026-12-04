@@ -44,7 +44,7 @@ target_include_directories(onix360_cpu INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/inc
 target_link_libraries(onix360_cpu INTERFACE onix360_aes onix360_lzx)
 target_sources(onix360_cpu INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/audio/windows_pcm_output.cpp)
 if(WIN32)
-  target_link_libraries(onix360_cpu INTERFACE xinput9_1_0 winmm d3d11 dxgi)
+  target_link_libraries(onix360_cpu INTERFACE xinput9_1_0 winmm d3d11 d3d12 dxgi)
 endif()
 
 add_executable(onix360 src/main.cpp)
