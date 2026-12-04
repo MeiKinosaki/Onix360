@@ -76,6 +76,8 @@ public:
 
         D3D12_HEAP_PROPERTIES default_heap{};
         default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        default_heap.CreationNodeMask = 1;
+        default_heap.VisibleNodeMask = 1;
         D3D12_RESOURCE_DESC texture_desc{};
         texture_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         texture_desc.Width = width;
@@ -104,6 +106,8 @@ public:
 
         D3D12_HEAP_PROPERTIES upload_heap{};
         upload_heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+        upload_heap.CreationNodeMask = 1;
+        upload_heap.VisibleNodeMask = 1;
         D3D12_RESOURCE_DESC buffer_desc{};
         buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
         buffer_desc.Width = upload_size;
