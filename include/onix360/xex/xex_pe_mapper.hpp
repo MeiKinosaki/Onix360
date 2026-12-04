@@ -107,17 +107,24 @@ public:
             return fail(PeMapError::InvalidSectionTable);
         if (layout == PeImageLayout::Auto) {
             bool memory_image_ranges_fit = true;
+            bool raw_section_ranges_fit = true;
             for (std::uint16_t i = 0; i < section_count; ++i) {
                 const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
                 const auto virtual_address = le32(image, sh + 12);
+                const auto raw_offset = le32(image, sh + 20);
                 const auto raw_size = le32(image, sh + 16);
-                if (raw_size != 0 && !range(image.size(), virtual_address, raw_size)) {
-                    memory_image_ranges_fit = false;
-                    break;
+                if (raw_size != 0) {
+                    memory_image_ranges_fit = memory_image_ranges_fit &&
+                        range(image.size(), virtual_address, raw_size);
+                    raw_section_ranges_fit = raw_section_ranges_fit &&
+                        range(image.size(), raw_offset, raw_size);
                 }
             }
-            layout = memory_image_ranges_fit ? PeImageLayout::MemoryImage
-                                             : PeImageLayout::RawSections;
+            // If both representations are plausible, prefer conventional PE
+            // semantics. The XEX loader knows its transformed payload format
+            // and selects MemoryImage explicitly instead of guessing.
+            layout = memory_image_ranges_fit && !raw_section_ranges_fit
+                ? PeImageLayout::MemoryImage : PeImageLayout::RawSections;
         }
         if (physical_base > memory.size() || size_of_image > memory.size() - physical_base ||
             guest_image_base > std::numeric_limits<std::uint32_t>::max() - size_of_image)
