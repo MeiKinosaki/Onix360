@@ -311,7 +311,11 @@ int main() {
         xex_bytes, "synthetic-session-test.xex");
     if (!session_start || session.status() != machine::GameSession::Status::Running ||
         !session.core().guest_scheduler_enabled ||
-        session.core().state.pc != 0x82001000U) {
+        session.core().state.pc != 0x82001000U ||
+        session.core().state.gpr[1] == 0U ||
+        (session.core().state.gpr[1] & 15U) != 0U ||
+        !session.core().address_space.has_page_mapping(
+            session.core().state.gpr[1] - 16U)) {
         std::cerr << "GameSession failed to launch the validated synthetic XEX\\n";
         return EXIT_FAILURE;
     }
