@@ -625,13 +625,13 @@ private:
             state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
             return;
         }
-        const auto virtual_base64 = 0x90000000ULL +
+        // Xenia's Xbox 360 memory model allocates guest thread stacks in
+        // 0x70000000-0x7EFFFFFF. Keep stacks out of the XEX image windows
+        // (0x80000000/0x90000000) and the physical-memory aliases (>=0xA0000000).
+        const auto virtual_base64 = 0x70000000ULL +
             static_cast<std::uint64_t>(*physical_base);
-        // The 0x90000000-0x9FFFFFFF window is the modeled 4 KiB XEX
-        // virtual region. At 0xA0000000 the Xenon layout switches to
-        // physical aliases; do not accidentally install a thread stack there.
-        constexpr std::uint64_t stack_virtual_limit = 0xA0000000ULL;
-        if (virtual_base64 < 0x90000000ULL ||
+        constexpr std::uint64_t stack_virtual_limit = 0x7F000000ULL;
+        if (virtual_base64 < 0x70000000ULL ||
             virtual_base64 >= stack_virtual_limit ||
             stack_size > stack_virtual_limit - virtual_base64) {
             (void)runtime.thread_heap_->release(*physical_base);
