@@ -1,0 +1,86 @@
+#include "onix360/kernel/kernel_runtime.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+
+namespace {
+void put_be32(onix360::memory::PhysicalMemory& ram, std::uint64_t address,
+              std::uint32_t value) {
+    const std::array<std::uint8_t,4> bytes{
+        static_cast<std::uint8_t>(value >> 24U),
+        static_cast<std::uint8_t>(value >> 16U),
+        static_cast<std::uint8_t>(value >> 8U),
+        static_cast<std::uint8_t>(value)};
+    (void)ram.write(address, bytes);
+}
+std::uint32_t get_be32(onix360::memory::PhysicalMemory& ram, std::uint64_t address) {
+    std::array<std::uint8_t,4> bytes{};
+    if (ram.read(address, bytes) != onix360::memory::MemoryResult::Ok) return 0xFFFFFFFFU;
+    return (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+           (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+           (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+}
+}
+
+int main() {
+    using namespace onix360;
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+    memory::PhysicalMemory ram(0x30000);
+    memory::AddressSpace address_space;
+    kernel::KernelHeap heap(ram, 0x10000, 0x10000);
+    kernel::KernelRuntime runtime;
+    check(heap.valid(), "creates bounded virtual-memory backing heap");
+    check(address_space.map_page(0x20000, 0x3000, 7U) == memory::MemoryResult::Ok,
+          "maps guest thread exit thunk");
+    check(address_space.map_page(0x21000, 0x8000, 3U) == memory::MemoryResult::Ok,
+          "maps guest in/out parameter page");
+    check(runtime.register_kernel_thread_exports(heap, 20, 21, 0x4000,
+              0x20000, ram, address_space),
+          "initializes guest memory context through kernel thread exports");
+    check(runtime.register_nt_allocate_virtual_memory_export(
+              22, 0x5000, heap, ram, address_space),
+          "registers source-verified NtAllocateVirtualMemory export");
+    put_be32(ram, 0x8000, 0U);
+    put_be32(ram, 0x8004, 0x3000U);
+    cpu::XenonThreadState guest{};
+    guest.gpr[0] = 22;
+    guest.gpr[3] = 0x21000U;
+    guest.gpr[4] = 0x21004U;
+    guest.gpr[5] = 0x3000U;
+    guest.gpr[6] = 0x04U;
+    guest.gpr[7] = 0U;
+    check(runtime.dispatch(guest) && guest.gpr[3] == 0U,
+          "allocates and commits guest virtual memory successfully");
+    const auto base = get_be32(ram, 0x8000);
+    check(base == 0x70000000U && get_be32(ram, 0x8004) == 0x3000U,
+          "writes aligned base and rounded size back to guest pointers");
+    const auto translated = address_space.translate_range(
+        base, 0x3000, memory::Access::Write, ram);
+    check(translated.result == memory::MemoryResult::Ok,
+          "new guest virtual range translates to heap-backed physical pages");
+    std::array<std::uint8_t,4> zeroes{1,1,1,1};
+    check(translated.result == memory::MemoryResult::Ok &&
+          ram.read(translated.physical_address, zeroes) == memory::MemoryResult::Ok &&
+          zeroes == std::array<std::uint8_t,4>{0,0,0,0},
+          "new committed allocation is zero initialized");
+    const auto allocation_count = heap.allocation_count();
+    cpu::XenonThreadState invalid{};
+    invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
+    invalid.gpr[5] = 0x3000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
+    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC000000DU &&
+          heap.allocation_count() == allocation_count,
+          "rejects devkit debug-memory request without leaking pages");
+    cpu::XenonThreadState overlap{};
+    overlap.gpr[0] = 22; overlap.gpr[3] = 0x21000U; overlap.gpr[4] = 0x21004U;
+    overlap.gpr[5] = 0x3000U; overlap.gpr[6] = 0x04U; overlap.gpr[7] = 0U;
+    check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
+          heap.allocation_count() == allocation_count,
+          "rejects overlapping fixed-address allocation");
+    check(heap.validate(), "preserves kernel heap partition integrity");
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
