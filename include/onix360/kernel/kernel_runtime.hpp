@@ -820,16 +820,30 @@ private:
             state.gpr[3] = 0xC0000001U;
     }
 
+    [[nodiscard]] static constexpr bool is_supported_pool_type(
+        std::uint64_t pool_type) noexcept {
+        return pool_type == 0U || pool_type == 1U || pool_type == 2U ||
+               pool_type == 4U || pool_type == 5U || pool_type == 6U;
+    }
+    [[nodiscard]] static constexpr bool is_cache_aligned_pool_type(
+        std::uint64_t pool_type) noexcept {
+        return pool_type == 4U || pool_type == 5U || pool_type == 6U;
+    }
+
     [[nodiscard]] bool dispatch_service(std::uint16_t id,
         cpu::XenonThreadState& state) const noexcept {
         if (heap_ && id == allocate_pool_service_) {
             const auto pool_type = state.gpr[3];
             const auto bytes = state.gpr[4];
-            if (pool_type > 1U || bytes > UINT32_MAX) {
+            // Xbox pool types 0,1,2,4,5,6 are supported by the unified guest
+            // RAM allocator. Type 3 is reserved and 7 is the MaxPoolType
+            // sentinel. Cache-aligned variants require a cache-line boundary.
+            if (!is_supported_pool_type(pool_type) || bytes == 0 || bytes > UINT32_MAX) {
                 state.gpr[3] = 0;
                 return true;
             }
-            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), 16);
+            const auto alignment = is_cache_aligned_pool_type(pool_type) ? 128U : 16U;
+            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), alignment);
             state.gpr[3] = result ? *result : 0U;
             return true;
         }
@@ -837,16 +851,30 @@ private:
             id == *tagged_allocate_pool_service_) {
             const auto pool_type = state.gpr[3];
             const auto bytes = state.gpr[4];
-            // r5 carries the caller's pool tag. It is currently accepted but
-            // not retained; unsupported pool types fail safely with NULL.
-            if (pool_type > 1U || bytes == 0 || bytes > UINT32_MAX) {
+            if (!is_supported_pool_type(pool_type) || bytes == 0 || bytes > UINT32_MAX) {
                 state.gpr[3] = 0;
                 return true;
             }
-            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), 16);
-            if (result) tagged_allocations_.emplace(*result,
-                std::pair<std::uint32_t,std::uint32_t>{static_cast<std::uint32_t>(bytes), state.gpr[5]});
-            state.gpr[3] = result ? *result : 0U;
+            const auto alignment = is_cache_aligned_pool_type(pool_type) ? 128U : 16U;
+            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), alignment);
+            if (!result) {
+                state.gpr[3] = 0;
+                return true;
+            }
+            try {
+                if (!tagged_allocations_.emplace(*result,
+                    std::pair<std::uint32_t,std::uint32_t>{
+                        static_cast<std::uint32_t>(bytes), state.gpr[5]}).second) {
+                    (void)heap_->release(*result);
+                    state.gpr[3] = 0;
+                    return true;
+                }
+            } catch (...) {
+                (void)heap_->release(*result);
+                state.gpr[3] = 0;
+                return true;
+            }
+            state.gpr[3] = *result;
             return true;
         }
         if (heap_ && id == free_pool_service_) {
