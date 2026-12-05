@@ -987,20 +987,9 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 else if (d.xo == 456U) rounded = std::ceil(source);
                 else if (d.xo == 488U) rounded = std::floor(source);
                 else {
-                    switch (state.fpscr & 3U) {
-                    case 0U: {
-                        const double lower = std::floor(source);
-                        const double fraction = source - lower;
-                        if (fraction < 0.5) rounded = lower;
-                        else if (fraction > 0.5) rounded = lower + 1.0;
-                        else rounded = std::fmod(lower, 2.0) == 0.0
-                            ? lower : lower + 1.0;
-                        break;
-                    }
-                    case 1U: rounded = std::trunc(source); break;
-                    case 2U: rounded = std::ceil(source); break;
-                    case 3U: rounded = std::floor(source); break;
-                    }
+                    // FRIN is round-to-nearest with halfway cases away from
+                    // zero; unlike FCTID/FCTIW, it does not use FPSCR[RN].
+                    rounded = std::round(source);
                 }
             }
             state.fpr[d.rt] = std::bit_cast<std::uint64_t>(rounded);
