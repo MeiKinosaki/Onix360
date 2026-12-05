@@ -52,6 +52,13 @@ int main() {
     check(factory_fallback && factory_fallback.selected == RendererBackend::Software &&
           factory_fallback.fallback,
           "renderer factory falls back to software for unavailable Vulkan backend");
+    auto factory_automatic = create_renderer(RendererBackend::Automatic, 2, 2);
+    check(factory_automatic,
+          "automatic renderer factory always returns an initialized backend");
+    check(factory_automatic.selected == RendererBackend::Software ||
+          factory_automatic.selected == RendererBackend::Direct3D11 ||
+          factory_automatic.selected == RendererBackend::Direct3D12,
+          "automatic renderer factory selects only implemented backends");
     SoftwareRendererBackend software;
     check(software.backend() == RendererBackend::Software,
           "software presentation adapter identifies its backend");
