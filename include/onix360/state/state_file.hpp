@@ -29,7 +29,7 @@ struct Snapshot {
 };
 class StateFile {
 public:
- static constexpr std::uint32_t kVersion=5;
+ static constexpr std::uint32_t kVersion=7;
  static constexpr std::uint32_t kMaxAddressMappings=1U<<20U;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
@@ -38,7 +38,7 @@ public:
   if(!snapshot.page_permissions.empty()&&snapshot.page_permissions.size()!=page_count)return fail(error,"RAM page-permission count does not match RAM size");
   for(const auto permission:snapshot.page_permissions)if((permission&0xF8U)!=0U)return fail(error,"invalid RAM page permissions");
   std::vector<std::uint8_t> payload;
-  payload.reserve(kCpuV2Bytes+snapshot.ram.size()+page_count);
+  payload.reserve(kCpuV3Bytes+snapshot.ram.size()+page_count);
   for(auto v:snapshot.cpu.gpr)put64(payload,v);
   for(auto v:snapshot.cpu.fpr)put64(payload,v);
   for(const auto& reg:snapshot.cpu.vr)for(auto lane:reg.lane)put32(payload,lane);
@@ -48,7 +48,7 @@ public:
   put64(payload,snapshot.cpu.srr1);put64(payload,snapshot.cpu.dar);
   put64(payload,snapshot.cpu.reservation_address);
   put64(payload,snapshot.cpu.timebase_ticks);
-  put32(payload,snapshot.cpu.cr);put32(payload,snapshot.cpu.fpscr);
+  put32(payload,snapshot.cpu.cr);put32(payload,snapshot.cpu.fpscr);put32(payload,snapshot.cpu.vscr);
   for(auto v:snapshot.cpu.segment_registers)put32(payload,v);
   put32(payload,snapshot.cpu.decrementer);put32(payload,snapshot.cpu.exception_vector);
   put8(payload,snapshot.cpu.exception_pending);
@@ -87,9 +87,9 @@ public:
    put8(payload,sch.current.has_value());if(sch.current)put32(payload,*sch.current);
    const auto& sync=k.synchronization;put32(payload,sync.next_id);
    put32(payload,static_cast<std::uint32_t>(sync.events.size()));
-   for(const auto& e:sync.events){if(e.waiters.size()>sch.threads.size())return fail(error,"too many event waiters");put32(payload,e.id);put8(payload,e.manual_reset);put8(payload,e.signaled);put32(payload,static_cast<std::uint32_t>(e.waiters.size()));for(auto id:e.waiters)put32(payload,id);}
+   for(const auto& e:sync.events){if(e.waiters.size()+e.granted_waiters.size()>sch.threads.size())return fail(error,"too many event waiters");put32(payload,e.id);put8(payload,e.manual_reset);put8(payload,e.signaled);put32(payload,static_cast<std::uint32_t>(e.waiters.size()));for(auto id:e.waiters)put32(payload,id);put32(payload,static_cast<std::uint32_t>(e.granted_waiters.size()));for(auto id:e.granted_waiters)put32(payload,id);}
    put32(payload,static_cast<std::uint32_t>(sync.semaphores.size()));
-   for(const auto& sem:sync.semaphores){if(sem.waiters.size()>sch.threads.size())return fail(error,"too many semaphore waiters");put32(payload,sem.id);put32(payload,sem.count);put32(payload,sem.maximum_count);put32(payload,static_cast<std::uint32_t>(sem.waiters.size()));for(auto id:sem.waiters)put32(payload,id);}
+   for(const auto& sem:sync.semaphores){if(sem.waiters.size()+sem.granted_waiters.size()>sch.threads.size())return fail(error,"too many semaphore waiters");put32(payload,sem.id);put32(payload,sem.count);put32(payload,sem.maximum_count);put32(payload,static_cast<std::uint32_t>(sem.waiters.size()));for(auto id:sem.waiters)put32(payload,id);put32(payload,static_cast<std::uint32_t>(sem.granted_waiters.size()));for(auto id:sem.granted_waiters)put32(payload,id);}
   }
   std::ofstream out(path,std::ios::binary|std::ios::trunc);
   if(!out)return fail(error,"cannot create save-state file");
@@ -105,13 +105,15 @@ public:
   std::uint32_t version=0;std::uint64_t ram_size=0,payload_size=0,expected=0;
   if(!read32(in,version)||!read64(in,ram_size)||!read64(in,payload_size)||!read64(in,expected))return fail(error,"truncated save-state header");
   if(version<1U||version>kVersion)return fail(error,"unsupported save-state version");
-  const std::uint64_t cpu_bytes=version==1U?kCpuV1Bytes:kCpuV2Bytes;
+  const std::uint64_t cpu_bytes=version==1U?kCpuV1Bytes:(version>=6U?kCpuV3Bytes:kCpuV2Bytes);
   if(ram_size>kMaxRamBytes)return fail(error,"RAM snapshot exceeds safety limit");
   const std::uint64_t page_count=(ram_size+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
   const std::uint64_t legacy_size=cpu_bytes+ram_size+(version>=3U?page_count:0U);
   const std::uint64_t max_v4_size=legacy_size+4ULL+static_cast<std::uint64_t>(kMaxAddressMappings)*17ULL+8ULL*26ULL+4ULL+8ULL+4ULL;
   const std::uint64_t max_v5_size=max_v4_size+256ULL*1024ULL*1024ULL;
-  if((version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size)))return fail(error,"invalid save-state payload size");
+  const std::uint64_t max_v6_size=max_v5_size+4ULL+65536ULL*4ULL;
+  const std::uint64_t max_v7_size=max_v6_size+2ULL*65536ULL*4ULL;
+  if((version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size))||(version==6U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v6_size))||(version==7U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v7_size)))return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
   if(in.gcount()!=static_cast<std::streamsize>(payload.size()))return fail(error,"truncated save-state payload");
@@ -133,7 +135,7 @@ public:
    candidate.cpu.srr1=get64(payload,p);candidate.cpu.dar=get64(payload,p);
    candidate.cpu.reservation_address=get64(payload,p);
    candidate.cpu.timebase_ticks=get64(payload,p);
-   candidate.cpu.cr=get32(payload,p);candidate.cpu.fpscr=get32(payload,p);
+   candidate.cpu.cr=get32(payload,p);candidate.cpu.fpscr=get32(payload,p);if(version>=6U)candidate.cpu.vscr=get32(payload,p);
    for(auto& v:candidate.cpu.segment_registers)v=get32(payload,p);
    candidate.cpu.decrementer=get32(payload,p);
    candidate.cpu.exception_vector=get32(payload,p);
@@ -181,14 +183,14 @@ public:
     if(p+16U>payload.size())return fail(error,"truncated scheduler snapshot");
     const auto capacity=get64(payload,p);if(capacity>65536U)return fail(error,"scheduler capacity exceeds limit");sch.capacity=static_cast<std::size_t>(capacity);sch.next_id=get32(payload,p);
     const auto count=get32(payload,p);if(count>sch.capacity||static_cast<std::uint64_t>(count)*8ULL>payload.size()-p)return fail(error,"invalid scheduler thread count");
-    sch.threads.reserve(count);for(std::uint32_t i=0;i<count;++i){if(p+6U>payload.size())return fail(error,"truncated scheduler thread");kernel::KernelThread t;t.id=get32(payload,p);t.priority=get8(payload,p);t.status=static_cast<kernel::ThreadStatus>(get8(payload,p));if(!get_thread_state(payload,p,t.context))return fail(error,"truncated guest thread context");sch.threads.push_back(std::move(t));}
+    sch.threads.reserve(count);for(std::uint32_t i=0;i<count;++i){if(p+6U>payload.size())return fail(error,"truncated scheduler thread");kernel::KernelThread t;t.id=get32(payload,p);t.priority=get8(payload,p);t.status=static_cast<kernel::ThreadStatus>(get8(payload,p));if(!get_thread_state(payload,p,t.context,version>=6U))return fail(error,"truncated guest thread context");sch.threads.push_back(std::move(t));}
     if(p+4U>payload.size())return fail(error,"truncated ready queue");const auto ready=get32(payload,p);if(ready>count||static_cast<std::uint64_t>(ready)*4ULL>payload.size()-p)return fail(error,"invalid ready queue size");for(std::uint32_t i=0;i<ready;++i)sch.ready_order.push_back(get32(payload,p));
     if(p>=payload.size())return fail(error,"truncated current thread flag");if(get8(payload,p)){if(p+4U>payload.size())return fail(error,"truncated current thread");sch.current=get32(payload,p);}
     if(p+8U>payload.size())return fail(error,"truncated synchronization snapshot");auto& sync=k.synchronization;sync.next_id=get32(payload,p);
     const auto events=get32(payload,p);if(events>65536U)return fail(error,"too many kernel events");
-    for(std::uint32_t i=0;i<events;++i){if(p+10U>payload.size())return fail(error,"truncated event");kernel::KernelSynchronization::EventSnapshot e;e.id=get32(payload,p);e.manual_reset=get8(payload,p)!=0;e.signaled=get8(payload,p)!=0;const auto waiters=get32(payload,p);if(waiters>count||static_cast<std::uint64_t>(waiters)*4ULL>payload.size()-p)return fail(error,"invalid event waiter count");for(std::uint32_t n=0;n<waiters;++n)e.waiters.push_back(get32(payload,p));sync.events.push_back(std::move(e));}
+    for(std::uint32_t i=0;i<events;++i){if(p+10U>payload.size())return fail(error,"truncated event");kernel::KernelSynchronization::EventSnapshot e;e.id=get32(payload,p);e.manual_reset=get8(payload,p)!=0;e.signaled=get8(payload,p)!=0;const auto waiters=get32(payload,p);if(waiters>count||static_cast<std::uint64_t>(waiters)*4ULL>payload.size()-p)return fail(error,"invalid event waiter count");for(std::uint32_t n=0;n<waiters;++n)e.waiters.push_back(get32(payload,p));if(version>=7U){if(p+4U>payload.size())return fail(error,"truncated event granted-waiter count");const auto granted=get32(payload,p);if(granted>count-waiters||static_cast<std::uint64_t>(granted)*4ULL>payload.size()-p)return fail(error,"invalid event granted-waiter count");for(std::uint32_t n=0;n<granted;++n)e.granted_waiters.push_back(get32(payload,p));}sync.events.push_back(std::move(e));}
     if(p+4U>payload.size())return fail(error,"truncated semaphore count");const auto semaphores=get32(payload,p);if(semaphores>65536U)return fail(error,"too many kernel semaphores");
-    for(std::uint32_t i=0;i<semaphores;++i){if(p+16U>payload.size())return fail(error,"truncated semaphore");kernel::KernelSynchronization::SemaphoreSnapshot sem;sem.id=get32(payload,p);sem.count=get32(payload,p);sem.maximum_count=get32(payload,p);const auto waiters=get32(payload,p);if(waiters>count||static_cast<std::uint64_t>(waiters)*4ULL>payload.size()-p)return fail(error,"invalid semaphore waiter count");for(std::uint32_t n=0;n<waiters;++n)sem.waiters.push_back(get32(payload,p));sync.semaphores.push_back(std::move(sem));}
+    for(std::uint32_t i=0;i<semaphores;++i){if(p+16U>payload.size())return fail(error,"truncated semaphore");kernel::KernelSynchronization::SemaphoreSnapshot sem;sem.id=get32(payload,p);sem.count=get32(payload,p);sem.maximum_count=get32(payload,p);const auto waiters=get32(payload,p);if(waiters>count||static_cast<std::uint64_t>(waiters)*4ULL>payload.size()-p)return fail(error,"invalid semaphore waiter count");for(std::uint32_t n=0;n<waiters;++n)sem.waiters.push_back(get32(payload,p));if(version>=7U){if(p+4U>payload.size())return fail(error,"truncated semaphore granted-waiter count");const auto granted=get32(payload,p);if(granted>count-waiters||static_cast<std::uint64_t>(granted)*4ULL>payload.size()-p)return fail(error,"invalid semaphore granted-waiter count");for(std::uint32_t n=0;n<granted;++n)sem.granted_waiters.push_back(get32(payload,p));}sync.semaphores.push_back(std::move(sem));}
     kernel::KernelRuntime validator;if(!validator.restore_snapshot(k))return fail(error,"invalid kernel runtime snapshot");candidate.kernel=std::move(k);
    }
   }
@@ -245,19 +247,21 @@ private:
  static constexpr std::uint64_t kCpuV1Bytes=32ULL*8+5ULL*8+4+4;
  static constexpr std::uint64_t kCpuV2Bytes=32ULL*8+32ULL*8+128ULL*16+
      10ULL*8+4+4+16ULL*4+4+4+4;
+ static constexpr std::uint64_t kCpuV3Bytes=kCpuV2Bytes+4ULL;
  static void put_thread_state(std::vector<std::uint8_t>& b,const cpu::XenonThreadState& c){
   for(auto v:c.gpr)put64(b,v);for(auto v:c.fpr)put64(b,v);for(const auto& r:c.vr)for(auto v:r.lane)put32(b,v);
   put64(b,c.pc);put64(b,c.lr);put64(b,c.ctr);put64(b,c.xer);put32(b,c.cr);put64(b,c.msr);
-  for(auto v:c.segment_registers)put32(b,v);put32(b,c.fpscr);put64(b,c.srr0);put64(b,c.srr1);put64(b,c.dar);
+  for(auto v:c.segment_registers)put32(b,v);put32(b,c.fpscr);put32(b,c.vscr);put64(b,c.srr0);put64(b,c.srr1);put64(b,c.dar);
   put8(b,c.exception_pending);put8(b,c.external_interrupt_pending);put8(b,c.decrementer_interrupt_pending);put8(b,c.reservation_valid);
   put64(b,c.reservation_address);put32(b,c.decrementer);put64(b,c.timebase_ticks);put32(b,c.exception_vector);
  }
- static bool get_thread_state(const std::vector<std::uint8_t>& b,std::size_t& p,cpu::XenonThreadState& c){
-  constexpr std::size_t bytes=32U*8U+32U*8U+128U*16U+4U*8U+4U+8U+16U*4U+4U+3U*8U+4U+8U+4U+8U+4U;
+ static bool get_thread_state(const std::vector<std::uint8_t>& b,std::size_t& p,cpu::XenonThreadState& c,bool has_vscr){
+  constexpr std::size_t base_bytes=32U*8U+32U*8U+128U*16U+4U*8U+4U+8U+16U*4U+4U+3U*8U+4U+8U+4U+8U+4U;
+  const std::size_t bytes=base_bytes+(has_vscr?4U:0U);
   if(p>b.size()||bytes>b.size()-p)return false;
   for(auto& v:c.gpr)v=get64(b,p);for(auto& v:c.fpr)v=get64(b,p);for(auto& r:c.vr)for(auto& v:r.lane)v=get32(b,p);
   c.pc=get64(b,p);c.lr=get64(b,p);c.ctr=get64(b,p);c.xer=get64(b,p);c.cr=get32(b,p);c.msr=get64(b,p);
-  for(auto& v:c.segment_registers)v=get32(b,p);c.fpscr=get32(b,p);c.srr0=get64(b,p);c.srr1=get64(b,p);c.dar=get64(b,p);
+  for(auto& v:c.segment_registers)v=get32(b,p);c.fpscr=get32(b,p);if(has_vscr)c.vscr=get32(b,p);c.srr0=get64(b,p);c.srr1=get64(b,p);c.dar=get64(b,p);
   c.exception_pending=get8(b,p)!=0;c.external_interrupt_pending=get8(b,p)!=0;c.decrementer_interrupt_pending=get8(b,p)!=0;c.reservation_valid=get8(b,p)!=0;
   c.reservation_address=get64(b,p);c.decrementer=get32(b,p);c.timebase_ticks=get64(b,p);c.exception_vector=get32(b,p);return true;
  }

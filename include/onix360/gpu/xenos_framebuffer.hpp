@@ -17,8 +17,19 @@ public:
         if(width==0||height==0||width>1920||height>1080) return false;
         const std::uint64_t count=static_cast<std::uint64_t>(width)*height;
         if(count>std::numeric_limits<std::size_t>::max()/sizeof(std::uint32_t)) return false;
-        width_=width;height_=height;
-        pixels_.assign(static_cast<std::size_t>(count),0xFF000000U);
+        // Keep the previous framebuffer intact if allocation fails. This is
+        // important on low-memory hosts: dimensions must never describe a
+        // buffer that was only partially replaced.
+        try {
+            std::vector<std::uint32_t> replacement(
+                static_cast<std::size_t>(count), 0xFF000000U);
+            pixels_.swap(replacement);
+        } catch (...) {
+            return false;
+        }
+        width_ = width;
+        height_ = height;
+        front_buffer_.clear();
         ++generation_;
         return true;
     }
@@ -89,8 +100,17 @@ public:
         return true;
     }
     [[nodiscard]] bool present() {
-        if(pixels_.empty()) return false;
-        front_buffer_=pixels_;++present_count_;return true;
+        if (pixels_.empty()) return false;
+        // Build the next front buffer separately so an allocation failure
+        // cannot destroy the last successfully presented frame.
+        try {
+            std::vector<std::uint32_t> next_front(pixels_);
+            front_buffer_.swap(next_front);
+        } catch (...) {
+            return false;
+        }
+        ++present_count_;
+        return true;
     }
     [[nodiscard]] const std::vector<std::uint32_t>& pixels() const noexcept{return pixels_;}
     [[nodiscard]] const std::vector<std::uint32_t>& front_buffer() const noexcept{return front_buffer_;}

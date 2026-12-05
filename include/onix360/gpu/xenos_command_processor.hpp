@@ -24,12 +24,14 @@ struct Pm4PacketView {
     bool predicate{};
     std::span<const std::uint32_t> payload{};
     std::size_t dword_count{}; // Header plus payload.
+    bool one_register_write{}; // Type-0 ONE_REG_WR: repeat the same MMIO index.
 };
 
 class XenosCommandProcessor {
 public:
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
+    static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -38,9 +40,18 @@ public:
         return framebuffer_.resize(width, height);
     }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
+        // Predicated PM4 execution depends on GPU predicate state. Until that
+        // state is modeled, fail closed instead of executing commands whose
+        // condition has not been evaluated.
+        if (packet.predicate) return false;
+        if (packet.type == Pm4PacketType::Type2)
+            return packet.payload.empty() && packet.dword_count == 1U;
+        if (packet.dword_count != packet.payload.size() + 1U) return false;
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
-        if (packet.type == Pm4PacketType::Type2) return packet.payload.empty();
         if (packet.type != Pm4PacketType::Type3) return false;
+        // Native PM4 NOP is a legal padding/no-operation packet. Its payload
+        // is ignored by hardware; no framebuffer or register state is changed.
+        if (packet.opcode == native_pm4_nop_opcode) return true;
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
             return true;
@@ -79,12 +90,19 @@ public:
     // intentionally a bounded software model; device-specific side effects
     // are added only when their Xenos register semantics are implemented.
     [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
-        if (packet.type != Pm4PacketType::Type0 || packet.payload.empty() ||
-            packet.register_index >= registers_.size() ||
-            packet.payload.size() > registers_.size() - packet.register_index)
+        if (packet.type != Pm4PacketType::Type0 || packet.predicate ||
+            packet.dword_count != packet.payload.size() + 1U ||
+            packet.payload.empty() || packet.register_index >= registers_.size() ||
+            (!packet.one_register_write &&
+             packet.payload.size() > registers_.size() - packet.register_index))
             return false;
-        for (std::size_t i = 0; i < packet.payload.size(); ++i)
-            registers_[packet.register_index + i] = packet.payload[i];
+        if (packet.one_register_write) {
+            for (const auto value : packet.payload)
+                registers_[packet.register_index] = value;
+        } else {
+            for (std::size_t i = 0; i < packet.payload.size(); ++i)
+                registers_[packet.register_index + i] = packet.payload[i];
+        }
         return true;
     }
 
@@ -100,10 +118,19 @@ public:
         if (raw_type == 1U) return Pm4DecodeResult::UnsupportedPacketType;
 
         if (raw_type == 2U) {
+            // Type-2 is the one-dword NOP/padding packet. Its remaining
+            // header bits are reserved and must not be silently discarded.
+            if (header != 0x80000000U)
+                return Pm4DecodeResult::UnsupportedPacketType;
             packet = {Pm4PacketType::Type2, 0, 0, false, {}, 1};
             ++cursor;
             return Pm4DecodeResult::Ok;
         }
+
+        // Type-3 reserves bits 7:1; only bit 0 is the predicate flag.
+        // Reject malformed headers before consuming any payload.
+        if (raw_type == 3U && (header & 0x000000FEU) != 0U)
+            return Pm4DecodeResult::UnsupportedPacketType;
 
         const std::size_t encoded_count =
             static_cast<std::size_t>((header >> 16U) & 0x3FFFU);
@@ -115,7 +142,8 @@ public:
         if (raw_type == 0U) {
             packet = {Pm4PacketType::Type0, 0,
                       static_cast<std::uint16_t>(header & 0x7FFFU), false,
-                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U};
+                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U,
+                      (header & 0x00008000U) != 0U};
         } else {
             packet = {Pm4PacketType::Type3,
                       static_cast<std::uint8_t>((header >> 8U) & 0xFFU), 0,

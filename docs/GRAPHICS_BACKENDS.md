@@ -1,0 +1,94 @@
+# Onix360 — backends gráficos da Xenos
+
+## Objetivo e requisitos mínimos
+
+O renderer da Xenos deve poder usar quatro APIs host independentes, sem alterar a semântica observável da GPU Xbox 360:
+
+- **Vulkan 1.2** — backend prioritário para controle explícito de recursos, sincronização e submissão de comandos.
+- **OpenGL 4.6 Core** — backend alternativo para sistemas/drivers nos quais Vulkan não esteja disponível.
+- **Direct3D 12** — backend nativo adicional para controle explícito de filas, recursos e sincronização.
+- **Direct3D 11** — backend já existente a preservar durante a migração.
+
+A seleção padrão será **Automático**. A configuração manual deve permitir Vulkan 1.2, OpenGL 4.6, Direct3D 12 e Direct3D 11. Se a API solicitada não estiver disponível, a interface deve informar a causa e aplicar o fallback configurado; nunca deve anunciar uma API como disponível apenas porque existe um enum ou uma opção de menu.
+
+## Separação obrigatória de responsabilidades
+
+A implementação deve manter uma camada comum independente da API host:
+
+1. **Xenos command processor:** decodifica pacotes PM4, valida tamanhos/endereços e atualiza o estado guest.
+2. **Xenos resource model:** representa formatos, tiling/swizzle, render targets, texturas, vertex fetch e sincronização conforme a semântica do console.
+3. **Shader translation:** traduz os shaders Xenos para uma representação intermediária comum e, depois, para o formato do backend. Não substituir shaders guest por shaders de teste.
+4. **Renderer backend:** aloca recursos host, cria pipelines, executa operações traduzidas e apresenta o frame.
+5. **Presentation/window:** controla swapchain/contexto, resize, VSync e tratamento de perda/recriação do dispositivo.
+
+Nenhum backend pode interpretar diretamente extensões privadas de teste como se fossem comandos PM4 reais.
+
+## Requisitos do backend Vulkan 1.2
+
+- Verificar loader, versão de instância e versão da physical device; exigir suporte efetivo a Vulkan 1.2.
+- Enumerar physical devices, filas gráficas, formatos e limites relevantes; expor nome do dispositivo e driver.
+- Criar instance, logical device, queue, surface e swapchain com tratamento de resize e perda de superfície.
+- Implementar alocação e ciclo de vida de buffers/imagens, views, samplers, descriptor sets, pipelines e command buffers.
+- Implementar barreiras, semáforos/fences e sincronização sem reutilização prematura de recursos.
+- Tratar ausência de memória de vídeo/host com fallback e liberação determinística.
+- Validar shader modules e pipelines; erros de compilação devem gerar diagnóstico legível.
+
+## Requisitos do backend Direct3D 12
+
+- Criar dispositivo D3D12 e verificar nível de recurso, filas e capacidades da GPU.
+- Criar command queue, command allocator/list e fence; sincronizar antes de reutilizar recursos.
+- Gerenciar heaps, buffers e texturas com estados explícitos e transições corretas.
+- Implementar upload de texturas com footprints alinhados e buffers de upload persistentes/reutilizáveis.
+- Criar descriptor heaps, root signatures e PSO para os shaders traduzidos da Xenos.
+- Implementar swapchain DXGI, resize, VSync, tratamento de device-removed e recuperação/fallback.
+- Evitar espera de CPU por frame na implementação final; usar frames em voo e fences por slot.
+
+## Requisitos do backend OpenGL 4.6
+
+- Criar contexto **OpenGL 4.6 Core Profile** e confirmar versão real após a criação.
+- Consultar extensões/limites necessários; não assumir que contexto criado equivale a suporte completo.
+- Implementar recursos de buffer/textura, framebuffer objects, samplers, shader/program pipeline e sincronização.
+- Controlar estado explícito do contexto para evitar vazamento de estado entre etapas.
+- Tratar perda/recriação do contexto e falhas de alocação com mensagens claras.
+
+## Configuração e fallback
+
+Opções previstas no menu gráfico:
+
+- Backend: Automático / Vulkan 1.2 / OpenGL 4.6 / Direct3D 12 / Direct3D 11.
+- VSync e modo de apresentação.
+- Resolução e escala de saída.
+- Qualidade de textura e filtros.
+- Cache de shaders e compilação assíncrona.
+- Limite de memória/cache de GPU.
+- Nome da GPU, versão da API e driver ativo.
+
+O modo Automático deve selecionar apenas entre backends efetivamente compilados e inicializados. A preferência inicial será Vulkan 1.2, Direct3D 12, Direct3D 11, OpenGL 4.6 e, por último, renderer de software; a ordem final pode ser ajustada por compatibilidade medida. Um backend que falhar ao criar dispositivo/contexto deve ser removido da seleção da sessão atual e o fallback deve ser registrado.
+
+## Critérios de conclusão por backend
+
+Um backend só pode ser marcado como implementado quando todos os itens aplicáveis forem demonstrados:
+
+1. Dependência/loader detectado no CMake sem tornar a API obrigatória para todos os builds.
+2. Código nativo de criação de dispositivo/contexto e apresentação integrado à fábrica.
+3. Testes de detecção de capacidade e seleção/fallback.
+4. Teste de criação e destruição repetida de dispositivo/contexto.
+5. Teste de upload/apresentação de frame off-screen e resize.
+6. Teste de sincronização e tratamento de erro/perda do dispositivo.
+7. Teste de referência para recursos e shaders Xenos traduzidos.
+8. Build e testes aprovados em CI para a plataforma correspondente.
+
+Um teste de framebuffer sintético ou a seleção de um enum não comprova execução correta de comandos Xenos nem compatibilidade com jogos.
+
+## Estado auditado nesta revisão
+
+- A interface comum `IRendererBackend`, a fábrica e a política de seleção existem.
+- O renderer de software existe.
+- O código D3D11 cria dispositivo e textura off-screen; o próprio código ainda não implementa swapchain/apresentação na janela nem tradução de shaders Xenos.
+- D3D12 possui implementação inicial de dispositivo, fila direta, command list, fence e upload de frame para textura off-screen; swapchain e integração de shaders Xenos ainda estão pendentes e a build ainda precisa ser validada.
+- **Vulkan 1.2: não implementado/não validado.**
+- **OpenGL 4.6: não implementado/não validado.**
+- O CMake vincula D3D12 no Windows; Vulkan e OpenGL ainda não estão localizados nem vinculados.
+- Não há comprovação de que a opção gráfica do menu controle backends nativos Vulkan/OpenGL.
+
+Esses estados só mudam após código, build e testes comprovados. A adição deste documento registra requisitos e não altera o estado de implementação.

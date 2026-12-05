@@ -1,0 +1,499 @@
+#pragma once
+
+#include "onix360/kernel/kernel_runtime.hpp"
+#include "onix360/machine/xenon_core.hpp"
+#include "onix360/machine/performance_controller.hpp"
+#include "onix360/memory/physical_memory.hpp"
+#include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/state/state_file.hpp"
+#include "onix360/disc/iso_image.hpp"
+#include "onix360/storage/content_loader.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <atomic>
+#include <filesystem>
+#include <memory>
+#include <limits>
+#include <optional>
+#include <span>
+
+namespace onix360::machine {
+
+// Owns the guest RAM and the Xenon execution context for one independently
+// selected XEX. The retail console memory size is retained, while allocation
+// is deferred until a user actually starts a title.
+class GameSession {
+public:
+    static constexpr std::size_t kGuestRamSize = 512U * 1024U * 1024U;
+    static constexpr std::uint64_t kPhysicalImageBase = 0x00100000U;
+    static constexpr std::uint32_t kGuestImageBase = 0x82000000U;
+    static constexpr std::size_t kDefaultInstructionBudget = 20000U;
+    // Keep kernel allocations at the top of guest RAM, away from the normal
+    // low-address XEX image load region. The loader's final page map is checked
+    // before the guest is allowed to execute.
+    static constexpr std::uint32_t kKernelHeapBase = 0x1F000000U;
+    static constexpr std::uint32_t kKernelHeapSize = 0x01000000U;
+
+    [[nodiscard]] static bool image_mappings_overlap_kernel_heap(
+        std::span<const memory::AddressSpace::PageMapping> mappings) noexcept {
+        constexpr std::uint64_t page_size = memory::AddressSpace::page_size;
+        constexpr std::uint64_t heap_begin = kKernelHeapBase;
+        constexpr std::uint64_t heap_end =
+            static_cast<std::uint64_t>(kKernelHeapBase) + kKernelHeapSize;
+        for (const auto& mapping : mappings) {
+            if (mapping.physical_address >
+                (std::numeric_limits<std::uint64_t>::max)() - page_size)
+                return true;
+            const auto page_end = mapping.physical_address + page_size;
+            if (mapping.physical_address < heap_end && heap_begin < page_end)
+                return true;
+        }
+        return false;
+    }
+
+    enum class Status : std::uint8_t {
+        Stopped,
+        Running,
+        LoadFailed,
+        LaunchFailed,
+        GuestStopped,
+    };
+
+    struct StartResult {
+        Status status{Status::LoadFailed};
+        xex::LoadError load_error{xex::LoadError::None};
+        xex::LoadDiagnostics diagnostics{};
+        LaunchResult launch_result{LaunchResult::EntryPointNotExecutable};
+        storage::StfsParseError package_error{storage::StfsParseError::None};
+        [[nodiscard]] explicit operator bool() const noexcept {
+            return status == Status::Running;
+        }
+    };
+
+    [[nodiscard]] StartResult start_xex(const std::filesystem::path& path) {
+        xex::FullXexImage image{};
+        StartResult result{};
+        result.load_error = xex::XexImageLoader::read_complete_diagnostic(
+            path, image, result.diagnostics);
+        if (result.load_error != xex::LoadError::None) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+        return start_loaded_image(image, path, result);
+    }
+
+    [[nodiscard]] StartResult start_xex_bytes(
+        const std::vector<std::uint8_t>& bytes,
+        const std::filesystem::path& source_label = {}) {
+        xex::FullXexImage image{};
+        StartResult result{};
+        result.load_error = xex::XexImageLoader::read_complete_bytes(
+            bytes, image, &result.diagnostics);
+        if (result.load_error != xex::LoadError::None) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+        return start_loaded_image(image, source_label, result);
+    }
+
+    // Extracts default.xex from a read-only STFS package (including XBLA
+    // packages without a filename extension) and sends the resulting image
+    // through the same validated XEX launch path as a loose executable.
+    // The temporary extraction is removed after the image has been loaded.
+    [[nodiscard]] StartResult start_stfs_package(const std::filesystem::path& package) {
+        StartResult result{};
+        std::error_code ec;
+        const auto temp_root = std::filesystem::temp_directory_path(ec);
+        if (ec) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.package_error = storage::StfsParseError::CannotOpen;
+            return result;
+        }
+
+        static std::atomic<std::uint64_t> sequence{0};
+        std::filesystem::path staging;
+        bool created = false;
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            staging = temp_root / ("onix360-stfs-launch-" +
+                std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)));
+            ec.clear();
+            if (std::filesystem::create_directory(staging, ec)) {
+                created = true;
+                break;
+            }
+            if (ec && ec != std::errc::file_exists) break;
+        }
+        if (!created) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.package_error = storage::StfsParseError::CannotOpen;
+            return result;
+        }
+
+        const auto extracted = staging / "default.xex";
+        if (!storage::ContentLoader::extract_default_xex_from_stfs(
+                package, extracted, result.package_error)) {
+            std::filesystem::remove_all(staging, ec);
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+
+        result = start_xex(extracted);
+        if (result.status == Status::Running) image_path_ = package;
+        std::filesystem::remove_all(staging, ec);
+        return result;
+    }
+
+    // Boots the root default.xex directly from an Xbox XDVDFS ISO.
+    // The disc image stays on disk; only the executable is read into memory.
+    [[nodiscard]] StartResult start_iso(const std::filesystem::path& path) {
+        disc::IsoImage iso;
+        StartResult result{};
+        if (!iso.open(path.string())) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = xex::LoadError::CannotOpen;
+            return result;
+        }
+        disc::XdvdfsFileEntry executable{};
+        bool found = iso.find_root_file("default.xex", executable);
+        if (!found) found = iso.find_file("default.xex", executable);
+        if (!found) found = iso.find_file("Content/default.xex", executable);
+        if (!found || executable.is_directory || executable.size == 0 ||
+            executable.size > xex::XexImageLoader::kMaximumImageSize) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = xex::LoadError::InvalidFileSize;
+            return result;
+        }
+        std::vector<std::uint8_t> bytes(executable.size);
+        if (!iso.read_file_range(executable, 0, bytes.data(), bytes.size())) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = xex::LoadError::HeaderReadFailure;
+            return result;
+        }
+        return start_xex_bytes(bytes, path);
+    }
+
+    // Launch an already-extracted Games on Demand directory by locating its
+    // default.xex recursively. The executable then follows the exact same
+    // retail XEX validation, mapping, import resolution and Xenon startup path.
+    [[nodiscard]] StartResult start_god_directory(const std::filesystem::path& root) {
+        const auto executable = storage::ContentLoader::find_extracted_god_default_xex(root);
+        if (!executable) {
+            stop();
+            status_ = Status::LoadFailed;
+            StartResult result{};
+            result.status = status_;
+            result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
+            return result;
+        }
+        auto result = start_xex(*executable);
+        if (result) image_path_ = root;
+        return result;
+    }
+
+private:
+    [[nodiscard]] StartResult start_loaded_image(
+        xex::FullXexImage& image, const std::filesystem::path& source,
+        StartResult result) {
+        stop();
+        try {
+            ram_ = std::make_unique<memory::PhysicalMemory>(kGuestRamSize);
+        } catch (...) {
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+
+        core_ = XenonCore{};
+        core_.attach_kernel_runtime(kernel_runtime_);
+        // GameSession reuses its KernelRuntime across title launches. Reset
+        // per-image defaults before parsing the next XEX so a title without
+        // DefaultStackSize cannot inherit the previous title's setting.
+        constexpr std::uint32_t fallback_guest_stack_size = 64U * 1024U;
+        if (!kernel_runtime_.set_default_guest_stack_size(fallback_guest_stack_size)) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+        // Reserve a small, fixed kernel bootstrap area below the XEX image.
+        // These are emulator-owned physical pages, not guessed title addresses:
+        // 0x2000 hosts the ExCreateThread export stub and 0x3000 backs its
+        // guest-visible exit thunk. The kernel heap occupies the final 16 MiB
+        // of guest RAM (0x1F000000-0x1FFFFFFF), and XEX mappings are checked
+        // against that physical interval before execution.
+        constexpr std::uint32_t create_thread_stub_physical = 0x00002000U;
+        constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
+        constexpr std::uint32_t xconfig_stub_physical = 0x00007000U;
+        constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
+        try {
+            kernel_heap_ = std::make_unique<kernel::KernelHeap>(
+                *ram_, kKernelHeapBase, kKernelHeapSize);
+        } catch (...) {
+            ram_.reset();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            return result;
+        }
+        if (!kernel_heap_->valid() ||
+            core_.address_space.map_page(exit_thunk_guest, exit_thunk_physical, 7U) !=
+                memory::MemoryResult::Ok ||
+            // These ordinals are checked against the source-listed Xbox
+            // kernel export catalog. Service IDs are private Onix360 IDs.
+            !kernel_runtime_.register_kernel_heap_exports(
+                *kernel_heap_, 0x0062U, 0x0063U,
+                0x00004000U, 0x00005000U, *ram_) ||
+            !kernel_runtime_.register_kernel_heap_tagged_export(
+                *kernel_heap_, 0x0064U, 0x00006000U, *ram_) ||
+            !kernel_runtime_.register_kernel_thread_exports(
+                *kernel_heap_, 0x0060U, 0x0061U,
+                create_thread_stub_physical, exit_thunk_guest,
+                *ram_, core_.address_space) ||
+            !kernel_runtime_.register_xconfig_export(
+                0x0065U, xconfig_stub_physical, *ram_) ||
+            !kernel_runtime_.register_nt_allocate_virtual_memory_export(
+                0x0066U, 0x00008000U, *kernel_heap_, *ram_, core_.address_space) ||
+            !kernel_runtime_.register_ke_get_current_process_type_export(
+                0x0067U, 0x00009000U, *ram_) ||
+            !kernel_runtime_.register_critical_section_exports(
+                0x0068U, 0x0000A000U, *ram_)) {
+            kernel_runtime_ = kernel::KernelRuntime{};
+            kernel_heap_.reset();
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        const auto validated = xex::XexImageLoader::load_validated(
+            image, *ram_, kPhysicalImageBase, kGuestImageBase,
+            crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
+            &result.diagnostics);
+        if (!validated) {
+            ram_.reset();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.load_error = result.diagnostics.error;
+            return result;
+        }
+
+        // XexPeMapper maps the complete PE virtual image, including zero-filled
+        // sections. Its physical extent can therefore exceed the raw XEX
+        // payload size. Reject any collision with the kernel heap before
+        // allowing guest code or kernel allocations to run.
+        if (image_mappings_overlap_kernel_heap(validated->page_mappings())) {
+            stop();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        // XEX DefaultStackSize configures the default stack requested by
+        // subsequent ExCreateThread calls (r4 == 0). Keep the runtime's
+        // conservative 64 KiB fallback when the optional header is absent.
+        if (validated->has_default_stack_size() &&
+            !kernel_runtime_.set_default_guest_stack_size(
+                validated->default_stack_size())) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        // Import-bearing images commit their staged address-space mappings
+        // inside load_validated(); images without imports need the explicit
+        // validated mapping step here.
+        if (image.header.has_import_libraries) {
+            // The loader committed import patches and the page table together.
+            core_.mmu_enabled = true;
+        } else if (core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        result.launch_result = core_.start_xex(*validated, *ram_);
+        if (result.launch_result != LaunchResult::Started) {
+            ram_.reset();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+
+        // The PE stack reserve is the best per-image startup hint exposed
+        // by the current validated loader. Map it fully for now; guard-page
+        // and reserve-vs-commit semantics remain future kernel work.
+        std::uint32_t boot_stack_size = validated->stack_reserve_size();
+        if (boot_stack_size < 16U * 1024U ||
+            boot_stack_size > 16U * 1024U * 1024U)
+            boot_stack_size = validated->has_default_stack_size()
+                ? validated->default_stack_size() : fallback_guest_stack_size;
+        boot_stack_size = (boot_stack_size + 0xFFFU) & ~0xFFFU;
+        // Register the XEX entry context as the initial guest thread with a
+        // real mapped stack and a 16-byte aligned r1 before scheduling starts.
+        if (!kernel_runtime_.adopt_current_guest_thread_with_stack(
+                core_.state, boot_stack_size, 0x70000000U)) {
+            stop();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
+        core_.state = kernel_runtime_.thread_scheduler().find(
+            *kernel_runtime_.thread_scheduler().current_id())->context;
+        core_.guest_scheduler_enabled = true;
+
+        image_path_ = source;
+        status_ = Status::Running;
+        result.status = status_;
+        return result;
+    }
+
+public:
+    [[nodiscard]] XenonCore::RunBatchResult run_batch(
+        std::size_t instruction_budget = kDefaultInstructionBudget) noexcept {
+        if (status_ != Status::Running || !ram_) {
+            XenonCore::RunBatchResult result{};
+            result.stop_reason = RunResult::Paused;
+            return result;
+        }
+        auto result = core_.run(*ram_, performance_.scale_instruction_budget(instruction_budget));
+        // A delivered guest exception transfers control to its vector;
+        // it is not itself proof that the title has terminated. Keep the
+        // session runnable so the next batch can execute the guest handler.
+        if (result.stop_reason != RunResult::Executed &&
+            result.stop_reason != RunResult::Paused &&
+            result.stop_reason != RunResult::ExceptionTaken) {
+            status_ = Status::GuestStopped;
+        }
+        return result;
+    }
+
+    [[nodiscard]] bool save_state(const std::filesystem::path& path,
+                                  std::string* error = nullptr) const {
+        if (status_ != Status::Running || !ram_) {
+            if (error) *error = "no running game session";
+            return false;
+        }
+        const auto machine = core_.capture_snapshot(*ram_);
+        state::Snapshot snapshot;
+        snapshot.cpu = machine.cpu;
+        snapshot.ram = machine.physical_memory.bytes;
+        snapshot.page_permissions = machine.physical_memory.page_permissions;
+        snapshot.address_space = machine.address_space;
+        snapshot.hashed_page_table = machine.hashed_page_table;
+        snapshot.mmu_enabled = machine.mmu_enabled;
+        snapshot.hashed_mmu_enabled = machine.hashed_mmu_enabled;
+        snapshot.execution_paused = machine.execution_paused;
+        snapshot.kernel = machine.kernel;
+        return state::StateFile::save(path.string(), snapshot, error);
+    }
+
+    [[nodiscard]] bool load_state(const std::filesystem::path& path,
+                                  std::string* error = nullptr) {
+        if (status_ != Status::Running || !ram_) {
+            if (error) *error = "no running game session";
+            return false;
+        }
+        state::Snapshot snapshot;
+        if (!state::StateFile::load(path.string(), snapshot, error)) return false;
+        if (snapshot.ram.size() != ram_->size()) {
+            if (error) *error = "save-state belongs to an incompatible RAM layout";
+            return false;
+        }
+        XenonCore::Snapshot machine;
+        machine.cpu = snapshot.cpu;
+        machine.physical_memory.bytes = std::move(snapshot.ram);
+        machine.physical_memory.page_permissions = std::move(snapshot.page_permissions);
+        machine.address_space = std::move(snapshot.address_space);
+        machine.hashed_page_table = std::move(snapshot.hashed_page_table);
+        machine.mmu_enabled = snapshot.mmu_enabled;
+        machine.hashed_mmu_enabled = snapshot.hashed_mmu_enabled;
+        machine.execution_paused = snapshot.execution_paused;
+        machine.kernel = std::move(snapshot.kernel);
+        if (!core_.restore_snapshot(machine, *ram_)) {
+            if (error) *error = "save-state machine snapshot failed validation";
+            return false;
+        }
+        if (error) error->clear();
+        return true;
+    }
+
+    void pause() noexcept {
+        if (status_ == Status::Running) core_.pause();
+    }
+    void resume() noexcept {
+        if (status_ == Status::Running) core_.resume();
+    }
+    [[nodiscard]] bool is_paused() const noexcept {
+        return status_ == Status::Running && core_.is_paused();
+    }
+
+    void stop() noexcept {
+        status_ = Status::Stopped;
+        image_path_.clear();
+        // Drop the core first: it holds a non-owning pointer to this runtime.
+        // Then discard all per-title exports, import thunks, guest thread
+        // contexts, heap bindings and synchronization objects before a new
+        // XEX is launched. Otherwise a second game can dispatch stale thunks
+        // into the previous game's RAM.
+        core_ = XenonCore{};
+        kernel_runtime_ = kernel::KernelRuntime{};
+        kernel_heap_.reset();
+        ram_.reset();
+    }
+
+    void set_cpu_clock_percent(unsigned percent) noexcept {
+        performance_.set_cpu_clock_percent(percent);
+    }
+    void set_cpu_cycle_skip(unsigned level) noexcept {
+        performance_.set_cpu_cycle_skip(level);
+    }
+    void configure_frame_pacing(bool limiter_enabled, unsigned target_fps,
+                                unsigned frame_skip) noexcept {
+        performance_.configure_frame_pacing(limiter_enabled, target_fps,
+                                             frame_skip);
+    }
+    [[nodiscard]] bool should_present_frame() noexcept {
+        return performance_.should_present();
+    }
+    void pace_frame() noexcept { performance_.pace_frame(); }
+    [[nodiscard]] unsigned cpu_clock_percent() const noexcept {
+        return performance_.cpu_clock_percent();
+    }
+    [[nodiscard]] PerformanceController& performance() noexcept { return performance_; }
+    [[nodiscard]] const PerformanceController& performance() const noexcept { return performance_; }
+
+    [[nodiscard]] Status status() const noexcept { return status_; }
+    [[nodiscard]] const std::filesystem::path& image_path() const noexcept {
+        return image_path_;
+    }
+    [[nodiscard]] const XenonCore& core() const noexcept { return core_; }
+
+private:
+    kernel::KernelRuntime kernel_runtime_{};
+    std::unique_ptr<kernel::KernelHeap> kernel_heap_{};
+    XenonCore core_{};
+    PerformanceController performance_{};
+    std::unique_ptr<memory::PhysicalMemory> ram_{};
+    std::filesystem::path image_path_{};
+    Status status_{Status::Stopped};
+};
+
+} // namespace onix360::machine

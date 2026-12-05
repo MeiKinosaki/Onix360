@@ -37,6 +37,9 @@ int main() {
     check(auto_woken.size() == 1 && auto_woken[0] == 20 &&
           sync.set_event(*automatic).size() == 1,
           "auto-reset event releases one waiter per signal");
+    check(sync.wait_event(*automatic, 20) == WaitResult::Acquired &&
+          sync.wait_event(*automatic, 21) == WaitResult::Acquired,
+          "auto-reset event grants are consumed by the resumed waiters");
 
     check(sync.wait_semaphore(*semaphore, 30) == WaitResult::Acquired &&
           sync.semaphore_count(*semaphore) == 0,
@@ -48,10 +51,35 @@ int main() {
     check(released && released->size() == 2 && (*released)[0] == 31 &&
           (*released)[1] == 32 && sync.semaphore_count(*semaphore) == 0,
           "semaphore release wakes FIFO waiters without inflating count");
+    check(sync.wait_semaphore(*semaphore, 31) == WaitResult::Acquired &&
+          sync.wait_semaphore(*semaphore, 32) == WaitResult::Acquired,
+          "semaphore grants are consumed after guest threads resume");
+    const auto grant_guard = sync.create_semaphore(0, 1);
+    check(grant_guard && sync.wait_semaphore(*grant_guard, 60) ==
+              WaitResult::Blocked,
+          "queues a thread for grant cancellation test");
+    check(sync.release_semaphore(*grant_guard).has_value() &&
+          !sync.release_semaphore(*grant_guard).has_value(),
+          "counts outstanding grants against semaphore maximum");
+    sync.cancel_thread(60);
+    check(sync.release_semaphore(*grant_guard).has_value() &&
+          sync.semaphore_count(*grant_guard) == 1U,
+          "cancelling a granted thread returns capacity to semaphore");
     check(!sync.release_semaphore(*semaphore, 4),
           "rejects semaphore release beyond maximum count");
     check(sync.wait_event(999, 1) == WaitResult::InvalidObject,
           "rejects unknown synchronization object");
+    const auto busy_event = sync.create_event(false, false);
+    const auto busy_sem = sync.create_semaphore(0, 1);
+    check(busy_event && busy_sem &&
+          sync.wait_event(*busy_event, 50) == WaitResult::Blocked &&
+          sync.wait_semaphore(*busy_sem, 51) == WaitResult::Blocked &&
+          !sync.close_event(*busy_event) && !sync.close_semaphore(*busy_sem),
+          "refuses to close objects while guest threads are waiting");
+    sync.cancel_thread(50);
+    sync.cancel_thread(51);
+    check(sync.close_event(*busy_event) && sync.close_semaphore(*busy_sem),
+          "closes synchronization objects after waiter cancellation");
     check(sync.event_waiter_count(*manual) == 0U &&
           sync.event_signaled(*manual) == true,
           "reports manual event signal and waiter state");
@@ -81,6 +109,62 @@ int main() {
           snapshot_restored.event_signaled(*snap_event) == false &&
           snapshot_restored.semaphore_count(*snap_sem) == 0U,
           "restores signal, count and waiter queues");
+    const auto granted_sem = snapshot_source.create_semaphore(0, 2);
+    check(granted_sem && snapshot_source.wait_semaphore(*granted_sem, 43) ==
+              WaitResult::Blocked,
+          "creates a semaphore waiter for grant snapshot");
+    const auto grant_ids = snapshot_source.release_semaphore(*granted_sem);
+    const auto grant_snapshot = snapshot_source.capture_snapshot();
+    KernelSynchronization grant_restored;
+    check(grant_ids && grant_restored.restore_snapshot(grant_snapshot) &&
+          grant_restored.wait_semaphore(*granted_sem, 43) == WaitResult::Acquired,
+          "restores a semaphore grant pending guest consumption");
+    auto invalid_manual_grant = saved;
+    invalid_manual_grant.events.front().granted_waiters.push_back(44U);
+    KernelSynchronization reject_manual_grant;
+    check(!reject_manual_grant.restore_snapshot(invalid_manual_grant),
+          "rejects per-thread grants on manual-reset events");
+
+    auto invalid_sem_grant = grant_snapshot;
+    auto& invalid_sem = invalid_sem_grant.semaphores.back();
+    invalid_sem.count = invalid_sem.maximum_count;
+    KernelSynchronization reject_overflow_grant;
+    check(!reject_overflow_grant.restore_snapshot(invalid_sem_grant),
+          "rejects semaphore snapshots whose count plus grants exceeds maximum");
+
+    auto duplicate_grant = grant_snapshot;
+    duplicate_grant.semaphores.back().granted_waiters.push_back(43U);
+    KernelSynchronization reject_duplicate_grant;
+    check(!reject_duplicate_grant.restore_snapshot(duplicate_grant),
+          "rejects duplicate semaphore grants in snapshot");
+
+    auto signaled_event_with_waiters = saved;
+    signaled_event_with_waiters.events.front().signaled = true;
+    KernelSynchronization reject_signaled_event_waiters;
+    check(!reject_signaled_event_waiters.restore_snapshot(signaled_event_with_waiters),
+          "rejects signaled events that still contain queued waiters");
+
+    auto available_semaphore_with_waiters = saved;
+    available_semaphore_with_waiters.semaphores.front().count = 1U;
+    KernelSynchronization reject_available_semaphore_waiters;
+    check(!reject_available_semaphore_waiters.restore_snapshot(
+              available_semaphore_with_waiters),
+          "rejects semaphores with available count and queued waiters");
+
+    KernelSynchronization atomic_reject_target;
+    const auto retained_event = atomic_reject_target.create_event(false, true);
+    const auto retained_sem = atomic_reject_target.create_semaphore(1U, 2U);
+    const auto retained_before = atomic_reject_target.capture_snapshot();
+    check(retained_event && retained_sem &&
+          !atomic_reject_target.restore_snapshot(signaled_event_with_waiters) &&
+          atomic_reject_target.capture_snapshot().events.size() ==
+              retained_before.events.size() &&
+          atomic_reject_target.capture_snapshot().semaphores.size() ==
+              retained_before.semaphores.size() &&
+          atomic_reject_target.event_signaled(*retained_event) == true &&
+          atomic_reject_target.semaphore_count(*retained_sem) == 1U,
+          "invalid invariant snapshots leave existing synchronization state unchanged");
+
     const auto restored_wake = snapshot_restored.set_event(*snap_event);
     const auto restored_release = snapshot_restored.release_semaphore(*snap_sem);
     check(restored_wake.size() == 1 && restored_wake[0] == 41 &&

@@ -2,7 +2,7 @@ name: Onix360 CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/xex-game-session ]
   pull_request:
   workflow_dispatch:
 

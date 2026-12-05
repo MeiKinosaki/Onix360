@@ -29,6 +29,7 @@ struct RendererSelection {
     result.software = true;
 #ifdef _WIN32
     result.direct3d11 = true;
+    result.direct3d12 = true;
 #endif
     return result;
 }

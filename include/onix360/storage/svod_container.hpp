@@ -22,9 +22,17 @@ namespace onix360::storage {
     std::string_view name(filename);
     const auto dot = name.find('.');
     if (dot != std::string_view::npos) name = name.substr(0, dot);
-    if (name.size() >= 4 &&
-        (name.substr(0, 4) == "Data" || name.substr(0, 4) == "data"))
-        name.remove_prefix(4);
+    bool has_data_prefix = name.size() >= 4;
+    if (has_data_prefix) {
+        for (std::size_t i = 0; i < 4; ++i) {
+            const auto ch = static_cast<unsigned char>(name[i]);
+            if (std::tolower(ch) != "data"[i]) {
+                has_data_prefix = false;
+                break;
+            }
+        }
+    }
+    if (has_data_prefix) name.remove_prefix(4);
     if (name.empty()) return false;
     std::uint32_t value = 0;
     for (const char ch : name) {
@@ -67,9 +75,17 @@ public:
         result.declared_fragment_count = parsed.header.data_file_count;
         result.start_data_block = parsed.header.svod_start_data_block;
         std::filesystem::path data_dir = fragment_directory;
+        bool scanning_descriptor_parent = false;
         if (parsed.header.data_file_count > 1 && data_dir.empty()) {
             data_dir = header_path;
             data_dir += ".data";
+            std::error_code preferred_error;
+            if (!std::filesystem::is_directory(data_dir, preferred_error) || preferred_error) {
+                // Some extracted GOD layouts keep Data0000, Data0001... beside
+                // the descriptor. Restrict this fallback to canonical Data names.
+                data_dir = header_path.parent_path();
+                scanning_descriptor_parent = true;
+            }
         }
         if (parsed.header.data_file_count > 1) {
             std::error_code ec;
@@ -81,11 +97,32 @@ public:
             for (std::filesystem::directory_iterator it(data_dir, ec), end;
                  it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
+                const auto filename = it->path().filename().string();
+                bool data_prefix = filename.size() >= 4;
+                if (data_prefix) {
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        const auto ch = static_cast<unsigned char>(filename[i]);
+                        if (std::tolower(ch) != "data"[i]) {
+                            data_prefix = false;
+                            break;
+                        }
+                    }
+                }
+                const bool canonical_data_name = data_prefix && filename.size() >= 8;
+                const bool numeric_fragment_name = !filename.empty() &&
+                    filename.find_first_not_of("0123456789") == std::string::npos;
                 std::uint32_t index = 0;
-                if (!parse_fragment_name(it->path().filename().string(), index) ||
+                if ((scanning_descriptor_parent && !canonical_data_name) ||
+                    (!scanning_descriptor_parent && !canonical_data_name && !numeric_fragment_name) ||
+                    !parse_fragment_name(filename, index) ||
                     !ordered.emplace(index, it->path()).second) {
-                    result.error = StfsParseError::UnsupportedSvodLayout;
-                    return result;
+                    // Ignore unrelated files beside the descriptor; malformed
+                    // Data* fragments still invalidate the discovered layout.
+                    if (data_prefix) {
+                        result.error = StfsParseError::UnsupportedSvodLayout;
+                        return result;
+                    }
+                    continue;
                 }
             }
             if (ec || ordered.size() != parsed.header.data_file_count) {

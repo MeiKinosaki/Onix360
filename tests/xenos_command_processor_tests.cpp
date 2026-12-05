@@ -29,6 +29,32 @@ int main() {
           processor.register_value(0x123U) == 0xAABBCCDDU &&
           processor.register_value(0x124U) == 0x01020304U,
           "executes Type-0 consecutive register writes");
+    Pm4PacketView predicated_type0 = packet;
+    predicated_type0.predicate = true;
+    const auto previous_register = processor.register_value(0x123U);
+    check(!processor.execute_type0(predicated_type0) &&
+          processor.register_value(0x123U) == previous_register,
+          "rejects direct predicated Type-0 writes without predicate state");
+    Pm4PacketView inconsistent_length = packet;
+    inconsistent_length.dword_count = packet.payload.size();
+    check(!processor.execute_packet(inconsistent_length) &&
+          processor.register_value(0x123U) == previous_register,
+          "rejects PM4 views whose declared dword length disagrees with payload");
+    Pm4PacketView malformed_type2_view{Pm4PacketType::Type2, 0, 0, false, {}, 2};
+    check(!processor.execute_packet(malformed_type2_view),
+          "rejects Type-2 views with a noncanonical packet length");
+
+    const std::array<std::uint32_t, 3> repeated_register_stream{
+        (0U << 30U) | (1U << 16U) | 0x8000U | 0x234U,
+        0x11111111U, 0x22222222U
+    };
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(repeated_register_stream, cursor, packet) ==
+              Pm4DecodeResult::Ok && packet.one_register_write &&
+          processor.execute_type0(packet) &&
+          processor.register_value(0x234U) == 0x22222222U &&
+          processor.register_value(0x235U) == 0U,
+          "Type-0 ONE_REG_WR repeats writes to the same register");
     Pm4PacketView overflow{};
     overflow.type = Pm4PacketType::Type0;
     overflow.register_index = 0x7FFFU;
@@ -36,9 +62,38 @@ int main() {
     check(!processor.execute_type0(overflow) &&
           processor.register_value(0x7FFFU) == 0U,
           "rejects Type-0 register range overflow without partial writes");
+
+    const std::array<std::uint32_t, 2> last_register_repeat{
+        (0U << 30U) | 0x8000U | 0x7FFFU, 0x12345678U
+    };
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(last_register_repeat, cursor, packet) ==
+              Pm4DecodeResult::Ok && packet.one_register_write &&
+          processor.execute_type0(packet) &&
+          processor.register_value(0x7FFFU) == 0x12345678U,
+          "ONE_REG_WR permits multiple writes to the final valid register");
+
+    XenosCommandProcessor stream_registers;
+    check(stream_registers.execute_stream(last_register_repeat) &&
+          stream_registers.register_value(0x7FFFU) == 0x12345678U,
+          "PM4 stream executes ONE_REG_WR at the final valid register");
+    cursor = 3;
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type2 && packet.dword_count == 1,
           "decodes Type-2 padding packet");
+
+    const std::array<std::uint32_t, 2> malformed_type3{0xC0000102U, 0x12345678U};
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(malformed_type3, cursor, packet) ==
+              Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
+          "rejects Type-3 reserved header bits without consuming packet");
+
+    const std::array<std::uint32_t, 1> malformed_type2{0x80000001U};
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(malformed_type2, cursor, packet) ==
+              Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
+          "rejects Type-2 packet with reserved header bits set");
+    cursor = 4;
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type3 && packet.opcode == 0x4AU &&
           packet.predicate && packet.payload.size() == 2,
@@ -112,6 +167,29 @@ int main() {
           stream_gpu.framebuffer().front_buffer()[0] == 0xFF123456U &&
           stream_gpu.framebuffer().present_count() == 1U,
           "clear and present update front buffer");
+    const Pm4PacketView predicated_clear{
+        Pm4PacketType::Type3, XenosCommandProcessor::onix360_clear_opcode,
+        0, true, std::span<const std::uint32_t>(clear_present.data() + 1, 1), 2};
+    check(!stream_gpu.execute_packet(predicated_clear) &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "rejects predicated packet until GPU predicate state is implemented");
+    const std::array<std::uint32_t, 2> predicated_stream{
+        (3U << 30U) | (1U << 16U) | (0xF1U << 8U) | 1U,
+        0xFFABCDEFU
+    };
+    check(!stream_gpu.execute_stream(predicated_stream) &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "decoded predicated stream is rejected without changing framebuffer");
+    const std::array<std::uint32_t, 3> native_nop_stream{
+        (3U << 30U) | (1U << 16U) | (0x10U << 8U),
+        0xDEADBEEFU, 0xCAFEBABEU
+    };
+    const auto old_present_count = stream_gpu.framebuffer().present_count();
+    check(stream_gpu.execute_stream(native_nop_stream),
+          "executes native PM4 NOP packet as a side-effect-free command");
+    check(stream_gpu.framebuffer().present_count() == old_present_count &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "native PM4 NOP leaves framebuffer state unchanged");
     const std::array<std::uint32_t, 2> unknown_stream{
         (3U << 30U) | (0xE1U << 8U), 0U
     };

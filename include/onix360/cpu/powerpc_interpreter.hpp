@@ -11,6 +11,7 @@
 #include <span>
 #include <limits>
 #include <algorithm>
+#include <atomic>
 
 namespace onix360::cpu {
 
@@ -220,6 +221,30 @@ struct DecodedInstruction {
     return mask;
 }
 
+// Portable high-half multiplication for compilers without a native 128-bit integer
+// type (notably MSVC). The 32-bit limbs keep every intermediate in uint64_t.
+[[nodiscard]] constexpr std::uint64_t multiply_high_unsigned(
+    std::uint64_t lhs, std::uint64_t rhs) noexcept {
+    const std::uint64_t lhs_low = static_cast<std::uint32_t>(lhs);
+    const std::uint64_t lhs_high = lhs >> 32U;
+    const std::uint64_t rhs_low = static_cast<std::uint32_t>(rhs);
+    const std::uint64_t rhs_high = rhs >> 32U;
+    const std::uint64_t low_product = lhs_low * rhs_low;
+    const std::uint64_t middle = lhs_high * rhs_low + (low_product >> 32U);
+    const std::uint64_t middle_low = static_cast<std::uint32_t>(middle);
+    const std::uint64_t middle_high = middle >> 32U;
+    const std::uint64_t cross = middle_low + lhs_low * rhs_high;
+    return lhs_high * rhs_high + middle_high + (cross >> 32U);
+}
+
+[[nodiscard]] constexpr std::uint64_t multiply_high_signed(
+    std::uint64_t lhs, std::uint64_t rhs) noexcept {
+    std::uint64_t high = multiply_high_unsigned(lhs, rhs);
+    if ((lhs >> 63U) != 0U) high -= rhs;
+    if ((rhs >> 63U) != 0U) high -= lhs;
+    return high;
+}
+
 inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                        std::uint64_t sign_bit) noexcept {
     std::uint8_t field = 0;
@@ -228,6 +253,15 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     else field |= 0x2U;
     if ((state.xer & (std::uint64_t{1} << 31U)) != 0) field |= 0x1U;
     state.set_condition_field(0, field);
+}
+
+// Xenon guest code starts in 32-bit effective-address mode (MSR[SF]=0).
+// Keep the architectural 64-bit GPR result, but truncate memory EAs until SF is set.
+[[nodiscard]] constexpr std::uint64_t normalize_effective_address(
+    const XenonThreadState& state, std::uint64_t address) noexcept {
+    constexpr std::uint64_t msr_sf = std::uint64_t{1} << 63U;
+    return (state.msr & msr_sf) != 0U
+        ? address : static_cast<std::uint32_t>(address);
 }
 
 [[nodiscard]] constexpr DecodedInstruction decode(std::uint32_t word) noexcept {
@@ -346,7 +380,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     case 40: case 41: case 42: case 43: case 44: case 45: { // D-form byte/halfword/word loads and stores
         const std::int64_t displacement = d.immediate;
         const std::uint64_t base = d.ra == 0 ? 0 : state.gpr[d.ra];
-        const std::uint64_t address = base + static_cast<std::uint64_t>(displacement);
+        const std::uint64_t address = normalize_effective_address(
+            state, base + static_cast<std::uint64_t>(displacement));
         const bool word_access = d.primary_opcode == 32 || d.primary_opcode == 33 ||
                                  d.primary_opcode == 36 || d.primary_opcode == 37;
         const bool halfword_access = d.primary_opcode >= 40 && d.primary_opcode <= 45;
@@ -403,10 +438,62 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         if (update) { update_base = true; updated_address = address; }
         break;
     }
+    case 58: case 62: { // DS-form doubleword loads/stores and sign-extending LWA.
+        const unsigned form = instruction & 3U;
+        const bool load = d.primary_opcode == 58U;
+        const bool update = form == 1U;
+        const bool load_word_algebraic = load && form == 2U;
+        if ((!load && form > 1U) || (load && form == 3U) ||
+            (update && (d.ra == 0U || (load && d.ra == d.rt))))
+            return StepResult::UnsupportedInstruction;
+
+        const auto displacement = static_cast<std::int16_t>(instruction & 0xFFFCU);
+        const std::uint64_t base = d.ra == 0U ? 0U : state.gpr[d.ra];
+        const std::uint64_t address = normalize_effective_address(
+            state, base + static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(displacement)));
+        const std::size_t width = load_word_algebraic ? 4U : 8U;
+        if ((address & (width - 1U)) != 0U) {
+            if (fault_address) *fault_address = address;
+            return StepResult::AlignmentFault;
+        }
+
+        std::array<std::uint8_t, 8> bytes{};
+        if (load) {
+            if (!read_memory(address,
+                    std::span<std::uint8_t>(bytes.data(), width))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            std::uint64_t value = 0U;
+            for (std::size_t i = 0; i < width; ++i)
+                value = (value << 8U) | bytes[i];
+            result = load_word_algebraic
+                ? static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                    static_cast<std::int32_t>(value)))
+                : value;
+            writes_result = true;
+        } else {
+            const std::uint64_t value = state.gpr[d.rt];
+            for (std::size_t i = 0; i < width; ++i)
+                bytes[i] = static_cast<std::uint8_t>(
+                    value >> ((width - 1U - i) * 8U));
+            if (!write_memory(address,
+                    std::span<const std::uint8_t>(bytes.data(), width))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+        }
+        if (update) {
+            update_base = true;
+            updated_address = address;
+        }
+        break;
+    }
     case 46: case 47: { // lmw/stmw: transfer GPR[RT..31] as big-endian words.
         const std::uint64_t base = d.ra == 0 ? 0U : state.gpr[d.ra];
-        const std::uint64_t address = base +
-            static_cast<std::uint64_t>(static_cast<std::int64_t>(d.immediate));
+        const std::uint64_t address = normalize_effective_address(state, base +
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(d.immediate)));
         const std::size_t count = static_cast<std::size_t>(32U - d.rt) * 4U;
         if ((address & 3U) != 0U) {
             if (fault_address) *fault_address = address;
@@ -449,6 +536,36 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
         state.xer = lhs >= rhs ? (state.xer | xer_ca) : (state.xer & ~xer_ca);
         writes_result = true;
+        break;
+    }
+    case 10: case 11: { // cmpli / cmpi: compare immediate and update selected CR field.
+        const unsigned bf = (instruction >> 23U) & 7U;
+        const bool is_64bit = ((instruction >> 21U) & 1U) != 0U;
+        const std::uint64_t lhs_raw = state.gpr[d.ra];
+        const std::uint64_t rhs_raw = d.primary_opcode == 10U
+            ? static_cast<std::uint64_t>(instruction & 0xFFFFU)
+            : static_cast<std::uint64_t>(static_cast<std::int64_t>(d.immediate));
+        int ordering = 0;
+        if (d.primary_opcode == 10U) { // Unsigned compare.
+            const std::uint64_t lhs = is_64bit ? lhs_raw
+                : static_cast<std::uint32_t>(lhs_raw);
+            const std::uint64_t rhs = is_64bit ? rhs_raw
+                : static_cast<std::uint32_t>(rhs_raw);
+            ordering = lhs < rhs ? -1 : (lhs > rhs ? 1 : 0);
+        } else { // Signed compare; L selects 64-bit or sign-extended 32-bit operands.
+            const std::int64_t lhs = is_64bit
+                ? std::bit_cast<std::int64_t>(lhs_raw)
+                : static_cast<std::int64_t>(static_cast<std::int32_t>(lhs_raw));
+            const std::int64_t rhs = is_64bit
+                ? std::bit_cast<std::int64_t>(rhs_raw)
+                : static_cast<std::int64_t>(static_cast<std::int32_t>(rhs_raw));
+            ordering = lhs < rhs ? -1 : (lhs > rhs ? 1 : 0);
+        }
+        std::uint8_t field = ordering < 0 ? 0x8U
+            : (ordering > 0 ? 0x4U : 0x2U);
+        if ((state.xer & (std::uint64_t{1} << 31U)) != 0U)
+            field |= 0x1U;
+        state.set_condition_field(bf, field);
         break;
     }
     case 12: case 13: { // addic / addic.
@@ -574,6 +691,10 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             }
             const std::uint32_t mask = std::uint32_t{1} << (31U - bt);
             state.cr = (state.cr & ~mask) | (static_cast<std::uint32_t>(value) << (31U - bt));
+            break;
+        }
+        if (d.xo == 150U) { // isync: instruction-stream synchronization barrier.
+            std::atomic_thread_fence(std::memory_order_acquire);
             break;
         }
         if (d.xo == 528U) { // bcctr: conditional branch to CTR (CTR is not decremented).
@@ -866,20 +987,9 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 else if (d.xo == 456U) rounded = std::ceil(source);
                 else if (d.xo == 488U) rounded = std::floor(source);
                 else {
-                    switch (state.fpscr & 3U) {
-                    case 0U: {
-                        const double lower = std::floor(source);
-                        const double fraction = source - lower;
-                        if (fraction < 0.5) rounded = lower;
-                        else if (fraction > 0.5) rounded = lower + 1.0;
-                        else rounded = std::fmod(lower, 2.0) == 0.0
-                            ? lower : lower + 1.0;
-                        break;
-                    }
-                    case 1U: rounded = std::trunc(source); break;
-                    case 2U: rounded = std::ceil(source); break;
-                    case 3U: rounded = std::floor(source); break;
-                    }
+                    // FRIN is round-to-nearest with halfway cases away from
+                    // zero; unlike FCTID/FCTIW, it does not use FPSCR[RN].
+                    rounded = std::round(source);
                 }
             }
             state.fpr[d.rt] = std::bit_cast<std::uint64_t>(rounded);
@@ -1003,7 +1113,48 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         }
         // VX-form VMX encodings carry an 11-bit extended opcode including bit 0.
         const unsigned xo = instruction & 0x7FFU;
-        if (xo == 0U || xo == 1024U) { // vaddubm / vsububm
+        if (xo == 1540U) { // mfvscr: right-justify VSCR in the destination vector.
+            out.lane.fill(0U);
+            out.lane[3] = state.vscr;
+            break;
+        } else if (xo == 1604U) { // mtvscr: only SAT and NJ are architecturally defined.
+            state.vscr = b.lane[3] & 0x00010001U;
+            break;
+        } else if (xo == 512U || xo == 1536U ||
+                   xo == 768U || xo == 1792U) {
+            // Saturating byte arithmetic. VMX elements are stored in
+            // big-endian byte order within each 32-bit lane.
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                std::uint32_t packed = 0;
+                for (unsigned byte = 0; byte < 4; ++byte) {
+                    const unsigned shift = 24U - byte * 8U;
+                    const unsigned lhs_u = (a.lane[lane] >> shift) & 0xFFU;
+                    const unsigned rhs_u = (b.lane[lane] >> shift) & 0xFFU;
+                    unsigned result = 0;
+                    if (xo == 512U) {
+                        const unsigned wide = lhs_u + rhs_u;
+                        saturated_any |= wide > 0xFFU;
+                        result = wide > 0xFFU ? 0xFFU : wide;
+                    } else if (xo == 1536U) {
+                        saturated_any |= lhs_u < rhs_u;
+                        result = lhs_u < rhs_u ? 0U : lhs_u - rhs_u;
+                    } else {
+                        const auto lhs = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(lhs_u));
+                        const auto rhs = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(rhs_u));
+                        const int wide = xo == 768U
+                            ? static_cast<int>(lhs) + static_cast<int>(rhs)
+                            : static_cast<int>(lhs) - static_cast<int>(rhs);
+                        saturated_any |= wide > 127 || wide < -128;
+                        const int clamped = wide > 127 ? 127 : (wide < -128 ? -128 : wide);
+                        result = static_cast<std::uint8_t>(static_cast<std::int8_t>(clamped));
+                    }
+                    packed |= (result & 0xFFU) << shift;
+                }
+                out.lane[lane] = packed;
+            }
+            if (saturated_any) state.vscr |= 0x1U; // VSCR[SAT] is sticky.
+        } else if (xo == 0U || xo == 1024U) { // vaddubm / vsububm
             for (unsigned lane = 0; lane < 4; ++lane) {
                 std::uint32_t value = 0;
                 for (unsigned byte = 0; byte < 4; ++byte) {
@@ -1026,6 +1177,82 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     : (((x & 0xFFFFU) - (y & 0xFFFFU)) & 0xFFFFU);
                 out.lane[lane] = (hi << 16U) | lo;
             }
+        } else if (xo == 576U || xo == 1600U) { // vadduhs / vsubuhs
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                std::uint32_t packed = 0;
+                for (unsigned half = 0; half < 2; ++half) {
+                    const unsigned shift = 16U - half * 16U;
+                    const std::uint32_t lhs = (a.lane[lane] >> shift) & 0xFFFFU;
+                    const std::uint32_t rhs = (b.lane[lane] >> shift) & 0xFFFFU;
+                    std::uint32_t value = 0;
+                    if (xo == 576U) {
+                        const std::uint32_t wide = lhs + rhs;
+                        saturated_any |= wide > 0xFFFFU;
+                        value = wide > 0xFFFFU ? 0xFFFFU : wide;
+                    } else {
+                        saturated_any |= lhs < rhs;
+                        value = lhs < rhs ? 0U : lhs - rhs;
+                    }
+                    packed |= value << shift;
+                }
+                out.lane[lane] = packed;
+            }
+            if (saturated_any) state.vscr |= 0x1U;
+        } else if (xo == 832U || xo == 1856U) { // vaddshs / vsubshs
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                std::uint32_t packed = 0;
+                for (unsigned half = 0; half < 2; ++half) {
+                    const unsigned shift = 16U - half * 16U;
+                    const auto lhs = std::bit_cast<std::int16_t>(
+                        static_cast<std::uint16_t>(a.lane[lane] >> shift));
+                    const auto rhs = std::bit_cast<std::int16_t>(
+                        static_cast<std::uint16_t>(b.lane[lane] >> shift));
+                    const std::int32_t wide = xo == 832U
+                        ? static_cast<std::int32_t>(lhs) + rhs
+                        : static_cast<std::int32_t>(lhs) - rhs;
+                    saturated_any |= wide > 32767 || wide < -32768;
+                    const std::int32_t saturated = wide > 32767 ? 32767
+                        : (wide < -32768 ? -32768 : wide);
+                    const auto value = std::bit_cast<std::uint16_t>(
+                        static_cast<std::int16_t>(saturated));
+                    packed |= static_cast<std::uint32_t>(value) << shift;
+                }
+                out.lane[lane] = packed;
+            }
+            if (saturated_any) state.vscr |= 0x1U;
+        } else if (xo == 640U || xo == 1664U) { // vadduws / vsubuws
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const std::uint64_t lhs = a.lane[lane];
+                const std::uint64_t rhs = b.lane[lane];
+                if (xo == 640U) {
+                    const std::uint64_t wide = lhs + rhs;
+                    saturated_any |= wide > UINT32_MAX;
+                    out.lane[lane] = wide > UINT32_MAX
+                        ? UINT32_MAX : static_cast<std::uint32_t>(wide);
+                } else {
+                    saturated_any |= lhs < rhs;
+                    out.lane[lane] = lhs < rhs ? 0U
+                        : static_cast<std::uint32_t>(lhs - rhs);
+                }
+            }
+            if (saturated_any) state.vscr |= 0x1U;
+        } else if (xo == 896U || xo == 1920U) { // vaddsws / vsubsws
+            bool saturated_any = false;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const auto lhs = std::bit_cast<std::int32_t>(a.lane[lane]);
+                const auto rhs = std::bit_cast<std::int32_t>(b.lane[lane]);
+                const std::int64_t wide = xo == 896U
+                    ? static_cast<std::int64_t>(lhs) + rhs
+                    : static_cast<std::int64_t>(lhs) - rhs;
+                saturated_any |= wide > INT32_MAX || wide < INT32_MIN;
+                const auto value = wide > INT32_MAX ? INT32_MAX
+                    : (wide < INT32_MIN ? INT32_MIN : static_cast<std::int32_t>(wide));
+                out.lane[lane] = std::bit_cast<std::uint32_t>(value);
+            }
+            if (saturated_any) state.vscr |= 0x1U;
         } else if (xo == 128U || xo == 1152U) { // vadduwm / vsubuwm
             for (unsigned lane = 0; lane < 4; ++lane)
                 out.lane[lane] = xo == 128U ? a.lane[lane] + b.lane[lane]
@@ -1189,9 +1416,9 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 }
                 out.lane[word] = packed;
             }
-        } else if (xo == 2U || xo == 130U || xo == 258U || xo == 386U) {
-            // vminub, vminuw, vminsb and vminsw. Compare lanes at their
-            // architectural element width; vector words are stored big-endian.
+        } else if (xo == 2U || xo == 130U || xo == 194U || xo == 258U || xo == 386U || xo == 450U) {
+            // vminub, vminuh, vminuw, vminsb, vminsh and vminsw. Compare
+            // lanes at their architectural element width; words are big-endian.
             for (unsigned lane = 0; lane < 4; ++lane) {
                 if (xo == 2U) { // unsigned byte minimum
                     std::uint32_t value = 0;
@@ -1215,6 +1442,22 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                             std::bit_cast<std::uint8_t>(minimum)) << shift;
                     }
                     out.lane[lane] = value;
+                } else if (xo == 194U || xo == 450U) { // unsigned/signed halfword minimum
+                    std::uint32_t value = 0;
+                    for (unsigned half = 0; half < 2; ++half) {
+                        const unsigned shift = 16U - half * 16U;
+                        const auto ux = static_cast<std::uint16_t>(a.lane[lane] >> shift);
+                        const auto uy = static_cast<std::uint16_t>(b.lane[lane] >> shift);
+                        std::uint16_t minimum{};
+                        if (xo == 194U) minimum = ux < uy ? ux : uy;
+                        else {
+                            const auto x = std::bit_cast<std::int16_t>(ux);
+                            const auto y = std::bit_cast<std::int16_t>(uy);
+                            minimum = std::bit_cast<std::uint16_t>(x < y ? x : y);
+                        }
+                        value |= static_cast<std::uint32_t>(minimum) << shift;
+                    }
+                    out.lane[lane] = value;
                 } else if (xo == 130U) { // unsigned word minimum
                     out.lane[lane] = a.lane[lane] < b.lane[lane]
                         ? a.lane[lane] : b.lane[lane];
@@ -1224,10 +1467,26 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     out.lane[lane] = std::bit_cast<std::uint32_t>(x < y ? x : y);
                 }
             }
-        } else if (xo == 514U || xo == 642U || xo == 770U || xo == 898U) {
-            // vmaxub, vmaxuw, vmaxsb and vmaxsw.
+        } else if (xo == 514U || xo == 642U || xo == 706U || xo == 770U || xo == 898U || xo == 962U) {
+            // vmaxub, vmaxuh, vmaxuw, vmaxsb, vmaxsh and vmaxsw.
             for (unsigned lane = 0; lane < 4; ++lane) {
-                if (xo == 642U) {
+                if (xo == 706U || xo == 962U) { // unsigned/signed halfword maximum
+                    std::uint32_t value = 0;
+                    for (unsigned half = 0; half < 2; ++half) {
+                        const unsigned shift = 16U - half * 16U;
+                        const auto ux = static_cast<std::uint16_t>(a.lane[lane] >> shift);
+                        const auto uy = static_cast<std::uint16_t>(b.lane[lane] >> shift);
+                        std::uint16_t maximum{};
+                        if (xo == 706U) maximum = ux > uy ? ux : uy;
+                        else {
+                            const auto x = std::bit_cast<std::int16_t>(ux);
+                            const auto y = std::bit_cast<std::int16_t>(uy);
+                            maximum = std::bit_cast<std::uint16_t>(x > y ? x : y);
+                        }
+                        value |= static_cast<std::uint32_t>(maximum) << shift;
+                    }
+                    out.lane[lane] = value;
+                } else if (xo == 642U) {
                     out.lane[lane] = a.lane[lane] > b.lane[lane]
                         ? a.lane[lane] : b.lane[lane];
                 } else if (xo == 898U) {
@@ -1316,7 +1575,96 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             break;
         }
+        if (d.xo == 535U || d.xo == 567U || d.xo == 599U ||
+            d.xo == 631U || d.xo == 663U || d.xo == 695U ||
+            d.xo == 727U || d.xo == 759U) {
+            // Indexed floating-point transfers: LFSX/LFSUX/LFDX/LFDUX
+            // and STFSX/STFSUX/STFDX/STFDUX.
+            const bool single = d.xo == 535U || d.xo == 567U ||
+                                d.xo == 663U || d.xo == 695U;
+            const bool store = d.xo == 663U || d.xo == 695U ||
+                               d.xo == 727U || d.xo == 759U;
+            const bool update = d.xo == 567U || d.xo == 631U ||
+                                d.xo == 695U || d.xo == 759U;
+            if (update && d.ra == 0U) return StepResult::UnsupportedInstruction;
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0U ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
+            const std::size_t width = single ? 4U : 8U;
+            if ((address & (width - 1U)) != 0U) {
+                if (fault_address) *fault_address = address;
+                return StepResult::AlignmentFault;
+            }
+            std::array<std::uint8_t, 8> bytes{};
+            if (store) {
+                std::uint64_t raw = state.fpr[d.rt];
+                if (single) {
+                    const float value = static_cast<float>(
+                        std::bit_cast<double>(state.fpr[d.rt]));
+                    raw = std::bit_cast<std::uint32_t>(value);
+                }
+                for (std::size_t n = 0; n < width; ++n)
+                    bytes[n] = static_cast<std::uint8_t>(
+                        raw >> ((width - 1U - n) * 8U));
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), width))) {
+                    if (fault_address) *fault_address = address;
+                    return StepResult::MemoryFault;
+                }
+            } else {
+                if (!read_memory(address,
+                        std::span<std::uint8_t>(bytes.data(), width))) {
+                    if (fault_address) *fault_address = address;
+                    return StepResult::MemoryFault;
+                }
+                std::uint64_t raw = 0U;
+                for (std::size_t n = 0; n < width; ++n)
+                    raw = (raw << 8U) | bytes[n];
+                if (single) {
+                    const float value = std::bit_cast<float>(
+                        static_cast<std::uint32_t>(raw));
+                    state.fpr[d.rt] = std::bit_cast<std::uint64_t>(
+                        static_cast<double>(value));
+                } else {
+                    state.fpr[d.rt] = raw;
+                }
+            }
+            if (update) state.gpr[d.ra] = address;
+            break;
+        }
         switch (d.xo) {
+        case 54:  // dcbst: unified guest memory is already coherent; no write-back cache exists.
+        case 86:  // dcbf: no emulated data cache to flush.
+        case 246: // dcbtst: prefetch hint; intentionally no-op.
+        case 278: // dcbt: prefetch hint; intentionally no-op.
+        case 982: // icbi: instruction fetches read coherent guest memory directly.
+            break;
+        case 470: // dcbi: invalidate data-cache block (privileged on PowerPC).
+            if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                return StepResult::ProgramException;
+            break;
+        case 1014: { // dcbz: zero the 32-byte data-cache block containing RA+RB.
+            const std::uint64_t effective = (d.ra == 0U ? 0U : state.gpr[d.ra]) +
+                                            state.gpr[d.rb];
+            const std::uint64_t address = normalize_effective_address(
+                state, effective & ~std::uint64_t{31});
+            std::array<std::uint8_t, 32> zeros{};
+            if (!write_memory(address, zeros)) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            break;
+        }
+        case 598: { // sync / lwsync; L=1 selects the lighter barrier.
+            const unsigned level = (instruction >> 21U) & 3U;
+            if (level == 1U)
+                std::atomic_thread_fence(std::memory_order_acq_rel);
+            else
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+            break;
+        }
+        case 854: // eieio: order externally visible I/O operations.
+            std::atomic_thread_fence(std::memory_order_release);
+            break;
         case 103: case 359: case 231: case 487: { // LVX/LVXL/STVX/STVXL.
             const bool store_vector = d.xo == 231U || d.xo == 487U;
             const std::uint64_t effective = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
@@ -1352,31 +1700,37 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             }
             break;
         }
-        case 20: { // lwarx: load word and establish a reservation.
-            const std::uint64_t address = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
-                                          state.gpr[d.rb];
-            if ((address & 3U) != 0U) {
+        case 20: case 84: { // lwarx / ldarx: load and establish a reservation.
+            const bool doubleword = d.xo == 84U;
+            const std::size_t width = doubleword ? 8U : 4U;
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
+            if ((address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
-            std::array<std::uint8_t, 4> bytes{};
-            if (!read_memory(address, bytes)) {
+            std::array<std::uint8_t, 8> bytes{};
+            if (!read_memory(address,
+                    std::span<std::uint8_t>(bytes.data(), width))) {
                 if (fault_address) *fault_address = address;
                 return StepResult::MemoryFault;
             }
-            result = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                     (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                     (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+            std::uint64_t value = 0U;
+            for (std::size_t i = 0; i < width; ++i)
+                value = (value << 8U) | bytes[i];
+            result = value;
             writes_result = true;
             state.reservation_valid = true;
             state.reservation_address = address;
             break;
         }
-        case 150: { // stwcx.: conditional word store; Rc must be set.
+        case 150: case 214: { // stwcx. / stdcx.: conditional word or doubleword store.
             if (!d.record) return StepResult::UnsupportedInstruction;
-            const std::uint64_t address = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
-                                          state.gpr[d.rb];
-            if ((address & 3U) != 0U) {
+            const bool doubleword = d.xo == 214U;
+            const std::size_t width = doubleword ? 8U : 4U;
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
+            if ((address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
@@ -1384,13 +1738,13 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 state.reservation_address == address;
             state.reservation_valid = false;
             if (success) {
-                const std::uint32_t value = static_cast<std::uint32_t>(state.gpr[d.rt]);
-                const std::array<std::uint8_t, 4> bytes{
-                    static_cast<std::uint8_t>(value >> 24U),
-                    static_cast<std::uint8_t>(value >> 16U),
-                    static_cast<std::uint8_t>(value >> 8U),
-                    static_cast<std::uint8_t>(value)};
-                if (!write_memory(address, bytes)) {
+                const std::uint64_t value = state.gpr[d.rt];
+                std::array<std::uint8_t, 8> bytes{};
+                for (std::size_t i = 0; i < width; ++i)
+                    bytes[i] = static_cast<std::uint8_t>(
+                        value >> ((width - 1U - i) * 8U));
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), width))) {
                     if (fault_address) *fault_address = address;
                     return StepResult::MemoryFault;
                 }
@@ -1399,43 +1753,59 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 (success ? 0x2U : 0U) | ((state.xer >> 31U) & 1U)));
             break;
         }
-        case 23: case 55: case 87: case 119:
+        case 21: case 53: case 23: case 55: case 87: case 119:
         case 279: case 311: case 343: case 375:
-        case 151: case 183: case 215: case 247:
+        case 149: case 181: case 151: case 183: case 215: case 247:
         case 407: case 439: case 534: case 662:
-        case 790: case 918: { // Indexed integer loads/stores.
-            const bool store = d.xo == 151 || d.xo == 183 || d.xo == 215 ||
-                               d.xo == 247 || d.xo == 407 || d.xo == 439 || d.xo == 662 || d.xo == 918;
+        case 790: case 918: case 341: case 373: { // Indexed integer loads/stores.
+            const bool store = d.xo == 149 || d.xo == 181 ||
+                               d.xo == 151 || d.xo == 183 || d.xo == 215 ||
+                               d.xo == 247 || d.xo == 407 || d.xo == 439 ||
+                               d.xo == 662 || d.xo == 918;
             const bool byte_access = d.xo == 87 || d.xo == 119 ||
                                      d.xo == 215 || d.xo == 247;
             const bool half_access = d.xo == 279 || d.xo == 311 ||
                                      d.xo == 343 || d.xo == 375 || d.xo == 790 ||
                                      d.xo == 407 || d.xo == 439 || d.xo == 918;
+            const bool doubleword_access = d.xo == 21 || d.xo == 53 ||
+                                           d.xo == 149 || d.xo == 181;
+            const bool word_algebraic = d.xo == 341 || d.xo == 373;
             const bool reversed = d.xo == 534 || d.xo == 662 ||
                                   d.xo == 790 || d.xo == 918;
-            const bool update = d.xo == 55 || d.xo == 119 || d.xo == 183 ||
-                                d.xo == 247 || d.xo == 311 || d.xo == 375 ||
-                                d.xo == 439;
+            const bool update = d.xo == 53 || d.xo == 55 || d.xo == 119 ||
+                                d.xo == 181 || d.xo == 183 || d.xo == 247 ||
+                                d.xo == 311 || d.xo == 375 || d.xo == 439 ||
+                                d.xo == 373;
             if (update && (d.ra == 0 || (!store && d.ra == d.rt)))
                 return StepResult::UnsupportedInstruction;
-            const std::size_t width = byte_access ? 1U : (half_access ? 2U : 4U);
-            const std::uint64_t address = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
-                                          state.gpr[d.rb];
+            const std::size_t width = doubleword_access ? 8U :
+                (byte_access ? 1U : (half_access ? 2U : 4U));
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
             if (width > 1U && (address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
-            std::array<std::uint8_t, 4> bytes{};
+            std::array<std::uint8_t, 8> bytes{};
             if (!store) {
-                if (!read_memory(address, std::span<std::uint8_t>(bytes.data(), width))) {
+                if (!read_memory(address,
+                        std::span<std::uint8_t>(bytes.data(), width))) {
                     if (fault_address) *fault_address = address;
                     return StepResult::MemoryFault;
                 }
                 if (reversed) std::reverse(bytes.begin(), bytes.begin() + width);
-                if (width == 4U) {
-                    result = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                             (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                             (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+                if (width == 8U) {
+                    result = 0U;
+                    for (std::size_t n = 0; n < width; ++n)
+                        result = (result << 8U) | bytes[n];
+                } else if (width == 4U) {
+                    const std::uint32_t value =
+                        (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                        (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                        (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+                    result = word_algebraic
+                        ? static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                              static_cast<std::int32_t>(value))) : value;
                 } else if (width == 2U) {
                     const std::uint16_t value = static_cast<std::uint16_t>(
                         (static_cast<std::uint16_t>(bytes[0]) << 8U) | bytes[1]);
@@ -1447,11 +1817,13 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 }
                 writes_result = true;
             } else {
-                const std::uint32_t value = static_cast<std::uint32_t>(state.gpr[d.rt]);
+                const std::uint64_t value = state.gpr[d.rt];
                 for (std::size_t n = 0; n < width; ++n)
-                    bytes[n] = static_cast<std::uint8_t>(value >> ((width - 1U - n) * 8U));
+                    bytes[n] = static_cast<std::uint8_t>(
+                        value >> ((width - 1U - n) * 8U));
                 if (reversed) std::reverse(bytes.begin(), bytes.begin() + width);
-                if (!write_memory(address, std::span<const std::uint8_t>(bytes.data(), width))) {
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), width))) {
                     if (fault_address) *fault_address = address;
                     return StepResult::MemoryFault;
                 }
@@ -1537,6 +1909,14 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 result = state.decrementer;
                 break;
             }
+            case 287: { // PVR: Xenon processor identification (SPR 287).
+                constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+                if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
+                // Base Xenon stepping. Later board/CPU revisions are represented
+                // by the same family value until a per-console PVR is configured.
+                result = 0x00710000U;
+                break;
+            }
             default: return StepResult::UnsupportedInstruction;
             }
             writes_result = true;
@@ -1611,10 +1991,10 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             const std::uint64_t rhs = is_64 ? state.gpr[d.rb] :
                 static_cast<std::uint32_t>(state.gpr[d.rb]);
             const bool less = is_64
-                ? static_cast<std::int64_t>(lhs) < static_cast<std::int64_t>(rhs)
+                ? std::bit_cast<std::int64_t>(lhs) < std::bit_cast<std::int64_t>(rhs)
                 : static_cast<std::int32_t>(lhs) < static_cast<std::int32_t>(rhs);
             const bool greater = is_64
-                ? static_cast<std::int64_t>(lhs) > static_cast<std::int64_t>(rhs)
+                ? std::bit_cast<std::int64_t>(lhs) > std::bit_cast<std::int64_t>(rhs)
                 : static_cast<std::int32_t>(lhs) > static_cast<std::int32_t>(rhs);
             std::uint8_t field = less ? 0x8U : (greater ? 0x4U : 0x2U);
             if ((state.xer & (std::uint64_t{1} << 31U)) != 0) field |= 0x1U;
@@ -1911,6 +2291,92 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             }
             destination = d.rt;
             writes_result = true;
+            break;
+        }
+        case 233: case 745: { // mulld: low 64 bits; OE reports signed overflow.
+            const auto lhs = state.gpr[d.ra];
+            const auto rhs = state.gpr[d.rb];
+            result = lhs * rhs;
+            if (d.xo == 745U) {
+                constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+                constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+                const auto high = multiply_high_signed(lhs, rhs);
+                const auto expected_high = (result >> 63U) != 0U
+                    ? UINT64_MAX : std::uint64_t{0};
+                const bool overflow = high != expected_high;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 9: case 521: { // mulhdu: unsigned high half of a 64x64 product.
+            result = multiply_high_unsigned(state.gpr[d.ra], state.gpr[d.rb]);
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 73: case 585: { // mulhd: signed high half of a 64x64 product.
+            result = multiply_high_signed(state.gpr[d.ra], state.gpr[d.rb]);
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 489: case 1001: { // divd: signed doubleword division.
+            const auto dividend = std::bit_cast<std::int64_t>(state.gpr[d.ra]);
+            const auto divisor = std::bit_cast<std::int64_t>(state.gpr[d.rb]);
+            const bool overflow = divisor == 0 ||
+                (dividend == INT64_MIN && divisor == -1);
+            const std::int64_t quotient = overflow ? 0 : dividend / divisor;
+            if (d.xo == 1001U) {
+                constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+                constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            result = std::bit_cast<std::uint64_t>(quotient);
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 457: case 969: { // divdu: unsigned doubleword division.
+            const auto dividend = state.gpr[d.ra];
+            const auto divisor = state.gpr[d.rb];
+            const bool overflow = divisor == 0U;
+            result = overflow ? 0U : dividend / divisor;
+            if (d.xo == 969U) {
+                constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+                constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 75: { // mulhw: signed high word of a 32x32-bit product.
+            const auto lhs = static_cast<std::int32_t>(state.gpr[d.ra]);
+            const auto rhs = static_cast<std::int32_t>(state.gpr[d.rb]);
+            const std::int64_t product = static_cast<std::int64_t>(lhs) *
+                                         static_cast<std::int64_t>(rhs);
+            const auto high = static_cast<std::uint32_t>(
+                std::bit_cast<std::uint64_t>(product) >> 32U);
+            result = static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                static_cast<std::int32_t>(high)));
+            destination = d.rt;
+            writes_result = true;
+            record_32bit = true;
+            break;
+        }
+        case 11: { // mulhwu: unsigned high word of a 32x32-bit product.
+            const auto lhs = static_cast<std::uint32_t>(state.gpr[d.ra]);
+            const auto rhs = static_cast<std::uint32_t>(state.gpr[d.rb]);
+            const std::uint64_t product = static_cast<std::uint64_t>(lhs) * rhs;
+            result = static_cast<std::uint32_t>(product >> 32U);
+            destination = d.rt;
+            writes_result = true;
+            record_32bit = true;
             break;
         }
         case 235: case 747: { // mullw: signed 32-bit product; OE updates XER[OV,SO].

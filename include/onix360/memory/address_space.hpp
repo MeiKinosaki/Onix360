@@ -104,6 +104,52 @@ public:
         return false;
     }
 
+    // Confirm that every requested VA is backed by the exact physical page.
+    // BAT windows take precedence during translation, so a page hidden by a
+    // BAT must never be treated as the active mapping for heap ownership.
+    [[nodiscard]] bool has_exact_page_mappings(
+        std::span<const PageMapping> mappings) const noexcept {
+        for (std::size_t i = 0; i < mappings.size(); ++i) {
+            const auto& mapping = mappings[i];
+            if ((mapping.virtual_address & (page_size - 1U)) != 0U ||
+                (mapping.physical_address & (page_size - 1U)) != 0U)
+                return false;
+            for (std::size_t j = 0; j < i; ++j)
+                if (mappings[j].virtual_address == mapping.virtual_address)
+                    return false;
+            for (const auto& bat : bats_)
+                if (bat.valid && mapping.virtual_address >= bat.virtual_base &&
+                    mapping.virtual_address - bat.virtual_base < bat.size)
+                    return false;
+            const auto vpn = mapping.virtual_address / page_size;
+            const auto ppn = mapping.physical_address / page_size;
+            bool found = false;
+            for (const auto& entry : entries_) {
+                if (entry.vpn != vpn) continue;
+                if (entry.ppn != ppn ||
+                    (mapping.permissions != 0U && entry.permissions != mapping.permissions))
+                    return false;
+                found = true;
+                break;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
+    // Remove only an exact set of software page mappings. Validation happens
+    // before mutation, and erasing vector entries cannot allocate.
+    [[nodiscard]] bool unmap_pages_exact(
+        std::span<const PageMapping> mappings) noexcept {
+        if (!has_exact_page_mappings(mappings)) return false;
+        for (const auto& mapping : mappings) {
+            const auto vpn = mapping.virtual_address / page_size;
+            entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                [vpn](const Entry& entry) { return entry.vpn == vpn; }), entries_.end());
+        }
+        return true;
+    }
+
     // Install a complete loader-produced page map atomically after validating
     // every entry. This is a software page table, not the Xenon hardware TLB.
     [[nodiscard]] MemoryResult map_pages(std::span<const PageMapping> mappings) noexcept {

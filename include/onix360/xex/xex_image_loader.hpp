@@ -60,16 +60,34 @@ class ValidatedXexImage {
 public:
     [[nodiscard]] std::uint64_t entry_point() const noexcept { return mapped_entry_point_; }
     [[nodiscard]] std::uint64_t guest_entry_point() const noexcept { return guest_entry_point_; }
+    [[nodiscard]] std::uint64_t physical_image_base() const noexcept { return physical_image_base_; }
+    [[nodiscard]] std::uint32_t mapped_image_size() const noexcept { return mapped_image_size_; }
+    [[nodiscard]] std::uint32_t stack_reserve_size() const noexcept { return stack_reserve_size_; }
+    [[nodiscard]] std::uint32_t stack_commit_size() const noexcept { return stack_commit_size_; }
+    [[nodiscard]] std::uint32_t default_stack_size() const noexcept { return default_stack_size_; }
+    [[nodiscard]] bool has_default_stack_size() const noexcept { return has_default_stack_size_; }
     [[nodiscard]] std::span<const memory::AddressSpace::PageMapping> page_mappings() const noexcept {
         return page_mappings_;
     }
 private:
     explicit ValidatedXexImage(std::uint64_t entry, std::uint64_t guest_entry,
+        std::uint32_t stack_reserve, std::uint32_t stack_commit,
+        std::uint32_t default_stack_size, bool has_default_stack_size,
+        std::uint64_t physical_image_base, std::uint32_t mapped_image_size,
         std::vector<memory::AddressSpace::PageMapping> mappings)
         : mapped_entry_point_(entry), guest_entry_point_(guest_entry),
+          stack_reserve_size_(stack_reserve), stack_commit_size_(stack_commit),
+          default_stack_size_(default_stack_size), has_default_stack_size_(has_default_stack_size),
+          physical_image_base_(physical_image_base), mapped_image_size_(mapped_image_size),
           page_mappings_(std::move(mappings)) {}
     std::uint64_t mapped_entry_point_{};
     std::uint64_t guest_entry_point_{};
+    std::uint32_t stack_reserve_size_{};
+    std::uint32_t stack_commit_size_{};
+    std::uint32_t default_stack_size_{};
+    bool has_default_stack_size_{};
+    std::uint64_t physical_image_base_{};
+    std::uint32_t mapped_image_size_{};
     std::vector<memory::AddressSpace::PageMapping> page_mappings_{};
     friend class XexImageLoader;
 };
@@ -113,7 +131,7 @@ enum class NormalDecompressError : std::uint8_t {
 };
 
 enum class NormalTransformError : std::uint8_t {
-    Ok, WrongCompression, InvalidImageSize, KeyUnavailable, DecryptionFailed, DecompressionFailed
+    Ok, WrongCompression, InvalidImageSize, KeyUnavailable, DecryptionFailed, DecompressionFailed, PageHashFailed
 };
 
 class XexImageLoader {
@@ -261,10 +279,21 @@ public:
             const auto offset = static_cast<std::size_t>(image.header.pe_data_offset);
             if (offset > image.bytes.size()) return fail();
             const auto payload = std::span<const std::uint8_t>(image.bytes).subspan(offset);
+            PageHashResult normal_hash_result{PageHashResult::Ok};
             const auto normal_result = transform_normal_lzx_verified(
-                image.security, key_set, image.format, payload, transformed);
+                image.security, key_set, image.format, payload, transformed,
+                &normal_hash_result);
             if (normal_result != NormalTransformError::Ok) {
-                if (load_diagnostics) load_diagnostics->transform_error_code = static_cast<std::uint8_t>(normal_result);
+                if (load_diagnostics) {
+                    if (normal_result == NormalTransformError::PageHashFailed) {
+                        mark_stage(LoadStage::PageHashes);
+                        load_diagnostics->page_hash_error_code =
+                            static_cast<std::uint8_t>(normal_hash_result);
+                    } else {
+                        load_diagnostics->transform_error_code =
+                            static_cast<std::uint8_t>(normal_result);
+                    }
+                }
                 return fail();
             }
         } else {
@@ -274,12 +303,25 @@ public:
         mark_stage(LoadStage::PeMapping);
         if (transformed.size() != image.format.image_size)
             return fail();
-        // Imports require a transactional image load. Use a private RAM
-        // snapshot so bad imports cannot leave partially mapped PE bytes.
+        // Imports require a transactional image load. The staging address
+        // space only needs the physical prefix through this image: XexPeMapper
+        // writes inside [physical_base, physical_base + image_size), and the
+        // import resolver patches only mapped image pages. Copying the entire
+        // 512 MiB guest RAM here doubled peak memory for every import-bearing
+        // title. A compact zeroed staging RAM preserves rollback while keeping
+        // temporary host memory proportional to the executable size.
         std::optional<memory::PhysicalMemory> staged_guest_memory;
         if (image.header.has_import_libraries) {
+            const auto mapped_image_size = XexPeMapper::image_size(transformed);
+            if (!mapped_image_size ||
+                physical_base > std::numeric_limits<std::size_t>::max() ||
+                *mapped_image_size > std::numeric_limits<std::size_t>::max() -
+                    static_cast<std::size_t>(physical_base))
+                return fail();
+            const auto staging_size =
+                static_cast<std::size_t>(physical_base) + *mapped_image_size;
             try {
-                staged_guest_memory.emplace(guest_memory);
+                staged_guest_memory.emplace(staging_size);
             } catch (...) {
                 return fail();
             }
@@ -287,7 +329,7 @@ public:
         auto& load_memory = staged_guest_memory ? *staged_guest_memory : guest_memory;
         const auto mapped = XexPeMapper::map(
             transformed, load_memory, physical_base, guest_image_base,
-            image.header.entry_point);
+            image.header.entry_point, PeImageLayout::Auto);
         if (!mapped) {
             if (load_diagnostics) load_diagnostics->pe_map_error_code = static_cast<std::uint8_t>(mapped.error);
             return fail();
@@ -410,7 +452,9 @@ public:
         mark_stage(LoadStage::Complete);
         return ValidatedXexImage(mapped.mapped_entry,
                                  static_cast<std::uint64_t>(mapped.image_base) + mapped.entry_rva,
-                                 mapped.page_mappings);
+                                 mapped.stack_reserve_size, mapped.stack_commit_size,
+                                 image.header.default_stack_size, image.header.has_default_stack_size,
+                                 physical_base, mapped.image_size, mapped.page_mappings);
     }
 
     [[nodiscard]] static crypto::AesResult decrypt_normal_payload(
@@ -584,13 +628,18 @@ public:
         const SecurityInfo& security, crypto::XexKeySet key_set,
         const FileFormatInfo& format,
         std::span<const std::uint8_t> payload,
-        std::vector<std::uint8_t>& output) {
+        std::vector<std::uint8_t>& output,
+        PageHashResult* page_hash_result = nullptr) {
+        if (page_hash_result) *page_hash_result = PageHashResult::Ok;
         std::vector<std::uint8_t> transformed;
         const auto status = transform_normal_lzx_payload(
             security, key_set, format, payload, transformed);
         if (status != NormalTransformError::Ok) return status;
-        if (verify_page_hashes(transformed, security) != PageHashResult::Ok)
-            return NormalTransformError::DecompressionFailed;
+        const auto hash_result = verify_page_hashes(transformed, security);
+        if (hash_result != PageHashResult::Ok) {
+            if (page_hash_result) *page_hash_result = hash_result;
+            return NormalTransformError::PageHashFailed;
+        }
         output = std::move(transformed);
         return NormalTransformError::Ok;
     }

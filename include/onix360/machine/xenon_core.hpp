@@ -49,6 +49,8 @@ struct XenonCore {
     cpu::XenonThreadState state{};
     kernel::KernelRuntime* kernel_runtime{nullptr};
     gpu::XenosCommandProcessor gpu{};
+    // Reusable guest PM4 staging buffer; transient and excluded from save states.
+    std::vector<std::uint32_t> gpu_command_scratch{};
     input::ControllerState controller{};
     input::XInputBackend xinput{};
 
@@ -200,18 +202,25 @@ struct XenonCore {
         if (dword_count == 0 || dword_count > max_command_dwords ||
             guest_address > std::numeric_limits<std::uint64_t>::max() - dword_count * 4U)
             return false;
-        std::vector<std::uint32_t> commands;
-        commands.reserve(dword_count);
+        // Reuse per-machine storage instead of allocating a fresh vector for
+        // every guest submission. This bounds repeated allocation churn on
+        // low-memory hosts; failed reads never submit a partially filled stream.
+        try {
+            gpu_command_scratch.resize(dword_count);
+        } catch (...) {
+            return false;
+        }
         std::array<std::uint8_t, 4> bytes{};
         for (std::size_t i = 0; i < dword_count; ++i) {
             if (read_guest(ram, guest_address + i * 4U, bytes) != memory::MemoryResult::Ok)
                 return false;
-            commands.push_back((static_cast<std::uint32_t>(bytes[0]) << 24U) |
+            gpu_command_scratch[i] =
+                (static_cast<std::uint32_t>(bytes[0]) << 24U) |
                 (static_cast<std::uint32_t>(bytes[1]) << 16U) |
                 (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                static_cast<std::uint32_t>(bytes[3]));
+                static_cast<std::uint32_t>(bytes[3]);
         }
-        return gpu.execute_stream(commands);
+        return gpu.execute_stream(gpu_command_scratch);
     }
 
     [[nodiscard]] bool submit_audio_pcm16(
@@ -232,6 +241,8 @@ struct XenonCore {
     memory::PowerPcHashedPageTable hashed_page_table{};
     bool hashed_mmu_enabled{false};
     bool execution_paused{false};
+    // Only sessions that explicitly adopt a guest thread enforce scheduler gating.
+    bool guest_scheduler_enabled{false};
 
     // First unified machine checkpoint: CPU architectural context, physical
     // RAM/permissions, software address translations and hashed-HTAB config.
@@ -496,8 +507,16 @@ struct XenonCore {
             return RunResult::ExceptionTaken;
         }
         if (instruction == 0x44000042U) { // sc 2: XEX kernel import thunk
+            const auto call_pc = state.pc;
             if (kernel_runtime && kernel_runtime->dispatch_import_thunk(state.pc, state)) {
-                state.pc += 4U;
+                // A thread service may block or terminate the current guest.
+                // Never continue executing the outgoing context when the
+                // scheduler has no runnable thread; run() will retry dispatch
+                // on the next batch so a later signal can wake a blocked one.
+                if (guest_scheduler_enabled &&
+                    !kernel_runtime->thread_scheduler().current_id())
+                    return RunResult::Paused;
+                if (state.pc == call_pc) state.pc += 4U;
                 return RunResult::Executed;
             }
             state.raise_exception(0xC00U);
@@ -543,6 +562,14 @@ struct XenonCore {
         memory::PhysicalMemory& ram, std::size_t instruction_budget) noexcept {
         RunBatchResult batch{};
         if (execution_paused) {
+            batch.stop_reason = RunResult::Paused;
+            return batch;
+        }
+        // If a guest thread blocked or exited after the previous batch,
+        // resume only by selecting a genuinely runnable guest context.
+        if (kernel_runtime && guest_scheduler_enabled &&
+            !kernel_runtime->thread_scheduler().current_id() &&
+            !kernel_runtime->schedule_guest_thread(state)) {
             batch.stop_reason = RunResult::Paused;
             return batch;
         }

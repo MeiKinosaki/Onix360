@@ -29,6 +29,8 @@ struct Header {
     bool has_file_format_info{};
     std::uint32_t import_libraries_offset{};
     bool has_import_libraries{};
+    std::uint32_t default_stack_size{};
+    bool has_default_stack_size{};
 };
 
 [[nodiscard]] constexpr std::uint32_t read_be32(
@@ -74,6 +76,11 @@ struct Header {
         if (key == 0x00010100U) {
             parsed.entry_point = value;
             parsed.has_entry_point = true;
+        }
+        // XEX_HEADER_DEFAULT_STACK_SIZE is an inline DWORD (key 0x00020200).
+        if (key == 0x00020200U) {
+            parsed.default_stack_size = value;
+            parsed.has_default_stack_size = true;
         }
     }
     if (!parsed.has_entry_point) return ParseResult::MissingEntryPoint;

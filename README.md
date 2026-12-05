@@ -2,12 +2,123 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.12b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.17b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
 
-## Marco v1.0.12b
+
+
+## Validação complementar v1.0.17b — correção do reconhecimento de ISO Xbox clássico
+
+- Commit: `8761a33b7389f43ef8a4cc5969e9d25c2a54b36c`.
+- Corrigida a chamada ao leitor XDVDFS: o caminho ISO é convertido explicitamente para `std::string`, conforme a assinatura da interface `IsoImage::open`.
+- CI #47091116000: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu; no Windows também passaram o diagnóstico de integração Xenon e a geração/upload do ZIP portátil.
+- Artefato Windows: [Onix360-Windows-x64-Portable](https://github.com/MeiKinosaki/Onix360/actions/runs/47091116000/artifacts/15711285748); SHA-256: `8d16b11ae681f0acf402b4e7427accf708d71ed5eab4555d5806a3100ae2e324`.
+- Esta validação confirma a correção de compilação e os testes automatizados do commit. A inspeção XBE continua limitada ao reconhecimento do cabeçalho; não comprova carregamento/execução XBE, boot de jogos Xbox original ou compatibilidade comercial.
+- A versão permanece **v1.0.17b** e o progresso registrado permanece **77%**; esta é uma correção de build/integração, sem novo marco funcional independente.
+
+## Marco v1.0.17b — Save State v6 com VSCR validado em Windows e Linux
+
+- Commit de implementação/correção validado: `77639abf41d9672c59ed4d024746a4bf7b521fac`.
+- Corrigida a validação do tamanho mínimo do payload v6: o VSCR já estava contabilizado no tamanho do bloco CPU, evitando contar os mesmos quatro bytes novamente.
+- A leitura/escrita v6 mantém o VSCR do estado CPU e dos contextos de threads; a leitura dos formatos antigos v1–v5 permanece condicional e sem consumir o campo novo.
+- CI Push #47041000789 e CI do PR #47041007216: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu.
+- Windows também concluiu o diagnóstico de integração Xenon e gerou/enviou o pacote portátil `Onix360-Windows-x64-Portable`.
+- Artefato Windows: [ZIP portátil](https://github.com/MeiKinosaki/Onix360/actions/runs/47041000789/artifacts/15687218888); SHA-256: `ce60b224b5bacab3fb14266c1eab57d2067c5ac046bfe485ff7186f35ca658eb`.
+- A validação comprova compilação, testes automatizados e empacotamento para este commit. Não comprova save state integral de todos os dispositivos, boot de XEX comercial ou compatibilidade de jogos.
+- Progresso global registrado: **77%**. O ponto adicional representa a correção e validação multiplataforma da serialização v6/VSCR, não uma medida de jogos funcionais.
+
+## Marco v1.0.16b — validação VMX em Windows e Linux
+
+- Commit validado: `51caa9bdf87143d9f4103091a55584a5693c5c6e`.
+- Corrigidos os vetores esperados dos testes de `VMAXSH` e `VSUBSHS`; esta alteração corrigiu expectativas dos testes, sem modificar a implementação das instruções.
+- CI #47038341332: Windows e Ubuntu concluíram Configure, Build e Test com sucesso.
+- Windows também concluiu o diagnóstico de integração Xenon e gerou/enviou o pacote portátil `Onix360-Windows-x64-Portable`.
+- Artefato #15686591950; SHA-256: `6846e47f4f8ad0bc43016614721b98bb68e77eb724b971ba9793c134a5d7e412`.
+- Esta promoção registra a validação multiplataforma do conjunto de testes VMX existente. Não significa cobertura completa de VMX/VMX128, não comprova FPU completa e não comprova boot de XEX ou jogos comerciais.
+- Progresso global registrado: **76%**. O ponto adicional representa a validação automatizada do subconjunto VMX e do pacote Windows, não compatibilidade de jogos.
+
+## Marco v1.0.15b — redução de memória temporária no loader XEX
+
+- O loader agora consulta o campo PE `SizeOfImage` sem alocar o buffer completo de imagem mapeada.
+- A memória física temporária da transação é dimensionada pelo prefixo necessário até o fim da imagem mapeada, em vez de usar o tamanho do conteúdo transformado do XEX como estimativa.
+- A mudança evita uma reserva excessiva em casos nos quais o conteúdo transformado e o tamanho da imagem mapeada diferem. Não representa redução global de RAM do emulador nem resolve todos os casos de pressão de memória.
+- CI #47030157375 concluiu com sucesso em Windows e Ubuntu: build e CTest aprovados em ambas as plataformas; Windows também gerou o pacote portátil.
+- Windows: **60/60 testes aprovados**; o teste sintético `onix360_xex_synthetic_boot_tests` passou novamente.
+- Artefato: `Onix360-Windows-x64-Portable`, SHA-256 `d73c0f0393f626633596fa86c1910136969175ac48c5296f1a712330c377158d`.
+- Esta validação cobre código e fixtures sintéticas. Não comprova boot de XEX comercial nem compatibilidade de jogos.
+- Progresso global registrado: **75%**. O ponto adicional representa a melhoria delimitada no uso de memória temporária e a validação multiplataforma, não uma medida de jogos funcionais.
+
+## Marco v1.0.14b — validação cruzada de build e testes
+
+- A CI da execução #47023635214, no commit `19eda8552510f8cf4febeb5d34746ce9f7d061ad`, concluiu com sucesso em Windows e Ubuntu.
+- Windows: Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil concluídos com sucesso.
+- Ubuntu: Configure, Build e Test concluídos com sucesso; etapas exclusivas de Windows foram ignoradas.
+- Artefato Windows: `Onix360-Windows-x64-Portable`, SHA-256 `2431608eee73646754a03a830374c768a1adbd9380a51e8b46a1f19f90d793df`.
+- Esta promoção registra a validação cruzada do estado atual do código. Não adiciona, por si só, compatibilidade de jogos, boot de XEX comercial ou novas capacidades de emulação.
+- Progresso global registrado: **74%**. O avanço de 1 ponto representa a redução de risco de build/testes multiplataforma, não uma medição de jogos funcionais.
+
+
+## Marco v1.0.13b — recuperação e integridade dos Save States
+
+- A CI do commit `00d2ca159f4ee9c8c7a31f2de34f23e71bdbf7cc` concluiu com sucesso em Windows e Ubuntu.
+- Windows: Configure, Build, diagnóstico de integração Xenon e CTest concluídos; **58/58 testes aprovados**.
+- Ubuntu: Configure, Build e CTest concluídos; **57/57 testes aprovados** (o teste específico do dispositivo Direct3D 11 só é executado no Windows).
+- O pacote `Onix360-Windows-x64-Portable.zip` foi gerado e publicado como artefato da execução #46919704472 (artefato #15625597757).
+- Os testes incluem recuperação de backup, rejeição de backup inválido, integridade dos slots, exclusão de backups associados e estados visuais dos slots.
+- Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos comerciais**.
+- O progresso global permanece em **73%**: a validação estabiliza o subsistema, mas não transforma o snapshot parcial em save state integral nem adiciona execução de jogos.
+
+## Frente permanente: estabilidade e redução de pressão de memória
+
+O desenvolvimento geral do Onix360 passa a incluir, em paralelo à CPU Xenon, GPU Xenos, kernel, áudio, controles e interface, uma frente dedicada a reduzir travamentos e encerramentos causados por falta de memória.
+
+Objetivos técnicos:
+- Medir o uso de memória do próprio processo e acompanhar picos, crescimento ao longo da sessão e falhas de alocação, sem confundir RAM livre do sistema com memória efetivamente usada pelo emulador.
+- Evitar cópias de buffers e alocações temporárias repetidas nos caminhos de carregamento XEX, memória guest, renderização, áudio e biblioteca.
+- Definir limites e políticas de cache para capas, metadados, shaders e outros recursos; liberar recursos que não estejam em uso.
+- Tratar falhas de alocação e pressão de memória com erros recuperáveis, rollback seguro e mensagens claras, evitando corrupção de estado ou encerramento inesperado.
+- Revisar dimensionamento e crescimento de RAM guest, snapshots/save states e buffers de I/O para impedir reservas desnecessárias e picos abruptos.
+- Criar testes de stress e de falha de alocação, incluindo sessões longas, carregamento repetido de títulos e limites artificiais de memória.
+- Validar consumo, estabilidade e regressões em builds Windows x64; manter compatibilidade com computadores modestos de até 4 GB de RAM e não introduzir dependência de AVX/AVX2.
+
+Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste reproduzível, CI aprovada e distinção explícita entre redução de uso, tratamento de falha e estabilidade observada. A inclusão desta frente no plano **não significa que a otimização já esteja implementada ou comprovada**.
+
+## Interface: configurações transferidas para os menus superiores
+
+- A tela central de configurações deixou de exibir abas e controles de ajuste; agora informa que as opções estão nos menus superiores.
+- O menu **Configurações** agrupa perfis de compatibilidade e desempenho, renderer/escala/VSync, modo de CPU, latência de áudio, zona morta e mapeamento de controles, além do registro detalhado e caminhos da biblioteca.
+- As seleções atualizam os valores mantidos pelo frontend e são gravadas em `Onix360-data/configs/settings.ini`.
+- Limite importante: vários valores ainda não estão conectados a backends efetivos de CPU, GPU, áudio e execução; a transferência para os menus não transforma esses subsistemas em recursos funcionais.
+- A alteração visual ainda precisa de validação manual no Windows; a CI verifica compilação e testes automatizados, não a aparência real da janela.
+
+## Sessão XEX: isolamento de estado por título
+
+- `GameSession::stop()` agora descarta primeiro o `XenonCore` e reinicializa o `KernelRuntime` antes de liberar a RAM, evitando que serviços, imports/thunks e contextos de threads de um título anterior permaneçam ativos ao abrir outro.
+- Foi ampliado `tests/game_session_lifecycle_tests.cpp` para repetir uma tentativa de abertura XEX inválida e verificar que a sessão não herda a identidade do título anterior.
+- A validação da alteração depende da CI do commit atual; a limpeza do runtime não comprova, por si só, inicialização de XEX comercial.
+
+## Validação complementar da v1.0.13b
+
+- Corrigido o rollback da espera de semáforo: se o scheduler não conseguir bloquear a thread convidada, a inscrição dessa thread na fila de espera é cancelada e o runtime retorna `InvalidObject`, evitando deixar uma espera órfã.
+- CI do commit `e89872f` concluída com sucesso em Windows e Ubuntu. No Windows passaram Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil; no Ubuntu passaram Configure, Build e Test (etapas específicas de Windows foram ignoradas).
+- Esta validação confirma compilação e testes automatizados do estado atual; não comprova boot de XEX nem execução de jogos comerciais.
+
+## Pesquisa da ABI de sincronização guest
+
+- Adicionadas notas documentadas para os layouts big-endian de `X_KEVENT` (0x10 bytes) e `X_KSEMAPHORE` (0x14 bytes), tipos de evento observados, posições dos argumentos PowerPC e limites ainda não implementados.
+- A pesquisa usa as tabelas e shims públicos do Xenia e a lista de ordinais Xbox 360. Ela prepara a implementação dos handlers, mas não registra imports nem altera a compatibilidade funcional.
+- Documento: `docs/kernel-sync-abi.md`.
+
+## Metadados de sincronização do kernel
+
+- Adicionados ao catálogo seis nomes/ordinais Xbox 360: `KeInitializeEvent` (0x70), `KeInitializeSemaphore` (0x74), `KeReleaseSemaphore` (0x88), `KeResetEvent` (0x8F), `KeSetEvent` (0x9D) e `KeWaitForSingleObject` (0xB0).
+- O teste `xboxkrnl_export_metadata_tests` verifica nomes, tipos, busca sem distinção de maiúsculas/minúsculas e rejeição de ordinal adjacente não cadastrado.
+- Isto é apenas catálogo de metadados. Os handlers, layouts dos objetos guest, timeout e ABI das rotinas ainda não foram implementados; os imports continuam sem suporte executável até o registro de handlers.
+- A nova CI deste conjunto de commits ainda não foi confirmada nesta atualização.
+
+## Marco v1.0.13b
 
 - Progresso global registrado: **73%**.
 - O `XenonCore` registra o serviço convidado `XamInputGetState` e consulta o backend XInput durante a chamada do guest, usando o número de pacote nativo (`dwPacketNumber`) e gravando a estrutura no endereço convidado por meio do caminho de memória do núcleo.
@@ -85,9 +196,36 @@
 - Meta de otimização para computadores com até 4 GB de RAM; isso não garante que jogos completos rodem nessa capacidade.
 - Arquitetura modular para CPU Xenon, memória, GPU Xenos, áudio e kernel.
 
+## Escopo adicional: Xbox original (Xbox Clássico)
+
+O projeto passa a incluir, além da emulação do Xbox 360, uma frente planejada para compatibilidade com jogos do primeiro Xbox. Esta ampliação de escopo **não significa que o Xbox original já esteja emulado ou que arquivos XBE estejam executáveis**.
+
+### Formatos e identificação de plataforma
+
+- `.xbe`: adicionar detecção, inspeção segura de cabeçalhos/entry point e carregamento de executáveis do Xbox original.
+- `.iso`: identificar o tipo de mídia e a plataforma antes de encaminhar o arquivo ao leitor correto; distinguir imagens do Xbox original (incluindo o sistema de arquivos XDVDFS) das imagens Xbox 360 (estruturas de mídia próprias, como XGD).
+- Biblioteca: futuramente listar e classificar separadamente jogos Xbox original e Xbox 360, sem confundir um XBE com XEX nem tratar toda ISO como se fosse da mesma plataforma.
+- Preservar a leitura dos formatos Xbox 360 já existentes e evitar regressões no carregamento XEX/ISO atual.
+
+### Componentes necessários para emulação do Xbox original
+
+1. CPU x86 compatível com o Pentium III personalizado do console, incluindo instruções, exceções, interrupções e temporização.
+2. Memória unificada, mapa de endereços, DMA e dispositivos do chipset MCPX.
+3. GPU NVIDIA NV2A, comandos gráficos, shaders e memória de vídeo.
+4. Kernel do Xbox original, chamadas de sistema, threads, sincronização, APIs XAPI e serviços de sistema.
+5. Áudio, controles, armazenamento, mídia XDVDFS e inicialização/autenticação do executável.
+6. Testes separados para parsing XBE, inspeção de ISO/XDVDFS, boot de homebrew e, somente quando houver evidência, compatibilidade de jogos comerciais.
+
+### Estado desta ampliação
+
+- **Planejado:** suporte a XBE, identificação de ISO por plataforma e emulação do hardware/kernel do Xbox original.
+- **Já existente no projeto:** núcleo experimental voltado ao Xbox 360, incluindo leitor/inspeção de XEX e leitores de mídia já documentados nas seções anteriores.
+- **Ainda não implementado nem validado por esta alteração:** carregamento/execução de XBE, emulação completa do Pentium III/NV2A/MCPX, boot de jogos do Xbox original e compatibilidade comercial.
+- Esta ampliação de escopo não altera a versão v1.0.17b nem o progresso registrado de 77%; esses números só mudam após implementação e validação técnica real.
+
 ## Biblioteca de jogos em unidades USB
 
-- A biblioteca pesquisa arquivos `.iso` e `.xex` na pasta portátil `Onix360-data/roms` e também nas raízes de unidades removíveis montadas pelo Windows (incluindo pendrives USB).
+- Atualmente, a biblioteca pesquisa arquivos `.iso` e `.xex` na pasta portátil `Onix360-data/roms` e também nas raízes de unidades removíveis montadas pelo Windows (incluindo pendrives USB). A inclusão de `.xbe` e a classificação de ISO por plataforma fazem parte da ampliação planejada para Xbox original; ainda não estão implementadas.
 - A lista combina várias raízes, evita entradas duplicadas e ignora diretórios sem permissão.
 - A biblioteca é atualizada ao conectar/remover uma unidade removível e manualmente com **F5** na tela Biblioteca.
 - A detecção automática cobre unidades que o Windows classifica como removíveis; discos USB classificados como fixos e compartilhamentos de rede não são varridos automaticamente.
@@ -135,7 +273,7 @@
 - O sistema de arquivos de convidado agora cria arquivos dentro do sandbox, enumera entradas imediatas de diretórios e da raiz, renomeia arquivos e remove arquivos sem handles abertos.
 - Caminhos continuam normalizados e protegidos contra traversal; nenhuma operação permite acesso arbitrário ao sistema de arquivos do host.
 - Os dez slots agora expõem enumeração separada de slots ocupados e disponíveis e usam a extensão `.onix360`.
-- O snapshot continua parcial: CPU e RAM são serializadas; GPU, áudio, dispositivos, scheduler e estado integral do kernel ainda não estão incluídos.
+- O snapshot continua parcial: CPU, RAM, permissões de páginas, mapeamentos/MMU, scheduler de threads e objetos de sincronização são serializados; GPU, áudio, dispositivos, heap do kernel, bindings de imports/thunks e estado do sistema de arquivos convidado ainda não estão incluídos.
 - Os novos testes foram enviados à CI e aguardam validação.
 
 ## Build e testes

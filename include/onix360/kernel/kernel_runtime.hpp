@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -40,9 +41,86 @@ public:
 
     // Cooperative guest-thread lifecycle; scheduling occurs at explicit
     // guest yield/block/termination boundaries, never on arbitrary host timing.
+    [[nodiscard]] bool set_default_guest_stack_size(std::uint32_t bytes) noexcept {
+        constexpr std::uint32_t minimum = 16U * 1024U;
+        constexpr std::uint32_t maximum = 16U * 1024U * 1024U;
+        if (bytes < minimum || bytes > maximum) return false;
+        default_guest_stack_size_ = bytes;
+        return true;
+    }
+    [[nodiscard]] std::uint32_t default_guest_stack_size() const noexcept {
+        return default_guest_stack_size_;
+    }
     [[nodiscard]] std::optional<std::uint32_t> create_guest_thread(
         const cpu::XenonThreadState& initial, std::uint8_t priority = 16) {
         return threads_.create(initial, priority);
+    }
+    [[nodiscard]] std::optional<std::uint32_t> adopt_current_guest_thread(
+        const cpu::XenonThreadState& live, std::uint8_t priority = 16) {
+        return threads_.adopt_current(live, priority);
+    }
+
+    // Adopt the XEX boot context only after installing a real guest stack.
+    // The stack is owned by the same heap/map registry as ExCreateThread
+    // stacks, so normal thread termination releases it through the same path.
+    [[nodiscard]] bool adopt_current_guest_thread_with_stack(
+        const cpu::XenonThreadState& live, std::uint32_t stack_size,
+        std::uint32_t virtual_base, std::uint8_t priority = 16) {
+        if (!thread_heap_ || !thread_ram_ || !thread_address_space_ ||
+            !thread_heap_->valid() || threads_.current_id() ||
+            stack_size < 16U * 1024U ||
+            (stack_size % memory::PhysicalMemory::page_size) != 0U ||
+            (virtual_base % memory::PhysicalMemory::page_size) != 0U ||
+            virtual_base >= 0x7F000000U ||
+            stack_size > 0x7F000000U - virtual_base)
+            return false;
+
+        const std::uint32_t alignment =
+            (stack_size & 0xF000U) != 0U
+                ? static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)
+                : 64U * 1024U;
+        const auto physical_base = thread_heap_->allocate(stack_size, alignment);
+        if (!physical_base) return false;
+
+        std::vector<memory::AddressSpace::PageMapping> mappings;
+        try {
+            mappings.reserve(stack_size / memory::PhysicalMemory::page_size);
+            for (std::uint32_t offset = 0; offset < stack_size;
+                 offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size))
+                mappings.push_back({static_cast<std::uint64_t>(virtual_base) + offset,
+                    static_cast<std::uint64_t>(*physical_base) + offset, 3U});
+        } catch (...) {
+            (void)thread_heap_->release(*physical_base);
+            return false;
+        }
+        if (thread_address_space_->map_pages(mappings) != memory::MemoryResult::Ok) {
+            (void)thread_heap_->release(*physical_base);
+            return false;
+        }
+
+        auto initial = live;
+        initial.gpr[1] = (static_cast<std::uint64_t>(virtual_base) +
+            stack_size - 16U) & ~std::uint64_t{15U};
+        const auto thread_id = threads_.adopt_current(initial, priority);
+        if (!thread_id) {
+            (void)thread_heap_->release_mapped_pages(
+                *thread_address_space_, virtual_base, *physical_base, stack_size);
+            return false;
+        }
+        bool registered = false;
+        try {
+            registered = guest_thread_stacks_.emplace(*thread_id,
+                GuestThreadStack{*physical_base, virtual_base, stack_size}).second;
+        } catch (...) {
+            registered = false;
+        }
+        if (!registered) {
+            (void)threads_.terminate_current(initial);
+            (void)thread_heap_->release_mapped_pages(
+                *thread_address_space_, virtual_base, *physical_base, stack_size);
+            return false;
+        }
+        return true;
     }
     [[nodiscard]] bool schedule_guest_thread(cpu::XenonThreadState& live) noexcept {
         return threads_.schedule(live);
@@ -60,7 +138,16 @@ public:
         const auto current = threads_.current_id();
         if (!current) return false;
         synchronization_.cancel_thread(*current);
-        return threads_.terminate_current(live);
+        if (!threads_.terminate_current(live)) return false;
+        const auto stack = guest_thread_stacks_.find(*current);
+        if (stack != guest_thread_stacks_.end()) {
+            if (thread_heap_ && thread_address_space_)
+                (void)thread_heap_->release_mapped_pages(*thread_address_space_,
+                    stack->second.virtual_base, stack->second.physical_base,
+                    stack->second.size);
+            guest_thread_stacks_.erase(stack);
+        }
+        return true;
     }
     struct PoolTagStatistics {
         std::uint32_t tag{};
@@ -107,12 +194,27 @@ public:
             const auto* thread = restored_threads.find(id);
             return thread && thread->status == ThreadStatus::Blocked;
         };
-        for (const auto& event : snapshot.synchronization.events)
+        const auto is_ready_thread = [&](std::uint32_t id) {
+            const auto* thread = restored_threads.find(id);
+            return thread && thread->status == ThreadStatus::Ready;
+        };
+        std::map<std::uint32_t, bool> referenced_waiters;
+        const auto validate_waiter = [&](std::uint32_t id, bool granted) {
+            if (!referenced_waiters.emplace(id, true).second) return false;
+            return granted ? is_ready_thread(id) : is_blocked_thread(id);
+        };
+        for (const auto& event : snapshot.synchronization.events) {
             for (const auto waiter : event.waiters)
-                if (!is_blocked_thread(waiter)) return false;
-        for (const auto& semaphore : snapshot.synchronization.semaphores)
+                if (!validate_waiter(waiter, false)) return false;
+            for (const auto granted : event.granted_waiters)
+                if (!validate_waiter(granted, true)) return false;
+        }
+        for (const auto& semaphore : snapshot.synchronization.semaphores) {
             for (const auto waiter : semaphore.waiters)
-                if (!is_blocked_thread(waiter)) return false;
+                if (!validate_waiter(waiter, false)) return false;
+            for (const auto granted : semaphore.granted_waiters)
+                if (!validate_waiter(granted, true)) return false;
+        }
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
         return true;
@@ -131,36 +233,62 @@ public:
         const auto current = threads_.current_id();
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_event(event_id, *current);
-        if (result == WaitResult::Blocked)
-            (void)threads_.block_current(live);
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
         return result;
     }
     [[nodiscard]] bool set_guest_event(std::uint32_t event_id) {
-        if (!synchronization_.has_event(event_id)) return false;
+        const auto waiters = synchronization_.event_waiters(event_id);
+        if (!waiters) return false;
+        for (const auto id : *waiters) {
+            const auto* thread = threads_.find(id);
+            if (!thread || thread->status != ThreadStatus::Blocked) return false;
+        }
         const auto released = synchronization_.set_event(event_id);
-        bool ok = true;
-        for (const auto id : released) ok = threads_.unblock(id) && ok;
-        return ok;
+        for (const auto id : released)
+            if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+        return true;
     }
     [[nodiscard]] bool reset_guest_event(std::uint32_t event_id) noexcept {
         return synchronization_.reset_event(event_id);
+    }
+    [[nodiscard]] bool close_guest_event(std::uint32_t event_id) noexcept {
+        return synchronization_.close_event(event_id);
+    }
+    [[nodiscard]] bool close_guest_semaphore(std::uint32_t semaphore_id) noexcept {
+        return synchronization_.close_semaphore(semaphore_id);
     }
     [[nodiscard]] WaitResult wait_guest_semaphore(
         std::uint32_t semaphore_id, cpu::XenonThreadState& live) {
         const auto current = threads_.current_id();
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
-        if (result == WaitResult::Blocked)
-            (void)threads_.block_current(live);
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
+            // Keep scheduler and synchronization state consistent if the
+            // scheduler cannot transition the current thread to Blocked.
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
         return result;
     }
     [[nodiscard]] bool release_guest_semaphore(
         std::uint32_t semaphore_id, std::uint32_t count = 1) {
+        const auto waiters = synchronization_.semaphore_waiters(semaphore_id);
+        if (!waiters || count == 0) return false;
+        std::uint32_t to_wake = count;
+        for (const auto id : *waiters) {
+            if (to_wake == 0) break;
+            const auto* thread = threads_.find(id);
+            if (!thread || thread->status != ThreadStatus::Blocked) return false;
+            --to_wake;
+        }
         const auto released = synchronization_.release_semaphore(semaphore_id, count);
         if (!released) return false;
-        bool ok = true;
-        for (const auto id : *released) ok = threads_.unblock(id) && ok;
-        return ok;
+        for (const auto id : *released)
+            if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+        return true;
     }
 
     // Frontends mount verified game/content files; guest code receives only
@@ -225,6 +353,19 @@ public:
             return false;
         return register_function_export(std::string(metadata->library), ordinal,
             service_id, guest_address, handler, ram);
+    }
+
+    // ExGetXConfigSetting is used by retail titles during startup (for
+    // language, country and video configuration). It writes only to guest
+    // buffers validated through the active address space.
+    [[nodiscard]] bool register_xconfig_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram) {
+        if (!thread_ram_ || !thread_address_space_ || thread_ram_ != &ram)
+            return false;
+        return register_context_function_export(
+            "xboxkrnl.exe", 0x0010, service_id, guest_thunk,
+            &KernelRuntime::guest_xconfig_service, this, ram);
     }
 
     [[nodiscard]] bool emit_trampoline(std::string library, std::uint16_t ordinal,
@@ -306,6 +447,134 @@ public:
         return true;
     }
 
+    // Register ExCreateThread and a private guest return thunk. Thread
+    // stacks are page-backed by KernelHeap and mapped into the guest address
+    // space; scheduling remains cooperative and never creates host threads.
+    [[nodiscard]] bool register_kernel_thread_exports(
+        KernelHeap& heap, std::uint16_t create_service,
+        std::uint16_t exit_service, std::uint32_t create_export_stub,
+        std::uint32_t exit_thunk_guest, memory::PhysicalMemory& ram,
+        memory::AddressSpace& address_space) {
+        if (!heap.valid() || (heap_ && heap_ != &heap) ||
+            create_service == exit_service ||
+            create_service > 0x7FFFU || exit_service > 0x7FFFU ||
+            services_.contains(create_service) || services_.contains(exit_service) ||
+            context_services_.contains(create_service) ||
+            context_services_.contains(exit_service) ||
+            imports_.has_export("xboxkrnl.exe", 0x000D) ||
+            guest_thread_create_service_ ||
+            (exit_thunk_guest & 3U) != 0)
+            return false;
+
+        const auto exit_mapping = address_space.translate_range(
+            exit_thunk_guest, 8, memory::Access::Write, ram);
+        if (exit_mapping.result != memory::MemoryResult::Ok ||
+            address_space.translate_range(exit_thunk_guest, 8,
+                memory::Access::Execute, ram).result != memory::MemoryResult::Ok)
+            return false;
+
+        thread_heap_ = &heap;
+        thread_ram_ = &ram;
+        thread_address_space_ = &address_space;
+        thread_exit_thunk_guest_ = exit_thunk_guest;
+        thread_exit_service_ = exit_service;
+
+        if (!register_context_service(exit_service,
+                &KernelRuntime::guest_thread_exit_service, this)) {
+            clear_thread_export_context();
+            return false;
+        }
+
+        const std::array<std::uint8_t, 8> exit_code{
+            0x44, 0x00, 0x00, 0x42, // sc 2: terminate current guest thread
+            0x48, 0x00, 0x00, 0x00  // b . if no runnable thread remains
+        };
+        if (ram.write(exit_mapping.physical_address, exit_code) !=
+                memory::MemoryResult::Ok ||
+            !thunk_services_.emplace(exit_thunk_guest, exit_service).second) {
+            context_services_.erase(exit_service);
+            clear_thread_export_context();
+            return false;
+        }
+        if (!register_context_function_export("xboxkrnl.exe", 0x000D,
+                create_service, create_export_stub,
+                &KernelRuntime::guest_create_thread_service, this, ram)) {
+            thunk_services_.erase(exit_thunk_guest);
+            context_services_.erase(exit_service);
+            clear_thread_export_context();
+            return false;
+        }
+        guest_thread_create_service_ = create_service;
+        return true;
+    }
+
+    // Register the retail NtAllocateVirtualMemory export. Guest pointers are
+    // translated through the active Xenon address space; all allocations are
+    // page-backed by the bounded kernel heap and rolled back on writeback failure.
+    [[nodiscard]] bool register_nt_allocate_virtual_memory_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        KernelHeap& heap, memory::PhysicalMemory& ram,
+        memory::AddressSpace& address_space) {
+        if (!heap.valid() || !thread_ram_ || thread_ram_ != &ram ||
+            thread_address_space_ != &address_space || virtual_memory_service_ ||
+            services_.contains(service_id) || context_services_.contains(service_id) ||
+            imports_.has_export("xboxkrnl.exe", 0x00CC)) return false;
+        virtual_memory_heap_ = &heap;
+        virtual_memory_service_ = service_id;
+        if (!register_context_function_export("xboxkrnl.exe", 0x00CC,
+                service_id, guest_thunk,
+                &KernelRuntime::guest_nt_allocate_virtual_memory_service, this, ram)) {
+            virtual_memory_heap_ = nullptr;
+            virtual_memory_service_.reset();
+            return false;
+        }
+        return true;
+    }
+
+    // Retail titles query the current process type during startup.
+    // X_PROCTYPE_USER is the normal executable process context (value 1).
+    [[nodiscard]] bool register_ke_get_current_process_type_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram) {
+        return register_known_function_export("xboxkrnl.exe", 0x0066,
+            service_id, guest_thunk,
+            &KernelRuntime::guest_get_current_process_type_service, ram);
+    }
+
+    // RTL critical sections use a 28-byte Xbox dispatch-header layout.
+    // Contended waits are not yet scheduled; the handlers below support
+    // initialization, recursive ownership and uncontended lock transitions.
+    [[nodiscard]] bool register_critical_section_exports(
+        std::uint16_t first_service, std::uint32_t first_thunk,
+        memory::PhysicalMemory& ram) {
+        if (first_service > 0x7FFBU || first_thunk == 0 ||
+            (first_thunk & 3U) != 0) return false;
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
+            {0x0125U, first_service}, {0x012EU, static_cast<std::uint16_t>(first_service + 1U)},
+            {0x012FU, static_cast<std::uint16_t>(first_service + 2U)},
+            {0x0130U, static_cast<std::uint16_t>(first_service + 3U)}}};
+        for (const auto& item : exports)
+            if (services_.contains(item.second) || context_services_.contains(item.second) ||
+                imports_.has_export("xboxkrnl.exe", item.first)) return false;
+        const auto base = first_thunk;
+        if (!register_context_function_export("xboxkrnl.exe", 0x0125,
+                exports[0].second, base, &KernelRuntime::guest_enter_critical_section, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x012E,
+                exports[1].second, base + 0x10U, &KernelRuntime::guest_initialize_critical_section, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x012F,
+                exports[2].second, base + 0x20U, &KernelRuntime::guest_initialize_critical_section_spin, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x0130,
+                exports[3].second, base + 0x30U, &KernelRuntime::guest_leave_critical_section, this, ram)) {
+            for (const auto& item : exports) {
+                context_services_.erase(item.second);
+                services_.erase(item.second);
+                export_services_.erase(make_export_key("xboxkrnl.exe", item.first));
+            }
+            return false;
+        }
+        return true;
+    }
+
     // Resolve guest-virtual XEX imports as one transaction. Validate every
     // registered service and executable thunk mapping before the resolver
     // writes any guest bytes; stage dispatch entries before committing patches.
@@ -370,16 +639,377 @@ public:
     }
 
 private:
+    struct GuestThreadStack {
+        std::uint32_t physical_base{};
+        std::uint32_t virtual_base{};
+        std::uint32_t size{};
+    };
+
+    [[nodiscard]] static std::optional<std::uint32_t>
+    find_guest_stack_virtual_base(std::uint32_t size,
+        const memory::AddressSpace& address_space) noexcept {
+        constexpr std::uint32_t first = 0x70000000U;
+        constexpr std::uint32_t limit = 0x7F000000U;
+        constexpr std::uint32_t granularity = 64U * 1024U;
+        constexpr std::uint32_t page = static_cast<std::uint32_t>(
+            memory::PhysicalMemory::page_size);
+        if (size == 0U || size > limit - first) return std::nullopt;
+        for (std::uint32_t base = first; base <= limit - size;
+             base += granularity) {
+            bool available = true;
+            for (std::uint32_t offset = 0; offset < size; offset += page) {
+                if (address_space.has_page_mapping(
+                        static_cast<std::uint64_t>(base) + offset)) {
+                    available = false;
+                    break;
+                }
+            }
+            if (available) return base;
+            if (base > limit - granularity) break;
+        }
+        return std::nullopt;
+    }
+
+    void clear_thread_export_context() noexcept {
+        thread_heap_ = nullptr;
+        thread_ram_ = nullptr;
+        thread_address_space_ = nullptr;
+        thread_exit_thunk_guest_ = 0;
+        thread_exit_service_ = 0;
+    }
+
+    [[nodiscard]] static bool translate_guest_write(
+        std::uint64_t guest_address, std::uint64_t& physical_address,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        const auto translated = address_space.translate_range(
+            guest_address, 4, memory::Access::Write, ram);
+        if (translated.result == memory::MemoryResult::Ok) {
+            physical_address = translated.physical_address;
+            return true;
+        }
+        if (ram.check_access(guest_address, 4, memory::Access::Write) ==
+            memory::MemoryResult::Ok) {
+            physical_address = guest_address;
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] static bool write_guest_u32(
+        std::uint64_t guest_address, std::uint32_t value,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        if (guest_address == 0) return true;
+        std::uint64_t physical = 0;
+        if (!translate_guest_write(guest_address, physical, address_space, ram))
+            return false;
+        const std::array<std::uint8_t, 4> bytes{
+            static_cast<std::uint8_t>(value >> 24U),
+            static_cast<std::uint8_t>(value >> 16U),
+            static_cast<std::uint8_t>(value >> 8U),
+            static_cast<std::uint8_t>(value)};
+        return ram.write(physical, bytes) == memory::MemoryResult::Ok;
+    }
+
+    [[nodiscard]] static bool write_guest_bytes(
+        std::uint64_t guest_address, std::span<const std::uint8_t> bytes,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        if (guest_address == 0 || bytes.empty()) return false;
+        const auto translated = address_space.translate_range(
+            guest_address, bytes.size(), memory::Access::Write, ram);
+        if (translated.result == memory::MemoryResult::Ok)
+            return ram.write(translated.physical_address, bytes) == memory::MemoryResult::Ok;
+        if (ram.check_access(guest_address, bytes.size(), memory::Access::Write) ==
+            memory::MemoryResult::Ok)
+            return ram.write(guest_address, bytes) == memory::MemoryResult::Ok;
+        return false;
+    }
+
+    static void guest_xconfig_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& runtime = *static_cast<KernelRuntime*>(opaque);
+        if (!runtime.thread_ram_ || !runtime.thread_address_space_) {
+            state.gpr[3] = 0xC0000001U;
+            return;
+        }
+        const auto category = static_cast<std::uint16_t>(state.gpr[3]);
+        const auto setting = static_cast<std::uint16_t>(state.gpr[4]);
+        const auto buffer = static_cast<std::uint32_t>(state.gpr[5]);
+        const auto buffer_size = static_cast<std::uint16_t>(state.gpr[6]);
+        const auto required_size_ptr = static_cast<std::uint32_t>(state.gpr[7]);
+
+        std::array<std::uint8_t, 4> value{};
+        std::size_t value_size = 0;
+        if (category == 0x0002U && setting == 0x0002U) {
+            value = {0x00, 0x00, 0x10, 0x00}; // secured AV region
+            value_size = 4;
+        } else if (category == 0x0003U) {
+            switch (setting) {
+            case 0x0001: case 0x0002: case 0x0003: case 0x0004:
+            case 0x0005: case 0x0006: case 0x0007:
+            case 0x000C:
+                value_size = 4; // time-zone and retail flags default to zero
+                break;
+            case 0x0009:
+                value = {0x00, 0x00, 0x00, 0x09}; // Portuguese
+                value_size = 4;
+                break;
+            case 0x000A:
+                value = {0x00, 0x04, 0x00, 0x00}; // 480p/video flags
+                value_size = 4;
+                break;
+            case 0x000E:
+                value[0] = 13U; // Brazil
+                value_size = 1;
+                break;
+            default:
+                state.gpr[3] = 0xC000000FU; // STATUS_INVALID_PARAMETER_2
+                return;
+            }
+        } else {
+            state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER_1
+            return;
+        }
+
+        if (buffer == 0) {
+            if (buffer_size != 0) {
+                state.gpr[3] = 0xC000000DU; // invalid buffer argument
+                return;
+            }
+        } else {
+            if (buffer_size < value_size) {
+                state.gpr[3] = 0xC0000023U; // STATUS_BUFFER_TOO_SMALL
+                return;
+            }
+            if (!write_guest_bytes(buffer,
+                    std::span<const std::uint8_t>(value.data(), value_size),
+                    *runtime.thread_address_space_, *runtime.thread_ram_)) {
+                state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+                return;
+            }
+        }
+        if (required_size_ptr != 0 &&
+            !write_guest_u32(required_size_ptr, static_cast<std::uint32_t>(value_size),
+                *runtime.thread_address_space_, *runtime.thread_ram_)) {
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        state.gpr[3] = 0; // STATUS_SUCCESS
+    }
+
+    static void guest_create_thread_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& runtime = *static_cast<KernelRuntime*>(opaque);
+        if (!runtime.thread_heap_ || !runtime.thread_ram_ ||
+            !runtime.thread_address_space_ || !runtime.thread_heap_->valid()) {
+            state.gpr[3] = 0xC0000001U; // STATUS_UNSUCCESSFUL
+            return;
+        }
+
+        // The boot thread may not yet be represented in the cooperative
+        // scheduler. Adopt it before creating a child so later yields can
+        // restore the caller instead of replacing its live CPU context.
+        if (!runtime.threads_.current_id() &&
+            !runtime.adopt_current_guest_thread(state, 16U)) {
+            state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
+            return;
+        }
+
+        const auto handle_out = state.gpr[3];
+        const auto requested_stack = state.gpr[4];
+        const auto thread_id_out = state.gpr[5];
+        // Xbox 360 ExCreateThread ABI:
+        // r6=XapiThreadStartup, r7=StartAddress, r8=StartContext,
+        // r9=CreationFlags. The processor is not an argument here.
+        const auto xapi_startup = state.gpr[6];
+        const auto start_routine = state.gpr[7];
+        const auto start_context = state.gpr[8];
+        const auto creation_flags = state.gpr[9];
+        constexpr std::uint32_t page_size =
+            static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
+        // Xenia's MmCreateKernelStack aligns the stack extent to 4 KiB;
+        // stacks whose size has no 4 KiB remainder in the 64 KiB nibble
+        // use 64 KiB base alignment, otherwise 4 KiB base alignment.
+        constexpr std::uint32_t minimum_stack = 16U * 1024U;
+        const std::uint32_t default_stack = runtime.default_guest_stack_size_;
+        constexpr std::uint32_t maximum_stack = 16U * 1024U * 1024U;
+
+        if (start_routine == 0 || start_routine > UINT32_MAX ||
+            xapi_startup > UINT32_MAX || creation_flags != 0 ||
+            requested_stack > maximum_stack ||
+            (handle_out == 0 && thread_id_out == 0)) {
+            state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
+            return;
+        }
+        std::uint64_t stack_size64 = requested_stack == 0
+            ? default_stack : requested_stack;
+        stack_size64 = (stack_size64 + page_size - 1U) &
+            ~static_cast<std::uint64_t>(page_size - 1U);
+        stack_size64 = (std::max)(stack_size64,
+            static_cast<std::uint64_t>(minimum_stack));
+        if (stack_size64 > maximum_stack) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        const auto stack_size = static_cast<std::uint32_t>(stack_size64);
+        const auto executable_entry = xapi_startup != 0 ? xapi_startup : start_routine;
+        if (runtime.thread_address_space_->translate_range(
+                executable_entry, 4, memory::Access::Execute,
+                *runtime.thread_ram_).result != memory::MemoryResult::Ok ||
+            (xapi_startup != 0 &&
+             runtime.thread_address_space_->translate_range(
+                start_routine, 4, memory::Access::Execute,
+                *runtime.thread_ram_).result != memory::MemoryResult::Ok)) {
+            state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+            return;
+        }
+
+        std::uint64_t handle_physical = 0;
+        std::uint64_t id_physical = 0;
+        if ((handle_out != 0 && !translate_guest_write(handle_out,
+                handle_physical, *runtime.thread_address_space_, *runtime.thread_ram_)) ||
+            (thread_id_out != 0 && !translate_guest_write(thread_id_out,
+                id_physical, *runtime.thread_address_space_, *runtime.thread_ram_))) {
+            state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+            return;
+        }
+
+        // Give every stack a distinct virtual range derived from its
+        // actual physical allocation. Using heap_->base() here aliases all
+        // guest thread stacks at one VA and makes the second creation fail.
+        const std::uint32_t stack_alignment =
+            (stack_size & 0xF000U) != 0U ? page_size : 64U * 1024U;
+        const auto physical_base = runtime.thread_heap_->allocate(
+            stack_size, stack_alignment);
+        if (!physical_base) {
+            state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
+            return;
+        }
+        // Find a free guest stack window independently of its physical
+        // backing. Physical heap placement must not dictate a virtual address.
+        const auto virtual_base_candidate =
+            runtime.find_guest_stack_virtual_base(stack_size,
+                *runtime.thread_address_space_);
+        if (!virtual_base_candidate) {
+            (void)runtime.thread_heap_->release(*physical_base);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        const auto virtual_base = *virtual_base_candidate;
+        std::vector<memory::AddressSpace::PageMapping> stack_mappings;
+        try {
+            stack_mappings.reserve(stack_size / page_size);
+            for (std::uint32_t offset = 0; offset < stack_size; offset += page_size)
+                stack_mappings.push_back({virtual_base + offset,
+                    static_cast<std::uint64_t>(*physical_base) + offset, 3U});
+        } catch (...) {
+            (void)runtime.thread_heap_->release(*physical_base);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        if (runtime.thread_address_space_->map_pages(stack_mappings) !=
+                memory::MemoryResult::Ok) {
+            // AddressSpace::map_pages validates the full batch before
+            // mutation. On collision it has installed nothing; unmapping
+            // matching VAs here would destroy mappings owned by another
+            // subsystem, so only release this attempt's physical allocation.
+            (void)runtime.thread_heap_->release(*physical_base);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+
+        cpu::XenonThreadState initial{};
+        const auto entry_point = xapi_startup != 0 ? xapi_startup : start_routine;
+        initial.reset(entry_point);
+        initial.gpr[1] = (static_cast<std::uint64_t>(virtual_base) +
+            stack_size - 16U) & ~std::uint64_t{15U};
+        if (xapi_startup != 0) {
+            initial.gpr[3] = start_routine;
+            initial.gpr[4] = start_context;
+        } else {
+            initial.gpr[3] = start_context;
+        }
+        initial.lr = runtime.thread_exit_thunk_guest_;
+        const auto thread_id = runtime.create_guest_thread(initial, 16U);
+        if (!thread_id) {
+            (void)runtime.thread_heap_->release_mapped_pages(
+                *runtime.thread_address_space_, virtual_base, *physical_base, stack_size);
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        // The service is noexcept: container allocation must not be allowed
+        // to escape and terminate the emulator. Keep scheduler, stack mapping,
+        // and ownership registry transactional if registry insertion fails.
+        bool stack_registered = false;
+        try {
+            stack_registered = runtime.guest_thread_stacks_.emplace(*thread_id,
+                GuestThreadStack{*physical_base, virtual_base, stack_size}).second;
+        } catch (...) {
+            stack_registered = false;
+        }
+        if (!stack_registered) {
+            (void)runtime.threads_.discard_ready_thread(*thread_id);
+            (void)runtime.thread_heap_->release_mapped_pages(
+                *runtime.thread_address_space_, virtual_base, *physical_base, stack_size);
+            state.gpr[3] = 0xC0000017U; // STATUS_NO_MEMORY
+            return;
+        }
+
+        const std::array<std::uint8_t, 4> id_bytes{
+            static_cast<std::uint8_t>(*thread_id >> 24U),
+            static_cast<std::uint8_t>(*thread_id >> 16U),
+            static_cast<std::uint8_t>(*thread_id >> 8U),
+            static_cast<std::uint8_t>(*thread_id)};
+        const bool handle_written = handle_out == 0 ||
+            runtime.thread_ram_->write(handle_physical, id_bytes) ==
+                memory::MemoryResult::Ok;
+        const bool id_written = thread_id_out == 0 ||
+            runtime.thread_ram_->write(id_physical, id_bytes) ==
+                memory::MemoryResult::Ok;
+        if (!handle_written || !id_written) {
+            // Do not leave an unreachable runnable thread behind when the
+            // guest cannot receive its handle/ID. Roll back both scheduler
+            // visibility and the stack mapping as one failed API operation.
+            (void)runtime.threads_.discard_ready_thread(*thread_id);
+            runtime.guest_thread_stacks_.erase(*thread_id);
+            (void)runtime.thread_heap_->release_mapped_pages(
+                *runtime.thread_address_space_, virtual_base, *physical_base, stack_size);
+            state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+            return;
+        }
+        state.gpr[3] = 0U; // STATUS_SUCCESS
+    }
+
+    static void guest_thread_exit_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& runtime = *static_cast<KernelRuntime*>(opaque);
+        if (!runtime.terminate_guest_thread(state))
+            state.gpr[3] = 0xC0000001U;
+    }
+
+    [[nodiscard]] static constexpr bool is_supported_pool_type(
+        std::uint64_t pool_type) noexcept {
+        return pool_type == 0U || pool_type == 1U ||
+               pool_type == 4U || pool_type == 5U || pool_type == 6U;
+    }
+    [[nodiscard]] static constexpr bool is_cache_aligned_pool_type(
+        std::uint64_t pool_type) noexcept {
+        return pool_type == 4U || pool_type == 5U || pool_type == 6U;
+    }
+
     [[nodiscard]] bool dispatch_service(std::uint16_t id,
         cpu::XenonThreadState& state) const noexcept {
         if (heap_ && id == allocate_pool_service_) {
             const auto pool_type = state.gpr[3];
             const auto bytes = state.gpr[4];
-            if (pool_type > 1U || bytes > UINT32_MAX) {
+            // The current guest allocator implements the basic and cache-aligned
+            // pool classes. Must-succeed/contiguous variants are rejected
+            // until their Xbox-specific allocation guarantees are modeled.
+            if (!is_supported_pool_type(pool_type) || bytes == 0 || bytes > UINT32_MAX) {
                 state.gpr[3] = 0;
                 return true;
             }
-            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), 16);
+            const auto alignment = is_cache_aligned_pool_type(pool_type) ? 128U : 16U;
+            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), alignment);
             state.gpr[3] = result ? *result : 0U;
             return true;
         }
@@ -387,21 +1017,39 @@ private:
             id == *tagged_allocate_pool_service_) {
             const auto pool_type = state.gpr[3];
             const auto bytes = state.gpr[4];
-            // r5 carries the caller's pool tag. It is currently accepted but
-            // not retained; unsupported pool types fail safely with NULL.
-            if (pool_type > 1U || bytes == 0 || bytes > UINT32_MAX) {
+            if (!is_supported_pool_type(pool_type) || bytes == 0 || bytes > UINT32_MAX) {
                 state.gpr[3] = 0;
                 return true;
             }
-            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), 16);
-            if (result) tagged_allocations_.emplace(*result,
-                std::pair<std::uint32_t,std::uint32_t>{static_cast<std::uint32_t>(bytes), state.gpr[5]});
-            state.gpr[3] = result ? *result : 0U;
+            const auto alignment = is_cache_aligned_pool_type(pool_type) ? 128U : 16U;
+            const auto result = heap_->allocate(static_cast<std::uint32_t>(bytes), alignment);
+            if (!result) {
+                state.gpr[3] = 0;
+                return true;
+            }
+            try {
+                if (!tagged_allocations_.emplace(*result,
+                    std::pair<std::uint32_t,std::uint32_t>{
+                        static_cast<std::uint32_t>(bytes), state.gpr[5]}).second) {
+                    (void)heap_->release(*result);
+                    state.gpr[3] = 0;
+                    return true;
+                }
+            } catch (...) {
+                (void)heap_->release(*result);
+                state.gpr[3] = 0;
+                return true;
+            }
+            state.gpr[3] = *result;
             return true;
         }
         if (heap_ && id == free_pool_service_) {
             const auto address = static_cast<std::uint32_t>(state.gpr[3]);
             if (heap_->release(address)) tagged_allocations_.erase(address);
+            return true;
+        }
+        if (virtual_memory_service_ && id == *virtual_memory_service_) {
+            guest_nt_allocate_virtual_memory_service(state, const_cast<KernelRuntime*>(this));
             return true;
         }
         const auto context_it = context_services_.find(id);
@@ -413,6 +1061,234 @@ private:
         if (it == services_.end()) return false;
         it->second(state);
         return true;
+    }
+
+    [[nodiscard]] bool read_guest_u32(std::uint64_t address,
+        std::uint32_t& value) const noexcept {
+        if (!thread_ram_ || !thread_address_space_) return false;
+        const auto translated = thread_address_space_->translate_range(
+            address, 4, memory::Access::Read, *thread_ram_);
+        if (translated.result != memory::MemoryResult::Ok) return false;
+        std::array<std::uint8_t,4> bytes{};
+        if (thread_ram_->read(translated.physical_address, bytes) != memory::MemoryResult::Ok)
+            return false;
+        value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+        return true;
+    }
+    [[nodiscard]] bool write_guest_u32(std::uint64_t address,
+        std::uint32_t value) const noexcept {
+        if (!thread_ram_ || !thread_address_space_) return false;
+        const auto translated = thread_address_space_->translate_range(
+            address, 4, memory::Access::Write, *thread_ram_);
+        if (translated.result != memory::MemoryResult::Ok) return false;
+        const std::array<std::uint8_t,4> bytes{
+            static_cast<std::uint8_t>(value >> 24U),
+            static_cast<std::uint8_t>(value >> 16U),
+            static_cast<std::uint8_t>(value >> 8U),
+            static_cast<std::uint8_t>(value)};
+        return thread_ram_->write(translated.physical_address, bytes) == memory::MemoryResult::Ok;
+    }
+    static void guest_nt_allocate_virtual_memory_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        constexpr std::uint32_t status_success = 0x00000000U;
+        constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
+        constexpr std::uint32_t status_no_memory = 0xC0000017U;
+        constexpr std::uint32_t status_access_denied = 0xC0000022U;
+        constexpr std::uint32_t mem_commit = 0x00001000U;
+        constexpr std::uint32_t mem_reserve = 0x00002000U;
+        constexpr std::uint32_t mem_top_down = 0x00100000U;
+        constexpr std::uint32_t mem_private = 0x00020000U;
+        constexpr std::uint32_t mem_nozero = 0x00800000U;
+        constexpr std::uint32_t mem_heap = 0x40000000U;
+        constexpr std::uint32_t mem_large_pages = 0x20000000U;
+        constexpr std::uint32_t mem_16mb_pages = 0x80000000U;
+        constexpr std::uint32_t mem_reset = 0x00080000U;
+        constexpr std::uint32_t page_readonly = 0x02U;
+        constexpr std::uint32_t page_readwrite = 0x04U;
+        constexpr std::uint32_t page_execute = 0x10U;
+        constexpr std::uint32_t page_execute_read = 0x20U;
+        constexpr std::uint32_t page_execute_readwrite = 0x40U;
+        auto fail = [&](std::uint32_t status) { state.gpr[3] = status; };
+        if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
+            !self.thread_address_space_ || state.gpr[7] != 0 ||
+            state.gpr[3] == 0 || state.gpr[4] == 0) {
+            fail(status_invalid_parameter); return;
+        }
+        std::uint32_t requested_base = 0, requested_size = 0;
+        if (!self.read_guest_u32(state.gpr[3], requested_base) ||
+            !self.read_guest_u32(state.gpr[4], requested_size) || requested_size == 0 ||
+            requested_size > 64U * 1024U * 1024U) {
+            fail(status_invalid_parameter); return;
+        }
+        const auto allocation = static_cast<std::uint32_t>(state.gpr[5]);
+        if ((allocation & (mem_commit | mem_reserve | mem_reset)) == 0 ||
+            (allocation & mem_reset) != 0 || (allocation & mem_16mb_pages) != 0 ||
+            (allocation & ~(mem_commit | mem_reserve | mem_top_down |
+                           mem_private | mem_nozero | mem_large_pages | mem_heap)) != 0) {
+            fail(status_invalid_parameter); return;
+        }
+        const auto protection = static_cast<std::uint32_t>(state.gpr[6]);
+        std::uint8_t permissions = 0;
+        if (protection == page_readonly) permissions = 1U;
+        else if (protection == page_readwrite) permissions = 3U;
+        else if (protection == page_execute) permissions = 4U;
+        else if (protection == page_execute_read) permissions = 5U;
+        else if (protection == page_execute_readwrite) permissions = 7U;
+        else { fail(status_access_denied); return; }
+        constexpr std::uint32_t page = static_cast<std::uint32_t>(memory::PhysicalMemory::page_size);
+        // X_MEM_LARGE_PAGES selects 64 KiB granularity for allocations whose
+        // base is chosen by the kernel. A caller-supplied base uses the page
+        // size of its existing guest heap (4 KiB in this runtime).
+        const std::uint32_t allocation_page =
+            requested_base == 0 && (allocation & mem_large_pages) != 0
+                ? 64U * 1024U : page;
+        const std::uint64_t rounded64 =
+            (static_cast<std::uint64_t>(requested_size) + allocation_page - 1U) &
+            ~(static_cast<std::uint64_t>(allocation_page) - 1U);
+        if (rounded64 == 0 || rounded64 > 64U * 1024U * 1024U) {
+            fail(status_invalid_parameter); return;
+        }
+        const auto rounded = static_cast<std::uint32_t>(rounded64);
+        std::uint32_t base = requested_base == 0 ? 0U : (requested_base & ~(page - 1U));
+        if (base == 0) {
+            constexpr std::uint32_t low = 0x70000000U;
+            constexpr std::uint32_t high = 0x7F000000U;
+            bool found = false;
+            if ((allocation & mem_top_down) != 0) {
+                for (std::uint64_t candidate = high; candidate >= low + rounded; candidate -= allocation_page) {
+                    const auto start = static_cast<std::uint32_t>(candidate - rounded);
+                    bool free = true;
+                    for (std::uint32_t off = 0; off < rounded; off += page)
+                        if (self.thread_address_space_->has_page_mapping(static_cast<std::uint64_t>(start) + off)) { free = false; break; }
+                    if (free) { base = start; found = true; break; }
+                    if (candidate < low + rounded + allocation_page) break;
+                }
+            } else {
+                for (std::uint64_t candidate = low; candidate + rounded <= high; candidate += allocation_page) {
+                    bool free = true;
+                    for (std::uint32_t off = 0; off < rounded; off += page)
+                        if (self.thread_address_space_->has_page_mapping(candidate + off)) { free = false; break; }
+                    if (free) { base = static_cast<std::uint32_t>(candidate); found = true; break; }
+                }
+            }
+            if (!found) { fail(status_no_memory); return; }
+        } else {
+            if (static_cast<std::uint64_t>(base) + rounded > 0x100000000ULL) {
+                fail(status_invalid_parameter); return;
+            }
+            for (std::uint32_t off = 0; off < rounded; off += page)
+                if (self.thread_address_space_->has_page_mapping(static_cast<std::uint64_t>(base) + off)) {
+                    fail(status_access_denied); return;
+                }
+        }
+        const auto physical = self.virtual_memory_heap_->allocate_mapped_pages(
+            *self.thread_address_space_, base, rounded, permissions);
+        if (!physical) { fail(status_no_memory); return; }
+        if ((allocation & mem_nozero) == 0) {
+            std::array<std::uint8_t, memory::PhysicalMemory::page_size> zeroes{};
+            bool zeroed = true;
+            for (std::uint32_t offset = 0; offset < rounded;
+                 offset += static_cast<std::uint32_t>(zeroes.size())) {
+                if (self.thread_ram_->write(
+                        static_cast<std::uint64_t>(*physical) + offset, zeroes) !=
+                    memory::MemoryResult::Ok) {
+                    zeroed = false;
+                    break;
+                }
+            }
+            if (!zeroed) {
+                (void)self.virtual_memory_heap_->release_mapped_pages(
+                    *self.thread_address_space_, base, *physical, rounded);
+                fail(status_no_memory); return;
+            }
+        }
+        if (!self.write_guest_u32(state.gpr[3], base) ||
+            !self.write_guest_u32(state.gpr[4], rounded)) {
+            (void)self.virtual_memory_heap_->release_mapped_pages(
+                *self.thread_address_space_, base, *physical, rounded);
+            fail(status_access_denied); return;
+        }
+        fail(status_success);
+    }
+
+    [[nodiscard]] bool read_guest_critical_section(
+        std::uint64_t address, std::array<std::uint32_t,7>& words) const noexcept {
+        if (address > 0xFFFFFFE3ULL) return false;
+        for (std::size_t i = 0; i < words.size(); ++i)
+            if (!read_guest_u32(address + i * 4U, words[i])) return false;
+        return true;
+    }
+    [[nodiscard]] bool write_guest_critical_section(
+        std::uint64_t address, const std::array<std::uint32_t,7>& words) const noexcept {
+        if (address > 0xFFFFFFE3ULL) return false;
+        for (std::size_t i = 0; i < words.size(); ++i)
+            if (!write_guest_u32(address + i * 4U, words[i])) return false;
+        return true;
+    }
+    static void guest_initialize_critical_section(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        words[0] = 0x01000000U; words[4] = 0xFFFFFFFFU;
+        if (!self.write_guest_critical_section(state.gpr[3], words))
+            state.gpr[3] = 0xC0000005U;
+    }
+    static void guest_initialize_critical_section_spin(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        const auto spin = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto rounded = std::min<std::uint32_t>((spin + 255U) >> 8U, 255U);
+        words[0] = 0x01000000U | (rounded << 16U);
+        words[4] = 0xFFFFFFFFU;
+        if (!self.write_guest_critical_section(state.gpr[3], words))
+            state.gpr[3] = 0xC0000005U;
+        else state.gpr[3] = 0U;
+    }
+    static void guest_enter_critical_section(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        if (!self.read_guest_critical_section(state.gpr[3], words)) return;
+        const auto current = self.threads_.current_id().value_or(1U);
+        auto lock_count = static_cast<std::int32_t>(words[4]);
+        const auto recursion = words[5];
+        const auto owner = words[6];
+        if (owner == current && owner != 0) {
+            if (recursion == UINT32_MAX || lock_count == INT32_MAX) return;
+            words[4] = static_cast<std::uint32_t>(lock_count + 1);
+            words[5] = recursion + 1U;
+        } else if (owner == 0 && lock_count == -1) {
+            words[4] = 0U; words[5] = 1U; words[6] = current;
+        } else {
+            // A contended critical section needs a scheduler wait queue.
+            // Do not steal ownership or corrupt the guest lock state.
+            return;
+        }
+        (void)self.write_guest_critical_section(state.gpr[3], words);
+    }
+    static void guest_leave_critical_section(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        std::array<std::uint32_t,7> words{};
+        if (!self.read_guest_critical_section(state.gpr[3], words)) return;
+        const auto current = self.threads_.current_id().value_or(1U);
+        if (words[6] != current || words[5] == 0) return;
+        if (words[5] > 1U) {
+            --words[5];
+            --words[4];
+        } else {
+            words[4] = 0xFFFFFFFFU; words[5] = 0U; words[6] = 0U;
+        }
+        (void)self.write_guest_critical_section(state.gpr[3], words);
+    }
+
+    static void guest_get_current_process_type_service(
+        cpu::XenonThreadState& state) noexcept {
+        state.gpr[3] = 1U; // X_PROCTYPE_USER, matching the retail kernel default.
     }
 
     [[nodiscard]] static std::string make_export_key(
@@ -429,12 +1305,22 @@ private:
 
     struct ContextService { ContextHandler handler{}; void* context{}; };
     KernelHeap* heap_{};
+    KernelHeap* thread_heap_{};
+    memory::PhysicalMemory* thread_ram_{};
+    memory::AddressSpace* thread_address_space_{};
+    std::uint32_t thread_exit_thunk_guest_{};
+    std::uint32_t default_guest_stack_size_{64U * 1024U};
+    std::uint16_t thread_exit_service_{};
+    std::optional<std::uint16_t> guest_thread_create_service_{};
+    std::map<std::uint32_t, GuestThreadStack> guest_thread_stacks_;
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
     storage::GuestFileSystem guest_files_{};
     std::uint16_t allocate_pool_service_{};
     std::uint16_t free_pool_service_{};
     std::optional<std::uint16_t> tagged_allocate_pool_service_{};
+    KernelHeap* virtual_memory_heap_{};
+    std::optional<std::uint16_t> virtual_memory_service_{};
     // address -> (allocation size, caller-supplied pool tag)
     mutable std::map<std::uint32_t,std::pair<std::uint32_t,std::uint32_t>> tagged_allocations_;
     std::map<std::uint16_t,Handler> services_;

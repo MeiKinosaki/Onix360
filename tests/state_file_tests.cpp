@@ -9,7 +9,7 @@ int main(){
  using namespace onix360;
  state::Snapshot source; source.cpu.pc=0x123456789ABCDEF0ULL;source.cpu.gpr[3]=0xDEADBEEF12345678ULL;
  source.cpu.lr=0x1000;source.cpu.ctr=77;source.cpu.xer=0x20000000;source.cpu.cr=0xA1234567;
- source.cpu.msr=0x8000000000000000ULL;source.cpu.fpscr=0xCAFEBABE;
+ source.cpu.msr=0x8000000000000000ULL;source.cpu.fpscr=0xCAFEBABE;source.cpu.vscr=0x00010001U;
  source.cpu.fpr[5]=0x3FF0000000000000ULL;source.cpu.vr[127].lane={1U,2U,3U,4U};
  source.cpu.segment_registers[2]=0x81234567U;source.cpu.srr0=0x1234;source.cpu.srr1=0x5678;source.cpu.dar=0x9ABC;
  source.cpu.exception_pending=true;source.cpu.external_interrupt_pending=true;source.cpu.decrementer_interrupt_pending=true;
@@ -22,6 +22,7 @@ int main(){
  check(restored.cpu.pc==source.cpu.pc&&restored.cpu.gpr[3]==source.cpu.gpr[3],"restores PC and GPR");
  check(restored.cpu.lr==source.cpu.lr&&restored.cpu.ctr==source.cpu.ctr&&restored.cpu.xer==source.cpu.xer,"restores Xenon special registers");
  check(restored.cpu.cr==source.cpu.cr&&restored.cpu.msr==source.cpu.msr&&restored.cpu.fpscr==source.cpu.fpscr,"restores control registers");
+  check(restored.cpu.vscr==source.cpu.vscr,"v6 restores VSCR control state");
  check(restored.cpu.fpr[5]==source.cpu.fpr[5]&&restored.cpu.vr[127].lane==source.cpu.vr[127].lane,"restores FPU and VMX register files");
  check(restored.cpu.segment_registers[2]==source.cpu.segment_registers[2]&&restored.cpu.srr0==source.cpu.srr0&&restored.cpu.srr1==source.cpu.srr1&&restored.cpu.dar==source.cpu.dar,"restores segment and exception registers");
  check(restored.cpu.exception_pending&&restored.cpu.external_interrupt_pending&&restored.cpu.decrementer_interrupt_pending,"restores pending exception and interrupt state");
@@ -32,7 +33,7 @@ int main(){
  // Version 5 persists the complete guest scheduler and synchronization graph.
  kernel::KernelRuntime runtime;
  cpu::XenonThreadState blocked_context;blocked_context.reset(0x8200);
- blocked_context.gpr[6]=0x12345678U;
+ blocked_context.gpr[6]=0x12345678U;blocked_context.vscr=0x00010001U;
  const auto thread_id=runtime.create_guest_thread(blocked_context,7);
  const auto event_id=runtime.create_guest_event(true,false);
  cpu::XenonThreadState live_context;
@@ -51,13 +52,61 @@ int main(){
  if(thread_id&&event_id){
   const auto* blocked=restored_runtime.thread_scheduler().find(*thread_id);
   check(blocked&&blocked->status==kernel::ThreadStatus::Blocked&&
-        blocked->context.gpr[6]==0x12345678U,
+        blocked->context.gpr[6]==0x12345678U&&
+         blocked->context.vscr==0x00010001U,
         "v5 preserves blocked guest thread status and CPU context");
   check(restored_runtime.set_guest_event(*event_id),
         "restored event signals after disk round trip");
   const auto* released=restored_runtime.thread_scheduler().find(*thread_id);
   check(released&&released->status==kernel::ThreadStatus::Ready,
         "restored event releases the restored blocked thread");
+
+  // Version 7 must persist the wake grant itself, not only the ready status.
+  source.kernel=restored_runtime.capture_snapshot();
+  check(state::StateFile::save(path,source,&error),
+        "saves event wake grant in v7 snapshot");
+  state::Snapshot granted_event_state;
+  check(state::StateFile::load(path,granted_event_state,&error)&&
+        granted_event_state.kernel.has_value(),
+        "loads event wake grant from v7 snapshot");
+  kernel::KernelRuntime granted_event_runtime;
+  check(granted_event_state.kernel&&
+        granted_event_runtime.restore_snapshot(*granted_event_state.kernel),
+        "restores event wake grant graph");
+  cpu::XenonThreadState resumed_context;
+  check(granted_event_runtime.schedule_guest_thread(resumed_context)&&
+        granted_event_runtime.wait_guest_event(*event_id,resumed_context)==
+            kernel::WaitResult::Acquired,
+        "restored event grant is consumed without blocking again");
+
+  kernel::KernelRuntime semaphore_runtime;
+  const auto semaphore_id=semaphore_runtime.create_guest_semaphore(0,1);
+  const auto second_thread_id=semaphore_runtime.create_guest_thread(blocked_context,8);
+  check(semaphore_id&&second_thread_id,
+        "creates semaphore and guest thread for wake-grant persistence");
+  cpu::XenonThreadState second_live;
+  check(semaphore_runtime.schedule_guest_thread(second_live)&&
+        semaphore_runtime.wait_guest_semaphore(*semaphore_id,second_live)==
+            kernel::WaitResult::Blocked,
+        "blocks guest thread on semaphore");
+  check(semaphore_runtime.release_guest_semaphore(*semaphore_id),
+        "semaphore release grants blocked guest thread");
+  source.kernel=semaphore_runtime.capture_snapshot();
+  check(state::StateFile::save(path,source,&error),
+        "saves semaphore wake grant in v7 snapshot");
+  state::Snapshot granted_semaphore_state;
+  check(state::StateFile::load(path,granted_semaphore_state,&error)&&
+        granted_semaphore_state.kernel.has_value(),
+        "loads semaphore wake grant from v7 snapshot");
+  kernel::KernelRuntime granted_semaphore_runtime;
+  check(granted_semaphore_state.kernel&&
+        granted_semaphore_runtime.restore_snapshot(*granted_semaphore_state.kernel),
+        "restores semaphore wake grant graph");
+  cpu::XenonThreadState semaphore_resumed;
+  check(granted_semaphore_runtime.schedule_guest_thread(semaphore_resumed)&&
+        granted_semaphore_runtime.wait_guest_semaphore(*semaphore_id,semaphore_resumed)==
+            kernel::WaitResult::Acquired,
+        "restored semaphore grant is consumed without blocking again");
  }
  auto invalid_kernel=source;
  if(invalid_kernel.kernel)invalid_kernel.kernel->threads.next_id=0;
@@ -99,6 +148,13 @@ int main(){
        "restores legacy v1 CPU fields while defaulting new context");
  std::remove(legacy_path);
  {FILE*f=std::fopen(path,"r+b");if(f){std::fseek(f,-1,SEEK_END);int v=std::fgetc(f);std::fseek(f,-1,SEEK_END);std::fputc(v^0xFF,f);std::fclose(f);}}
- check(!state::StateFile::load(path,restored,&error),"rejects corrupted snapshot checksum");
+ state::Snapshot protected_destination;
+ protected_destination.cpu.pc=0xABCDEF0123456789ULL;
+ protected_destination.ram={0xAAU,0xBBU,0xCCU};
+ check(!state::StateFile::load(path,protected_destination,&error),
+       "rejects corrupted snapshot checksum");
+ check(protected_destination.cpu.pc==0xABCDEF0123456789ULL &&
+       protected_destination.ram==std::vector<std::uint8_t>{0xAAU,0xBBU,0xCCU},
+       "failed load leaves the caller's existing snapshot unchanged");
  std::remove(path);return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }

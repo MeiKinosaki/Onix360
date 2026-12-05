@@ -2,6 +2,7 @@
 #include "onix360/gpu/renderer_interface.hpp"
 #ifdef _WIN32
 #include "onix360/gpu/renderer_d3d11.hpp"
+#include "onix360/gpu/renderer_d3d12.hpp"
 #endif
 #include <memory>
 #include <utility>
@@ -22,6 +23,12 @@ struct RendererInstance {
     const auto selection = select_renderer(
         requested, compiled_renderer_availability());
 #ifdef _WIN32
+    if (selection.selected == RendererBackend::Direct3D12) {
+        auto native = std::make_unique<Direct3D12RendererBackend>();
+        if (native->initialize(width, height))
+            return {std::move(native), RendererBackend::Direct3D12,
+                    selection.fallback};
+    }
     if (selection.selected == RendererBackend::Direct3D11) {
         auto native = std::make_unique<Direct3D11RendererBackend>();
         if (native->initialize(width, height))

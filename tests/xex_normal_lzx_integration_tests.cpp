@@ -130,6 +130,22 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A valid AES/LZX payload with a corrupted page descriptor must be
+    // reported as an integrity failure, not as a decompression failure.
+    auto corrupted_security = security;
+    corrupted_security.pages.front().digest[0] ^= 0x01;
+    PageHashResult page_hash_result{PageHashResult::Ok};
+    output = {0x5A};
+    const auto corrupted_result = XexImageLoader::transform_normal_lzx_verified(
+        corrupted_security, crypto::XexKeySet::Retail, format,
+        encrypted_normal_block, output, &page_hash_result);
+    if (corrupted_result != NormalTransformError::PageHashFailed ||
+        page_hash_result != PageHashResult::DigestMismatch ||
+        output != std::vector<std::uint8_t>{0x5A}) {
+        std::cerr << "XEX Normal page-hash diagnostic classification failed\\n";
+        return EXIT_FAILURE;
+    }
+
     // Keep the negative path: a correctly framed/hash-authenticated block
     // whose LZX payload is malformed must be rejected without changing output.
     std::vector<std::uint8_t> invalid_block(24 + 2 + 1 + 2, 0);

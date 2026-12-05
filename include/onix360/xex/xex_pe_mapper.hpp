@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
+#include <utility>
 
 namespace onix360::xex {
 
@@ -17,11 +19,19 @@ enum class PeMapError : std::uint8_t {
     InvalidRelocations, UnsupportedRelocation, MemoryFailure, MissingRelocations
 };
 
+// RawSections reads each section from PointerToRawData, as in a conventional PE file.
+// MemoryImage treats the transformed XEX payload as an image already laid out by RVA.
+// Auto selects MemoryImage only when every section's raw byte range is present at its RVA;
+// otherwise it retains the conventional RawSections behavior.
+enum class PeImageLayout : std::uint8_t { RawSections, MemoryImage, Auto };
+
 struct PeMapResult {
     PeMapError error{PeMapError::None};
     std::uint32_t image_base{};
     std::uint32_t image_size{};
     std::uint32_t entry_rva{};
+    std::uint32_t stack_reserve_size{};
+    std::uint32_t stack_commit_size{};
     std::uint64_t mapped_entry{};
     std::vector<memory::AddressSpace::PageMapping> page_mappings{};
     [[nodiscard]] explicit operator bool() const noexcept {
@@ -35,12 +45,31 @@ public:
     static constexpr std::uint16_t kPe32Magic = 0x010B;
     static constexpr std::uint16_t kXboxSubsystem = 14;
 
+    // Read PE SizeOfImage without allocating the mapped image.
+    [[nodiscard]] static std::optional<std::uint32_t> image_size(
+        std::span<const std::uint8_t> image) noexcept {
+        if (image.size() < 0x40 || le16(image, 0) != 0x5A4D) return std::nullopt;
+        const auto pe_offset = le32(image, 0x3C);
+        if (!range(image.size(), pe_offset, 24) ||
+            le32(image, static_cast<std::size_t>(pe_offset)) != 0x00004550)
+            return std::nullopt;
+        const auto coff = static_cast<std::size_t>(pe_offset) + 4;
+        const auto optional_size = le16(image, coff + 16);
+        const auto optional = coff + 20;
+        if (optional_size < 60 || !range(image.size(), optional, optional_size) ||
+            le16(image, optional) != kPe32Magic) return std::nullopt;
+        const auto size = le32(image, optional + 56);
+        if (size == 0 || size > 512u * 1024u * 1024u) return std::nullopt;
+        return size;
+    }
+
     [[nodiscard]] static PeMapResult map(
         std::span<const std::uint8_t> image,
         memory::PhysicalMemory& memory,
         std::uint64_t physical_base,
         std::uint32_t guest_image_base,
-        std::uint32_t xex_entry_point = 0) {
+        std::uint32_t xex_entry_point = 0,
+        PeImageLayout layout = PeImageLayout::RawSections) {
         PeMapResult result;
         if (image.size() < 0x40) return fail(PeMapError::TooSmall);
         if (le16(image, 0) != 0x5A4D) return fail(PeMapError::BadDosSignature);
@@ -61,6 +90,10 @@ public:
         const auto preferred_base = le32(image, optional + 28);
         const auto size_of_image = le32(image, optional + 56);
         const auto size_of_headers = le32(image, optional + 60);
+        // Preserve PE32 stack sizing for guest ABI setup; mapping does not
+        // allocate or assume a guest stack.
+        const auto stack_reserve_size = le32(image, optional + 72);
+        const auto stack_commit_size = le32(image, optional + 76);
         const auto directory_count = le32(image, optional + 92);
         const auto selected_entry_rva = xex_entry_point == 0 ? entry_rva :
             (xex_entry_point >= guest_image_base ? xex_entry_point - guest_image_base : 0xFFFFFFFFu);
@@ -73,6 +106,27 @@ public:
         if (section_count == 0 || section_count > 96 ||
             !range(image.size(), section_table, section_bytes))
             return fail(PeMapError::InvalidSectionTable);
+        if (layout == PeImageLayout::Auto) {
+            bool memory_image_ranges_fit = true;
+            bool raw_section_ranges_fit = true;
+            for (std::uint16_t i = 0; i < section_count; ++i) {
+                const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
+                const auto virtual_address = le32(image, sh + 12);
+                const auto raw_offset = le32(image, sh + 20);
+                const auto raw_size = le32(image, sh + 16);
+                if (raw_size != 0) {
+                    memory_image_ranges_fit = memory_image_ranges_fit &&
+                        range(image.size(), virtual_address, raw_size);
+                    raw_section_ranges_fit = raw_section_ranges_fit &&
+                        range(image.size(), raw_offset, raw_size);
+                }
+            }
+            // If both representations are plausible, prefer conventional PE
+            // semantics. The XEX loader knows its transformed payload format
+            // and selects MemoryImage explicitly instead of guessing.
+            layout = memory_image_ranges_fit && !raw_section_ranges_fit
+                ? PeImageLayout::MemoryImage : PeImageLayout::RawSections;
+        }
         if (physical_base > memory.size() || size_of_image > memory.size() - physical_base ||
             guest_image_base > std::numeric_limits<std::uint32_t>::max() - size_of_image)
             return fail(PeMapError::MemoryFailure);
@@ -85,6 +139,9 @@ public:
 
         std::vector<std::uint8_t> mapped(size_of_image, 0);
         std::copy_n(image.begin(), size_of_headers, mapped.begin());
+        if (layout == PeImageLayout::MemoryImage)
+            std::copy_n(image.begin(), std::min<std::size_t>(image.size(), size_of_image),
+                        mapped.begin());
         std::vector<std::uint8_t> page_access(
             (static_cast<std::size_t>(size_of_image) + memory::PhysicalMemory::page_size - 1) /
                 memory::PhysicalMemory::page_size,
@@ -93,6 +150,30 @@ public:
                                       memory::PhysicalMemory::page_size;
         for (std::size_t page = 0; page <= header_last_page; ++page)
             page_access[page] |= static_cast<std::uint8_t>(memory::Access::Read);
+
+        // PE sections must occupy disjoint virtual ranges. Overlapping
+        // sections make page-level R/W/X permissions ambiguous and can
+        // accidentally widen executable or writable access after mapping.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> section_ranges;
+        section_ranges.reserve(section_count);
+        for (std::uint16_t i = 0; i < section_count; ++i) {
+            const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
+            const auto virtual_size = le32(image, sh + 8);
+            const auto virtual_address = le32(image, sh + 12);
+            const auto raw_size = le32(image, sh + 16);
+            const auto span = std::max(virtual_size, raw_size);
+            if (span == 0) continue;
+            if (virtual_address < size_of_headers ||
+                virtual_address > size_of_image ||
+                span > size_of_image - virtual_address)
+                return fail(PeMapError::InvalidSectionTable);
+            const auto section_end = virtual_address + span;
+            for (const auto& [other_begin, other_end] : section_ranges) {
+                if (virtual_address < other_end && other_begin < section_end)
+                    return fail(PeMapError::InvalidSectionTable);
+            }
+            section_ranges.emplace_back(virtual_address, section_end);
+        }
 
         for (std::uint16_t i = 0; i < section_count; ++i) {
             const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
@@ -104,9 +185,12 @@ public:
             const auto copy_size = raw_size;
             if (virtual_address > size_of_image ||
                 std::max(virtual_size, raw_size) > size_of_image - virtual_address ||
-                !range(image.size(), raw_offset, copy_size))
+                (layout == PeImageLayout::RawSections &&
+                 !range(image.size(), raw_offset, copy_size)) ||
+                (layout == PeImageLayout::MemoryImage &&
+                 !range(image.size(), virtual_address, copy_size)))
                 return fail(PeMapError::InvalidSectionTable);
-            if (copy_size)
+            if (copy_size && layout == PeImageLayout::RawSections)
                 std::copy_n(image.begin() + raw_offset, copy_size, mapped.begin() + virtual_address);
             const auto first_page = virtual_address / memory::PhysicalMemory::page_size;
             const auto last_page = (virtual_address + std::max(virtual_size, 1u) - 1u) /
@@ -139,7 +223,10 @@ public:
             const auto reloc_size = le32(image, optional + 96 + 5 * 8 + 4);
             if (!reloc_rva && !reloc_size && relocation_delta != 0)
                 return fail(PeMapError::MissingRelocations);
-            if (reloc_rva || reloc_size) {
+            // No rebasing is required at the preferred image base. Some retail
+            // payloads carry a non-empty but zero-filled relocation directory;
+            // do not parse an unused directory unless its contents are needed.
+            if ((reloc_rva || reloc_size) && relocation_delta != 0) {
                 if (!reloc_rva || reloc_size < 8 ||
                     reloc_rva > mapped.size() || reloc_size > mapped.size() - reloc_rva)
                     return fail(PeMapError::InvalidRelocations);
@@ -160,10 +247,13 @@ public:
                         if (type == 0) continue;
                         if (type != 3 || target > mapped.size() || 4 > mapped.size() - target)
                             return fail(PeMapError::UnsupportedRelocation);
-                        const auto old_value = le32(mapped, static_cast<std::size_t>(target));
+                        // The image machine is PowerPC big-endian. PE headers and relocation
+                        // directory fields are little-endian, but relocated guest
+                        // pointers inside the mapped image use target byte order.
+                        const auto old_value = be32(mapped, static_cast<std::size_t>(target));
                         const auto new_value = static_cast<std::uint32_t>(
                             static_cast<std::uint64_t>(old_value) + delta);
-                        put_le32(mapped, static_cast<std::size_t>(target), new_value);
+                        put_be32(mapped, static_cast<std::size_t>(target), new_value);
                     }
                     cursor += block_size;
                 }
@@ -183,6 +273,8 @@ public:
         result.image_base = guest_image_base;
         result.image_size = size_of_image;
         result.entry_rva = selected_entry_rva;
+        result.stack_reserve_size = stack_reserve_size;
+        result.stack_commit_size = stack_commit_size;
         result.mapped_entry = physical_base + selected_entry_rva;
         result.page_mappings.reserve(page_access.size());
         for (std::size_t page = 0; page < page_access.size(); ++page) {
@@ -210,8 +302,17 @@ private:
             (static_cast<std::uint32_t>(b[o + 2]) << 16) |
             (static_cast<std::uint32_t>(b[o + 3]) << 24);
     }
-    static void put_le32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
-        for (unsigned i = 0; i < 4; ++i) b[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
+    static std::uint32_t be32(std::span<const std::uint8_t> b, std::size_t o) {
+        return (static_cast<std::uint32_t>(b[o]) << 24) |
+            (static_cast<std::uint32_t>(b[o + 1]) << 16) |
+            (static_cast<std::uint32_t>(b[o + 2]) << 8) |
+            static_cast<std::uint32_t>(b[o + 3]);
+    }
+    static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
+        b[o] = static_cast<std::uint8_t>(v >> 24);
+        b[o + 1] = static_cast<std::uint8_t>(v >> 16);
+        b[o + 2] = static_cast<std::uint8_t>(v >> 8);
+        b[o + 3] = static_cast<std::uint8_t>(v);
     }
 };
 
