@@ -185,10 +185,17 @@ private:
     [[nodiscard]] bool wait_for_gpu() noexcept {
         if (!queue_ || !fence_ || !fence_event_ || fence_value_ == 0)
             return true;
-        if (fence_->GetCompletedValue() >= fence_value_) return true;
+        const UINT64 completed = fence_->GetCompletedValue();
+        // D3D12 uses UINT64_MAX as the fence value when the device has been
+        // removed. Treat it as a hard synchronization failure; otherwise the
+        // allocator could be reset while the GPU is no longer executing work.
+        if (completed == UINT64_MAX) return false;
+        if (completed >= fence_value_) return true;
         if (FAILED(fence_->SetEventOnCompletion(fence_value_, fence_event_)))
             return false;
-        return WaitForSingleObject(fence_event_, INFINITE) == WAIT_OBJECT_0;
+        if (WaitForSingleObject(fence_event_, INFINITE) != WAIT_OBJECT_0)
+            return false;
+        return fence_->GetCompletedValue() != UINT64_MAX;
     }
 
     [[nodiscard]] bool signal_and_wait() noexcept {
