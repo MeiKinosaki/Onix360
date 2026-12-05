@@ -29,6 +29,19 @@ int main(){
        "triangle rasterizer leaves pixels outside primitive unchanged");
  check(!fb.draw_triangle(1.0F,1.0F,2.0F,2.0F,3.0F,3.0F,0xFFFFFFFFU),
        "rejects degenerate triangle");
+ check(fb.draw_triangle(30.0F,30.0F,10.0F,30.0F,30.0F,10.0F,0xFF00FF00U),
+       "rasterizes triangle with reversed winding");
+ check(fb.pixels()[20U*640U+20U]==0xFF00FF00U,
+       "reversed winding fills an interior pixel");
+ check(fb.draw_triangle(-10.0F,-10.0F,10.0F,-10.0F,-10.0F,10.0F,0xFF0000FFU),
+       "clips partially off-screen triangle to framebuffer bounds");
+ check(fb.pixels()[0]==0xFF0000FFU,
+       "clipped triangle writes its visible corner without out-of-bounds access");
+ const auto before_offscreen = fb.pixels()[100U*640U+100U];
+ check(fb.draw_triangle(-30.0F,-30.0F,-20.0F,-30.0F,-30.0F,-20.0F,0xFFFFFFFFU),
+       "accepts fully off-screen non-degenerate triangle as a no-op");
+ check(fb.pixels()[100U*640U+100U]==before_offscreen,
+       "fully off-screen triangle leaves framebuffer unchanged");
  const std::array<std::uint32_t,4> texture{
   0xFF000001U,0xFF000002U,0xFF000003U,0xFF000004U};
  check(fb.blit_rgba8(texture,2,2,100,100,4,4),
