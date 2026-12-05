@@ -272,7 +272,11 @@ private:
             !kernel_runtime_.register_ke_get_current_process_type_export(
                 0x0067U, 0x00009000U, *ram_) ||
             !kernel_runtime_.register_critical_section_exports(
-                0x0068U, 0x0000A000U, *ram_)) {
+                0x0068U, 0x0000A000U, *ram_) ||
+            // XAM's source-listed XamInputGetState export must be callable
+            // before XEX import resolution. The guest stub is placed in the
+            // reserved bootstrap page; the context remains owned by XenonCore.
+            !core_.register_guest_xam_input_get_state(0x0000B000U, *ram_)) {
             kernel_runtime_ = kernel::KernelRuntime{};
             kernel_heap_.reset();
             ram_.reset();
