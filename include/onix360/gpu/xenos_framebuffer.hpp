@@ -48,8 +48,14 @@ public:
             std::fabs(x0) > 1000000.0F || std::fabs(y0) > 1000000.0F ||
             std::fabs(x1) > 1000000.0F || std::fabs(y1) > 1000000.0F ||
             std::fabs(x2) > 1000000.0F || std::fabs(y2) > 1000000.0F) return false;
-        const float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+        float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
         if (area == 0.0F) return false;
+        // Normalize winding so the edge tests use one consistent sign.
+        if (area < 0.0F) {
+            std::swap(x1, x2);
+            std::swap(y1, y2);
+            area = -area;
+        }
         const int min_x = (std::max)(0, static_cast<int>(std::floor((std::min)({x0,x1,x2}))));
         const int min_y = (std::max)(0, static_cast<int>(std::floor((std::min)({y0,y1,y2}))));
         const int max_x = (std::min)(static_cast<int>(width_) - 1,
@@ -57,16 +63,31 @@ public:
         const int max_y = (std::min)(static_cast<int>(height_) - 1,
                                    static_cast<int>(std::ceil((std::max)({y0,y1,y2}))));
         if (min_x > max_x || min_y > max_y) return true;
-        const float inverse_area = 1.0F / area;
+        const auto edge = [](float ax, float ay, float bx, float by,
+                             float px, float py) noexcept {
+            return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+        };
+        // Top-left fill convention: adjacent triangles own a shared edge once.
+        const auto is_top_left = [](float ax, float ay, float bx, float by) noexcept {
+            const float dx = bx - ax;
+            const float dy = by - ay;
+            return dy < 0.0F || (dy == 0.0F && dx > 0.0F);
+        };
+        const bool edge0_top_left = is_top_left(x1, y1, x2, y2);
+        const bool edge1_top_left = is_top_left(x2, y2, x0, y0);
+        const bool edge2_top_left = is_top_left(x0, y0, x1, y1);
         for (int y = min_y; y <= max_y; ++y) {
             for (int x = min_x; x <= max_x; ++x) {
                 const float px = static_cast<float>(x) + 0.5F;
                 const float py = static_cast<float>(y) + 0.5F;
-                const float w0 = (x1 - px) * (y2 - py) - (y1 - py) * (x2 - px);
-                const float w1 = (x2 - px) * (y0 - py) - (y2 - py) * (x0 - px);
-                const float w2 = (x0 - px) * (y1 - py) - (y0 - py) * (x1 - px);
-                if ((area > 0.0F && w0 >= 0.0F && w1 >= 0.0F && w2 >= 0.0F) ||
-                    (area < 0.0F && w0 <= 0.0F && w1 <= 0.0F && w2 <= 0.0F))
+                const float w0 = edge(x1, y1, x2, y2, px, py);
+                const float w1 = edge(x2, y2, x0, y0, px, py);
+                const float w2 = edge(x0, y0, x1, y1, px, py);
+                const bool inside =
+                    (w0 > 0.0F || (w0 == 0.0F && edge0_top_left)) &&
+                    (w1 > 0.0F || (w1 == 0.0F && edge1_top_left)) &&
+                    (w2 > 0.0F || (w2 == 0.0F && edge2_top_left));
+                if (inside)
                     pixels_[static_cast<std::size_t>(y) * width_ +
                             static_cast<std::size_t>(x)] = rgba;
             }
