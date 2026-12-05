@@ -1823,6 +1823,18 @@ int main() {
     check(execute(s, d_form(7, 4, 3, 0xFFFEU)) == StepResult::Executed &&
           s.gpr[4] == 0xFFFFFFFE00000000ULL,
           "MULLI multiplies 64-bit RA by signed immediate");
+    s.reset(0x6008);
+    s.gpr[3] = 0xFFFFFFFFULL;
+    s.gpr[4] = 2U;
+    check(execute(s, x_form(5, 3, 4, 75)) == StepResult::Executed &&
+          s.gpr[5] == UINT64_MAX,
+          "MULHW returns the signed high word and sign-extends it");
+    s.reset(0x600C);
+    s.gpr[3] = 0xFFFFFFFFULL;
+    s.gpr[4] = 2U;
+    check(execute(s, x_form(6, 3, 4, 11)) == StepResult::Executed &&
+          s.gpr[6] == 1U,
+          "MULHWU returns the unsigned high word");
     s.reset(0x6010);
     s.gpr[3] = 0x7FFFFFFFULL;
     s.gpr[5] = 2U;
