@@ -219,6 +219,19 @@ int main() {
     check(execute(s, x_form(1, 7, 0, 26)) == StepResult::Executed &&
           s.gpr[7] == 32U,
           "CNTLZW returns 32 for a zero low word");
+
+    s.gpr[1] = 0x0000000000000001ULL;
+    check(execute(s, x_form(1, 8, 0, 58)) == StepResult::Executed &&
+          s.gpr[8] == 63U,
+          "CNTLZD counts leading zeroes across the full doubleword");
+    s.gpr[1] = 0U;
+    check(execute(s, x_form(1, 9, 0, 58)) == StepResult::Executed &&
+          s.gpr[9] == 64U,
+          "CNTLZD returns 64 for a zero doubleword");
+    s.gpr[1] = 0x8000000000000000ULL;
+    check(execute(s, x_form(1, 10, 0, 58)) == StepResult::Executed &&
+          s.gpr[10] == 0U,
+          "CNTLZD returns zero when the most significant bit is set");
     s.gpr[1] = 0x80FF010203040506ULL;
     check(execute(s, x_form(1, 2, 0, 122)) == StepResult::Executed &&
           s.gpr[2] == 0x0108010102010202ULL,
