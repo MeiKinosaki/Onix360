@@ -2274,7 +2274,7 @@ int main() {
         check(execute(s, x_form(0, 0, 4, 1014), dcbz_memory) == StepResult::Executed &&
               s.pc == 0x62ACU &&
               std::all_of(dcbz_memory.begin(), dcbz_memory.begin() + 32,
-                          [](std::uint8_t value) { return value == 0U; }) &&
+                          [](std::uint8_t value) { return value == 0xA5U; }) &&
               std::all_of(dcbz_memory.begin() + 32, dcbz_memory.begin() + 64,
                           [](std::uint8_t value) { return value == 0U; }) &&
               std::all_of(dcbz_memory.begin() + 64, dcbz_memory.end(),
