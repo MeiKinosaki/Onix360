@@ -31,6 +31,7 @@ class XenosCommandProcessor {
 public:
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
+    static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -46,6 +47,9 @@ public:
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
         if (packet.type == Pm4PacketType::Type2) return packet.payload.empty();
         if (packet.type != Pm4PacketType::Type3) return false;
+        // Native PM4 NOP is a legal padding/no-operation packet. Its payload
+        // is ignored by hardware; no framebuffer or register state is changed.
+        if (packet.opcode == native_pm4_nop_opcode) return true;
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
             return true;
