@@ -144,6 +144,13 @@ struct XenonCore {
         return bytes;
     }
 
+    [[nodiscard]] memory::MemoryResult write_xam_input_state(
+        memory::PhysicalMemory& ram, std::uint64_t guest_address,
+        const GuestControllerInput& input, std::uint32_t packet_number) const noexcept {
+        const auto snapshot = encode_xam_input_state(input, packet_number);
+        return write_guest(ram, guest_address, snapshot);
+    }
+
     static void xam_input_get_state_service(
         cpu::XenonThreadState& guest, void* opaque) noexcept {
         auto& context = *static_cast<GuestInputContext*>(opaque);
@@ -157,9 +164,8 @@ struct XenonCore {
             guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED
             return;
         }
-        const auto snapshot = encode_xam_input_state(
-            core.guest_controller_input, core.guest_input_packet_number);
-        if (core.write_guest(*context.ram, guest.gpr[4], snapshot) !=
+        if (core.write_xam_input_state(*context.ram, guest.gpr[4],
+                core.guest_controller_input, core.guest_input_packet_number) !=
             memory::MemoryResult::Ok) {
             guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
             return;
