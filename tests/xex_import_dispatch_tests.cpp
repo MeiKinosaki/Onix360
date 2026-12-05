@@ -328,6 +328,23 @@ int main() {
             std::cerr << "XamInputGetState successful guest call did not return\\n";
             return EXIT_FAILURE;
         }
+
+        // A disconnected deterministic snapshot must return the documented
+        // device-not-connected status and must not fall through to host polling.
+        input.connected = false;
+        xam_core.set_guest_controller_snapshot(input, 0x01020305U, 0U);
+        xam_core.state.reset(0x2000U);
+        xam_core.state.lr = 0x3008U;
+        xam_core.state.gpr[3] = 0U;
+        xam_core.state.gpr[4] = 0x1200U;
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.gpr[3] != 1167U ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.pc != 0x3008U) {
+            std::cerr << "XamInputGetState disconnected guest call failed\\n";
+            return EXIT_FAILURE;
+        }
     }
 
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
