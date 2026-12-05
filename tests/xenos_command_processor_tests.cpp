@@ -40,8 +40,8 @@ int main() {
     check(!processor.execute_packet(inconsistent_length) &&
           processor.register_value(0x123U) == previous_register,
           "rejects PM4 views whose declared dword length disagrees with payload");
-    Pm4PacketView malformed_type2{Pm4PacketType::Type2, 0, 0, false, {}, 2};
-    check(!processor.execute_packet(malformed_type2),
+    Pm4PacketView malformed_type2_view{Pm4PacketType::Type2, 0, 0, false, {}, 2};
+    check(!processor.execute_packet(malformed_type2_view),
           "rejects Type-2 views with a noncanonical packet length");
 
     const std::array<std::uint32_t, 3> repeated_register_stream{
