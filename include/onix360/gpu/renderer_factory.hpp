@@ -29,6 +29,13 @@ struct RendererInstance {
     const auto availability = compiled_renderer_availability();
     const auto selection = select_renderer(requested, availability);
 
+    // An explicit software request is a successful selection, not a fallback.
+    if (requested == RendererBackend::Software) {
+        auto software = std::make_unique<SoftwareRendererBackend>();
+        if (!software->initialize(width, height)) return {};
+        return {std::move(software), RendererBackend::Software, false};
+    }
+
     if (requested == RendererBackend::Automatic) {
         // Automatic mode tries every compiled backend in priority order and
         // continues when device/context creation fails at runtime.
