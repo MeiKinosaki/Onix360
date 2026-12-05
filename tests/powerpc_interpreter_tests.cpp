@@ -2271,15 +2271,25 @@ int main() {
         dcbz_memory.fill(0xA5U);
         s.reset(0x62A8U);
         s.gpr[4] = 37U;
-        check(execute(s, x_form(0, 0, 4, 1014), dcbz_memory) == StepResult::Executed &&
-              s.pc == 0x62ACU &&
-              std::all_of(dcbz_memory.begin(), dcbz_memory.begin() + 32,
-                          [](std::uint8_t value) { return value == 0xA5U; }) &&
-              std::all_of(dcbz_memory.begin() + 32, dcbz_memory.begin() + 64,
-                          [](std::uint8_t value) { return value == 0U; }) &&
-              std::all_of(dcbz_memory.begin() + 64, dcbz_memory.end(),
-                          [](std::uint8_t value) { return value == 0xA5U; }),
-              "DCBZ zeros exactly the aligned 32-byte cache block");
+        const auto dcbz_result = execute(s, x_form(0, 0, 4, 1014), dcbz_memory);
+        const bool dcbz_prefix_unchanged = std::all_of(
+            dcbz_memory.begin(), dcbz_memory.begin() + 32,
+            [](std::uint8_t value) { return value == 0xA5U; });
+        const bool dcbz_block_zeroed = std::all_of(
+            dcbz_memory.begin() + 32, dcbz_memory.begin() + 64,
+            [](std::uint8_t value) { return value == 0U; });
+        const bool dcbz_suffix_unchanged = std::all_of(
+            dcbz_memory.begin() + 64, dcbz_memory.end(),
+            [](std::uint8_t value) { return value == 0xA5U; });
+        if (dcbz_result != StepResult::Executed || s.pc != 0x62ACU ||
+            !dcbz_prefix_unchanged || !dcbz_block_zeroed || !dcbz_suffix_unchanged) {
+            std::cerr << "DCBZ diagnostics: result=" << static_cast<unsigned>(dcbz_result)
+                      << " pc=0x" << std::hex << s.pc << std::dec
+                      << " prefix=" << dcbz_prefix_unchanged
+                      << " block=" << dcbz_block_zeroed
+                      << " suffix=" << dcbz_suffix_unchanged << '\\n';
+            check(false, "DCBZ zeros exactly the aligned 32-byte cache block");
+        }
         dcbz_memory.fill(0x5AU);
         s.reset(0x62ACU);
         s.gpr[4] = 96U;
