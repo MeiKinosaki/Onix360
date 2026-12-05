@@ -86,9 +86,10 @@ Um teste de framebuffer sintético ou a seleção de um enum não comprova execu
 - O renderer de software existe.
 - O código D3D11 cria dispositivo e textura off-screen; o próprio código ainda não implementa swapchain/apresentação na janela nem tradução de shaders Xenos.
 - D3D12 possui implementação inicial de dispositivo, fila direta, command list, fence e upload de frame para textura off-screen; swapchain e integração de shaders Xenos ainda estão pendentes e a build ainda precisa ser validada.
-- **Vulkan 1.2: não implementado/não validado.**
-- **OpenGL 4.6: não implementado/não validado.**
-- O CMake vincula D3D12 no Windows; Vulkan e OpenGL ainda não estão localizados nem vinculados.
-- Não há comprovação de que a opção gráfica do menu controle backends nativos Vulkan/OpenGL.
+- **Vulkan 1.2:** foi adicionado um backend inicial de upload off-screen. Ele cria instância/dispositivo, escolhe fila gráfica, aloca staging buffer e imagem RGBA8, envia cópia por command buffer e sincroniza com fence. Ainda não possui surface/swapchain, apresentação em janela, shader translation Xenos, readback/validação do conteúdo da imagem nem recuperação de device loss. O teste dedicado retorna skip quando não existe dispositivo Vulkan 1.2 acessível.
+- **OpenGL 4.6:** foi adicionado um backend inicial de upload para textura off-screen, exigindo um contexto Core 4.6 já corrente. Ainda não cria janela/contexto, não faz swap/present na tela, não implementa FBO/pipeline/shader translation Xenos nem recuperação de contexto. O teste dedicado retorna skip quando não há contexto 4.6 corrente.
+- O CMake procura Vulkan 1.2 e OpenGL opcionalmente; SDKs ausentes não bloqueiam builds. Quando encontrados, os headers/targets e testes correspondentes são ativados.
+- A fábrica tenta os backends compilados em ordem Vulkan, D3D12, D3D11, OpenGL e software, continuando para o próximo quando a inicialização falha. A disponibilidade compilada não garante dispositivo/contexto operacional.
+- Os testes Vulkan/OpenGL ainda não substituem testes em hardware e não comprovam renderização de jogos Xenos. A integração dos menus gráficos com esses dispositivos também permanece pendente.
 
-Esses estados só mudam após código, build e testes comprovados. A adição deste documento registra requisitos e não altera o estado de implementação.
+Esses estados só avançam após builds e testes comprovados. Upload off-screen é uma etapa inicial, não um renderer completo nem compatibilidade com jogos.
