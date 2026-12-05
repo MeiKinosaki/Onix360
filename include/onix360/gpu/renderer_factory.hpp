@@ -1,5 +1,11 @@
 #pragma once
 #include "onix360/gpu/renderer_interface.hpp"
+#ifdef ONIX360_HAS_VULKAN_BACKEND
+#include "onix360/gpu/renderer_vulkan.hpp"
+#endif
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+#include "onix360/gpu/renderer_opengl.hpp"
+#endif
 #ifdef _WIN32
 #include "onix360/gpu/renderer_d3d11.hpp"
 #include "onix360/gpu/renderer_d3d12.hpp"
@@ -22,6 +28,22 @@ struct RendererInstance {
     RendererBackend requested, std::uint32_t width, std::uint32_t height) {
     const auto selection = select_renderer(
         requested, compiled_renderer_availability());
+    // Try the selected API first. Native backends are compiled only when
+    // their SDK is available; device/context creation is still checked at runtime.
+#ifdef ONIX360_HAS_VULKAN_BACKEND
+    if (selection.selected == RendererBackend::Vulkan) {
+        auto native = std::make_unique<VulkanRendererBackend>();
+        if (native->initialize(width, height))
+            return {std::move(native), RendererBackend::Vulkan, selection.fallback};
+    }
+#endif
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+    if (selection.selected == RendererBackend::OpenGL) {
+        auto native = std::make_unique<OpenGLRendererBackend>();
+        if (native->initialize(width, height))
+            return {std::move(native), RendererBackend::OpenGL, selection.fallback};
+    }
+#endif
 #ifdef _WIN32
     // Automatic mode must try the next compiled native backend if the preferred
     // device cannot be created (for example, a D3D12-incompatible adapter).
