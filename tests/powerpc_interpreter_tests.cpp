@@ -45,6 +45,35 @@ int main() {
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
 
+    // Immediate compare instructions (CMPLI/CMPI) update the selected CR field.
+    s.reset(0x1010U);
+    const auto immediate_compare = [](unsigned opcode, unsigned bf, bool is64,
+                                      unsigned ra, unsigned immediate) {
+        return (opcode << 26U) | ((bf & 7U) << 23U) |
+               (static_cast<unsigned>(is64) << 21U) | (ra << 16U) |
+               (immediate & 0xFFFFU);
+    };
+    s.gpr[4] = 0x00000000FFFFFFFFULL;
+    check(execute(s, immediate_compare(10, 2, false, 4, 1)) == StepResult::Executed &&
+          s.condition_field(2) == 0x4U,
+          "CMPLI compares low 32-bit operands as unsigned values");
+    s.gpr[4] = 0xFFFFFFFFFFFFFFFFULL;
+    check(execute(s, immediate_compare(10, 3, true, 4, 1)) == StepResult::Executed &&
+          s.condition_field(3) == 0x8U,
+          "CMPLDI compares full 64-bit operands as unsigned values");
+    s.gpr[4] = 0x00000000FFFFFFFFULL;
+    check(execute(s, immediate_compare(11, 4, false, 4, 1)) == StepResult::Executed &&
+          s.condition_field(4) == 0x8U,
+          "CMPI compares low 32-bit operands as signed values");
+    s.gpr[4] = 0x0000000000000001ULL;
+    check(execute(s, immediate_compare(11, 5, true, 4, 0xFFFFU)) == StepResult::Executed &&
+          s.condition_field(5) == 0x4U,
+          "CMPDI sign-extends its immediate for 64-bit signed comparison");
+    s.xer = std::uint64_t{1} << 31U;
+    check(execute(s, immediate_compare(11, 6, false, 4, 1)) == StepResult::Executed &&
+          s.condition_field(6) == 0x5U,
+          "CMPI copies XER summary overflow into the CR field");
+
     // System call enters the 0xC00 vector and RFI resumes after SC.
     s.reset(0x1000U);
     s.msr = 0x8000U;
