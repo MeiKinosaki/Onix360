@@ -75,6 +75,12 @@ int main() {
     check(software.front_buffer()[2] == 0xFF000003U &&
           software.present_count() == 1,
           "invalid pixel storage does not publish a partial frame");
+    check(!software.initialize(1921, 2),
+          "software backend rejects width beyond host framebuffer limit");
+    check(software.front_buffer().size() == 4 &&
+          software.front_buffer()[2] == 0xFF000003U &&
+          software.present_count() == 1,
+          "rejected oversized reinitialization preserves last valid presentation");
     check(!software.initialize(0, 2),
           "software backend rejects zero-sized target");
     XenosFramebuffer framebuffer;
