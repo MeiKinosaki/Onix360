@@ -1708,43 +1708,59 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 (success ? 0x2U : 0U) | ((state.xer >> 31U) & 1U)));
             break;
         }
-        case 23: case 55: case 87: case 119:
+        case 21: case 53: case 23: case 55: case 87: case 119:
         case 279: case 311: case 343: case 375:
-        case 151: case 183: case 215: case 247:
+        case 149: case 181: case 151: case 183: case 215: case 247:
         case 407: case 439: case 534: case 662:
-        case 790: case 918: { // Indexed integer loads/stores.
-            const bool store = d.xo == 151 || d.xo == 183 || d.xo == 215 ||
-                               d.xo == 247 || d.xo == 407 || d.xo == 439 || d.xo == 662 || d.xo == 918;
+        case 790: case 918: case 341: case 373: { // Indexed integer loads/stores.
+            const bool store = d.xo == 149 || d.xo == 181 ||
+                               d.xo == 151 || d.xo == 183 || d.xo == 215 ||
+                               d.xo == 247 || d.xo == 407 || d.xo == 439 ||
+                               d.xo == 662 || d.xo == 918;
             const bool byte_access = d.xo == 87 || d.xo == 119 ||
                                      d.xo == 215 || d.xo == 247;
             const bool half_access = d.xo == 279 || d.xo == 311 ||
                                      d.xo == 343 || d.xo == 375 || d.xo == 790 ||
                                      d.xo == 407 || d.xo == 439 || d.xo == 918;
+            const bool doubleword_access = d.xo == 21 || d.xo == 53 ||
+                                           d.xo == 149 || d.xo == 181;
+            const bool word_algebraic = d.xo == 341 || d.xo == 373;
             const bool reversed = d.xo == 534 || d.xo == 662 ||
                                   d.xo == 790 || d.xo == 918;
-            const bool update = d.xo == 55 || d.xo == 119 || d.xo == 183 ||
-                                d.xo == 247 || d.xo == 311 || d.xo == 375 ||
-                                d.xo == 439;
+            const bool update = d.xo == 53 || d.xo == 55 || d.xo == 119 ||
+                                d.xo == 181 || d.xo == 183 || d.xo == 247 ||
+                                d.xo == 311 || d.xo == 375 || d.xo == 439 ||
+                                d.xo == 373;
             if (update && (d.ra == 0 || (!store && d.ra == d.rt)))
                 return StepResult::UnsupportedInstruction;
-            const std::size_t width = byte_access ? 1U : (half_access ? 2U : 4U);
+            const std::size_t width = doubleword_access ? 8U :
+                (byte_access ? 1U : (half_access ? 2U : 4U));
             const std::uint64_t address = normalize_effective_address(
                 state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
             if (width > 1U && (address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
-            std::array<std::uint8_t, 4> bytes{};
+            std::array<std::uint8_t, 8> bytes{};
             if (!store) {
-                if (!read_memory(address, std::span<std::uint8_t>(bytes.data(), width))) {
+                if (!read_memory(address,
+                        std::span<std::uint8_t>(bytes.data(), width))) {
                     if (fault_address) *fault_address = address;
                     return StepResult::MemoryFault;
                 }
                 if (reversed) std::reverse(bytes.begin(), bytes.begin() + width);
-                if (width == 4U) {
-                    result = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                             (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                             (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+                if (width == 8U) {
+                    result = 0U;
+                    for (std::size_t n = 0; n < width; ++n)
+                        result = (result << 8U) | bytes[n];
+                } else if (width == 4U) {
+                    const std::uint32_t value =
+                        (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                        (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                        (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+                    result = word_algebraic
+                        ? static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                              static_cast<std::int32_t>(value))) : value;
                 } else if (width == 2U) {
                     const std::uint16_t value = static_cast<std::uint16_t>(
                         (static_cast<std::uint16_t>(bytes[0]) << 8U) | bytes[1]);
@@ -1756,11 +1772,13 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 }
                 writes_result = true;
             } else {
-                const std::uint32_t value = static_cast<std::uint32_t>(state.gpr[d.rt]);
+                const std::uint64_t value = state.gpr[d.rt];
                 for (std::size_t n = 0; n < width; ++n)
-                    bytes[n] = static_cast<std::uint8_t>(value >> ((width - 1U - n) * 8U));
+                    bytes[n] = static_cast<std::uint8_t>(
+                        value >> ((width - 1U - n) * 8U));
                 if (reversed) std::reverse(bytes.begin(), bytes.begin() + width);
-                if (!write_memory(address, std::span<const std::uint8_t>(bytes.data(), width))) {
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), width))) {
                     if (fault_address) *fault_address = address;
                     return StepResult::MemoryFault;
                 }
