@@ -1535,6 +1535,16 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         switch (d.xo) {
+        case 54:  // dcbst: unified guest memory is already coherent; no write-back cache exists.
+        case 86:  // dcbf: no emulated data cache to flush.
+        case 246: // dcbtst: prefetch hint; intentionally no-op.
+        case 278: // dcbt: prefetch hint; intentionally no-op.
+        case 982: // icbi: instruction fetches read coherent guest memory directly.
+            break;
+        case 470: // dcbi: invalidate data-cache block (privileged on PowerPC).
+            if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                return StepResult::ProgramException;
+            break;
         case 1014: { // dcbz: zero the 32-byte data-cache block containing RA+RB.
             const std::uint64_t effective = (d.ra == 0U ? 0U : state.gpr[d.ra]) +
                                             state.gpr[d.rb];
