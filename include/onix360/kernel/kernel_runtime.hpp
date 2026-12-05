@@ -700,8 +700,8 @@ private:
         const auto initial = static_cast<std::uint32_t>(state.gpr[5]);
         if (address == 0 || (address & 3U) != 0U || type > 1U ||
             !self.thread_ram_ || !self.thread_address_space_ ||
-            !self.thread_address_space_->translate_range(address, 16,
-                memory::Access::Write, *self.thread_ram_).result == memory::MemoryResult::Ok) {
+            self.thread_address_space_->translate_range(address, 16,
+                memory::Access::Write, *self.thread_ram_).result != memory::MemoryResult::Ok) {
             state.gpr[3] = 0xC000000DU;
             return;
         }
