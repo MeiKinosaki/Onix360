@@ -330,6 +330,9 @@ int main() {
     if (session_batch.instructions_executed != 5 ||
         !session_batch.instruction_limit_reached ||
         session_batch.stop_reason != machine::RunResult::Executed ||
+        session_batch.instruction_pc != 0x82001010U ||
+        session_batch.instruction_word != 0x80A61100U ||
+        session_batch.guest_pc != 0x82001014U ||
         session.core().state.gpr[3] != 42U ||
         session.core().state.gpr[4] != 7U ||
         session.core().state.gpr[5] != 42U ||
@@ -343,6 +346,10 @@ int main() {
     // can execute on a subsequent batch; delivery alone is not title exit.
     const auto exception_batch = session.run_batch(2);
     if (exception_batch.stop_reason != machine::RunResult::ExceptionTaken ||
+        exception_batch.instruction_pc != 0x82001018U ||
+        exception_batch.instruction_word != 0x44000002U ||
+        exception_batch.guest_pc != 0xC00U ||
+        exception_batch.exception_vector != 0xC00U ||
         session.status() != machine::GameSession::Status::Running ||
         !session.core().state.exception_pending ||
         session.core().state.pc != 0xC00U) {
