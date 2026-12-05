@@ -542,8 +542,13 @@ int main() {
     s.fpr[3] = std::bit_cast<std::uint64_t>(2.5);
     s.fpscr = 0U;
     check(execute(s, round_instruction(392U, 29U)) == StepResult::Executed &&
-          std::bit_cast<double>(s.fpr[29]) == 2.0,
-          "FRIN uses nearest-even rounding");
+          std::bit_cast<double>(s.fpr[29]) == 3.0,
+          "FRIN rounds positive halfway values away from zero");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-2.5);
+    s.fpscr = 3U; // FRIN must ignore the FPSCR rounding-control field.
+    check(execute(s, round_instruction(392U, 30U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[30]) == -3.0,
+          "FRIN rounds negative halfway values away from zero regardless of FPSCR[RN]");
 
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
