@@ -2188,6 +2188,30 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             break;
         }
+        case 75: { // mulhw: signed high word of a 32x32-bit product.
+            const auto lhs = static_cast<std::int32_t>(state.gpr[d.ra]);
+            const auto rhs = static_cast<std::int32_t>(state.gpr[d.rb]);
+            const std::int64_t product = static_cast<std::int64_t>(lhs) *
+                                         static_cast<std::int64_t>(rhs);
+            const auto high = static_cast<std::uint32_t>(
+                std::bit_cast<std::uint64_t>(product) >> 32U);
+            result = static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                static_cast<std::int32_t>(high)));
+            destination = d.rt;
+            writes_result = true;
+            record_32bit = true;
+            break;
+        }
+        case 11: { // mulhwu: unsigned high word of a 32x32-bit product.
+            const auto lhs = static_cast<std::uint32_t>(state.gpr[d.ra]);
+            const auto rhs = static_cast<std::uint32_t>(state.gpr[d.rb]);
+            const std::uint64_t product = static_cast<std::uint64_t>(lhs) * rhs;
+            result = static_cast<std::uint32_t>(product >> 32U);
+            destination = d.rt;
+            writes_result = true;
+            record_32bit = true;
+            break;
+        }
         case 235: case 747: { // mullw: signed 32-bit product; OE updates XER[OV,SO].
             const auto lhs = static_cast<std::int32_t>(state.gpr[d.ra]);
             const auto rhs = static_cast<std::int32_t>(state.gpr[d.rb]);
