@@ -2265,6 +2265,32 @@ int main() {
           s.segment_registers[15] == 0,
           "MTSRIN is privileged and leaves SR unchanged in problem state");
 
+    // DCBZ zeros the aligned 32-byte cache block, independent of EA low bits.
+    {
+        std::array<std::uint8_t, 96> dcbz_memory{};
+        dcbz_memory.fill(0xA5U);
+        s.reset(0x62A8U);
+        s.gpr[4] = 37U;
+        check(execute(s, x_form(0, 0, 4, 1014), dcbz_memory) == StepResult::Executed &&
+              s.pc == 0x62ACU &&
+              std::all_of(dcbz_memory.begin(), dcbz_memory.begin() + 32,
+                          [](std::uint8_t value) { return value == 0U; }) &&
+              std::all_of(dcbz_memory.begin() + 32, dcbz_memory.begin() + 64,
+                          [](std::uint8_t value) { return value == 0U; }) &&
+              std::all_of(dcbz_memory.begin() + 64, dcbz_memory.end(),
+                          [](std::uint8_t value) { return value == 0xA5U; }),
+              "DCBZ zeros exactly the aligned 32-byte cache block");
+        dcbz_memory.fill(0x5AU);
+        s.reset(0x62ACU);
+        s.gpr[4] = 96U;
+        check(execute_with_exception_delivery(s, x_form(0, 0, 4, 1014),
+                  dcbz_memory) == StepResult::MemoryFault &&
+              s.pc == 0x300U && s.dar == 96U &&
+              std::all_of(dcbz_memory.begin(), dcbz_memory.end(),
+                          [](std::uint8_t value) { return value == 0x5AU; }),
+              "DCBZ reports a data-storage exception without partial block writes");
+    }
+
     // Decrementer SPR access and timer interrupt edge behavior.
     s.reset(0x62B0);
     s.decrementer = 0x12345678U;
