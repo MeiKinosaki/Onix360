@@ -64,6 +64,20 @@ struct XenonCore {
     struct GuestInputContext { XenonCore* core{}; memory::PhysicalMemory* ram{}; };
     GuestInputContext guest_input_context{};
     std::uint32_t guest_input_packet_number{0};
+    bool guest_input_override_enabled{false};
+    unsigned guest_input_override_user{0};
+
+    // Supplies a deterministic controller snapshot for frontend adapters,
+    // replay and tests. Normal operation continues to poll the host XInput
+    // backend unless this explicit override is enabled.
+    void set_guest_controller_snapshot(const GuestControllerInput& snapshot,
+                                       std::uint32_t packet_number,
+                                       unsigned user_index = 0) noexcept {
+        guest_controller_input = snapshot;
+        guest_input_packet_number = packet_number;
+        guest_input_override_user = user_index;
+        guest_input_override_enabled = snapshot.connected;
+    }
 
     [[nodiscard]] bool poll_controller(unsigned user_index = 0) noexcept {
         const bool connected = xinput.poll(controller, user_index);
@@ -75,6 +89,11 @@ struct XenonCore {
     // for the machine/input layer. This is not yet an emulated XInput kernel API.
     [[nodiscard]] bool poll_guest_controller(int deadzone_preset = 2,
                                               unsigned user_index = 0) noexcept {
+        if (guest_input_override_enabled) {
+            if (user_index != guest_input_override_user ||
+                !guest_controller_input.connected) return false;
+            return true;
+        }
         input::XInputBackend::ActionStates actions{};
         input::ControllerState raw{};
         std::uint32_t packet_number = 0;
