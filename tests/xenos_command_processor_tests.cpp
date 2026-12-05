@@ -35,6 +35,14 @@ int main() {
     check(!processor.execute_type0(predicated_type0) &&
           processor.register_value(0x123U) == previous_register,
           "rejects direct predicated Type-0 writes without predicate state");
+    Pm4PacketView inconsistent_length = packet;
+    inconsistent_length.dword_count = packet.payload.size();
+    check(!processor.execute_packet(inconsistent_length) &&
+          processor.register_value(0x123U) == previous_register,
+          "rejects PM4 views whose declared dword length disagrees with payload");
+    Pm4PacketView malformed_type2{Pm4PacketType::Type2, 0, 0, false, {}, 2};
+    check(!processor.execute_packet(malformed_type2),
+          "rejects Type-2 views with a noncanonical packet length");
 
     const std::array<std::uint32_t, 3> repeated_register_stream{
         (0U << 30U) | (1U << 16U) | 0x8000U | 0x234U,
