@@ -44,8 +44,10 @@ public:
         // state is modeled, fail closed instead of executing commands whose
         // condition has not been evaluated.
         if (packet.predicate) return false;
+        if (packet.type == Pm4PacketType::Type2)
+            return packet.payload.empty() && packet.dword_count == 1U;
+        if (packet.dword_count != packet.payload.size() + 1U) return false;
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
-        if (packet.type == Pm4PacketType::Type2) return packet.payload.empty();
         if (packet.type != Pm4PacketType::Type3) return false;
         // Native PM4 NOP is a legal padding/no-operation packet. Its payload
         // is ignored by hardware; no framebuffer or register state is changed.
