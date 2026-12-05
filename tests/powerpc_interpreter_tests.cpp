@@ -111,11 +111,11 @@ int main() {
           ds_memory[30] == 0x77U && ds_memory[31] == 0x88U,
           "STD stores a big-endian 64-bit doubleword");
     s.reset(0x10ECU);
-    s.gpr[4] = 8U;
-    check(execute(s, ds_form(58U, 3U, 4U, 8U, 1U), ds_memory) ==
+    s.gpr[4] = 24U;
+    check(execute(s, ds_form(58U, 3U, 4U, 0xFFF0U, 1U), ds_memory) ==
               StepResult::Executed &&
-          s.gpr[3] == 0x8000000000000005ULL && s.gpr[4] == 16U,
-          "LDU updates its base register after a successful load");
+          s.gpr[3] == 0x8000000000000005ULL && s.gpr[4] == 8U,
+          "LDU loads from a negative DS displacement and updates RA to EA");
     s.reset(0x10F0U);
     s.gpr[4] = 8U;
     s.gpr[3] = 0xAABBCCDDEEFF0011ULL;
