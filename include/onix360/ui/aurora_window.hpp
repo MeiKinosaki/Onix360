@@ -749,6 +749,7 @@ private:
       emulation_status_ = L"ISO localizada, mas falhou a validacao/inicializacao do default.xex.";
       xex_message_ = emulation_status_ + L" Erro: " +
           std::to_wstring(static_cast<unsigned>(result.load_error));
+      xex_message_ += import_resolution_description(result.diagnostics);
      }
     }
    }
@@ -785,6 +786,7 @@ private:
     if (result.load_error == xex::LoadError::PeMappingFailed)
      xex_message_ += L" Subcausa: " + pe_map_error_description(
          static_cast<xex::PeMapError>(result.diagnostics.pe_map_error_code));
+    xex_message_ += import_resolution_description(result.diagnostics);
   }
  }
  void import_selected_cover(HWND owner) {
@@ -1167,6 +1169,21 @@ private:
    message += L" | compressao=" + std::to_wstring(static_cast<unsigned>(details.compression));
    message += L" | criptografia=" + std::to_wstring(static_cast<unsigned>(details.encryption));
   }
+  return message;
+ }
+ static std::wstring import_resolution_description(const xex::LoadDiagnostics& details) {
+  if (details.stage != xex::LoadStage::ImportResolve &&
+      details.error != xex::LoadError::ImportResolutionFailed) return {};
+  std::wstring message = L" | import ausente/incompativel: ";
+  if (!details.failed_import_library.empty()) {
+   message += std::wstring(details.failed_import_library.begin(),
+                           details.failed_import_library.end());
+   message += L" ordinal=0x" + hex_value(details.failed_import_ordinal);
+  } else {
+   message += L"falha de resolucao sem ordinal identificado";
+  }
+  message += L" | codigo=" +
+      std::to_wstring(static_cast<unsigned>(details.import_error));
   return message;
  }
  static std::wstring load_error_description(xex::LoadError error) {
