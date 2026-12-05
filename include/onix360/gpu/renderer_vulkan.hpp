@@ -139,8 +139,10 @@ public:
             frame.rgba8.size() != static_cast<std::size_t>(width_) * height_)
             return false;
         std::memcpy(mapped_, frame.rgba8.data(), frame.rgba8.size_bytes());
+        // Keep the fence signaled while recording. If command-buffer
+        // recording fails, the next frame must not wait forever on a fence
+        // that was reset but never submitted.
         if (vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS ||
-            vkResetFences(device_, 1, &fence_) != VK_SUCCESS ||
             vkResetCommandBuffer(command_buffer_, 0) != VK_SUCCESS) return false;
         const VkCommandBufferBeginInfo begin{
             VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
@@ -164,8 +166,20 @@ public:
         if (vkEndCommandBuffer(command_buffer_) != VK_SUCCESS) return false;
         const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr,
             0, nullptr, nullptr, 1, &command_buffer_, 0, nullptr};
-        if (vkQueueSubmit(queue_, 1, &submit, fence_) != VK_SUCCESS ||
-            vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        if (vkResetFences(device_, 1, &fence_) != VK_SUCCESS) return false;
+        if (vkQueueSubmit(queue_, 1, &submit, fence_) != VK_SUCCESS) {
+            // Restore a signaled fence after a rejected submission so a later
+            // present attempt cannot block on work that was never queued.
+            vkDestroyFence(device_, fence_, nullptr);
+            fence_ = VK_NULL_HANDLE;
+            const VkFenceCreateInfo recovery_fence{
+                VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr,
+                VK_FENCE_CREATE_SIGNALED_BIT};
+            if (vkCreateFence(device_, &recovery_fence, nullptr, &fence_) != VK_SUCCESS)
+                return false;
+            return false;
+        }
+        if (vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
             return false;
         image_initialized_ = true;
         ++present_count_;
