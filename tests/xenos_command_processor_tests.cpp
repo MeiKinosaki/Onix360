@@ -166,6 +166,16 @@ int main() {
     check(!stream_gpu.execute_stream(predicated_stream) &&
           stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
           "decoded predicated stream is rejected without changing framebuffer");
+    const std::array<std::uint32_t, 3> native_nop_stream{
+        (3U << 30U) | (1U << 16U) | (0x10U << 8U),
+        0xDEADBEEFU, 0xCAFEBABEU
+    };
+    const auto old_present_count = stream_gpu.framebuffer().present_count();
+    check(stream_gpu.execute_stream(native_nop_stream),
+          "executes native PM4 NOP packet as a side-effect-free command");
+    check(stream_gpu.framebuffer().present_count() == old_present_count &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "native PM4 NOP leaves framebuffer state unchanged");
     const std::array<std::uint32_t, 2> unknown_stream{
         (3U << 30U) | (0xE1U << 8U), 0U
     };
