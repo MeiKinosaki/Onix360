@@ -18,6 +18,12 @@ endif()
 
 # x86-64 guarantees SSE2. Do not enable AVX/AVX2 or -march=native.
 
+# Optional graphics SDKs: their absence must never block the portable
+# software/D3D build. Availability is advertised only after a native backend
+# implementation is integrated and validated, not merely because an SDK exists.
+find_package(Vulkan 1.2 QUIET)
+find_package(OpenGL QUIET)
+
 # libmspack regular LZX decoder (LGPL-2.1-or-later).
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -42,6 +48,14 @@ target_compile_definitions(onix360_aes PRIVATE AES128=1 CBC=1 ECB=1 CTR=0)
 add_library(onix360_cpu INTERFACE)
 target_include_directories(onix360_cpu INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(onix360_cpu INTERFACE onix360_aes onix360_lzx)
+if(Vulkan_FOUND)
+  target_link_libraries(onix360_cpu INTERFACE Vulkan::Vulkan)
+  target_compile_definitions(onix360_cpu INTERFACE ONIX360_VULKAN_SDK_FOUND=1)
+endif()
+if(OpenGL_FOUND)
+  target_link_libraries(onix360_cpu INTERFACE OpenGL::GL)
+  target_compile_definitions(onix360_cpu INTERFACE ONIX360_OPENGL_SDK_FOUND=1)
+endif()
 target_sources(onix360_cpu INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/audio/windows_pcm_output.cpp)
 if(WIN32)
   target_link_libraries(onix360_cpu INTERFACE xinput9_1_0 winmm d3d11 d3d12 dxgi)
