@@ -74,6 +74,69 @@ int main() {
           s.condition_field(6) == 0x3U,
           "CMPI copies XER summary overflow into the CR field");
 
+    // Xenon 64-bit DS-form memory operations use big-endian data and
+    // update the base register only after a successful transfer.
+    std::array<std::uint8_t, 32> ds_memory{};
+    ds_memory[8] = 0x80U; ds_memory[9] = 0x00U;
+    ds_memory[10] = 0x00U; ds_memory[11] = 0x00U;
+    ds_memory[12] = 0x00U; ds_memory[13] = 0x00U;
+    ds_memory[14] = 0x00U; ds_memory[15] = 0x05U;
+    s.reset(0x10E0U);
+    s.gpr[4] = 0U;
+    const auto ds_form = [](unsigned opcode, unsigned rt, unsigned ra,
+                            unsigned displacement, unsigned xo) {
+        return (opcode << 26U) | (rt << 21U) | (ra << 16U) |
+               (displacement & 0xFFFCU) | (xo & 3U);
+    };
+    check(execute(s, ds_form(58U, 3U, 4U, 8U, 0U), ds_memory) ==
+              StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000005ULL,
+          "LD loads a big-endian 64-bit doubleword");
+    s.reset(0x10E4U);
+    s.gpr[4] = 0U;
+    check(execute(s, ds_form(58U, 3U, 4U, 8U, 2U), ds_memory) ==
+              StepResult::Executed &&
+          s.gpr[3] == 0xFFFFFFFF80000000ULL,
+          "LWA sign-extends a big-endian 32-bit word to 64 bits");
+    s.reset(0x10E8U);
+    s.gpr[4] = 0U;
+    s.gpr[3] = 0x1122334455667788ULL;
+    check(execute(s, ds_form(62U, 3U, 4U, 16U, 0U), ds_memory) ==
+              StepResult::Executed &&
+          ds_memory[16] == 0x11U && ds_memory[17] == 0x22U &&
+          ds_memory[22] == 0x77U && ds_memory[23] == 0x88U,
+          "STD stores a big-endian 64-bit doubleword");
+    s.reset(0x10ECU);
+    s.gpr[4] = 8U;
+    check(execute(s, ds_form(58U, 3U, 4U, 8U, 1U), ds_memory) ==
+              StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000005ULL && s.gpr[4] == 16U,
+          "LDU updates its base register after a successful load");
+    s.reset(0x10F0U);
+    s.gpr[4] = 8U;
+    s.gpr[3] = 0xAABBCCDDEEFF0011ULL;
+    check(execute(s, ds_form(62U, 3U, 4U, 8U, 1U), ds_memory) ==
+              StepResult::Executed && s.gpr[4] == 16U &&
+          ds_memory[16] == 0xAAU && ds_memory[23] == 0x11U,
+          "STDU stores a doubleword and updates its base register");
+    s.reset(0x10F4U);
+    s.gpr[4] = 1U;
+    std::uint64_t ds_fault = 0U;
+    check(execute(s, ds_form(58U, 3U, 4U, 0U, 0U), ds_memory,
+                  &ds_fault) == StepResult::AlignmentFault &&
+          ds_fault == 1U,
+          "LD reports the effective address on an alignment fault");
+    s.reset(0x10F8U);
+    s.gpr[4] = 0U;
+    check(execute(s, ds_form(58U, 4U, 4U, 8U, 1U), ds_memory) ==
+              StepResult::UnsupportedInstruction && s.gpr[4] == 0U,
+          "LDU rejects RA equal to RT without modifying the base");
+    s.reset(0x10FCU);
+    s.gpr[4] = 0U;
+    check(execute(s, ds_form(62U, 3U, 4U, 8U, 2U), ds_memory) ==
+              StepResult::UnsupportedInstruction,
+          "STD rejects reserved DS-form XO values");
+
     // Memory and instruction-stream ordering barriers must decode and retire.
     s.reset(0x10F0U);
     const std::uint32_t sync_full = (31U << 26U) | (598U << 1U);
