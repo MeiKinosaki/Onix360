@@ -175,5 +175,23 @@ int main() {
         std::cerr << "Unmapped later import caused a partial virtual patch\\n";
         return EXIT_FAILURE;
     }
+    // Different guest virtual pages may alias the same physical page.
+    // Duplicate patch detection must therefore run after MMU translation.
+    if (address_space.map_page(0x30000, 0x1000, 7) !=
+        onix360::memory::MemoryResult::Ok) {
+        std::cerr << "Could not install aliased guest mapping\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array aliased_virtual_imports{
+        XexImport{"xboxkrnl.exe", 0x123, 0x10280, ImportKind::Function, 0x102A0},
+        XexImport{"xboxkrnl.exe", 0x123, 0x30280, ImportKind::Function, 0x302C0}
+    };
+    if (resolver.resolve_virtual(aliased_virtual_imports, address_space, ram) !=
+            ImportResolveError::DuplicateThunk ||
+        bytes[0x1280] != 0 || bytes[0x12A0] != 0) {
+        std::cerr << "Aliased virtual import patches were not rejected atomically\\n";
+        return EXIT_FAILURE;
+    }
+
     return EXIT_SUCCESS;
 }
