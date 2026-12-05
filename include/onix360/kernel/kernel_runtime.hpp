@@ -174,11 +174,12 @@ public:
     struct Snapshot {
         KernelThreadScheduler::Snapshot threads;
         KernelSynchronization::Snapshot synchronization;
+        std::map<std::uint32_t, std::uint32_t> guest_event_objects;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
-                        synchronization_.capture_snapshot()};
+                        synchronization_.capture_snapshot(), guest_event_objects_};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -215,8 +216,13 @@ public:
             for (const auto granted : semaphore.granted_waiters)
                 if (!validate_waiter(granted, true)) return false;
         }
+        for (const auto& [guest_address, event_id] : snapshot.guest_event_objects) {
+            if (guest_address == 0 || (guest_address & 3U) != 0U ||
+                !restored_synchronization.has_event(event_id)) return false;
+        }
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
+        guest_event_objects_ = snapshot.guest_event_objects;
         return true;
     }
 
@@ -256,6 +262,40 @@ public:
     }
     [[nodiscard]] bool close_guest_event(std::uint32_t event_id) noexcept {
         return synchronization_.close_event(event_id);
+    }
+
+    // Guest ABI bridge for the Xbox notification/synchronization event subset.
+    // Guest object identity is an emulator-owned ID, never a host pointer.
+    [[nodiscard]] bool register_guest_event_exports(
+        std::uint16_t first_service, std::uint32_t first_thunk,
+        memory::PhysicalMemory& ram) {
+        if (first_service > 0x7FFDU || first_thunk == 0 ||
+            (first_thunk & 3U) != 0 || thread_ram_ != &ram ||
+            !thread_address_space_) return false;
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,3> exports{{
+            {0x0070U, first_service},
+            {0x009DU, static_cast<std::uint16_t>(first_service + 1U)},
+            {0x008FU, static_cast<std::uint16_t>(first_service + 2U)}}};
+        for (const auto& item : exports)
+            if (services_.contains(item.second) || context_services_.contains(item.second) ||
+                imports_.has_export("xboxkrnl.exe", item.first)) return false;
+        if (!register_context_function_export("xboxkrnl.exe", 0x0070U,
+                exports[0].second, first_thunk,
+                &KernelRuntime::guest_initialize_event_service, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x009DU,
+                exports[1].second, first_thunk + 0x10U,
+                &KernelRuntime::guest_set_event_service, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x008FU,
+                exports[2].second, first_thunk + 0x20U,
+                &KernelRuntime::guest_reset_event_service, this, ram)) {
+            for (const auto& item : exports) {
+                context_services_.erase(item.second);
+                services_.erase(item.second);
+                export_services_.erase(make_export_key("xboxkrnl.exe", item.first));
+            }
+            return false;
+        }
+        return true;
     }
     [[nodiscard]] bool close_guest_semaphore(std::uint32_t semaphore_id) noexcept {
         return synchronization_.close_semaphore(semaphore_id);
@@ -644,6 +684,81 @@ private:
         std::uint32_t virtual_base{};
         std::uint32_t size{};
     };
+
+    [[nodiscard]] std::optional<std::uint32_t> guest_event_id(
+        std::uint32_t guest_address) const noexcept {
+        const auto it = guest_event_objects_.find(guest_address);
+        return it == guest_event_objects_.end()
+            ? std::nullopt : std::optional<std::uint32_t>{it->second};
+    }
+
+    static void guest_initialize_event_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto address = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto type = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto initial = static_cast<std::uint32_t>(state.gpr[5]);
+        if (address == 0 || (address & 3U) != 0U || type > 1U ||
+            !self.thread_ram_ || !self.thread_address_space_ ||
+            !self.thread_address_space_->translate_range(address, 16,
+                memory::Access::Write, *self.thread_ram_).result == memory::MemoryResult::Ok) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        if (self.guest_event_objects_.contains(address)) {
+            state.gpr[3] = 0xC0000035U;
+            return;
+        }
+        const auto event = self.create_guest_event(type == 0U, initial != 0U);
+        if (!event) { state.gpr[3] = 0xC0000017U; return; }
+        const bool written = self.write_guest_u32(address, type) &&
+            self.write_guest_u32(address + 4U, initial != 0U ? 1U : 0U) &&
+            self.write_guest_u32(address + 8U, 0U) &&
+            self.write_guest_u32(address + 12U, 0U);
+        if (!written) {
+            (void)self.close_guest_event(*event);
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        self.guest_event_objects_.emplace(address, *event);
+        state.gpr[3] = 0U;
+    }
+
+    static void guest_set_event_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto address = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto event = self.guest_event_id(address);
+        std::uint32_t previous = 0;
+        if (!event || !self.read_guest_u32(address + 4U, previous)) {
+            state.gpr[3] = 0xC0000008U;
+            return;
+        }
+        if (!self.set_guest_event(*event) ||
+            !self.write_guest_u32(address + 4U, 1U)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        state.gpr[3] = previous;
+    }
+
+    static void guest_reset_event_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto address = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto event = self.guest_event_id(address);
+        std::uint32_t previous = 0;
+        if (!event || !self.read_guest_u32(address + 4U, previous)) {
+            state.gpr[3] = 0xC0000008U;
+            return;
+        }
+        if (!self.reset_guest_event(*event) ||
+            !self.write_guest_u32(address + 4U, 0U)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        state.gpr[3] = previous;
+    }
 
     [[nodiscard]] static std::optional<std::uint32_t>
     find_guest_stack_virtual_base(std::uint32_t size,
@@ -1313,6 +1428,7 @@ private:
     std::uint16_t thread_exit_service_{};
     std::optional<std::uint16_t> guest_thread_create_service_{};
     std::map<std::uint32_t, GuestThreadStack> guest_thread_stacks_;
+    std::map<std::uint32_t, std::uint32_t> guest_event_objects_;
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
     storage::GuestFileSystem guest_files_{};
