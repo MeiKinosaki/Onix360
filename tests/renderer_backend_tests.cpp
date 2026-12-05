@@ -53,7 +53,7 @@ int main() {
           factory_fallback.fallback,
           "renderer factory falls back to software for unavailable Vulkan backend");
     auto factory_automatic = create_renderer(RendererBackend::Automatic, 2, 2);
-    check(factory_automatic,
+    check(static_cast<bool>(factory_automatic),
           "automatic renderer factory always returns an initialized backend");
     check(factory_automatic.selected == RendererBackend::Software ||
           factory_automatic.selected == RendererBackend::Direct3D11 ||
