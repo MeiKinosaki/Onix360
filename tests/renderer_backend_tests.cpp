@@ -48,10 +48,23 @@ int main() {
     check(factory_software && factory_software.selected == RendererBackend::Software &&
           !factory_software.fallback,
           "renderer factory creates requested software backend");
-    auto factory_fallback = create_renderer(RendererBackend::Vulkan, 2, 2);
-    check(factory_fallback && factory_fallback.selected == RendererBackend::Software &&
-          factory_fallback.fallback,
-          "renderer factory falls back to software for unavailable Vulkan backend");
+    const std::array<RendererBackend,4> native_backends{
+        RendererBackend::Vulkan, RendererBackend::Direct3D11,
+        RendererBackend::Direct3D12, RendererBackend::OpenGL};
+    bool exercised_unavailable_backend = false;
+    for (const auto backend : native_backends) {
+        if (renderer_available(backend, compiled)) continue;
+        const auto fallback = create_renderer(backend, 2, 2);
+        check(fallback && fallback.selected == RendererBackend::Software &&
+              fallback.fallback,
+              "renderer factory falls back to software for an uncompiled explicit backend");
+        exercised_unavailable_backend = true;
+        break;
+    }
+    check(exercised_unavailable_backend ||
+          (compiled.vulkan && compiled.opengl && compiled.direct3d11 &&
+           compiled.direct3d12),
+          "factory fallback test exercises an unavailable backend when one exists");
     auto factory_automatic = create_renderer(RendererBackend::Automatic, 2, 2);
     check(static_cast<bool>(factory_automatic),
           "automatic renderer factory always returns an initialized backend");
