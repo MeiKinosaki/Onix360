@@ -232,6 +232,47 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // XAM XamInputGetState publishes the 16-byte big-endian XINPUT_STATE
+    // layout. Validate byte order, signed-axis encoding and parameter guards
+    // without requiring a physical host controller in CI.
+    {
+        machine::GuestControllerInput input{};
+        input.buttons = 0x1234U;
+        input.left_trigger = 0x56U;
+        input.right_trigger = 0x78U;
+        input.left_x = -1.0F;
+        input.left_y = 1.0F;
+        input.right_x = 0.5F;
+        input.right_y = -0.5F;
+        const auto encoded = machine::XenonCore::encode_xam_input_state(input, 0x01020304U);
+        const std::array<std::uint8_t,16> expected{
+            0x01,0x02,0x03,0x04, 0x12,0x34, 0x56,0x78,
+            0x80,0x00, 0x7F,0xFF, 0x3F,0xFF, 0xC0,0x00
+        };
+        if (encoded != expected) {
+            std::cerr << "XAM XINPUT_STATE big-endian encoding failed\\n";
+            return EXIT_FAILURE;
+        }
+
+        memory::PhysicalMemory xam_ram(0x4000U);
+        kernel::KernelRuntime xam_runtime;
+        machine::XenonCore xam_core;
+        xam_core.attach_kernel_runtime(xam_runtime);
+        if (!xam_core.register_guest_xam_input_get_state(0x2000U, xam_ram)) {
+            std::cerr << "XamInputGetState guest export registration failed\\n";
+            return EXIT_FAILURE;
+        }
+        cpu::XenonThreadState invalid_call{};
+        invalid_call.gpr[3] = 4U; // user index outside XInput's 0..3 range
+        invalid_call.gpr[4] = 0x1000U;
+        machine::XenonCore::xam_input_get_state_service(
+            invalid_call, &xam_core.guest_input_context);
+        if (invalid_call.gpr[3] != 87U) {
+            std::cerr << "XamInputGetState invalid user index was not rejected\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
     return EXIT_SUCCESS;
 }
