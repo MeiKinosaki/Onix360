@@ -26,57 +26,72 @@ struct RendererInstance {
 
 [[nodiscard]] inline RendererInstance create_renderer(
     RendererBackend requested, std::uint32_t width, std::uint32_t height) {
-    const auto selection = select_renderer(
-        requested, compiled_renderer_availability());
-    // Try the selected API first. Native backends are compiled only when
-    // their SDK is available; device/context creation is still checked at runtime.
+    const auto availability = compiled_renderer_availability();
+    const auto selection = select_renderer(requested, availability);
+
+    if (requested == RendererBackend::Automatic) {
+        // Automatic mode tries every compiled backend in priority order and
+        // continues when device/context creation fails at runtime.
 #ifdef ONIX360_HAS_VULKAN_BACKEND
-    if (selection.selected == RendererBackend::Vulkan) {
-        auto native = std::make_unique<VulkanRendererBackend>();
-        if (native->initialize(width, height))
-            return {std::move(native), RendererBackend::Vulkan, selection.fallback};
-    }
-#endif
-#ifdef ONIX360_HAS_OPENGL_BACKEND
-    if (selection.selected == RendererBackend::OpenGL) {
-        auto native = std::make_unique<OpenGLRendererBackend>();
-        if (native->initialize(width, height))
-            return {std::move(native), RendererBackend::OpenGL, selection.fallback};
-    }
+        if (availability.vulkan) {
+            auto native = std::make_unique<VulkanRendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::Vulkan, false};
+        }
 #endif
 #ifdef _WIN32
-    // Automatic mode must try the next compiled native backend if the preferred
-    // device cannot be created (for example, a D3D12-incompatible adapter).
-    // An explicit backend request remains explicit and falls back to software.
-    if (requested == RendererBackend::Automatic) {
-        if (selection.selected == RendererBackend::Direct3D12 ||
-            selection.selected == RendererBackend::Direct3D11) {
-            auto d3d12 = std::make_unique<Direct3D12RendererBackend>();
-            if (d3d12->initialize(width, height))
-                return {std::move(d3d12), RendererBackend::Direct3D12, false};
+        if (availability.direct3d12) {
+            auto native = std::make_unique<Direct3D12RendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::Direct3D12, false};
         }
-        if (selection.selected == RendererBackend::Direct3D12 ||
-            selection.selected == RendererBackend::Direct3D11) {
-            auto d3d11 = std::make_unique<Direct3D11RendererBackend>();
-            if (d3d11->initialize(width, height))
-                return {std::move(d3d11), RendererBackend::Direct3D11,
-                        selection.selected != RendererBackend::Direct3D11};
+        if (availability.direct3d11) {
+            auto native = std::make_unique<Direct3D11RendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::Direct3D11, false};
         }
-    } else if (selection.selected == RendererBackend::Direct3D12) {
-        auto native = std::make_unique<Direct3D12RendererBackend>();
-        if (native->initialize(width, height))
-            return {std::move(native), RendererBackend::Direct3D12,
-                    selection.fallback};
-    } else if (selection.selected == RendererBackend::Direct3D11) {
-        auto native = std::make_unique<Direct3D11RendererBackend>();
-        if (native->initialize(width, height))
-            return {std::move(native), RendererBackend::Direct3D11,
-                    selection.fallback};
-    }
 #endif
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+        if (availability.opengl) {
+            auto native = std::make_unique<OpenGLRendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::OpenGL, false};
+        }
+#endif
+    } else {
+        if (!selection.available) return {};
+#ifdef ONIX360_HAS_VULKAN_BACKEND
+        if (selection.selected == RendererBackend::Vulkan) {
+            auto native = std::make_unique<VulkanRendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::Vulkan, false};
+        }
+#endif
+#ifdef _WIN32
+        if (selection.selected == RendererBackend::Direct3D12) {
+            auto native = std::make_unique<Direct3D12RendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::Direct3D12, false};
+        }
+        if (selection.selected == RendererBackend::Direct3D11) {
+            auto native = std::make_unique<Direct3D11RendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::Direct3D11, false};
+        }
+#endif
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+        if (selection.selected == RendererBackend::OpenGL) {
+            auto native = std::make_unique<OpenGLRendererBackend>();
+            if (native->initialize(width, height))
+                return {std::move(native), RendererBackend::OpenGL, false};
+        }
+#endif
+    }
+
     auto software = std::make_unique<SoftwareRendererBackend>();
     if (!software->initialize(width, height)) return {};
     return {std::move(software), RendererBackend::Software,
+            requested != RendererBackend::Automatic ||
             selection.selected != RendererBackend::Software || selection.fallback};
 }
 
