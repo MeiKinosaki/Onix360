@@ -148,6 +148,23 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A guest page without write permission must not be patched even
+    // when the physical backing memory itself is writable.
+    if (address_space.map_page(0x20000, 0x2000, 5) !=
+        onix360::memory::MemoryResult::Ok) {
+        std::cerr << "Could not install read/execute-only import mapping\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array read_only_import{
+        XexImport{"xboxkrnl.exe", 0x123, 0x20020, ImportKind::Function, 0x20000}
+    };
+    if (resolver.resolve_virtual(read_only_import, address_space, ram) !=
+            ImportResolveError::TranslationFailed ||
+        bytes[0x2020] != 0 || bytes[0x2000] != 0) {
+        std::cerr << "Read-only guest import page was modified\\n";
+        return EXIT_FAILURE;
+    }
+
     const std::array virtual_late_failure{
         XexImport{"xboxkrnl.exe", 0x123, 0x10240, ImportKind::Function, 0x10260},
         XexImport{"xboxkrnl.exe", 0x123, 0x30000, ImportKind::Function, 0x10280}
