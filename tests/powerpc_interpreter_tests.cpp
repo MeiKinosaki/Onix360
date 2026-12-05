@@ -1221,6 +1221,19 @@ int main() {
     s.ctr = 0x8877665544332211ULL;
     check(execute(s, encode_spr(5, 9, 339)) == StepResult::Executed, "MFSPR reads CTR");
     check(s.gpr[5] == s.ctr, "MFSPR copies CTR to RT");
+    check(execute(s, encode_spr(16, 287, 339)) == StepResult::Executed &&
+          s.gpr[16] == 0x00710000U,
+          "MFSPR reads the Xenon PVR identification value");
+    s.gpr[16] = 0xFFFFFFFFU;
+    check(execute(s, encode_spr(16, 287, 467)) == StepResult::UnsupportedInstruction &&
+          s.gpr[16] == 0xFFFFFFFFU,
+          "MTSPR rejects writes to the read-only PVR");
+    s.msr = 0x4000U;
+    s.gpr[16] = 0xCAFEBABEU;
+    check(execute(s, encode_spr(16, 287, 339)) == StepResult::ProgramException &&
+          s.gpr[16] == 0xCAFEBABEU,
+          "MFSPR PVR is privileged in problem state");
+    s.msr = 0;
     s.gpr[6] = 0xAABBCCDDEEFF0011ULL;
     check(execute(s, encode_spr(6, 8, 467)) == StepResult::Executed, "MTSPR writes LR");
     check(s.lr == s.gpr[6], "MTSPR copies RS to LR");
