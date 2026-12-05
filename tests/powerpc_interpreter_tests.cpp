@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -559,6 +560,23 @@ int main() {
     check(execute(s, round_instruction(392U, 0U)) == StepResult::Executed &&
           std::bit_cast<double>(s.fpr[0]) == -3.0,
           "FRIN ignores round-toward-positive FPSCR mode");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-0.25);
+    s.fpscr = 0U;
+    check(execute(s, round_instruction(392U, 1U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[1]) == 0.0 &&
+          std::signbit(std::bit_cast<double>(s.fpr[1])),
+          "FRIN preserves the sign of a rounded negative zero");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::infinity());
+    check(execute(s, round_instruction(392U, 2U)) == StepResult::Executed &&
+          std::isinf(std::bit_cast<double>(s.fpr[2])) &&
+          std::bit_cast<double>(s.fpr[2]) > 0.0,
+          "FRIN preserves positive infinity");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::quiet_NaN());
+    check(execute(s, round_instruction(392U, 3U)) == StepResult::Executed &&
+          std::isnan(std::bit_cast<double>(s.fpr[3])),
+          "FRIN preserves a quiet NaN result");
 
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
