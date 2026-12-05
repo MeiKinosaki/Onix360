@@ -1586,6 +1586,62 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             break;
         }
+        if (d.xo == 535U || d.xo == 567U || d.xo == 599U ||
+            d.xo == 631U || d.xo == 663U || d.xo == 695U ||
+            d.xo == 727U || d.xo == 759U) {
+            // Indexed floating-point transfers: LFSX/LFSUX/LFDX/LFDUX
+            // and STFSX/STFSUX/STFDX/STFDUX.
+            const bool single = d.xo == 535U || d.xo == 567U ||
+                                d.xo == 663U || d.xo == 695U;
+            const bool store = d.xo == 663U || d.xo == 695U ||
+                               d.xo == 727U || d.xo == 759U;
+            const bool update = d.xo == 567U || d.xo == 631U ||
+                                d.xo == 695U || d.xo == 759U;
+            if (update && d.ra == 0U) return StepResult::UnsupportedInstruction;
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0U ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
+            const std::size_t width = single ? 4U : 8U;
+            if ((address & (width - 1U)) != 0U) {
+                if (fault_address) *fault_address = address;
+                return StepResult::AlignmentFault;
+            }
+            std::array<std::uint8_t, 8> bytes{};
+            if (store) {
+                std::uint64_t raw = state.fpr[d.rt];
+                if (single) {
+                    const float value = static_cast<float>(
+                        std::bit_cast<double>(state.fpr[d.rt]));
+                    raw = std::bit_cast<std::uint32_t>(value);
+                }
+                for (std::size_t n = 0; n < width; ++n)
+                    bytes[n] = static_cast<std::uint8_t>(
+                        raw >> ((width - 1U - n) * 8U));
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), width))) {
+                    if (fault_address) *fault_address = address;
+                    return StepResult::MemoryFault;
+                }
+            } else {
+                if (!read_memory(address,
+                        std::span<std::uint8_t>(bytes.data(), width))) {
+                    if (fault_address) *fault_address = address;
+                    return StepResult::MemoryFault;
+                }
+                std::uint64_t raw = 0U;
+                for (std::size_t n = 0; n < width; ++n)
+                    raw = (raw << 8U) | bytes[n];
+                if (single) {
+                    const float value = std::bit_cast<float>(
+                        static_cast<std::uint32_t>(raw));
+                    state.fpr[d.rt] = std::bit_cast<std::uint64_t>(
+                        static_cast<double>(value));
+                } else {
+                    state.fpr[d.rt] = raw;
+                }
+            }
+            if (update) state.gpr[d.ra] = address;
+            break;
+        }
         switch (d.xo) {
         case 54:  // dcbst: unified guest memory is already coherent; no write-back cache exists.
         case 86:  // dcbf: no emulated data cache to flush.
