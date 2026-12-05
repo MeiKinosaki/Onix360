@@ -59,7 +59,7 @@ int main() {
           "CMPLI compares low 32-bit operands as unsigned values");
     s.gpr[4] = 0xFFFFFFFFFFFFFFFFULL;
     check(execute(s, immediate_compare(10, 3, true, 4, 1)) == StepResult::Executed &&
-          s.condition_field(3) == 0x8U,
+          s.condition_field(3) == 0x4U,
           "CMPLDI compares full 64-bit operands as unsigned values");
     s.gpr[4] = 0x00000000FFFFFFFFULL;
     check(execute(s, immediate_compare(11, 4, false, 4, 1)) == StepResult::Executed &&
@@ -71,7 +71,7 @@ int main() {
           "CMPDI sign-extends its immediate for 64-bit signed comparison");
     s.xer = std::uint64_t{1} << 31U;
     check(execute(s, immediate_compare(11, 6, false, 4, 1)) == StepResult::Executed &&
-          s.condition_field(6) == 0x5U,
+          s.condition_field(6) == 0x3U,
           "CMPI copies XER summary overflow into the CR field");
 
     // System call enters the 0xC00 vector and RFI resumes after SC.
