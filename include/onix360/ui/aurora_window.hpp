@@ -17,6 +17,8 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <sstream>
+#include <iomanip>
 #include <utility>
 #include <vector>
 #include "onix360/input/xinput_backend.hpp"
@@ -936,16 +938,27 @@ private:
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.stop_reason == machine::RunResult::ExceptionTaken) {
-   // A guest exception is a control-flow transfer to the Xenon exception
-   // vector. GameSession deliberately remains runnable so the handler can
-   // execute on the next timer tick; do not report it as a fatal stop.
-   emulation_status_ = L"Excecao Xenon entregue ao vetor convidado; executando handler.";
+   // Preserve the exact faulting guest PC/opcode so unsupported retail
+   // instructions and missing kernel paths can be reproduced from reports.
+   std::wostringstream detail;
+   detail << L"Excecao Xenon | vetor=0x" << std::hex << std::uppercase
+          << batch.exception_vector << L" | PC=0x" << batch.guest_pc
+          << L" | instrucao PC=0x" << batch.instruction_pc
+          << L" | opcode=0x" << batch.instruction_word;
+   if (batch.fault_address != 0) detail << L" | endereco=0x" << batch.fault_address;
+   emulation_status_ = detail.str();
    xex_message_ = emulation_status_;
    InvalidateRect(owner, nullptr, FALSE);
   } else if (batch.stop_reason != machine::RunResult::Executed &&
              batch.stop_reason != machine::RunResult::Paused) {
-   emulation_status_ = L"Execucao convidada interrompida. Codigo: " +
-       std::to_wstring(static_cast<unsigned>(batch.stop_reason));
+   std::wostringstream detail;
+   detail << L"Execucao convidada interrompida | codigo="
+          << static_cast<unsigned>(batch.stop_reason)
+          << L" | PC=0x" << std::hex << std::uppercase << batch.guest_pc
+          << L" | instrucao PC=0x" << batch.instruction_pc
+          << L" | opcode=0x" << batch.instruction_word;
+   if (batch.fault_address != 0) detail << L" | endereco=0x" << batch.fault_address;
+   emulation_status_ = detail.str();
    xex_message_ = emulation_status_;
    InvalidateRect(owner, nullptr, FALSE);
   }
