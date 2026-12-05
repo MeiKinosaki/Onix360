@@ -276,11 +276,7 @@ private:
             // XAM's source-listed XamInputGetState export must be callable
             // before XEX import resolution. The guest stub is placed in the
             // reserved bootstrap page; the context remains owned by XenonCore.
-            !core_.register_guest_xam_input_get_state(0x0000B000U, *ram_) ||
-            // Guest-visible Xbox notification events use the next reserved
-            // bootstrap page and private Onix360 service IDs 0x69..0x6B.
-            !kernel_runtime_.register_guest_event_exports(
-                0x0069U, 0x0000C000U, *ram_)) {
+            !core_.register_guest_xam_input_get_state(0x0000B000U, *ram_)) {
             kernel_runtime_ = kernel::KernelRuntime{};
             kernel_heap_.reset();
             ram_.reset();
