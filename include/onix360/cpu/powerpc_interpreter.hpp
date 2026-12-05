@@ -438,6 +438,58 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         if (update) { update_base = true; updated_address = address; }
         break;
     }
+    case 58: case 62: { // DS-form doubleword loads/stores and sign-extending LWA.
+        const unsigned form = instruction & 3U;
+        const bool load = d.primary_opcode == 58U;
+        const bool update = form == 1U;
+        const bool load_word_algebraic = load && form == 2U;
+        if ((!load && form > 1U) || (load && form == 3U) ||
+            (update && (d.ra == 0U || (load && d.ra == d.rt))))
+            return StepResult::UnsupportedInstruction;
+
+        const auto displacement = static_cast<std::int16_t>(instruction & 0xFFFCU);
+        const std::uint64_t base = d.ra == 0U ? 0U : state.gpr[d.ra];
+        const std::uint64_t address = normalize_effective_address(
+            state, base + static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(displacement)));
+        const std::size_t width = load_word_algebraic ? 4U : 8U;
+        if ((address & (width - 1U)) != 0U) {
+            if (fault_address) *fault_address = address;
+            return StepResult::AlignmentFault;
+        }
+
+        std::array<std::uint8_t, 8> bytes{};
+        if (load) {
+            if (!read_memory(address,
+                    std::span<std::uint8_t>(bytes.data(), width))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            std::uint64_t value = 0U;
+            for (std::size_t i = 0; i < width; ++i)
+                value = (value << 8U) | bytes[i];
+            result = load_word_algebraic
+                ? static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                    static_cast<std::int32_t>(value)))
+                : value;
+            writes_result = true;
+        } else {
+            const std::uint64_t value = state.gpr[d.rt];
+            for (std::size_t i = 0; i < width; ++i)
+                bytes[i] = static_cast<std::uint8_t>(
+                    value >> ((width - 1U - i) * 8U));
+            if (!write_memory(address,
+                    std::span<const std::uint8_t>(bytes.data(), width))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+        }
+        if (update) {
+            update_base = true;
+            updated_address = address;
+        }
+        break;
+    }
     case 46: case 47: { // lmw/stmw: transfer GPR[RT..31] as big-endian words.
         const std::uint64_t base = d.ra == 0 ? 0U : state.gpr[d.ra];
         const std::uint64_t address = normalize_effective_address(state, base +
