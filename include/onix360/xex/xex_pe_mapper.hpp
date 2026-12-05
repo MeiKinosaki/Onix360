@@ -150,6 +150,30 @@ public:
         for (std::size_t page = 0; page <= header_last_page; ++page)
             page_access[page] |= static_cast<std::uint8_t>(memory::Access::Read);
 
+        // PE sections must occupy disjoint virtual ranges. Overlapping
+        // sections make page-level R/W/X permissions ambiguous and can
+        // accidentally widen executable or writable access after mapping.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> section_ranges;
+        section_ranges.reserve(section_count);
+        for (std::uint16_t i = 0; i < section_count; ++i) {
+            const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
+            const auto virtual_size = le32(image, sh + 8);
+            const auto virtual_address = le32(image, sh + 12);
+            const auto raw_size = le32(image, sh + 16);
+            const auto span = std::max(virtual_size, raw_size);
+            if (span == 0) continue;
+            if (virtual_address < size_of_headers ||
+                virtual_address > size_of_image ||
+                span > size_of_image - virtual_address)
+                return fail(PeMapError::InvalidSectionTable);
+            const auto section_end = virtual_address + span;
+            for (const auto& [other_begin, other_end] : section_ranges) {
+                if (virtual_address < other_end && other_begin < section_end)
+                    return fail(PeMapError::InvalidSectionTable);
+            }
+            section_ranges.emplace_back(virtual_address, section_end);
+        }
+
         for (std::uint16_t i = 0; i < section_count; ++i) {
             const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
             const auto virtual_size = le32(image, sh + 8);
