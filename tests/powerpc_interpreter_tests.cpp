@@ -81,6 +81,10 @@ int main() {
     ds_memory[10] = 0x00U; ds_memory[11] = 0x00U;
     ds_memory[12] = 0x00U; ds_memory[13] = 0x00U;
     ds_memory[14] = 0x00U; ds_memory[15] = 0x05U;
+    ds_memory[16] = 0x80U; ds_memory[17] = 0x00U;
+    ds_memory[18] = 0x00U; ds_memory[19] = 0x00U;
+    ds_memory[20] = 0x00U; ds_memory[21] = 0x00U;
+    ds_memory[22] = 0x00U; ds_memory[23] = 0x05U;
     s.reset(0x10E0U);
     s.gpr[4] = 0U;
     const auto ds_form = [](unsigned opcode, unsigned rt, unsigned ra,
@@ -101,10 +105,10 @@ int main() {
     s.reset(0x10E8U);
     s.gpr[4] = 0U;
     s.gpr[3] = 0x1122334455667788ULL;
-    check(execute(s, ds_form(62U, 3U, 4U, 16U, 0U), ds_memory) ==
+    check(execute(s, ds_form(62U, 3U, 4U, 24U, 0U), ds_memory) ==
               StepResult::Executed &&
-          ds_memory[16] == 0x11U && ds_memory[17] == 0x22U &&
-          ds_memory[22] == 0x77U && ds_memory[23] == 0x88U,
+          ds_memory[24] == 0x11U && ds_memory[25] == 0x22U &&
+          ds_memory[30] == 0x77U && ds_memory[31] == 0x88U,
           "STD stores a big-endian 64-bit doubleword");
     s.reset(0x10ECU);
     s.gpr[4] = 8U;
