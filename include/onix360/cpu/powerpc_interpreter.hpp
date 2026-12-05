@@ -1535,6 +1535,18 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         switch (d.xo) {
+        case 1014: { // dcbz: zero the 32-byte data-cache block containing RA+RB.
+            const std::uint64_t effective = (d.ra == 0U ? 0U : state.gpr[d.ra]) +
+                                            state.gpr[d.rb];
+            const std::uint64_t address = normalize_effective_address(
+                state, effective & ~std::uint64_t{31});
+            std::array<std::uint8_t, 32> zeros{};
+            if (!write_memory(address, zeros)) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            break;
+        }
         case 598: { // sync / lwsync; L=1 selects the lighter barrier.
             const unsigned level = (instruction >> 21U) & 3U;
             if (level == 1U)
