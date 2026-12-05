@@ -56,9 +56,11 @@ int main() {
     check(static_cast<bool>(factory_automatic),
           "automatic renderer factory always returns an initialized backend");
     check(factory_automatic.selected == RendererBackend::Software ||
-          factory_automatic.selected == RendererBackend::Direct3D11 ||
-          factory_automatic.selected == RendererBackend::Direct3D12,
-          "automatic renderer factory selects only implemented backends");
+          (factory_automatic.selected == RendererBackend::Vulkan && compiled.vulkan) ||
+          (factory_automatic.selected == RendererBackend::Direct3D11 && compiled.direct3d11) ||
+          (factory_automatic.selected == RendererBackend::Direct3D12 && compiled.direct3d12) ||
+          (factory_automatic.selected == RendererBackend::OpenGL && compiled.opengl),
+          "automatic renderer factory selects only compiled backend implementations");
     SoftwareRendererBackend software;
     check(software.backend() == RendererBackend::Software,
           "software presentation adapter identifies its backend");
