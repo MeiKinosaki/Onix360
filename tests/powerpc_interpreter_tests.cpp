@@ -682,7 +682,7 @@ int main() {
     check(execute(s, x_form(6U, 4U, 5U, 631U), indexed_fp_ram) ==
               StepResult::Executed && s.gpr[4] == 32U,
           "LFDUX updates RA after a successful indexed double load");
-    s.gpr[4] = 60U;
+    s.gpr[4] = 64U;
     s.gpr[5] = 8U;
     const auto failed_update_base = s.gpr[4];
     check(execute(s, x_form(6U, 4U, 5U, 631U), indexed_fp_ram) ==
