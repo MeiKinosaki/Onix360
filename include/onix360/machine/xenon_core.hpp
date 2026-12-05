@@ -639,9 +639,9 @@ struct XenonCore {
             batch.instruction_limit_reached = true;
         batch.guest_pc = state.pc;
         batch.instruction_pc = last_instruction_pc;
-        batch.fault_address = last_fault_address != 0 ? last_fault_address : state.dar;
+        batch.fault_address = last_fault_address;
         batch.instruction_word = last_instruction_word;
-        batch.exception_vector = state.exception_vector;
+        batch.exception_vector = state.exception_pending ? state.exception_vector : 0U;
         return batch;
     }
 
