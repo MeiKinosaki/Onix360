@@ -652,6 +652,28 @@ int main() {
     check(execute(s, fdiv_zero) == StepResult::Executed, "FDIV by zero executes with FPSCR status");
     check((s.fpscr & 0x84000000U) == 0x84000000U, "FDIV by zero sets sticky FX and ZX flags");
 
+    s.fpr[1] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::max());
+    s.fpr[2] = s.fpr[1];
+    s.fpscr = 0U;
+    const std::uint32_t fadd_overflow = (63U << 26U) | (14U << 21U) |
+        (1U << 16U) | (2U << 11U) | (21U << 1U);
+    check(execute(s, fadd_overflow) == StepResult::Executed &&
+          std::isinf(std::bit_cast<double>(s.fpr[14])) &&
+          (s.fpscr & 0x90000000U) == 0x90000000U,
+          "FADD overflow records sticky FX and OX");
+
+    s.fpr[1] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::infinity());
+    s.fpr[2] = s.fpr[1];
+    s.fpscr = 0U;
+    const std::uint32_t fsub_invalid = (63U << 26U) | (15U << 21U) |
+        (1U << 16U) | (2U << 11U) | (20U << 1U);
+    check(execute(s, fsub_invalid) == StepResult::Executed &&
+          std::isnan(std::bit_cast<double>(s.fpr[15])) &&
+          (s.fpscr & 0xA0000000U) == 0xA0000000U,
+          "FSUB infinity minus infinity records sticky FX and VX");
+
     // Indexed Xenon floating-point transfers use X-form XO decoding.
     std::array<std::uint8_t, 64> indexed_fp_ram{};
     s.reset(0x10F0U);
