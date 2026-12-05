@@ -262,6 +262,22 @@ int main() {
             std::cerr << "XamInputGetState guest export registration failed\\n";
             return EXIT_FAILURE;
         }
+        if (xam_core.write_xam_input_state(xam_ram, 0x1000U, input, 0x01020304U) !=
+                memory::MemoryResult::Ok) {
+            std::cerr << "XamInputGetState guest memory write failed\\n";
+            return EXIT_FAILURE;
+        }
+        std::array<std::uint8_t,16> guest_snapshot{};
+        if (xam_ram.read(0x1000U, guest_snapshot, memory::Access::Read) !=
+                memory::MemoryResult::Ok || guest_snapshot != expected) {
+            std::cerr << "XamInputGetState guest memory layout mismatch\\n";
+            return EXIT_FAILURE;
+        }
+        if (xam_core.write_xam_input_state(xam_ram, 0x4000U, input, 1U) !=
+                memory::MemoryResult::OutOfRange) {
+            std::cerr << "XamInputGetState out-of-range destination was not rejected\\n";
+            return EXIT_FAILURE;
+        }
         cpu::XenonThreadState invalid_call{};
         invalid_call.gpr[3] = 4U; // user index outside XInput's 0..3 range
         invalid_call.gpr[4] = 0x1000U;
