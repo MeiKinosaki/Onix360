@@ -1655,31 +1655,37 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             }
             break;
         }
-        case 20: { // lwarx: load word and establish a reservation.
+        case 20: case 84: { // lwarx / ldarx: load and establish a reservation.
+            const bool doubleword = d.xo == 84U;
+            const std::size_t width = doubleword ? 8U : 4U;
             const std::uint64_t address = normalize_effective_address(
                 state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
-            if ((address & 3U) != 0U) {
+            if ((address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
-            std::array<std::uint8_t, 4> bytes{};
-            if (!read_memory(address, bytes)) {
+            std::array<std::uint8_t, 8> bytes{};
+            if (!read_memory(address,
+                    std::span<std::uint8_t>(bytes.data(), width))) {
                 if (fault_address) *fault_address = address;
                 return StepResult::MemoryFault;
             }
-            result = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                     (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                     (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+            std::uint64_t value = 0U;
+            for (std::size_t i = 0; i < width; ++i)
+                value = (value << 8U) | bytes[i];
+            result = value;
             writes_result = true;
             state.reservation_valid = true;
             state.reservation_address = address;
             break;
         }
-        case 150: { // stwcx.: conditional word store; Rc must be set.
+        case 150: case 214: { // stwcx. / stdcx.: conditional word or doubleword store.
             if (!d.record) return StepResult::UnsupportedInstruction;
+            const bool doubleword = d.xo == 214U;
+            const std::size_t width = doubleword ? 8U : 4U;
             const std::uint64_t address = normalize_effective_address(
                 state, (d.ra == 0 ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
-            if ((address & 3U) != 0U) {
+            if ((address & (width - 1U)) != 0U) {
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
@@ -1687,13 +1693,13 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 state.reservation_address == address;
             state.reservation_valid = false;
             if (success) {
-                const std::uint32_t value = static_cast<std::uint32_t>(state.gpr[d.rt]);
-                const std::array<std::uint8_t, 4> bytes{
-                    static_cast<std::uint8_t>(value >> 24U),
-                    static_cast<std::uint8_t>(value >> 16U),
-                    static_cast<std::uint8_t>(value >> 8U),
-                    static_cast<std::uint8_t>(value)};
-                if (!write_memory(address, bytes)) {
+                const std::uint64_t value = state.gpr[d.rt];
+                std::array<std::uint8_t, 8> bytes{};
+                for (std::size_t i = 0; i < width; ++i)
+                    bytes[i] = static_cast<std::uint8_t>(
+                        value >> ((width - 1U - i) * 8U));
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), width))) {
                     if (fault_address) *fault_address = address;
                     return StepResult::MemoryFault;
                 }
