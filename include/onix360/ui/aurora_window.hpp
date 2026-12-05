@@ -101,7 +101,7 @@ private:
   CmdScale50 = 41160, CmdScale75, CmdScale100, CmdScale125, CmdScale150,
   CmdToggleVsync = 41170, CmdToggleLogging,
   CmdControllerNextAction = 41180, CmdControllerPreviousBinding, CmdControllerNextBinding,
-  CmdToggleOsd = 41190
+  CmdToggleOsd = 41190, CmdOpenGodFolder = 41007
  };
 
  static HMENU build_menu_bar() {
