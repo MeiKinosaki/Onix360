@@ -11,6 +11,7 @@
 #include <span>
 #include <limits>
 #include <algorithm>
+#include <atomic>
 
 namespace onix360::cpu {
 
@@ -638,6 +639,10 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             }
             const std::uint32_t mask = std::uint32_t{1} << (31U - bt);
             state.cr = (state.cr & ~mask) | (static_cast<std::uint32_t>(value) << (31U - bt));
+            break;
+        }
+        if (d.xo == 150U) { // isync: instruction-stream synchronization barrier.
+            std::atomic_thread_fence(std::memory_order_acquire);
             break;
         }
         if (d.xo == 528U) { // bcctr: conditional branch to CTR (CTR is not decremented).
@@ -1530,6 +1535,17 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         switch (d.xo) {
+        case 598: { // sync / lwsync; L=1 selects the lighter barrier.
+            const unsigned level = (instruction >> 21U) & 3U;
+            if (level == 1U)
+                std::atomic_thread_fence(std::memory_order_acq_rel);
+            else
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+            break;
+        }
+        case 854: // eieio: order externally visible I/O operations.
+            std::atomic_thread_fence(std::memory_order_release);
+            break;
         case 103: case 359: case 231: case 487: { // LVX/LVXL/STVX/STVXL.
             const bool store_vector = d.xo == 231U || d.xo == 487U;
             const std::uint64_t effective = (d.ra == 0 ? 0U : state.gpr[d.ra]) +
