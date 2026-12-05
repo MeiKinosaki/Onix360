@@ -189,6 +189,24 @@ public:
         return start_xex_bytes(bytes, path);
     }
 
+    // Launch an already-extracted Games on Demand directory by locating its
+    // default.xex recursively. The executable then follows the exact same
+    // retail XEX validation, mapping, import resolution and Xenon startup path.
+    [[nodiscard]] StartResult start_god_directory(const std::filesystem::path& root) {
+        const auto executable = storage::ContentLoader::find_extracted_god_default_xex(root);
+        if (!executable) {
+            stop();
+            status_ = Status::LoadFailed;
+            StartResult result{};
+            result.status = status_;
+            result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
+            return result;
+        }
+        auto result = start_xex(*executable);
+        if (result) image_path_ = root;
+        return result;
+    }
+
 private:
     [[nodiscard]] StartResult start_loaded_image(
         xex::FullXexImage& image, const std::filesystem::path& source,
