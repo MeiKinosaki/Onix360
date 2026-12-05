@@ -1778,6 +1778,14 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 result = state.decrementer;
                 break;
             }
+            case 287: { // PVR: Xenon processor identification (SPR 287).
+                constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+                if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
+                // Base Xenon stepping. Later board/CPU revisions are represented
+                // by the same family value until a per-console PVR is configured.
+                result = 0x00710000U;
+                break;
+            }
             default: return StepResult::UnsupportedInstruction;
             }
             writes_result = true;
