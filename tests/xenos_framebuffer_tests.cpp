@@ -34,6 +34,22 @@ int main(){
        "rasterizes triangle with reversed winding");
  check(fb.pixels()[20U*640U+20U]==0xFF00FF00U,
        "reversed winding fills an interior pixel");
+ // Two triangles form a rectangle. The shared diagonal must be owned by
+ // exactly one triangle under the top-left fill convention.
+ onix360::gpu::XenosFramebuffer tiled;
+ check(tiled.resize(8, 8), "initializes adjacent-triangle coverage target");
+ tiled.clear(0xFF000000U);
+ check(tiled.draw_triangle(1,1,5,1,5,5,0xFFFF0000U),
+       "draws first half of adjacent-triangle rectangle");
+ check(tiled.draw_triangle(1,1,5,5,1,5,0xFF00FF00U),
+       "draws second half of adjacent-triangle rectangle");
+ check(tiled.pixels()[2U*8U+2U] == 0xFFFF0000U,
+       "shared diagonal is included by first triangle");
+ check(tiled.pixels()[2U*8U+2U] != 0xFF00FF00U,
+       "shared diagonal is excluded by adjacent triangle to prevent double ownership");
+ check(tiled.pixels()[1U*8U+4U] == 0xFFFF0000U &&
+       tiled.pixels()[4U*8U+1U] == 0xFF00FF00U,
+       "top and left outer edges follow the top-left fill convention");
  check(fb.draw_triangle(-10.0F,-10.0F,10.0F,-10.0F,10.0F,10.0F,0xFF0000FFU),
        "clips partially off-screen triangle to framebuffer bounds");
  check(fb.pixels()[0]==0xFF0000FFU,
