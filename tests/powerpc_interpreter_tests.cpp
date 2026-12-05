@@ -74,6 +74,23 @@ int main() {
           s.condition_field(6) == 0x3U,
           "CMPI copies XER summary overflow into the CR field");
 
+    // Memory and instruction-stream ordering barriers must decode and retire.
+    s.reset(0x10F0U);
+    const std::uint32_t sync_full = (31U << 26U) | (598U << 1U);
+    check(execute(s, sync_full) == StepResult::Executed && s.pc == 0x10F4U,
+          "SYNC executes and advances the Xenon PC");
+    s.reset(0x10F8U);
+    const std::uint32_t lwsync = (31U << 26U) | (1U << 21U) | (598U << 1U);
+    check(execute(s, lwsync) == StepResult::Executed && s.pc == 0x10FCU,
+          "LWSYNC executes and advances the Xenon PC");
+    s.reset(0x1100U);
+    const std::uint32_t eieio = (31U << 26U) | (854U << 1U);
+    check(execute(s, eieio) == StepResult::Executed && s.pc == 0x1104U,
+          "EIEIO executes and advances the Xenon PC");
+    s.reset(0x1108U);
+    const std::uint32_t isync = (19U << 26U) | (150U << 1U);
+    check(execute(s, isync) == StepResult::Executed && s.pc == 0x110CU,
+          "ISYNC executes and advances the Xenon PC");
     // Register compare instructions (CMP/CMPD/CMPL/CMPLD).
     s.reset(0x1020U);
     s.gpr[4] = 0xFFFFFFFFULL;
