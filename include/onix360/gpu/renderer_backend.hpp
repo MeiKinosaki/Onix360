@@ -27,6 +27,12 @@ struct RendererSelection {
 [[nodiscard]] constexpr RendererAvailability compiled_renderer_availability() noexcept {
     RendererAvailability result{};
     result.software = true;
+#ifdef ONIX360_HAS_VULKAN_BACKEND
+    result.vulkan = true;
+#endif
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+    result.opengl = true;
+#endif
 #ifdef _WIN32
     result.direct3d11 = true;
     result.direct3d12 = true;
