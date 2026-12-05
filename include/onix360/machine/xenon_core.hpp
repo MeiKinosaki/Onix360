@@ -47,6 +47,11 @@ struct GuestControllerInput {
 
 struct XenonCore {
     cpu::XenonThreadState state{};
+    // Last guest instruction/fault telemetry for retail-title boot diagnosis.
+    std::uint64_t last_instruction_pc{0};
+    std::uint64_t last_fault_address{0};
+    std::uint32_t last_instruction_word{0};
+    RunResult last_stop_reason{RunResult::Executed};
     kernel::KernelRuntime* kernel_runtime{nullptr};
     gpu::XenosCommandProcessor gpu{};
     // Reusable guest PM4 staging buffer; transient and excluded from save states.
@@ -510,6 +515,10 @@ struct XenonCore {
 
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
         if (execution_paused) return RunResult::Paused;
+        last_instruction_pc = state.pc;
+        last_instruction_word = 0;
+        last_fault_address = 0;
+        last_stop_reason = RunResult::Executed;
         // Interim timing model: one DEC tick per interpreted instruction.
         // Replace with core-cycle accounting when instruction latency is modeled.
         state.advance_decrementer(1U);
@@ -528,9 +537,12 @@ struct XenonCore {
         std::uint32_t instruction = 0;
         const auto fetched = cpu::fetch_virtual_instruction(state.pc, bus, instruction);
         if (fetched != cpu::StepResult::Executed) {
+            last_fault_address = state.pc;
             state.raise_exception(0x400U, state.pc);
+            last_stop_reason = RunResult::ExceptionTaken;
             return RunResult::ExceptionTaken;
         }
+        last_instruction_word = instruction;
         if (instruction == 0x44000042U) { // sc 2: XEX kernel import thunk
             const auto call_pc = state.pc;
             if (kernel_runtime && kernel_runtime->dispatch_import_thunk(state.pc, state)) {
@@ -561,15 +573,21 @@ struct XenonCore {
         switch (result) {
         case cpu::StepResult::Executed: return RunResult::Executed;
         case cpu::StepResult::UnsupportedInstruction:
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x700U);
             return RunResult::ExceptionTaken;
         case cpu::StepResult::MemoryFault:
+            last_fault_address = fault_address;
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x300U, fault_address);
             return RunResult::ExceptionTaken;
         case cpu::StepResult::AlignmentFault:
+            last_fault_address = fault_address;
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x600U, fault_address);
             return RunResult::ExceptionTaken;
         case cpu::StepResult::ProgramException:
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x700U);
             return RunResult::ExceptionTaken;
         }
@@ -579,6 +597,11 @@ struct XenonCore {
         std::size_t instructions_executed{0};
         RunResult stop_reason{RunResult::Executed};
         bool instruction_limit_reached{false};
+        std::uint64_t guest_pc{0};
+        std::uint64_t instruction_pc{0};
+        std::uint64_t fault_address{0};
+        std::uint32_t instruction_word{0};
+        std::uint32_t exception_vector{0};
     };
 
     // Bounded guest execution loop. It stops immediately on a fault or
@@ -606,11 +629,19 @@ struct XenonCore {
             const RunResult result = step(ram);
             if (result != RunResult::Executed) {
                 batch.stop_reason = result;
-                return batch;
+                last_stop_reason = result;
+                break;
             }
             ++batch.instructions_executed;
         }
-        batch.instruction_limit_reached = true;
+        if (batch.instructions_executed == instruction_budget &&
+            batch.stop_reason == RunResult::Executed)
+            batch.instruction_limit_reached = true;
+        batch.guest_pc = state.pc;
+        batch.instruction_pc = last_instruction_pc;
+        batch.fault_address = last_fault_address != 0 ? last_fault_address : state.dar;
+        batch.instruction_word = last_instruction_word;
+        batch.exception_vector = state.exception_vector;
         return batch;
     }
 
