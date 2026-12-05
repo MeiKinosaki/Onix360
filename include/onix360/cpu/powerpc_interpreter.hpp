@@ -1672,6 +1672,34 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             if (update) state.gpr[d.ra] = address;
             break;
         }
+        case 0: case 32: { // cmp / cmpl: register compare, update selected CR field.
+            const unsigned bf = (instruction >> 23U) & 7U;
+            const bool is_64bit = ((instruction >> 21U) & 1U) != 0U;
+            const std::uint64_t lhs_raw = state.gpr[d.ra];
+            const std::uint64_t rhs_raw = state.gpr[d.rb];
+            int ordering = 0;
+            if (d.xo == 32U) { // Unsigned compare.
+                const std::uint64_t lhs = is_64bit ? lhs_raw
+                    : static_cast<std::uint32_t>(lhs_raw);
+                const std::uint64_t rhs = is_64bit ? rhs_raw
+                    : static_cast<std::uint32_t>(rhs_raw);
+                ordering = lhs < rhs ? -1 : (lhs > rhs ? 1 : 0);
+            } else { // Signed compare.
+                const std::int64_t lhs = is_64bit
+                    ? std::bit_cast<std::int64_t>(lhs_raw)
+                    : static_cast<std::int64_t>(static_cast<std::int32_t>(lhs_raw));
+                const std::int64_t rhs = is_64bit
+                    ? std::bit_cast<std::int64_t>(rhs_raw)
+                    : static_cast<std::int64_t>(static_cast<std::int32_t>(rhs_raw));
+                ordering = lhs < rhs ? -1 : (lhs > rhs ? 1 : 0);
+            }
+            std::uint8_t field = ordering < 0 ? 0x8U
+                : (ordering > 0 ? 0x4U : 0x2U);
+            if ((state.xer & (std::uint64_t{1} << 31U)) != 0U)
+                field |= 0x1U;
+            state.set_condition_field(bf, field);
+            break;
+        }
         case 19: // mfcr: RT = CR
             result = state.cr;
             writes_result = true;
