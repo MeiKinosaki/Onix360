@@ -1839,6 +1839,29 @@ int main() {
           "ordinary store executes while reservation is active");
     check(!s.reservation_valid, "overlapping ordinary store invalidates reservation");
 
+    // 64-bit reservation instructions use the same 32-byte reservation granule.
+    s.reset(0x3100);
+    s.gpr[3] = 8; s.gpr[5] = 0;
+    indexed_ram[8] = 0x01; indexed_ram[9] = 0x23;
+    indexed_ram[10] = 0x45; indexed_ram[11] = 0x67;
+    indexed_ram[12] = 0x89; indexed_ram[13] = 0xAB;
+    indexed_ram[14] = 0xCD; indexed_ram[15] = 0xEF;
+    check(execute(s, indexed(6, 3, 5, 84), indexed_ram) == StepResult::Executed &&
+          s.gpr[6] == 0x0123456789ABCDEFULL && s.reservation_valid &&
+          s.reservation_address == 8U,
+          "LDARX loads a big-endian doubleword and establishes reservation");
+    s.gpr[7] = 0xFEDCBA9876543210ULL;
+    check(execute(s, indexed(7, 3, 5, 214, true), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0xFE && indexed_ram[9] == 0xDC &&
+          indexed_ram[14] == 0x32 && indexed_ram[15] == 0x10 &&
+          s.condition_field(0) == 0x2 && !s.reservation_valid,
+          "STDCX stores reserved doubleword and sets CR0 EQ");
+    s.gpr[7] = 0x1111222233334444ULL;
+    check(execute(s, indexed(7, 3, 5, 214, true), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0xFE && indexed_ram[15] == 0x10 &&
+          s.condition_field(0) == 0,
+          "STDCX without reservation fails without modifying memory");
+
     // X-form integer logical instructions, including Rc/CR0 behavior.
     s.reset(0x4800);
     s.gpr[3] = 0xF0F00FF0F0F00FF0ULL;
