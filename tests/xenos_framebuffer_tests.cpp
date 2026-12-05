@@ -85,5 +85,21 @@ int main(){
  check(fb.front_buffer().size()==640U*480U &&
        fb.front_buffer()[0]==0xFF000000U && fb.present_count()==first_present_count+1U,
        "rejected resize preserves the last presented snapshot and count");
+ // Blitting from the framebuffer's own storage must behave as if the
+ // source were immutable for the duration of the operation.
+ onix360::gpu::XenosFramebuffer alias;
+ check(alias.resize(4,1), "initializes overlapping-blit test target");
+ alias.write_pixel(0,0,0xFF000001U);
+ alias.write_pixel(1,0,0xFF000002U);
+ alias.write_pixel(2,0,0xFF000003U);
+ alias.write_pixel(3,0,0xFF000004U);
+ const std::span<const std::uint32_t> self_source(alias.pixels());
+ check(alias.blit_rgba8(self_source,4,1,1,0,3,1),
+       "supports blitting from framebuffer-owned pixel storage");
+ check(alias.pixels()[0]==0xFF000001U &&
+       alias.pixels()[1]==0xFF000001U &&
+       alias.pixels()[2]==0xFF000002U &&
+       alias.pixels()[3]==0xFF000003U,
+       "overlapping self-blit samples the original source snapshot");
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
