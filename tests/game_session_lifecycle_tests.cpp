@@ -63,6 +63,22 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // An extracted GOD directory must locate default.xex recursively and
+    // reject a directory without one before allocating guest RAM.
+    const auto bad_god = std::filesystem::temp_directory_path() / "onix360_invalid_god_directory";
+    std::error_code god_ec;
+    std::filesystem::remove_all(bad_god, god_ec);
+    std::filesystem::create_directories(bad_god / "00007000", god_ec);
+    if (god_ec) return EXIT_FAILURE;
+    const auto god_failed = session.start_god_directory(bad_god);
+    std::filesystem::remove_all(bad_god, god_ec);
+    if (god_failed.status != GameSession::Status::LoadFailed ||
+        god_failed.package_error != onix360::storage::StfsParseError::InvalidDirectoryEntry ||
+        session.status() != GameSession::Status::LoadFailed || !session.image_path().empty()) {
+        std::cerr << "Invalid extracted GOD directory did not fail cleanly\\n";
+        return EXIT_FAILURE;
+    }
+
     // Repeated stop/start failures must remain deterministic; no guest
     // execution or previous image identity may leak into the next attempt.
     const auto second_failed = session.start_xex_bytes(truncated_xex, "second-invalid.xex");
