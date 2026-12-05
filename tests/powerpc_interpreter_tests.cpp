@@ -652,6 +652,43 @@ int main() {
     check(execute(s, fdiv_zero) == StepResult::Executed, "FDIV by zero executes with FPSCR status");
     check((s.fpscr & 0x84000000U) == 0x84000000U, "FDIV by zero sets sticky FX and ZX flags");
 
+    // Indexed Xenon floating-point transfers use X-form XO decoding.
+    std::array<std::uint8_t, 64> indexed_fp_ram{};
+    s.reset(0x10F0U);
+    s.gpr[4] = 8U;
+    s.gpr[5] = 8U;
+    s.fpr[2] = std::bit_cast<std::uint64_t>(6.25);
+    const std::uint32_t stfdx = x_form(2U, 4U, 5U, 727U);
+    check(execute(s, stfdx, indexed_fp_ram) == StepResult::Executed &&
+          indexed_fp_ram[16] == 0x40U && indexed_fp_ram[17] == 0x19U,
+          "STFDX stores indexed big-endian double precision");
+    s.fpr[3] = 0U;
+    check(execute(s, x_form(3U, 4U, 5U, 599U), indexed_fp_ram) ==
+              StepResult::Executed &&
+          s.fpr[3] == std::bit_cast<std::uint64_t>(6.25),
+          "LFDX loads indexed double precision");
+    s.fpr[4] = std::bit_cast<std::uint64_t>(1.5);
+    check(execute(s, x_form(4U, 4U, 5U, 663U), indexed_fp_ram) ==
+              StepResult::Executed &&
+          indexed_fp_ram[16] == 0x3FU && indexed_fp_ram[17] == 0xC0U,
+          "STFSX converts and stores indexed single precision");
+    s.fpr[5] = 0U;
+    check(execute(s, x_form(5U, 4U, 5U, 535U), indexed_fp_ram) ==
+              StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[5]) == 1.5,
+          "LFSX converts indexed single precision to internal double");
+    s.gpr[4] = 8U;
+    s.gpr[5] = 24U;
+    check(execute(s, x_form(6U, 4U, 5U, 631U), indexed_fp_ram) ==
+              StepResult::Executed && s.gpr[4] == 32U,
+          "LFDUX updates RA after a successful indexed double load");
+    s.gpr[4] = 60U;
+    s.gpr[5] = 8U;
+    const auto failed_update_base = s.gpr[4];
+    check(execute(s, x_form(6U, 4U, 5U, 631U), indexed_fp_ram) ==
+              StepResult::MemoryFault && s.gpr[4] == failed_update_base,
+          "LFDUX preserves RA when the indexed memory access faults");
+
     // VMX vector maximum XO encodings (VX form).
 
     s.vr[1].lane = {0x01020304U, 0x7F80FF00U, 0x80000001U, 0xFFFFFFFFU};
