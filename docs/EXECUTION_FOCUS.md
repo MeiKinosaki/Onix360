@@ -54,6 +54,14 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
    - Não apresentar controles decorativos como opções funcionais se ainda não alteram o backend.
    - Controles de desempenho: limite de FPS/sem limite, VSync, frame skip, ajuste de clock guest (underclock/normal/overclock) e perfil por jogo; distinguir pacing de apresentação de aumento real da velocidade de simulação.
 
+## Estado confirmado — sincronização e scheduler (2026-12-04)
+
+- A execução de CI `47456221926` concluiu com sucesso os jobs Linux e Windows; ambos passaram em configuração, build e testes. No Windows também passaram o diagnóstico de integração Xenon e o empacotamento ZIP portátil.
+- As barreiras `ISYNC`, `SYNC`, `LWSYNC` e `EIEIO` têm implementação inicial e testes automatizados. A validação de CI não comprova, por si só, a execução simultânea dos três núcleos Xenon nem o modelo completo de coerência de memória guest.
+- O scheduler atual é cooperativo, determinístico e executa trocas somente em pontos explícitos; ele não cria threads host nem implementa preempção Xbox. Eventos e semáforos possuem filas de espera e integração com bloqueio/liberação de threads guest.
+- As seções críticas RTL (ordinais `0x0125`, `0x012E`, `0x012F`, `0x0130`) cobrem inicialização, aquisição sem contenção e recursividade. Aquisição concorrida ainda não bloqueia e enfileira a thread; o callback de serviço precisa ser integrado ao fluxo de troca de contexto antes de habilitar esse caso.
+- Próximo marco de sincronização: desenhar e testar a transição atômica de syscall para thread bloqueada, fila FIFO por endereço da seção crítica, transferência de propriedade no unlock, cancelamento de waiter em término e restauração coerente de snapshots. Não declarar esse marco concluído até testes de dois ou mais threads guest demonstrarem ausência de deadlock, perda de wakeup e roubo de lock.
+
 ## Critérios de validação
 
 - **Código implementado:** alteração existe no repositório.
