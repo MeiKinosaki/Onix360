@@ -45,6 +45,9 @@ public:
         glGetIntegerv(GL_MAJOR_VERSION, &major);
         glGetIntegerv(GL_MINOR_VERSION, &minor);
         if (major < 4 || (major == 4 && minor < 6)) return false;
+        while (glGetError() != GL_NO_ERROR) {}
+        GLint previous_texture = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
         GLuint texture = 0;
         glGenTextures(1, &texture);
         if (!texture) return false;
@@ -55,7 +58,9 @@ public:
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(width),
                      static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        if (glGetError() != GL_NO_ERROR) {
+        const GLenum allocation_error = glGetError();
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
+        if (allocation_error != GL_NO_ERROR) {
             glDeleteTextures(1, &texture);
             return false;
         }
@@ -69,12 +74,20 @@ public:
         if (!texture_ || frame.width != width_ || frame.height != height_ ||
             frame.rgba8.size() != static_cast<std::size_t>(width_) * height_)
             return false;
+        while (glGetError() != GL_NO_ERROR) {}
+        GLint previous_texture = 0;
+        GLint previous_unpack_alignment = 4;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &previous_unpack_alignment);
         glBindTexture(GL_TEXTURE_2D, texture_);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width_),
                         static_cast<GLsizei>(height_), GL_RGBA, GL_UNSIGNED_BYTE,
                         frame.rgba8.data());
-        if (glGetError() != GL_NO_ERROR) return false;
+        const GLenum upload_error = glGetError();
+        glPixelStorei(GL_UNPACK_ALIGNMENT, previous_unpack_alignment);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
+        if (upload_error != GL_NO_ERROR) return false;
         ++present_count_;
         return true;
     }
