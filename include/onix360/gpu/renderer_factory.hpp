@@ -23,13 +23,29 @@ struct RendererInstance {
     const auto selection = select_renderer(
         requested, compiled_renderer_availability());
 #ifdef _WIN32
-    if (selection.selected == RendererBackend::Direct3D12) {
+    // Automatic mode must try the next compiled native backend if the preferred
+    // device cannot be created (for example, a D3D12-incompatible adapter).
+    // An explicit backend request remains explicit and falls back to software.
+    if (requested == RendererBackend::Automatic) {
+        if (selection.selected == RendererBackend::Direct3D12 ||
+            selection.selected == RendererBackend::Direct3D11) {
+            auto d3d12 = std::make_unique<Direct3D12RendererBackend>();
+            if (d3d12->initialize(width, height))
+                return {std::move(d3d12), RendererBackend::Direct3D12, false};
+        }
+        if (selection.selected == RendererBackend::Direct3D12 ||
+            selection.selected == RendererBackend::Direct3D11) {
+            auto d3d11 = std::make_unique<Direct3D11RendererBackend>();
+            if (d3d11->initialize(width, height))
+                return {std::move(d3d11), RendererBackend::Direct3D11,
+                        selection.selected != RendererBackend::Direct3D11};
+        }
+    } else if (selection.selected == RendererBackend::Direct3D12) {
         auto native = std::make_unique<Direct3D12RendererBackend>();
         if (native->initialize(width, height))
             return {std::move(native), RendererBackend::Direct3D12,
                     selection.fallback};
-    }
-    if (selection.selected == RendererBackend::Direct3D11) {
+    } else if (selection.selected == RendererBackend::Direct3D11) {
         auto native = std::make_unique<Direct3D11RendererBackend>();
         if (native->initialize(width, height))
             return {std::move(native), RendererBackend::Direct3D11,
