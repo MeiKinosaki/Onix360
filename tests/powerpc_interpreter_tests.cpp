@@ -549,6 +549,16 @@ int main() {
     check(execute(s, round_instruction(392U, 30U)) == StepResult::Executed &&
           std::bit_cast<double>(s.fpr[30]) == -3.0,
           "FRIN rounds negative halfway values away from zero regardless of FPSCR[RN]");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(2.5);
+    s.fpscr = 1U;
+    check(execute(s, round_instruction(392U, 31U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[31]) == 3.0,
+          "FRIN ignores round-toward-zero FPSCR mode");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-2.5);
+    s.fpscr = 2U;
+    check(execute(s, round_instruction(392U, 0U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[0]) == -3.0,
+          "FRIN ignores round-toward-positive FPSCR mode");
 
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
