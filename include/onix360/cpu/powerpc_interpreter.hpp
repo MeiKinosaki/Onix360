@@ -1935,14 +1935,6 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             record_32bit = true;
             break;
         }
-        case 58: { // cntlzd: count leading zero bits in the full 64-bit GPR.
-            const std::uint64_t value = state.gpr[d.rt];
-            result = value == 0U ? 64U :
-                static_cast<std::uint64_t>(std::countl_zero(value));
-            destination = d.ra;
-            writes_result = true;
-            break;
-        }
         case 28:  // and
             result = state.gpr[d.rt] & state.gpr[d.rb];
             destination = d.ra;
