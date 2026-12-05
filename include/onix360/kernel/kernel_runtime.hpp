@@ -734,8 +734,12 @@ private:
             state.gpr[3] = 0xC0000008U;
             return;
         }
-        if (!self.set_guest_event(*event) ||
-            !self.write_guest_u32(address + 4U, 1U)) {
+        if (!self.set_guest_event(*event)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        const auto signaled = self.synchronization_.event_signaled(*event);
+        if (!signaled || !self.write_guest_u32(address + 4U, *signaled ? 1U : 0U)) {
             state.gpr[3] = 0xC000000DU;
             return;
         }
