@@ -95,6 +95,17 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A function thunk occupies 16 bytes. An import metadata slot placed
+    // inside that range must be rejected before either patch is committed.
+    const std::array overlapping_patches{
+        XexImport{"xboxkrnl.exe", 0x123, 0x320, ImportKind::Function, 0x32C}
+    };
+    if (resolver.resolve(overlapping_patches, ram) != ImportResolveError::DuplicateThunk ||
+        bytes[0x320] != 0 || bytes[0x32C] != 0) {
+        std::cerr << "Overlapping thunk and metadata slot were not rejected atomically\\n";
+        return EXIT_FAILURE;
+    }
+
     XexImportResolver invalid_registry;
     if (invalid_registry.register_export({"xboxkrnl.exe", 1, 0, ImportKind::Function})) {
         std::cerr << "Zero guest address was accepted as an export\n";
