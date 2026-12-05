@@ -76,7 +76,7 @@ struct XenonCore {
         guest_controller_input = snapshot;
         guest_input_packet_number = packet_number;
         guest_input_override_user = user_index;
-        guest_input_override_enabled = snapshot.connected;
+        guest_input_override_enabled = true;
     }
 
     [[nodiscard]] bool poll_controller(unsigned user_index = 0) noexcept {
