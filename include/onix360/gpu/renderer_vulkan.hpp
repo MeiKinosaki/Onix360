@@ -86,7 +86,8 @@ public:
             command_pool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
         if (vkAllocateCommandBuffers(device_, &command_info, &command_buffer_) != VK_SUCCESS)
             return fail();
-        const VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr,\n            VK_FENCE_CREATE_SIGNALED_BIT};
+        const VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr,
+            VK_FENCE_CREATE_SIGNALED_BIT};
         if (vkCreateFence(device_, &fence_info, nullptr, &fence_) != VK_SUCCESS)
             return fail();
 
