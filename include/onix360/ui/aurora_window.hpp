@@ -111,6 +111,7 @@ private:
   AppendMenuW(file, MF_STRING, CmdOpenXex, L"Abrir executavel XEX...\tCtrl+Shift+O");
   AppendMenuW(file, MF_STRING, CmdOpenContent, L"Abrir pacote Content (CON / LIVE / PIRS)...");
   AppendMenuW(file, MF_STRING, CmdOpenContentFolder, L"Selecionar pasta Content instalada...");
+  AppendMenuW(file, MF_STRING, CmdOpenGodFolder, L"Abrir pasta GOD extraida...");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(file, MF_STRING, CmdRefresh, L"Atualizar lista de jogos\tF5");
   AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
@@ -223,6 +224,7 @@ private:
    case CmdOpenXex: open_xex_dialog(h); break;
    case CmdOpenContent: open_content_dialog(h); break;
    case CmdOpenContentFolder: open_content_folder_dialog(h); break;
+   case CmdOpenGodFolder: open_god_folder_dialog(h); break;
    case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_); break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
@@ -820,6 +822,34 @@ private:
       std::to_wstring(content_entries_.size()) + L" itens identificados em " +
       content_root_.wstring() +
       L". GOD/SVOD ainda precisa de montagem e inicializacao proprias.";
+ }
+ void open_god_folder_dialog(HWND owner) {
+  BROWSEINFOW browse{};
+  browse.hwndOwner = owner;
+  browse.lpszTitle = L"Selecione a pasta GOD extraida que contem default.xex";
+  browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+  if (!selected) return;
+  std::array<wchar_t, 32768> folder{};
+  const bool resolved = SHGetPathFromIDListW(selected, folder.data()) != FALSE;
+  CoTaskMemFree(selected);
+  if (!resolved) {
+   xex_message_ = L"Nao foi possivel obter o caminho da pasta GOD.";
+   return;
+  }
+  const std::filesystem::path root(folder.data());
+  const auto result = game_session_.start_god_directory(root);
+  selected_game_path_ = root;
+  selected_nav_ = 1;
+  if (result) {
+   active_game_path_ = root;
+   select_game_state_directory(root);
+   emulation_status_ = L"GOD extraido: default.xex localizado e sessao Xenon iniciada.";
+   xex_message_ = emulation_status_;
+  } else {
+   emulation_status_ = L"Nao foi possivel iniciar a pasta GOD: default.xex ausente ou XEX invalido.";
+   xex_message_ = emulation_status_;
+  }
  }
  void open_content_dialog(HWND owner) {
   std::array<wchar_t, 32768> filename{};
