@@ -935,8 +935,15 @@ private:
    telemetry_updated = true;
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
-  if (batch.stop_reason != machine::RunResult::Executed &&
-      batch.stop_reason != machine::RunResult::Paused) {
+  if (batch.stop_reason == machine::RunResult::ExceptionTaken) {
+   // A guest exception is a control-flow transfer to the Xenon exception
+   // vector. GameSession deliberately remains runnable so the handler can
+   // execute on the next timer tick; do not report it as a fatal stop.
+   emulation_status_ = L"Excecao Xenon entregue ao vetor convidado; executando handler.";
+   xex_message_ = emulation_status_;
+   InvalidateRect(owner, nullptr, FALSE);
+  } else if (batch.stop_reason != machine::RunResult::Executed &&
+             batch.stop_reason != machine::RunResult::Paused) {
    emulation_status_ = L"Execucao convidada interrompida. Codigo: " +
        std::to_wstring(static_cast<unsigned>(batch.stop_reason));
    xex_message_ = emulation_status_;
