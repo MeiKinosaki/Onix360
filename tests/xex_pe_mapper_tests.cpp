@@ -166,6 +166,40 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Overlapping virtual section ranges are ambiguous: reject before
+    // writing any guest bytes or widening page permissions.
+    {
+        auto overlapping_pe = pe;
+        put16(overlapping_pe, 0x86, 2);
+        put32(overlapping_pe, opt + 56, 0x3000);
+        const auto overlap_sh = sh + 40;
+        overlapping_pe[overlap_sh] = '.';
+        overlapping_pe[overlap_sh + 1] = 'd';
+        overlapping_pe[overlap_sh + 2] = 'a';
+        overlapping_pe[overlap_sh + 3] = 't';
+        overlapping_pe[overlap_sh + 4] = 'a';
+        put32(overlapping_pe, overlap_sh + 8, 0x100);
+        put32(overlapping_pe, overlap_sh + 12, 0x1080); // overlaps .text [0x1000, 0x1100)
+        put32(overlapping_pe, overlap_sh + 16, 0x100);
+        put32(overlapping_pe, overlap_sh + 20, 0x300);
+        put32(overlapping_pe, overlap_sh + 36, 0xC0000040);
+        onix360::memory::PhysicalMemory overlap_ram(0x10000);
+        const std::array<std::uint8_t, 4> overlap_sentinel{{0x31, 0x41, 0x59, 0x26}};
+        if (overlap_ram.write(0x2000, overlap_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto overlap_result = onix360::xex::XexPeMapper::map(
+            overlapping_pe, overlap_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> overlap_after{};
+        if (overlap_result ||
+            overlap_result.error != onix360::xex::PeMapError::InvalidSectionTable ||
+            overlap_ram.read(0x2000, overlap_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            overlap_after != overlap_sentinel) {
+            std::cerr << "Overlapping PE sections were not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Section-level protection: .text is RX, .data is RW and not executable.
     auto section_pe = pe;
     put16(section_pe, 0x86, 2);
