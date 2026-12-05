@@ -108,6 +108,39 @@ public:
             dst_x >= width_ || dst_y >= height_) return false;
         const auto copy_width = (std::min)(dst_width, width_ - dst_x);
         const auto copy_height = (std::min)(dst_height, height_ - dst_y);
+
+        // A caller may use this framebuffer's own pixels as the source. In
+        // that case, destination writes can otherwise overwrite texels that
+        // later samples still need. Snapshot only when the source span
+        // overlaps the destination storage; keep the common external-source
+        // path allocation-free.
+        const std::uint32_t* source_pixels = source.data();
+        const auto source_begin = reinterpret_cast<std::uintptr_t>(source.data());
+        const auto destination_begin = reinterpret_cast<std::uintptr_t>(pixels_.data());
+        if (source.size() > std::numeric_limits<std::size_t>::max() /
+                                sizeof(std::uint32_t)) return false;
+        const auto source_bytes = source.size_bytes();
+        const auto destination_bytes = pixels_.size() * sizeof(std::uint32_t);
+        const bool source_end_valid =
+            source_bytes <= std::numeric_limits<std::uintptr_t>::max() - source_begin;
+        const bool destination_end_valid =
+            destination_bytes <= std::numeric_limits<std::uintptr_t>::max() -
+                                     destination_begin;
+        if (!source_end_valid || !destination_end_valid) return false;
+        const auto source_end = source_begin + source_bytes;
+        const auto destination_end = destination_begin + destination_bytes;
+        const bool overlaps = source_begin < destination_end &&
+                              destination_begin < source_end;
+        std::vector<std::uint32_t> source_snapshot;
+        if (overlaps) {
+            try {
+                source_snapshot.assign(source.begin(), source.end());
+            } catch (...) {
+                return false;
+            }
+            source_pixels = source_snapshot.data();
+        }
+
         for (std::uint32_t y = 0; y < copy_height; ++y) {
             const auto sy = static_cast<std::uint32_t>(
                 (static_cast<std::uint64_t>(y) * source_height) / dst_height);
@@ -115,7 +148,7 @@ public:
                 const auto sx = static_cast<std::uint32_t>(
                     (static_cast<std::uint64_t>(x) * source_width) / dst_width);
                 pixels_[static_cast<std::size_t>(dst_y + y) * width_ + dst_x + x] =
-                    source[static_cast<std::size_t>(sy) * source_width + sx];
+                    source_pixels[static_cast<std::size_t>(sy) * source_width + sx];
             }
         }
         return true;
