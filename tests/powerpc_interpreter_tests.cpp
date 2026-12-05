@@ -74,6 +74,39 @@ int main() {
           s.condition_field(6) == 0x3U,
           "CMPI copies XER summary overflow into the CR field");
 
+    // Register compare instructions (CMP/CMPD/CMPL/CMPLD).
+    s.reset(0x1020U);
+    s.gpr[4] = 0xFFFFFFFFULL;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(1, false, 4, 5, 0)) == StepResult::Executed &&
+          s.condition_field(1) == 0x8U,
+          "CMP compares 32-bit register operands as signed values");
+    s.reset(0x1030U);
+    s.gpr[4] = 0xFFFFFFFFULL;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(2, false, 4, 5, 32)) == StepResult::Executed &&
+          s.condition_field(2) == 0x4U,
+          "CMPL compares 32-bit register operands as unsigned values");
+    s.reset(0x1040U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(3, true, 4, 5, 0)) == StepResult::Executed &&
+          s.condition_field(3) == 0x8U,
+          "CMPD compares full 64-bit register operands as signed values");
+    s.reset(0x1050U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(4, true, 4, 5, 32)) == StepResult::Executed &&
+          s.condition_field(4) == 0x4U,
+          "CMPLD compares full 64-bit register operands as unsigned values");
+    s.reset(0x1060U);
+    s.gpr[4] = 7U;
+    s.gpr[5] = 7U;
+    s.xer = std::uint64_t{1} << 31U;
+    check(execute(s, compare_form(5, true, 4, 5, 0)) == StepResult::Executed &&
+          s.condition_field(5) == 0x3U,
+          "CMPD copies XER summary overflow into the selected CR field");
+
     // System call enters the 0xC00 vector and RFI resumes after SC.
     s.reset(0x1000U);
     s.msr = 0x8000U;
