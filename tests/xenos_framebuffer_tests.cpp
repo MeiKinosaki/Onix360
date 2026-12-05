@@ -33,7 +33,7 @@ int main(){
        "rasterizes triangle with reversed winding");
  check(fb.pixels()[20U*640U+20U]==0xFF00FF00U,
        "reversed winding fills an interior pixel");
- check(fb.draw_triangle(-10.0F,-10.0F,10.0F,-10.0F,-10.0F,10.0F,0xFF0000FFU),
+ check(fb.draw_triangle(-10.0F,-10.0F,10.0F,-10.0F,10.0F,10.0F,0xFF0000FFU),
        "clips partially off-screen triangle to framebuffer bounds");
  check(fb.pixels()[0]==0xFF0000FFU,
        "clipped triangle writes its visible corner without out-of-bounds access");
