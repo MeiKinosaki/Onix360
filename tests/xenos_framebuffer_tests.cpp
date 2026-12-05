@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 int main(){
  onix360::gpu::XenosFramebuffer fb;int failures=0;
  auto check=[&](bool ok,const char* s){if(!ok){std::cerr<<"FAIL: "<<s<<'\n';++failures;}};
@@ -51,6 +52,17 @@ int main(){
        "texture blit maps source texels to destination rectangle");
  check(!fb.blit_rgba8(texture,3,2,100,100,4,4),
        "rejects texture dimensions inconsistent with source storage");
+ check(!fb.draw_triangle(0.0F,0.0F,10.0F,0.0F,
+                         std::numeric_limits<float>::infinity(),10.0F,0xFFFFFFFFU),
+       "rejects non-finite triangle coordinates");
+ check(!fb.draw_triangle(0.0F,0.0F,10.0F,0.0F,
+                         std::numeric_limits<float>::quiet_NaN(),10.0F,0xFFFFFFFFU),
+       "rejects NaN triangle coordinates");
+ check(!fb.draw_triangle(0.0F,0.0F,1000001.0F,0.0F,
+                         0.0F,10.0F,0xFFFFFFFFU),
+       "rejects coordinates outside the rasterizer safety bound");
+ check(fb.pixels()[0]==0xFF0000FFU,
+       "invalid triangle inputs leave framebuffer pixels unchanged");
  check(!fb.resize(4096,4096),"rejects excessive framebuffer dimensions");
  check(fb.width()==640U && fb.height()==480U && fb.pixels().size()==640U*480U,
        "rejected resize preserves the previous framebuffer state");
