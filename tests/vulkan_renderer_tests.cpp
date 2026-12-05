@@ -11,9 +11,15 @@ int main() {
     }
     const std::array<std::uint32_t,4> pixels{
         0xFF0000FFU,0xFF00FF00U,0xFFFF0000U,0xFFFFFFFFU};
-    if (!renderer.present({2,2,pixels}) || renderer.present_count()!=1) {
-        std::cerr << "Vulkan offscreen upload failed\n";
-        return EXIT_FAILURE;
+    for (std::uint64_t frame = 1; frame <= 8; ++frame) {
+        auto frame_pixels = pixels;
+        frame_pixels[0] ^= static_cast<std::uint32_t>(frame);
+        if (!renderer.present({2,2,frame_pixels}) ||
+            renderer.present_count() != frame) {
+            std::cerr << "Vulkan repeated offscreen upload failed at frame "
+                      << frame << '\n';
+            return EXIT_FAILURE;
+        }
     }
     return EXIT_SUCCESS;
 #else
