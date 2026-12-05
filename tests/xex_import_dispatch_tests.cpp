@@ -287,6 +287,21 @@ int main() {
             std::cerr << "XamInputGetState invalid user index was not rejected\\n";
             return EXIT_FAILURE;
         }
+
+        // Execute the actual guest trampoline (li r0, sc, blr), not only
+        // the host callback, and verify the ABI result reaches guest r3.
+        xam_core.state.reset(0x2000U);
+        xam_core.state.lr = 0x3000U;
+        xam_core.state.gpr[3] = 4U;
+        xam_core.state.gpr[4] = 0x1000U;
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.gpr[3] != 87U ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.pc != 0x3000U) {
+            std::cerr << "XamInputGetState guest trampoline dispatch failed\\n";
+            return EXIT_FAILURE;
+        }
     }
 
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
