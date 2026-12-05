@@ -91,6 +91,7 @@ public:
     // are added only when their Xenos register semantics are implemented.
     [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
         if (packet.type != Pm4PacketType::Type0 || packet.predicate ||
+            packet.dword_count != packet.payload.size() + 1U ||
             packet.payload.empty() || packet.register_index >= registers_.size() ||
             (!packet.one_register_write &&
              packet.payload.size() > registers_.size() - packet.register_index))
