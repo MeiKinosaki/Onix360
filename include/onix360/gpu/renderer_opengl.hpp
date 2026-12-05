@@ -14,6 +14,9 @@
 #ifndef GL_MINOR_VERSION
 #define GL_MINOR_VERSION 0x821C
 #endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 #include <cstdint>
 #include <vector>
 
