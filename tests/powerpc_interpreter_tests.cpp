@@ -2278,6 +2278,30 @@ int main() {
           s.segment_registers[15] == 0,
           "MTSRIN is privileged and leaves SR unchanged in problem state");
 
+    // Cache-management instructions decode without inventing host cache effects.
+    std::array<std::uint8_t, 64> cache_hint_memory{};
+    cache_hint_memory.fill(0xA5U);
+    for (const unsigned cache_xo : {54U, 86U, 246U, 278U, 982U}) {
+        s.reset(0x62A0U);
+        s.gpr[4] = 16U;
+        const auto before = cache_hint_memory;
+        check(execute(s, x_form(0, 0, 4, cache_xo), cache_hint_memory) ==
+                  StepResult::Executed &&
+              s.pc == 0x62A4U && cache_hint_memory == before,
+              "cache flush, prefetch and instruction-invalidate hints retire without corrupting guest RAM");
+    }
+    s.reset(0x62A8U);
+    s.gpr[4] = 16U;
+    check(execute(s, x_form(0, 0, 4, 470), cache_hint_memory) ==
+              StepResult::Executed && s.pc == 0x62ACU,
+          "DCBI retires in supervisor state");
+    s.reset(0x62B0U);
+    s.msr = 0x4000U;
+    const auto dcbi_user_pc = s.pc;
+    check(execute(s, x_form(0, 0, 4, 470), cache_hint_memory) ==
+              StepResult::ProgramException && s.pc == dcbi_user_pc,
+          "DCBI is privileged in problem state");
+
     // DCBZ zeros the aligned 32-byte cache block, independent of EA low bits.
     {
         std::array<std::uint8_t, 96> dcbz_memory{};
