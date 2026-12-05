@@ -302,6 +302,32 @@ int main() {
             std::cerr << "XamInputGetState guest trampoline dispatch failed\\n";
             return EXIT_FAILURE;
         }
+
+        // Deterministic host snapshot injection exercises the successful
+        // XAM path on CI without requiring an attached XInput device.
+        input.connected = true;
+        xam_core.set_guest_controller_snapshot(input, 0x01020304U, 0U);
+        xam_core.state.reset(0x2000U);
+        xam_core.state.lr = 0x3004U;
+        xam_core.state.gpr[3] = 0U;
+        xam_core.state.gpr[4] = 0x1100U;
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.gpr[3] != 0U) {
+            std::cerr << "XamInputGetState valid guest call failed\\n";
+            return EXIT_FAILURE;
+        }
+        guest_snapshot.fill(0U);
+        if (xam_ram.read(0x1100U, guest_snapshot, memory::Access::Read) !=
+                memory::MemoryResult::Ok || guest_snapshot != expected) {
+            std::cerr << "XamInputGetState valid guest call wrote invalid state\\n";
+            return EXIT_FAILURE;
+        }
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.pc != 0x3004U) {
+            std::cerr << "XamInputGetState successful guest call did not return\\n";
+            return EXIT_FAILURE;
+        }
     }
 
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
