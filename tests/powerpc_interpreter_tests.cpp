@@ -1862,6 +1862,34 @@ int main() {
           s.condition_field(0) == 0,
           "STDCX without reservation fails without modifying memory");
 
+    // Indexed 64-bit loads/stores and algebraic word loads.
+    s.reset(0x3200);
+    s.gpr[3] = 8; s.gpr[5] = 0;
+    check(execute(s, indexed(6, 3, 5, 21), indexed_ram) == StepResult::Executed &&
+          s.gpr[6] == 0xFEDCBA9876543210ULL,
+          "LDX reads a big-endian indexed doubleword");
+    check(execute(s, indexed(6, 3, 5, 53), indexed_ram) == StepResult::Executed &&
+          s.gpr[6] == 0xFEDCBA9876543210ULL && s.gpr[3] == 8U,
+          "LDUX loads indexed doubleword and updates RA");
+    s.gpr[7] = 0x0123456789ABCDEFULL;
+    check(execute(s, indexed(7, 3, 5, 149), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0x01 && indexed_ram[15] == 0xEF,
+          "STDX stores indexed doubleword in big-endian order");
+    s.gpr[3] = 8;
+    check(execute(s, indexed(7, 3, 5, 181), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0x01 && indexed_ram[15] == 0xEF && s.gpr[3] == 8U,
+          "STDUX stores indexed doubleword and updates RA");
+    indexed_ram[4] = 0x80; indexed_ram[5] = 0x00;
+    indexed_ram[6] = 0x00; indexed_ram[7] = 0x01;
+    s.gpr[3] = 4;
+    check(execute(s, indexed(9, 3, 5, 341), indexed_ram) == StepResult::Executed &&
+          s.gpr[9] == 0xFFFFFFFF80000001ULL,
+          "LWAX sign-extends indexed word to 64 bits");
+    s.gpr[3] = 4;
+    check(execute(s, indexed(9, 3, 5, 373), indexed_ram) == StepResult::Executed &&
+          s.gpr[9] == 0xFFFFFFFF80000001ULL && s.gpr[3] == 4U,
+          "LWAUX sign-extends indexed word and updates RA");
+
     // X-form integer logical instructions, including Rc/CR0 behavior.
     s.reset(0x4800);
     s.gpr[3] = 0xF0F00FF0F0F00FF0ULL;
