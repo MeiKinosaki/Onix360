@@ -62,6 +62,13 @@ Este documento define a ordem de trabalho para aproximar o Onix360 da execução
 - As seções críticas RTL (ordinais `0x0125`, `0x012E`, `0x012F`, `0x0130`) cobrem inicialização, aquisição sem contenção e recursividade. Aquisição concorrida ainda não bloqueia e enfileira a thread; o callback de serviço precisa ser integrado ao fluxo de troca de contexto antes de habilitar esse caso.
 - Próximo marco de sincronização: desenhar e testar a transição atômica de syscall para thread bloqueada, fila FIFO por endereço da seção crítica, transferência de propriedade no unlock, cancelamento de waiter em término e restauração coerente de snapshots. Não declarar esse marco concluído até testes de dois ou mais threads guest demonstrarem ausência de deadlock, perda de wakeup e roubo de lock.
 
+## Estado confirmado — CPU Xenon (2026-12-05)
+
+- `MFSPR` reconhece o SPR 287 (PVR) com leitura privilegiada e valor-base de família Xenon `0x00710000`. A identificação ainda não é configurável por revisão/console; não tratar esse valor como identificação exata de cada unidade.
+- O decodificador aceita `DCBST`, `DCBF`, `DCBTST`, `DCBT` e `ICBI` como hints sem efeito porque o modelo atual não mantém caches guest separados. `DCBI` exige supervisor.
+- `DCBZ` mantém a operação de zerar o bloco alinhado de 32 bytes; não confundir os hints de cache com coerência ou invalidação de caches reais.
+- Testes automatizados foram adicionados para PVR e operações de cache. A CI Linux/Windows desses commits ainda precisa concluir; até lá, build/testes permanecem pendentes.
+
 ## Critérios de validação
 
 - **Código implementado:** alteração existe no repositório.
