@@ -55,6 +55,7 @@ public:
     static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
     static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
     static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
+    static constexpr std::uint8_t native_pm4_wait_for_idle_opcode = 0x26U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -76,6 +77,11 @@ public:
         // Native PM4 NOP is a legal padding/no-operation packet. Its payload
         // is ignored by hardware; no framebuffer or register state is changed.
         if (packet.opcode == native_pm4_nop_opcode) return true;
+        // The CP processes commands synchronously for now, so WAIT_FOR_IDLE
+        // completes after all preceding packets have returned. Xenia consumes
+        // one payload DWORD for this native opcode.
+        if (packet.opcode == native_pm4_wait_for_idle_opcode)
+            return packet.payload.size() == 1U;
         // Native Xenos PM4_SET_CONSTANT / PM4_SET_CONSTANT2. These packets
         // populate the GPU register/constant banks and are required before
         // shader and draw state can be consumed.
