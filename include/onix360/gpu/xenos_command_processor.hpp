@@ -273,13 +273,8 @@ public:
                                       std::uint32_t value) noexcept {
         if (index >= registers_.size()) return false;
         registers_[index] = value;
-        std::uint32_t scratch_number = 0;
-        if (index >= 0x0578U && index <= 0x057BU)
-            scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
-        else if (index == 0x057EU || index == 0x057FU)
-            scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
-        else
-            return true; // 0x057C/0x057D are callback address/context registers.
+        if (index < 0x0578U || index > 0x057FU) return true;
+        const auto scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
         const auto mask = registers_[0x01DCU];
         if ((mask & (1U << scratch_number)) == 0U) return true;
         if (!physical_writeback_) return true;
