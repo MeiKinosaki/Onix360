@@ -893,9 +893,19 @@ private:
             if (ch > 0x7FU || ch == 0U) return false;
             path.push_back(static_cast<char>(ch));
         }
-        while (!path.empty() && (path.front()=='\\' || path.front()=='/')) path.erase(path.begin());
-        if (path.starts_with("game/")) path.erase(0,5);
-        return !path.empty();
+        for (auto& ch : path)
+            if (ch == '\\') ch = '/';
+        while (path.starts_with("/")) path.erase(path.begin());
+        constexpr std::array<std::string_view,4> prefixes{
+            "device/cdrom0/", "game:", "game/", "dvd:"};
+        for (const auto prefix : prefixes) {
+            if (path.starts_with(prefix)) {
+                path.erase(0, prefix.size());
+                break;
+            }
+        }
+        if (path.starts_with("??/")) path.erase(0,3);
+        return !path.empty() && path.find("..") == std::string::npos;
     }
 
     static void guest_nt_open_file(cpu::XenonThreadState& state, void* opaque) noexcept {
