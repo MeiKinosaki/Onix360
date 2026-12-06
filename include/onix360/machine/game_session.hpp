@@ -207,6 +207,77 @@ public:
         return result;
     }
 
+    // A GOD package is an SVOD descriptor plus its ordered DataNNNN fragments.
+    // Extract only through the existing bounded GDF path, then reuse the same
+    // validated XEX launch pipeline as ISO, STFS/XBLA and loose XEX files.
+    [[nodiscard]] StartResult start_god_package(
+        const std::filesystem::path& package_header,
+        const std::filesystem::path& fragment_directory = {}) {
+        StartResult result{};
+        std::error_code ec;
+        const auto temp_root = std::filesystem::temp_directory_path(ec);
+        if (ec) {
+            stop(); status_ = Status::LoadFailed; result.status = status_;
+            result.package_error = storage::StfsParseError::CannotOpen;
+            return result;
+        }
+        static std::atomic<std::uint64_t> sequence{0};
+        const auto staging = temp_root / ("onix360-god-launch-" +
+            std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)));
+        if (!std::filesystem::create_directory(staging, ec)) {
+            stop(); status_ = Status::LoadFailed; result.status = status_;
+            result.package_error = storage::StfsParseError::CannotOpen;
+            return result;
+        }
+        const auto executable = storage::ContentLoader::extract_god_default_xex(
+            package_header, staging, result.package_error, fragment_directory);
+        if (!executable) {
+            std::filesystem::remove_all(staging, ec);
+            stop(); status_ = Status::LoadFailed; result.status = status_;
+            return result;
+        }
+        result = start_xex(*executable);
+        if (result) image_path_ = package_header;
+        std::filesystem::remove_all(staging, ec);
+        return result;
+    }
+
+    // Unified library launch entry point. ISO and SVOD/GOD are resolved as
+    // containers; STFS packages (including extensionless XBLA) are parsed by
+    // their signatures rather than trusting their filenames.
+    [[nodiscard]] StartResult start_content(
+        const std::filesystem::path& source,
+        const std::filesystem::path& god_fragment_directory = {}) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(source, ec) && !ec)
+            return start_god_directory(source);
+        auto extension = source.extension().string();
+        for (auto& ch : extension)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (extension == ".xex") return start_xex(source);
+        if (extension == ".iso") return start_iso(source);
+
+        const auto package = storage::StfsPackageParser::parse(source);
+        if (!package) {
+            stop(); status_ = Status::LoadFailed;
+            StartResult result{}; result.status = status_;
+            result.package_error = package.error;
+            return result;
+        }
+        if (package.header.volume_type == storage::StfsVolumeType::Svod)
+            return start_god_package(source, god_fragment_directory);
+        // Title updates and DLC are add-on content, not boot executables. They
+        // must be mounted against a matching base title before guest startup.
+        if (package.header.content_type == 0x000B0000u ||
+            package.header.content_type == 0x00000002u) {
+            stop(); status_ = Status::LoadFailed;
+            StartResult result{}; result.status = status_;
+            result.package_error = storage::StfsParseError::UnsupportedWritableStfsLayout;
+            return result;
+        }
+        return start_stfs_package(source);
+    }
+
 private:
     [[nodiscard]] StartResult start_loaded_image(
         xex::FullXexImage& image, const std::filesystem::path& source,
