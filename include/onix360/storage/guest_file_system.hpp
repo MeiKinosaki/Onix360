@@ -208,7 +208,7 @@ private:
     struct ReaderFile { std::uint64_t size{}; ReadAt read_at; };
     [[nodiscard]] std::optional<std::uint64_t> size_of(const std::string& path) const noexcept {
         if (const auto it = files_.find(path); it != files_.end()) return it->second.size();
-        if (const auto it = readers_.find(path); it != readers_.end() && it->second.size <= (std::numeric_limits<std::size_t>::max)()) return static_cast<std::size_t>(it->second.size);
+        if (const auto it = readers_.find(path); it != readers_.end()) return it->second.size;
         return std::nullopt;
     }
     struct OpenFile {
