@@ -175,9 +175,13 @@ public:
                         auto& guest_fs = kernel_runtime_.guest_file_system();
                         bool mounted = true;
                         for (const auto& node : tree.entries) {
-                            if (node.directory) continue;
-                            const auto& entry = table.entries[node.entry_index];
                             const auto guest_path = std::string("game/") + node.relative_path.generic_string();
+                            if (node.directory) {
+                                mounted = guest_fs.create_directory(guest_path);
+                                if (!mounted) break;
+                                continue;
+                            }
+                            const auto& entry = table.entries[node.entry_index];
                             if (entry.file_size == 0) {
                                 mounted = guest_fs.mount_file(guest_path, {});
                             } else {
@@ -318,9 +322,18 @@ public:
             return result;
         }
         for (const auto& entry : tree.entries) {
-            if (entry.directory) continue;
             const auto guest_path = std::string("game/") +
                 entry.relative_path.generic_string();
+            if (entry.directory) {
+                if (!kernel_runtime_.guest_file_system().create_directory(guest_path)) {
+                    stop();
+                    status_ = Status::LoadFailed;
+                    result.status = status_;
+                    result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
+                    return result;
+                }
+                continue;
+            }
             if (entry.size == 0) {
                 if (!kernel_runtime_.guest_file_system().mount_file(guest_path, {})) {
                     stop();
