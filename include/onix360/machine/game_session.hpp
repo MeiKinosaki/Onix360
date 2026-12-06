@@ -30,6 +30,8 @@ public:
     static constexpr std::uint64_t kPhysicalImageBase = 0x00100000U;
     static constexpr std::uint32_t kGuestImageBase = 0x82000000U;
     static constexpr std::size_t kDefaultInstructionBudget = 20000U;
+    static constexpr std::uint32_t kBootstrapFramebufferWidth = 640U;
+    static constexpr std::uint32_t kBootstrapFramebufferHeight = 480U;
     // Keep kernel allocations at the top of guest RAM, away from the normal
     // low-address XEX image load region. The loader's final page map is checked
     // before the guest is allowed to execute.
@@ -561,6 +563,18 @@ private:
         core_.state = kernel_runtime_.thread_scheduler().find(
             *kernel_runtime_.thread_scheduler().current_id())->context;
         core_.guest_scheduler_enabled = true;
+
+        // Allocate the bootstrap guest scanout before the title starts executing.
+        // This is a bounded software presentation surface, not a claim that the
+        // native Xenos display registers/shaders are fully emulated. Later guest
+        // display programming will replace these dimensions with the title mode.
+        if (!core_.gpu.configure_framebuffer(kBootstrapFramebufferWidth,
+                                             kBootstrapFramebufferHeight)) {
+            stop();
+            status_ = Status::LaunchFailed;
+            result.status = status_;
+            return result;
+        }
 
         image_path_ = source;
         status_ = Status::Running;
