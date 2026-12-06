@@ -531,7 +531,15 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
-        if (xenos_mmio_write(core, guest_address, input)) return true;
+        if (xenos_mmio_write(core, guest_address, input)) {
+            constexpr std::uint64_t write_pointer_address =
+                static_cast<std::uint64_t>(gpu::XenosCommandProcessor::mmio_base) +
+                static_cast<std::uint64_t>(
+                    gpu::XenosCommandProcessor::cp_rb_wptr_index) * 4U;
+            if (guest_address == write_pointer_address && input.size() == 4U)
+                return core.process_gpu_ring_buffer(ram);
+            return true;
+        }
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.write(alias_address, input) == memory::MemoryResult::Ok;
