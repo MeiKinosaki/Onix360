@@ -31,13 +31,21 @@ struct Pm4PacketView {
 class XenosCommandProcessor {
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
+    using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
     void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
         physical_writeback_ = callback;
         physical_writeback_context_ = context;
     }
+    void set_physical_read(PhysicalRead callback, void* context) noexcept {
+        physical_read_ = callback;
+        physical_read_context_ = context;
+    }
     void clear_physical_writeback() noexcept {
         physical_writeback_ = nullptr;
         physical_writeback_context_ = nullptr;
+        physical_read_ = nullptr;
+        physical_read_context_ = nullptr;
+        wait_pending_ = false;
     }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
@@ -46,6 +54,7 @@ public:
     static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
     static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
     static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
+    static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -225,7 +234,31 @@ public:
                     ring_index * 4U;
                 if (!read_dword(address, ring_scratch_[i])) return false;
             }
-            if (!execute_stream(ring_scratch_)) return false;
+            Pm4PacketView ring_packet{};
+            std::size_t packet_cursor = 0;
+            const auto packet_decode = decode_one(ring_scratch_, packet_cursor, ring_packet);
+            if (packet_decode != Pm4DecodeResult::Ok) return false;
+            if (ring_packet.type == Pm4PacketType::Type3 &&
+                ring_packet.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto wait_result = evaluate_wait_reg_mem(ring_packet, read_dword, matched);
+                if (wait_result == WaitResult::Error) return false;
+                if (!matched) {
+                    // Keep RPTR on the WAIT packet. The guest may continue
+                    // updating memory/registers; the next GPU scheduler tick
+                    // re-evaluates it without blocking the host thread.
+                    wait_pending_ = true;
+                    const auto pending_writeback = ring_buffer_read_pointer_address();
+                    if (pending_writeback != 0U &&
+                        !write_dword(pending_writeback, read_index))
+                        return false;
+                    return true;
+                }
+                wait_pending_ = false;
+            } else {
+                if (!execute_stream(ring_scratch_)) return false;
+                wait_pending_ = false;
+            }
 
             read_index = static_cast<std::uint32_t>(
                 (static_cast<std::uint64_t>(read_index) + packet_dwords) %
@@ -249,6 +282,56 @@ public:
             if (decoded != Pm4DecodeResult::Ok || !execute_packet(packet)) return false;
         }
         return true;
+    }
+
+    enum class WaitResult : std::uint8_t { Satisfied, Pending, Error };
+
+    template <typename ReadDword>
+    [[nodiscard]] WaitResult evaluate_wait_reg_mem(
+        const Pm4PacketView& packet, ReadDword&& read_dword,
+        bool& matched) const noexcept {
+        matched = false;
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.opcode != native_pm4_wait_reg_mem_opcode ||
+            packet.payload.size() != 5U)
+            return WaitResult::Error;
+        const auto wait_info = packet.payload[0];
+        const auto poll_address = packet.payload[1];
+        const auto reference = packet.payload[2];
+        const auto mask = packet.payload[3];
+        const auto memory_space = (wait_info & 0x10U) != 0U;
+        std::uint32_t value = 0U;
+        if (memory_space) {
+            if (!physical_read_) return WaitResult::Error;
+            const auto aligned_address = poll_address & ~0x3U;
+            if (!physical_read_(physical_read_context_, aligned_address, value))
+                return WaitResult::Error;
+            // Xenos encodes the GPU memory endian mode in address[1:0].
+            switch (poll_address & 0x3U) {
+                case 0U: break; // 8-in-32 / native big-endian
+                case 1U: value = ((value & 0x00FF00FFU) << 8U) |
+                                  ((value & 0xFF00FF00U) >> 8U); break;
+                case 2U: value = (value << 16U) | (value >> 16U); break;
+                case 3U: value = ((value & 0x000000FFU) << 24U) |
+                                  ((value & 0x0000FF00U) << 8U) |
+                                  ((value & 0x00FF0000U) >> 8U) |
+                                  ((value & 0xFF000000U) >> 24U); break;
+            }
+        } else {
+            if (poll_address >= registers_.size()) return WaitResult::Error;
+            value = registers_[poll_address];
+        }
+        switch (wait_info & 0x7U) {
+            case 0U: matched = false; break; // Never.
+            case 1U: matched = (value & mask) < reference; break;
+            case 2U: matched = (value & mask) <= reference; break;
+            case 3U: matched = (value & mask) == reference; break;
+            case 4U: matched = (value & mask) != reference; break;
+            case 5U: matched = (value & mask) >= reference; break;
+            case 6U: matched = (value & mask) > reference; break;
+            default: return WaitResult::Error;
+        }
+        return matched ? WaitResult::Satisfied : WaitResult::Pending;
     }
 
     // Type-0 packets write consecutive MMIO registers. The register file is
@@ -442,6 +525,9 @@ private:
     std::vector<std::uint32_t> ring_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
     void* physical_writeback_context_{nullptr};
+    PhysicalRead physical_read_{nullptr};
+    void* physical_read_context_{nullptr};
+    bool wait_pending_{false};
     XenosFramebuffer framebuffer_{};
 };
 
