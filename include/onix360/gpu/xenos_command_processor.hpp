@@ -117,6 +117,85 @@ public:
         return true;
     }
 
+    static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
+    static constexpr std::uint16_t cp_rb_cntl_index = 0x01C1U;
+    static constexpr std::uint16_t cp_rb_rptr_index = 0x01C4U;
+    static constexpr std::uint16_t cp_rb_wptr_index = 0x01C5U;
+
+    [[nodiscard]] std::uint32_t ring_buffer_base() const noexcept {
+        return registers_[cp_rb_base_index] & 0xFFFFFFFCU;
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_size_dwords() const noexcept {
+        const auto size_log2 = registers_[cp_rb_cntl_index] & 0x3FU;
+        if (size_log2 <= 1U) return 8U;
+        if (size_log2 > 22U) return 1U << 23U;
+        return 1U << (size_log2 + 1U);
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_read_pointer() const noexcept {
+        return registers_[cp_rb_rptr_index];
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_write_pointer() const noexcept {
+        return registers_[cp_rb_wptr_index];
+    }
+    void set_ring_buffer_read_pointer(std::uint32_t value) noexcept {
+        registers_[cp_rb_rptr_index] = value;
+    }
+
+    // Consume complete PM4 packets from the guest ring. The caller supplies
+    // physical-memory reads; the read pointer advances only after a packet
+    // has been decoded and accepted by the command processor.
+    template <typename ReadDword>
+    [[nodiscard]] bool process_ring_buffer(ReadDword&& read_dword) noexcept {
+        const auto size_dwords = ring_buffer_size_dwords();
+        const auto base = ring_buffer_base();
+        auto read_index = ring_buffer_read_pointer();
+        const auto write_index = ring_buffer_write_pointer();
+        if (base == 0U || size_dwords < 8U ||
+            read_index >= size_dwords || write_index >= size_dwords)
+            return false;
+
+        std::size_t packets_processed = 0;
+        while (read_index != write_index) {
+            std::uint32_t header = 0;
+            const auto header_address = static_cast<std::uint64_t>(base) +
+                static_cast<std::uint64_t>(read_index) * 4U;
+            if (!read_dword(header_address, header)) return false;
+
+            const auto raw_type = static_cast<std::uint8_t>(header >> 30U);
+            std::size_t packet_dwords = 1U;
+            if (raw_type == 0U || raw_type == 3U) {
+                packet_dwords = static_cast<std::size_t>(
+                    (header >> 16U) & 0x3FFFU) + 2U;
+            } else if (raw_type != 2U) {
+                return false;
+            }
+            if (packet_dwords > 16385U ||
+                packet_dwords > size_dwords)
+                return false;
+
+            try {
+                ring_scratch_.resize(packet_dwords);
+            } catch (...) {
+                return false;
+            }
+            for (std::size_t i = 0; i < packet_dwords; ++i) {
+                const auto ring_index =
+                    (static_cast<std::uint64_t>(read_index) + i) % size_dwords;
+                const auto address = static_cast<std::uint64_t>(base) +
+                    ring_index * 4U;
+                if (!read_dword(address, ring_scratch_[i])) return false;
+            }
+            if (!execute_stream(ring_scratch_)) return false;
+
+            read_index = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(read_index) + packet_dwords) %
+                size_dwords);
+            set_ring_buffer_read_pointer(read_index);
+            if (++packets_processed >= 65536U) return false;
+        }
+        return true;
+    }
+
     // Executes a complete bounded stream; unsupported packets fail closed.
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream) noexcept {
         std::size_t cursor = 0;
@@ -199,6 +278,7 @@ private:
     // Keep the 128 KiB MMIO register file off the host stack. XenonCore embeds
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
+    std::vector<std::uint32_t> ring_scratch_{};
     XenosFramebuffer framebuffer_{};
 };
 
