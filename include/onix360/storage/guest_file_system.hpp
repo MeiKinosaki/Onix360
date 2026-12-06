@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
 
 namespace onix360::storage {
 
@@ -20,14 +21,15 @@ enum class GuestSeekOrigin : std::uint8_t { Begin, Current, End };
 // frontend/content layer; guest paths never access arbitrary host paths.
 class GuestFileSystem {
 public:
+    using ReadAt = std::function<bool(std::uint64_t, std::span<std::uint8_t>)>;
     static constexpr std::size_t maximum_file_size = 64U * 1024U * 1024U;
 
     static constexpr std::size_t maximum_mounted_files = 4096U;
 
     [[nodiscard]] bool create_file(std::string_view path) {
         const auto normalized = normalize(path);
-        if (!normalized || files_.contains(*normalized) ||
-            files_.size() >= maximum_mounted_files) return false;
+        if (!normalized || files_.contains(*normalized) || readers_.contains(*normalized) ||
+            files_.size() + readers_.size() >= maximum_mounted_files) return false;
         files_.emplace(*normalized, std::vector<std::uint8_t>{});
         return true;
     }
@@ -98,10 +100,21 @@ public:
         return true;
     }
 
+    // Read-only backing stream: guest reads fetch only the requested range.
+    [[nodiscard]] bool mount_read_only_reader(
+        std::string_view path, std::uint64_t size, ReadAt reader) {
+        const auto normalized = normalize(path);
+        if (!normalized || !reader || size == 0 || files_.contains(*normalized) ||
+            readers_.contains(*normalized) ||
+            files_.size() + readers_.size() >= maximum_mounted_files) return false;
+        readers_.emplace(*normalized, ReaderFile{size, std::move(reader)});
+        return true;
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> open(
         std::string_view path, GuestFileMode mode = GuestFileMode::ReadOnly) {
         const auto normalized = normalize(path);
-        if (!normalized || !files_.contains(*normalized) ||
+        if (!normalized || (!files_.contains(*normalized) && !readers_.contains(*normalized)) ||
             next_handle_ == std::numeric_limits<std::uint32_t>::max())
             return std::nullopt;
         const auto handle = next_handle_++;
@@ -114,13 +127,20 @@ public:
         const auto it = open_files_.find(handle);
         if (it == open_files_.end()) return std::nullopt;
         const auto file = files_.find(it->second.path);
-        if (file == files_.end()) return std::nullopt;
-        const auto start = (std::min)(it->second.position, file->second.size());
-        const auto available = file->second.size() - start;
-        const auto count = (std::min)(available, output.size());
-        std::copy_n(file->second.begin() + static_cast<std::ptrdiff_t>(start),
-                    count, output.begin());
-        it->second.position = start + count;
+        if (file != files_.end()) {
+            const auto start = (std::min)(it->second.position, file->second.size());
+            const auto count = (std::min)(file->second.size() - start, output.size());
+            std::copy_n(file->second.begin() + static_cast<std::ptrdiff_t>(start), count, output.begin());
+            it->second.position = start + count;
+            return count;
+        }
+        const auto source = readers_.find(it->second.path);
+        if (source == readers_.end()) return std::nullopt;
+        const auto start = static_cast<std::uint64_t>(it->second.position);
+        const auto count = static_cast<std::size_t>((std::min)(source->second.size -
+            (std::min)(source->second.size, start), static_cast<std::uint64_t>(output.size())));
+        if (count && !source->second.read_at(start, output.first(count))) return std::nullopt;
+        it->second.position = static_cast<std::size_t>(start + count);
         return count;
     }
 
@@ -130,7 +150,7 @@ public:
         if (it == open_files_.end() || it->second.mode != GuestFileMode::ReadWrite)
             return std::nullopt;
         auto file = files_.find(it->second.path);
-        if (file == files_.end() || input.size() > maximum_file_size -
+        if (readers_.contains(it->second.path) || file == files_.end() || input.size() > maximum_file_size -
             (std::min)(it->second.position, maximum_file_size))
             return std::nullopt;
         const auto end = it->second.position + input.size();
@@ -146,11 +166,11 @@ public:
                             GuestSeekOrigin origin) noexcept {
         const auto it = open_files_.find(handle);
         if (it == open_files_.end()) return false;
-        const auto file = files_.find(it->second.path);
-        if (file == files_.end()) return false;
+        const auto size = size_of(it->second.path);
+        if (!size) return false;
         std::uint64_t base = 0;
         if (origin == GuestSeekOrigin::Current) base = it->second.position;
-        else if (origin == GuestSeekOrigin::End) base = file->second.size();
+        else if (origin == GuestSeekOrigin::End) base = *size;
         if (offset < 0) {
             const auto magnitude = static_cast<std::uint64_t>(-(offset + 1)) + 1U;
             if (magnitude > base) return false;
@@ -169,14 +189,18 @@ public:
     [[nodiscard]] std::optional<std::size_t> file_size(std::uint32_t handle) const noexcept {
         const auto it = open_files_.find(handle);
         if (it == open_files_.end()) return std::nullopt;
-        const auto file = files_.find(it->second.path);
-        if (file == files_.end()) return std::nullopt;
-        return file->second.size();
+        return size_of(it->second.path);
     }
-    [[nodiscard]] std::size_t mounted_file_count() const noexcept { return files_.size(); }
+    [[nodiscard]] std::size_t mounted_file_count() const noexcept { return files_.size() + readers_.size(); }
     [[nodiscard]] std::size_t open_handle_count() const noexcept { return open_files_.size(); }
 
 private:
+    struct ReaderFile { std::uint64_t size{}; ReadAt read_at; };
+    [[nodiscard]] std::optional<std::size_t> size_of(const std::string& path) const noexcept {
+        if (const auto it = files_.find(path); it != files_.end()) return it->second.size();
+        if (const auto it = readers_.find(path); it != readers_.end() && it->second.size <= (std::numeric_limits<std::size_t>::max)()) return static_cast<std::size_t>(it->second.size);
+        return std::nullopt;
+    }
     struct OpenFile {
         std::string path;
         std::size_t position{};
@@ -220,6 +244,7 @@ private:
 
     std::uint32_t next_handle_{1};
     std::map<std::string, std::vector<std::uint8_t>> files_;
+    std::map<std::string, ReaderFile> readers_;
     std::map<std::uint32_t, OpenFile> open_files_;
 };
 
