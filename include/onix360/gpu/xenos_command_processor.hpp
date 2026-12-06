@@ -119,6 +119,7 @@ public:
 
     static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
     static constexpr std::uint16_t cp_rb_cntl_index = 0x01C1U;
+    static constexpr std::uint16_t cp_rb_rptr_addr_index = 0x01C3U;
     static constexpr std::uint16_t cp_rb_rptr_index = 0x01C4U;
     static constexpr std::uint16_t cp_rb_wptr_index = 0x01C5U;
 
@@ -130,6 +131,9 @@ public:
         if (size_log2 <= 1U) return 8U;
         if (size_log2 > 22U) return 1U << 23U;
         return 1U << (size_log2 + 1U);
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_read_pointer_address() const noexcept {
+        return registers_[cp_rb_rptr_addr_index] & 0xFFFFFFFCU;
     }
     [[nodiscard]] std::uint32_t ring_buffer_read_pointer() const noexcept {
         return registers_[cp_rb_rptr_index];
@@ -144,8 +148,9 @@ public:
     // Consume complete PM4 packets from the guest ring. The caller supplies
     // physical-memory reads; the read pointer advances only after a packet
     // has been decoded and accepted by the command processor.
-    template <typename ReadDword>
-    [[nodiscard]] bool process_ring_buffer(ReadDword&& read_dword) noexcept {
+    template <typename ReadDword, typename WriteDword>
+    [[nodiscard]] bool process_ring_buffer(ReadDword&& read_dword,
+                                           WriteDword&& write_dword) noexcept {
         const auto size_dwords = ring_buffer_size_dwords();
         const auto base = ring_buffer_base();
         auto read_index = ring_buffer_read_pointer();
@@ -198,6 +203,10 @@ public:
             set_ring_buffer_read_pointer(read_index);
             if (++packets_processed >= 65536U) return false;
         }
+        const auto writeback_address = ring_buffer_read_pointer_address();
+        if (writeback_address != 0U &&
+            !write_dword(writeback_address, read_index))
+            return false;
         return true;
     }
 
