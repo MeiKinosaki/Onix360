@@ -1,6 +1,7 @@
 #pragma once
 
 #include "onix360/storage/stfs_package.hpp"
+#include "onix360/storage/guest_file_system.hpp"
 #include "onix360/storage/svod_container.hpp"
 
 #include <algorithm>
@@ -238,6 +239,54 @@ public:
             }
             return true;
         };
+    }
+
+    // Mount the complete GDF namespace into the guest filesystem. Each
+    // regular file is backed by an owned random-access SVOD reader; no title
+    // extraction or whole-file buffering is performed.
+    [[nodiscard]] static bool mount_read_only(
+        const std::filesystem::path& package_header,
+        GuestFileSystem& guest_files,
+        StfsParseError& error,
+        const std::filesystem::path& fragment_directory = {},
+        std::size_t maximum_entries = 200000) {
+        const auto tree = read(package_header, fragment_directory, maximum_entries);
+        if (!tree) { error = tree.error; return false; }
+
+        std::vector<std::pair<std::string, GuestFileSystem::ReadAt>> staged;
+        staged.reserve(tree.entries.size());
+        for (const auto& entry : tree.entries) {
+            if (entry.directory) continue;
+            const auto path = entry.relative_path.generic_string();
+            if (entry.size == 0) {
+                staged.emplace_back(path, GuestFileSystem::ReadAt{
+                    [](std::uint64_t offset, std::span<std::uint8_t> output) {
+                        return offset == 0 && output.empty();
+                    }});
+                continue;
+            }
+            staged.emplace_back(path, make_read_at(tree.inspection, entry));
+        }
+        for (std::size_t i = 0; i < staged.size(); ++i) {
+            const auto* entry = static_cast<const SvodGdfEntry*>(nullptr);
+            (void)entry;
+            const auto found = std::find_if(tree.entries.begin(), tree.entries.end(),
+                [&](const SvodGdfEntry& candidate) {
+                    return !candidate.directory &&
+                        candidate.relative_path.generic_string() == staged[i].first;
+                });
+            if (found == tree.entries.end()) {
+                error = StfsParseError::InvalidDirectoryEntry;
+                return false;
+            }
+            if (!guest_files.mount_read_only_reader(staged[i].first, found->size,
+                    std::move(staged[i].second))) {
+                error = StfsParseError::InvalidDirectoryEntry;
+                return false;
+            }
+        }
+        error = StfsParseError::None;
+        return true;
     }
 
     // Read one GDF file directly from the SVOD fragment stream. This avoids
