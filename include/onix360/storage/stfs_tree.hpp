@@ -33,6 +33,10 @@ public:
         std::vector<std::uint8_t> state(entries.size(), 0);
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = entries[i];
+            if (entry.parent_directory_index != 0xFFFFu &&
+                (entry.parent_directory_index >= entries.size() ||
+                 !entries[entry.parent_directory_index].directory))
+                return {StfsParseError::InvalidDirectoryHierarchy, {}};
             if (!safe_name(entry.name))
                 return {StfsParseError::InvalidDirectoryEntry, {}};
             const auto parent = entry.parent_directory_index;
