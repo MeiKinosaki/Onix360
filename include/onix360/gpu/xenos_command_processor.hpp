@@ -30,6 +30,15 @@ struct Pm4PacketView {
 
 class XenosCommandProcessor {
 public:
+    using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
+    void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
+        physical_writeback_ = callback;
+        physical_writeback_context_ = context;
+    }
+    void clear_physical_writeback() noexcept {
+        physical_writeback_ = nullptr;
+        physical_writeback_context_ = nullptr;
+    }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
     static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
@@ -115,8 +124,7 @@ public:
             value = (value & ~mask) |
                 (static_cast<std::uint32_t>(input[i]) << shift);
         }
-        registers_[index] = value;
-        return true;
+        return write_register(static_cast<std::uint16_t>(index), value);
     }
 
     static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
@@ -240,10 +248,11 @@ public:
             return false;
         if (packet.one_register_write) {
             for (const auto value : packet.payload)
-                registers_[packet.register_index] = value;
+                if (!write_register(packet.register_index, value)) return false;
         } else {
             for (std::size_t i = 0; i < packet.payload.size(); ++i)
-                registers_[packet.register_index + i] = packet.payload[i];
+                if (!write_register(static_cast<std::uint16_t>(
+                        packet.register_index + i), packet.payload[i])) return false;
         }
         return true;
     }
@@ -256,9 +265,30 @@ public:
             packet.register_index >= 0x800U ||
             packet.register_index2 >= 0x800U)
             return false;
-        registers_[packet.register_index] = packet.payload[0];
-        registers_[packet.register_index2] = packet.payload[1];
-        return true;
+        return write_register(packet.register_index, packet.payload[0]) &&
+               write_register(packet.register_index2, packet.payload[1]);
+    }
+
+    [[nodiscard]] bool write_register(std::uint16_t index,
+                                      std::uint32_t value) noexcept {
+        if (index >= registers_.size()) return false;
+        registers_[index] = value;
+        std::uint32_t scratch_number = 0;
+        if (index >= 0x0578U && index <= 0x057BU)
+            scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
+        else if (index == 0x057EU || index == 0x057FU)
+            scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
+        else
+            return true;
+        const auto mask = registers_[0x01DCU];
+        if ((mask & (1U << scratch_number)) == 0U) return true;
+        if (!physical_writeback_) return true;
+        const auto base = registers_[0x01DDU];
+        const auto address64 = static_cast<std::uint64_t>(base) +
+                               static_cast<std::uint64_t>(scratch_number) * 4U;
+        if (address64 > UINT32_MAX || (address64 & 3U) != 0U) return false;
+        return physical_writeback_(physical_writeback_context_,
+                                   static_cast<std::uint32_t>(address64), value);
     }
 
     [[nodiscard]] std::uint32_t register_value(std::uint16_t index) const noexcept {
@@ -327,6 +357,8 @@ private:
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
     std::vector<std::uint32_t> ring_scratch_{};
+    PhysicalWriteback physical_writeback_{nullptr};
+    void* physical_writeback_context_{nullptr};
     XenosFramebuffer framebuffer_{};
 };
 
