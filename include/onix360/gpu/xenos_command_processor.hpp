@@ -44,6 +44,8 @@ public:
     static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
     static constexpr std::uint8_t native_pm4_set_constant_opcode = 0x2DU;
     static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
+    static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
+    static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -72,6 +74,10 @@ public:
             return execute_set_constant(packet, false);
         if (packet.opcode == native_pm4_set_constant2_opcode)
             return execute_set_constant(packet, true);
+        if (packet.opcode == native_pm4_mem_write_opcode)
+            return execute_mem_write(packet);
+        if (packet.opcode == native_pm4_reg_rmw_opcode)
+            return execute_reg_rmw(packet);
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
             return true;
@@ -248,6 +254,42 @@ public:
     // Type-0 packets write consecutive MMIO registers. The register file is
     // intentionally a bounded software model; device-specific side effects
     // are added only when their Xenos register semantics are implemented.
+    [[nodiscard]] bool execute_mem_write(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() < 2U || !physical_writeback_)
+            return false;
+        const auto encoded_address = packet.payload[0];
+        // This first implementation accepts only the documented no-swap
+        // aligned form. Other Xenos endian modes must be decoded explicitly.
+        if ((encoded_address & 3U) != 0U) return false;
+        auto address = encoded_address;
+        for (std::size_t i = 1; i < packet.payload.size(); ++i) {
+            if (!physical_writeback_(physical_writeback_context_, address,
+                                     packet.payload[i]))
+                return false;
+            if (address > UINT32_MAX - 4U) return false;
+            address += 4U;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool execute_reg_rmw(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U)
+            return false;
+        const auto info = packet.payload[0];
+        const auto target = static_cast<std::uint16_t>(info & 0x1FFFU);
+        const auto and_operand = packet.payload[1];
+        const auto or_operand = packet.payload[2];
+        if (target >= registers_.size()) return false;
+        auto value = registers_[target];
+        value &= (info & 0x80000000U)
+            ? registers_[and_operand & 0x1FFFU] : and_operand;
+        value |= (info & 0x40000000U)
+            ? registers_[or_operand & 0x1FFFU] : or_operand;
+        return write_register(target, value);
+    }
+
     [[nodiscard]] bool execute_set_constant(const Pm4PacketView& packet,
                                                bool direct_register_index) noexcept {
         if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
