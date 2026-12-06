@@ -177,6 +177,11 @@ public:
             if (raw_type == 0U || raw_type == 3U) {
                 packet_dwords = static_cast<std::size_t>(
                     (header >> 16U) & 0x3FFFU) + 2U;
+            } else if (raw_type == 1U) {
+                // Xenos Type-1 has a fixed three-dword layout: header and
+                // two register values. Keep it distinct from Type-0/Type-3,
+                // whose payload length is encoded in the header.
+                packet_dwords = 3U;
             } else if (raw_type != 2U) {
                 return false;
             }
