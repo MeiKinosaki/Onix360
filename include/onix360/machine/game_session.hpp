@@ -396,9 +396,9 @@ private:
                 0x0067U, 0x00009000U, *ram_) ||
             !kernel_runtime_.register_critical_section_exports(
                 0x0068U, 0x0000A000U, *ram_) ||
-            !core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) ||
+            core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) != memory::MemoryResult::Ok ||
             !kernel_runtime_.register_guest_file_exports(
-                0x0069U, 0x0000C000U, *ram_) ||
+                0x0075U, 0x0000C000U, *ram_) ||
             // XAM's source-listed XamInputGetState export must be callable
             // before XEX import resolution. The guest stub is placed in the
             // reserved bootstrap page; the context remains owned by XenonCore.
