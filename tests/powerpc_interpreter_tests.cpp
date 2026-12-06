@@ -240,6 +240,31 @@ int main() {
     check(execute(s, crxor) == StepResult::Executed &&
           ((s.cr >> (31U - 10U)) & 1U) == 1U,
           "CRXOR writes the exclusive-or of selected CR bits");
+    // BCLR decrements CTR only when BO requests a count test, and branches
+    // to the pre-link LR value. This path is common in compiler-generated
+    // function returns and indirect control flow.
+    s.reset(0x1010U);
+    s.lr = 0xABCDEF00U;
+    s.ctr = 2U;
+    const std::uint32_t bclr_ctr_nonzero = (19U << 26U) | (0x02U << 21U) |
+        (16U << 1U);
+    check(execute(s, bclr_ctr_nonzero) == StepResult::Executed &&
+          s.ctr == 1U && s.pc == 0xABCDEF00U,
+          "BCLR decrements CTR and branches when the count condition remains nonzero");
+    s.reset(0x1020U);
+    s.lr = 0xABCDEF00U;
+    s.ctr = 1U;
+    check(execute(s, bclr_ctr_nonzero) == StepResult::Executed &&
+          s.ctr == 0U && s.pc == 0x1024U,
+          "BCLR falls through when the decremented CTR reaches zero");
+    s.reset(0x1030U);
+    s.lr = 0xABCDEF00U;
+    s.ctr = 5U;
+    const std::uint32_t bclrl = (19U << 26U) | (0x12U << 21U) |
+        (16U << 1U) | 1U;
+    check(execute(s, bclrl) == StepResult::Executed &&
+          s.pc == 0xABCDEF00U && s.lr == 0x1034U && s.ctr == 5U,
+          "BCLRL links the return address without decrementing CTR when ignored");
     // SRAWI sign-extends the 32-bit word and sets XER[CA] only when
     // discarded low bits include a one from a negative source.
     s.reset(0x1A00U);
