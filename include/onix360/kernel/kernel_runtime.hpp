@@ -627,7 +627,7 @@ public:
         const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
             {0x00BBU, first_service}, // NtClose
             {0x00DFU, static_cast<std::uint16_t>(first_service + 1U)}, // NtOpenFile
-            {0x00E8U, static_cast<std::uint16_t>(first_service + 2U)}, // NtQueryInformationFile
+            {0x00D3U, static_cast<std::uint16_t>(first_service + 2U)}, // NtQueryInformationFile
             {0x00F0U, static_cast<std::uint16_t>(first_service + 3U)}}}; // NtReadFile
         for (const auto& item : exports)
             if (services_.contains(item.second) || context_services_.contains(item.second) ||
@@ -645,7 +645,7 @@ public:
             !register_context_function_export("xboxkrnl.exe", 0x00DFU,
                 exports[1].second, first_thunk + 0x10U,
                 &KernelRuntime::guest_nt_open_file, this, ram) ||
-            !register_context_function_export("xboxkrnl.exe", 0x00E8U,
+            !register_context_function_export("xboxkrnl.exe", 0x00D3U,
                 exports[2].second, first_thunk + 0x20U,
                 &KernelRuntime::guest_nt_query_information_file, this, ram) ||
             !register_context_function_export("xboxkrnl.exe", 0x00F0U,
