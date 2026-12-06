@@ -429,6 +429,7 @@ struct XenonCore {
         bool mmu_enabled{false};
         bool hashed_mmu_enabled{false};
         bool execution_paused{false};
+        gpu::XenosCommandProcessor::Snapshot gpu;
         std::optional<kernel::KernelRuntime::Snapshot> kernel;
     };
 
@@ -437,7 +438,8 @@ struct XenonCore {
         Snapshot snapshot{state, ram.capture_snapshot(),
                           address_space.capture_snapshot(),
                           hashed_page_table.capture_snapshot(),
-                          mmu_enabled, hashed_mmu_enabled, execution_paused};
+                          mmu_enabled, hashed_mmu_enabled, execution_paused,
+                          gpu.capture_snapshot()};
         if (kernel_runtime) snapshot.kernel = kernel_runtime->capture_snapshot();
         return snapshot;
     }
@@ -456,6 +458,9 @@ struct XenonCore {
         if (!validated_hashed_table.restore_snapshot(
                 snapshot.hashed_page_table, validated_ram))
             return false;
+        gpu::XenosCommandProcessor validated_gpu;
+        if (!validated_gpu.restore_snapshot(snapshot.gpu))
+            return false;
         if (snapshot.kernel) {
             if (!kernel_runtime) return false;
             kernel::KernelRuntime validated_kernel;
@@ -467,6 +472,7 @@ struct XenonCore {
             return false;
         if (snapshot.kernel && !kernel_runtime->restore_snapshot(*snapshot.kernel))
             return false;
+        if (!gpu.restore_snapshot(snapshot.gpu)) return false;
         address_space = std::move(validated_address_space);
         hashed_page_table = validated_hashed_table;
         state = snapshot.cpu;
@@ -719,9 +725,9 @@ struct XenonCore {
         // A guest WAIT_REG_MEM must be polled while the CPU continues running:
         // the condition may be changed by ordinary guest stores, not only by
         // another CP_RB_WPTR write. Never block the host execution thread.
-        if (gpu.wait_pending()) {
-            if (!process_gpu_ring_buffer(ram))
-                last_stop_reason = RunResult::DataMemoryFault;
+        if (gpu.wait_pending() && !process_gpu_ring_buffer(ram)) {
+            last_stop_reason = RunResult::DataMemoryFault;
+            return RunResult::DataMemoryFault;
         }
         last_instruction_pc = state.pc;
         last_instruction_word = 0;
