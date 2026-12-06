@@ -303,8 +303,26 @@ struct XenonCore {
         return kernel_runtime && kernel_runtime->terminate_guest_thread(state);
     }
 
+    void bind_gpu_physical_writeback(memory::PhysicalMemory& ram) noexcept {
+        gpu.set_physical_writeback(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::uint32_t value) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                const std::array<std::uint8_t, 4> bytes{
+                    static_cast<std::uint8_t>(value >> 24U),
+                    static_cast<std::uint8_t>(value >> 16U),
+                    static_cast<std::uint8_t>(value >> 8U),
+                    static_cast<std::uint8_t>(value)};
+                return physical_ram.write(physical_address, bytes) ==
+                    memory::MemoryResult::Ok;
+            }, &ram);
+    }
+
     [[nodiscard]] bool process_gpu_ring_buffer(
         memory::PhysicalMemory& ram) noexcept {
+        bind_gpu_physical_writeback(ram);
         const auto read_dword = [this, &ram](std::uint64_t address,
                                              std::uint32_t& value) noexcept {
             std::array<std::uint8_t, 4> bytes{};
@@ -343,6 +361,7 @@ struct XenonCore {
         // Reuse per-machine storage instead of allocating a fresh vector for
         // every guest submission. This bounds repeated allocation churn on
         // low-memory hosts; failed reads never submit a partially filled stream.
+        bind_gpu_physical_writeback(ram);
         try {
             gpu_command_scratch.resize(dword_count);
         } catch (...) {
