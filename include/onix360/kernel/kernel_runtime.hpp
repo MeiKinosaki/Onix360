@@ -615,6 +615,48 @@ public:
         return true;
     }
 
+    // Sandboxed synchronous file access for title content mounted by the
+    // frontend. Guest handles are opaque IDs; paths are resolved only inside
+    // GuestFileSystem and never reach the host filesystem.
+    [[nodiscard]] bool register_guest_file_exports(
+        std::uint16_t first_service, std::uint32_t first_thunk,
+        memory::PhysicalMemory& ram) {
+        if (first_service > 0x7FFCU || first_thunk == 0 ||
+            (first_thunk & 3U) != 0 || thread_ram_ != &ram ||
+            !thread_address_space_) return false;
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
+            {0x00CFU, first_service}, // NtClose
+            {0x00DFU, static_cast<std::uint16_t>(first_service + 1U)}, // NtOpenFile
+            {0x00E8U, static_cast<std::uint16_t>(first_service + 2U)}, // NtQueryInformationFile
+            {0x00F0U, static_cast<std::uint16_t>(first_service + 3U)}}}; // NtReadFile
+        for (const auto& item : exports)
+            if (services_.contains(item.second) || context_services_.contains(item.second) ||
+                imports_.has_export("xboxkrnl.exe", item.first)) return false;
+        const auto rollback = [&]() {
+            for (const auto& item : exports) {
+                context_services_.erase(item.second);
+                services_.erase(item.second);
+                export_services_.erase(make_export_key("xboxkrnl.exe", item.first));
+            }
+        };
+        if (!register_context_function_export("xboxkrnl.exe", 0x00CFU,
+                exports[0].second, first_thunk,
+                &KernelRuntime::guest_nt_close_file, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x00DFU,
+                exports[1].second, first_thunk + 0x10U,
+                &KernelRuntime::guest_nt_open_file, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x00E8U,
+                exports[2].second, first_thunk + 0x20U,
+                &KernelRuntime::guest_nt_query_information_file, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x00F0U,
+                exports[3].second, first_thunk + 0x30U,
+                &KernelRuntime::guest_nt_read_file, this, ram)) {
+            rollback();
+            return false;
+        }
+        return true;
+    }
+
     // Resolve guest-virtual XEX imports as one transaction. Validate every
     // registered service and executable thunk mapping before the resolver
     // writes any guest bytes; stage dispatch entries before committing patches.
