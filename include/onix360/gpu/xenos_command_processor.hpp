@@ -110,6 +110,19 @@ public:
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
     [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    struct Snapshot {
+        std::vector<std::uint32_t> registers;
+        bool wait_pending{false};
+    };
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        return Snapshot{registers_, wait_pending_};
+    }
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.registers.size() != registers_.size()) return false;
+        registers_ = snapshot.registers;
+        wait_pending_ = snapshot.wait_pending;
+        return true;
+    }
 
     // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
     // Register values are stored as host integers; guest accesses are big-endian.
