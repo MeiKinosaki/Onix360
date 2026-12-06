@@ -17,6 +17,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace onix360::machine {
 
@@ -229,35 +230,23 @@ public:
     // A GOD package is an SVOD descriptor plus its ordered DataNNNN fragments.
     // Extract only through the existing bounded GDF path, then reuse the same
     // validated XEX launch pipeline as ISO, STFS/XBLA and loose XEX files.
+    // Read only default.xex from the SVOD/GDF stream. The title's remaining
+    // files stay in their GOD fragments; no whole-title extraction is performed.
     [[nodiscard]] StartResult start_god_package(
         const std::filesystem::path& package_header,
         const std::filesystem::path& fragment_directory = {}) {
         StartResult result{};
-        std::error_code ec;
-        const auto temp_root = std::filesystem::temp_directory_path(ec);
-        if (ec) {
-            stop(); status_ = Status::LoadFailed; result.status = status_;
-            result.package_error = storage::StfsParseError::CannotOpen;
+        std::vector<std::uint8_t> executable;
+        if (!storage::SvodGdfReader::read_file_by_name(
+                package_header, "default.xex", executable,
+                result.package_error, fragment_directory)) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
             return result;
         }
-        static std::atomic<std::uint64_t> sequence{0};
-        const auto staging = temp_root / ("onix360-god-launch-" +
-            std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)));
-        if (!std::filesystem::create_directory(staging, ec)) {
-            stop(); status_ = Status::LoadFailed; result.status = status_;
-            result.package_error = storage::StfsParseError::CannotOpen;
-            return result;
-        }
-        const auto executable = storage::ContentLoader::extract_god_default_xex(
-            package_header, staging, result.package_error, fragment_directory);
-        if (!executable) {
-            std::filesystem::remove_all(staging, ec);
-            stop(); status_ = Status::LoadFailed; result.status = status_;
-            return result;
-        }
-        result = start_xex(*executable);
+        result = start_xex_bytes(executable, package_header);
         if (result) image_path_ = package_header;
-        std::filesystem::remove_all(staging, ec);
         return result;
     }
 
