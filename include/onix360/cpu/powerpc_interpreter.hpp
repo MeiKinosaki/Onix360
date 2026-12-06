@@ -1568,8 +1568,9 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             const unsigned condition_bit = (instruction >> 6U) & 0x1FU;
             const bool condition =
                 ((state.cr >> (31U - condition_bit)) & 1U) != 0U;
-            const std::uint64_t if_true =
-                d.ra == 0U ? 0U : state.gpr[d.ra];
+            // Unlike D-form addi, ISEL treats rA=0 as the actual
+            // contents of GPR0; register zero is not an implicit constant.
+            const std::uint64_t if_true = state.gpr[d.ra];
             result = condition ? if_true : state.gpr[d.rb];
             destination = d.rt;
             writes_result = true;
