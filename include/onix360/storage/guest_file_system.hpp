@@ -109,11 +109,16 @@ public:
     [[nodiscard]] bool mount_read_only_reader(
         std::string_view path, std::uint64_t size, ReadAt reader) {
         const auto normalized = normalize(path);
-        if (!normalized || !reader || size == 0 || files_.contains(*normalized) ||
+        if (!normalized || !reader || files_.contains(*normalized) ||
             readers_.contains(*normalized) ||
             files_.size() + readers_.size() >= maximum_mounted_files) return false;
         readers_.emplace(*normalized, ReaderFile{size, std::move(reader)});
         return true;
+    }
+
+    [[nodiscard]] bool contains_path(std::string_view path) const {
+        const auto normalized = normalize(path);
+        return normalized && (files_.contains(*normalized) || readers_.contains(*normalized));
     }
 
     [[nodiscard]] std::optional<std::uint32_t> open(
