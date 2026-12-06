@@ -42,6 +42,8 @@ public:
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
     static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
+    static constexpr std::uint8_t native_pm4_set_constant_opcode = 0x2DU;
+    static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -63,6 +65,13 @@ public:
         // Native PM4 NOP is a legal padding/no-operation packet. Its payload
         // is ignored by hardware; no framebuffer or register state is changed.
         if (packet.opcode == native_pm4_nop_opcode) return true;
+        // Native Xenos PM4_SET_CONSTANT / PM4_SET_CONSTANT2. These packets
+        // populate the GPU register/constant banks and are required before
+        // shader and draw state can be consumed.
+        if (packet.opcode == native_pm4_set_constant_opcode)
+            return execute_set_constant(packet, false);
+        if (packet.opcode == native_pm4_set_constant2_opcode)
+            return execute_set_constant(packet, true);
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
             return true;
@@ -239,6 +248,38 @@ public:
     // Type-0 packets write consecutive MMIO registers. The register file is
     // intentionally a bounded software model; device-specific side effects
     // are added only when their Xenos register semantics are implemented.
+    [[nodiscard]] bool execute_set_constant(const Pm4PacketView& packet,
+                                               bool direct_register_index) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() < 2U)
+            return false;
+        const auto offset_type = packet.payload[0];
+        std::uint32_t index = 0;
+        if (direct_register_index) {
+            index = offset_type & 0xFFFFU;
+        } else {
+            index = offset_type & 0x7FFU;
+            const auto type = (offset_type >> 16U) & 0xFFU;
+            switch (type) {
+                case 0U: index += 0x4000U; break; // ALU constants
+                case 1U: index += 0x4800U; break; // Fetch constants
+                case 2U: index += 0x4900U; break; // Boolean constants
+                case 3U: index += 0x4908U; break; // Loop constants
+                case 4U: index += 0x2000U; break; // Register constants
+                default: return false;
+            }
+        }
+        const auto value_count = packet.payload.size() - 1U;
+        if (index >= registers_.size() ||
+            value_count > registers_.size() - index)
+            return false;
+        for (std::size_t i = 0; i < value_count; ++i)
+            if (!write_register(static_cast<std::uint16_t>(index + i),
+                                packet.payload[i + 1U]))
+                return false;
+        return true;
+    }
+
     [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
         if (packet.type != Pm4PacketType::Type0 || packet.predicate ||
             packet.dword_count != packet.payload.size() + 1U ||
