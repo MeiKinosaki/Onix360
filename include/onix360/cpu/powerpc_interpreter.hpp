@@ -363,7 +363,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         bool count_ok = true;
         if ((bo & 0x04U) == 0) {
             --state.ctr;
-            count_ok = ((state.ctr != 0) != ((bo & 0x02U) != 0));
+            count_ok = ((state.ctr != 0) == ((bo & 0x02U) != 0));
         }
         const std::int32_t displacement = static_cast<std::int16_t>(instruction & 0xFFFCU);
         const bool absolute = (instruction & 2U) != 0;
@@ -725,7 +725,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             bool count_ok = true;
             if ((bo & 0x04U) == 0) {
                 --state.ctr;
-                count_ok = ((state.ctr != 0) != ((bo & 0x02U) != 0));
+                count_ok = ((state.ctr != 0) == ((bo & 0x02U) != 0));
             }
             if (condition_ok && count_ok) {
                 branch_target = state.lr & ~std::uint64_t{3};
