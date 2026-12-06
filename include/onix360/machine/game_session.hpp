@@ -189,22 +189,41 @@ public:
         return start_xex_bytes(bytes, path);
     }
 
-    // Launch an already-extracted Games on Demand directory by locating its
-    // default.xex recursively. The executable then follows the exact same
-    // retail XEX validation, mapping, import resolution and Xenon startup path.
+    // Launch either an extracted GOD tree or the native Xbox 360 layout:
+    // 00007000/<descriptor> plus Data0000, Data0001... fragments.
     [[nodiscard]] StartResult start_god_directory(const std::filesystem::path& root) {
         const auto executable = storage::ContentLoader::find_extracted_god_default_xex(root);
-        if (!executable) {
-            stop();
-            status_ = Status::LoadFailed;
-            StartResult result{};
-            result.status = status_;
+        if (executable) {
+            auto result = start_xex(*executable);
+            if (result) image_path_ = root;
+            return result;
+        }
+
+        std::error_code ec;
+        std::optional<std::filesystem::path> descriptor;
+        for (std::filesystem::directory_iterator it(root, ec), end;
+             it != end && !ec; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
+            const auto parsed = storage::StfsPackageParser::parse(it->path());
+            if (!parsed || parsed.header.volume_type != storage::StfsVolumeType::Svod)
+                continue;
+            if (descriptor) {
+                // More than one SVOD descriptor makes fragment ownership
+                // ambiguous; never guess which title the DataNNNN files belong to.
+                stop(); status_ = Status::LoadFailed;
+                StartResult result{}; result.status = status_;
+                result.package_error = storage::StfsParseError::UnsupportedSvodLayout;
+                return result;
+            }
+            descriptor = it->path();
+        }
+        if (ec || !descriptor) {
+            stop(); status_ = Status::LoadFailed;
+            StartResult result{}; result.status = status_;
             result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
             return result;
         }
-        auto result = start_xex(*executable);
-        if (result) image_path_ = root;
-        return result;
+        return start_god_package(*descriptor, root);
     }
 
     // A GOD package is an SVOD descriptor plus its ordered DataNNNN fragments.
