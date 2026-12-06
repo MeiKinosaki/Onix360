@@ -150,7 +150,63 @@ public:
         }
 
         result = start_xex(extracted);
-        if (result.status == Status::Running) image_path_ = package;
+        if (result.status == Status::Running) {
+            const auto parsed = storage::StfsPackageParser::parse(package);
+            if (!parsed || parsed.header.volume_type != storage::StfsVolumeType::Stfs) {
+                stop();
+                status_ = Status::LoadFailed;
+                result.status = status_;
+                result.package_error = parsed ? storage::StfsParseError::UnsupportedVolumeType : parsed.error;
+            } else {
+                const auto table = storage::StfsPackageParser::read_file_table(package, parsed.header);
+                if (!table) {
+                    stop();
+                    status_ = Status::LoadFailed;
+                    result.status = status_;
+                    result.package_error = table.error;
+                } else {
+                    const auto tree = storage::StfsDirectoryTree::build(table.entries);
+                    if (!tree) {
+                        stop();
+                        status_ = Status::LoadFailed;
+                        result.status = status_;
+                        result.package_error = tree.error;
+                    } else {
+                        auto& guest_fs = kernel_runtime_.guest_file_system();
+                        bool mounted = true;
+                        for (const auto& node : tree.entries) {
+                            if (node.directory) continue;
+                            const auto& entry = table.entries[node.entry_index];
+                            const auto guest_path = std::string("game/") + node.relative_path.generic_string();
+                            if (entry.file_size == 0) {
+                                mounted = guest_fs.mount_file(guest_path, {});
+                            } else {
+                                const auto package_copy = package;
+                                const auto header_copy = parsed.header;
+                                const auto entry_copy = entry;
+                                auto reader = [package_copy, header_copy, entry_copy](
+                                    std::uint64_t offset, std::span<std::uint8_t> output) {
+                                    storage::StfsParseError read_error{};
+                                    return storage::StfsPackageParser::read_file_range(
+                                        package_copy, header_copy, entry_copy, offset, output, read_error);
+                                };
+                                mounted = guest_fs.mount_read_only_reader(
+                                    guest_path, entry.file_size, std::move(reader));
+                            }
+                            if (!mounted) break;
+                        }
+                        if (!mounted) {
+                            stop();
+                            status_ = Status::LoadFailed;
+                            result.status = status_;
+                            result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
+                        } else {
+                            image_path_ = package;
+                        }
+                    }
+                }
+            }
+        }
         std::filesystem::remove_all(staging, ec);
         return result;
     }
