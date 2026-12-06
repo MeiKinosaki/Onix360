@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -176,6 +178,110 @@ public:
         if (!walk_directory(root_block, 0, {}, 0))
             result.error = StfsParseError::InvalidDirectoryHierarchy;
         return result;
+    }
+
+    // Read one GDF file directly from the SVOD fragment stream. This avoids
+    // expanding an entire GOD title merely to obtain default.xex.
+    [[nodiscard]] static bool read_file_by_name(
+        const std::filesystem::path& package_header,
+        const std::string& requested_name,
+        std::vector<std::uint8_t>& output,
+        StfsParseError& error,
+        const std::filesystem::path& fragment_directory = {},
+        std::uint64_t maximum_file_bytes = 256ull * 1024ull * 1024ull) {
+        output.clear();
+        const auto tree = read(package_header, fragment_directory);
+        if (!tree) { error = tree.error; return false; }
+
+        const auto parsed = SvodContainer::inspect(package_header, fragment_directory);
+        if (!parsed) { error = parsed.error; return false; }
+        auto fragments = parsed.fragments;
+        if (fragments.empty()) {
+            if (parsed.layout == SvodLayout::SingleFile) {
+                fragments.push_back(package_header);
+            } else {
+                error = StfsParseError::UnsupportedSvodLayout;
+                return false;
+            }
+        }
+
+        std::string wanted = requested_name;
+        std::transform(wanted.begin(), wanted.end(), wanted.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const SvodGdfEntry* selected = nullptr;
+        for (const auto& entry : tree.entries) {
+            if (entry.directory) continue;
+            auto name = entry.name;
+            std::transform(name.begin(), name.end(), name.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (name != wanted) continue;
+            if (selected) {
+                error = StfsParseError::InvalidDirectoryEntry;
+                return false;
+            }
+            selected = &entry;
+        }
+        if (!selected || selected->size == 0 ||
+            selected->size > maximum_file_bytes ||
+            selected->size > static_cast<std::uint64_t>(
+                (std::numeric_limits<std::size_t>::max)())) {
+            error = StfsParseError::InvalidDirectoryEntry;
+            return false;
+        }
+
+        output.resize(selected->size);
+        std::uint64_t done = 0;
+        std::uint32_t block = selected->first_block;
+        while (done < selected->size) {
+            const std::uint64_t start =
+                static_cast<std::uint64_t>(parsed.start_data_block) * 2u;
+            if (block < start) {
+                output.clear(); error = StfsParseError::TruncatedHeader; return false;
+            }
+            std::uint64_t true_block = block - start;
+            if (parsed.layout == SvodLayout::EnhancedGdf) true_block += 2u;
+            std::uint64_t fragment_index = true_block / kBlocksPerFragment;
+            const std::uint64_t file_block = true_block % kBlocksPerFragment;
+            const std::uint64_t level0 = file_block / kBlocksPerLevel0 + 1u;
+            const std::uint64_t level1 = level0 / kLevel0PerLevel1 + 1u;
+            std::uint64_t offset = file_block * kBlockSize +
+                (level0 + level1) * 0x1000ull + parsed.base_offset;
+            if (offset >= kFragmentPayloadSize) {
+                ++fragment_index;
+                offset = (offset % kFragmentPayloadSize) + 0x2000ull;
+            }
+            if (fragment_index >= fragments.size()) {
+                output.clear(); error = StfsParseError::TruncatedHeader; return false;
+            }
+            const auto& fragment = fragments[static_cast<std::size_t>(fragment_index)];
+            std::error_code size_error;
+            const auto physical_size = std::filesystem::file_size(fragment, size_error);
+            if (size_error || offset >= physical_size) {
+                output.clear(); error = StfsParseError::TruncatedHeader; return false;
+            }
+            const auto amount = static_cast<std::size_t>(std::min<std::uint64_t>(
+                {static_cast<std::uint64_t>(kBlockSize),
+                 static_cast<std::uint64_t>(selected->size) - done,
+                 physical_size - offset}));
+            if (amount == 0) {
+                output.clear(); error = StfsParseError::TruncatedHeader; return false;
+            }
+            std::ifstream input(fragment, std::ios::binary);
+            if (!input) {
+                output.clear(); error = StfsParseError::CannotOpen; return false;
+            }
+            input.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+            input.read(reinterpret_cast<char*>(output.data() + done),
+                       static_cast<std::streamsize>(amount));
+            if (!input || (amount < kBlockSize &&
+                           done + amount < selected->size)) {
+                output.clear(); error = StfsParseError::TruncatedHeader; return false;
+            }
+            done += amount;
+            ++block;
+        }
+        error = StfsParseError::None;
+        return true;
     }
 
     [[nodiscard]] static bool extract(
