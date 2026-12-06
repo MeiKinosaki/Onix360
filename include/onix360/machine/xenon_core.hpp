@@ -308,7 +308,10 @@ struct XenonCore {
         const auto read_dword = [this, &ram](std::uint64_t address,
                                              std::uint32_t& value) noexcept {
             std::array<std::uint8_t, 4> bytes{};
-            if (read_guest(ram, address, bytes) != memory::MemoryResult::Ok)
+            const auto physical_address =
+                resolve_untranslated_guest_address(address);
+            if (ram.read(physical_address, bytes, memory::Access::Read) !=
+                memory::MemoryResult::Ok)
                 return false;
             value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
                     (static_cast<std::uint32_t>(bytes[1]) << 16U) |
@@ -557,6 +560,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        if (xenos_mmio_access(core, guest_address, output)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.read(alias_address, output, memory::Access::Execute) ==
