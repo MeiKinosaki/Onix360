@@ -31,6 +31,38 @@ int main() {
     const auto root_entries = fs.list_directory("");
     check(root_entries && *root_entries == std::vector<std::string>{"game"},
           "lists guest filesystem root");
+    const std::array<std::uint8_t,6> lazy_bytes{10,20,30,40,50,60};
+    check(fs.mount_read_only_reader("Game/Content/LARGE.BIN", lazy_bytes.size(),
+          [&](std::uint64_t offset, std::span<std::uint8_t> output) {
+              if (offset > lazy_bytes.size() || output.size() > lazy_bytes.size() - offset)
+                  return false;
+              std::copy_n(lazy_bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                          output.size(), output.begin());
+              return true;
+          }), "mounts lazy read-only guest backing stream");
+    const auto content_with_lazy = fs.list_directory("game/content");
+    check(content_with_lazy && *content_with_lazy ==
+          std::vector<std::string>{"data.bin", "large.bin"},
+          "enumerates lazy-backed files alongside memory-backed files");
+    check(!fs.mount_file("game/content/large.bin", initial),
+          "does not replace an existing lazy-backed file");
+    const auto lazy_handle = fs.open("GAME/CONTENT/LARGE.BIN");
+    check(lazy_handle.has_value(), "opens lazy-backed guest file case-insensitively");
+    std::array<std::uint8_t,3> lazy_part{};
+    const auto lazy_read = fs.read(*lazy_handle, lazy_part);
+    check(lazy_read && *lazy_read == 3 &&
+          lazy_part == std::array<std::uint8_t,3>{10,20,30},
+          "reads requested range from lazy backing stream");
+    check(fs.seek(*lazy_handle, -2, GuestSeekOrigin::End),
+          "seeks within lazy-backed guest file");
+    std::array<std::uint8_t,4> lazy_tail{};
+    const auto lazy_tail_read = fs.read(*lazy_handle, lazy_tail);
+    check(lazy_tail_read && *lazy_tail_read == 2 &&
+          lazy_tail[0] == 50 && lazy_tail[1] == 60,
+          "reads lazy-backed tail and stops at end of file");
+    check(!fs.write(*lazy_handle, initial),
+          "lazy-backed guest file remains read-only");
+    check(fs.close(*lazy_handle), "closes lazy-backed guest file handle");
     check(!fs.list_directory("../outside"),
           "rejects traversal in guest directory enumeration");
     check(fs.create_file("game/saves/temp.dat"),
