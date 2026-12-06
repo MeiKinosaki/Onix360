@@ -939,31 +939,50 @@ private:
 
     static void guest_nt_read_file(cpu::XenonThreadState& state, void* opaque) noexcept {
         auto& self=*static_cast<KernelRuntime*>(opaque);
-        if (!self.thread_ram_ || !self.thread_address_space_) { state.gpr[3]=0xC0000001U; return; }
-        const auto h=static_cast<std::uint32_t>(state.gpr[3]);
+        if (!self.thread_ram_ || !self.thread_address_space_) {
+            state.gpr[3]=0xC0000001U; return;
+        }
+        // NTAPI NtReadFile(FileHandle, Event, ApcRoutine, ApcContext,
+        // IoStatusBlock, Buffer, Length, ByteOffset, Key). PPC r3-r11.
+        const auto handle=static_cast<std::uint32_t>(state.gpr[3]);
         const auto iosb=static_cast<std::uint32_t>(state.gpr[7]);
         const auto buffer=static_cast<std::uint32_t>(state.gpr[8]);
         const auto length=static_cast<std::uint32_t>(state.gpr[9]);
         const auto offset_ptr=static_cast<std::uint32_t>(state.gpr[10]);
-        if (!iosb || (!buffer && length) || length>16U*1024U*1024U) { state.gpr[3]=0xC000000DU; return; }
+        if (!iosb || (!buffer && length) || length>16U*1024U*1024U) {
+            state.gpr[3]=0xC000000DU; return;
+        }
         if (offset_ptr) {
             std::array<std::uint8_t,8> ob{};
-            if (!read_guest_bytes(offset_ptr,ob,*self.thread_address_space_,*self.thread_ram_)) { state.gpr[3]=0xC000000DU; return; }
-            std::uint64_t off=0; for(auto b:ob) off=(off<<8U)|b;
-            if (off>static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()) ||
-                !self.guest_files_.seek(h,static_cast<std::int64_t>(off),storage::GuestSeekOrigin::Begin)) {
+            if (!read_guest_bytes(offset_ptr,ob,*self.thread_address_space_,*self.thread_ram_)) {
+                state.gpr[3]=0xC000000DU; return;
+            }
+            std::uint64_t offset=0;
+            for (const auto byte : ob) offset=(offset<<8U)|byte;
+            if (offset>(std::numeric_limits<std::int64_t>::max)() ||
+                !self.guest_files_.seek(handle,static_cast<std::int64_t>(offset),
+                    storage::GuestSeekOrigin::Begin)) {
                 state.gpr[3]=0xC000000DU; return;
             }
         }
-        std::vector<std::uint8_t> bytes(length);
-        const auto count=self.guest_files_.read(h,bytes);
-        if (!count || (*count && !write_guest_bytes(buffer,
+        std::vector<std::uint8_t> bytes;
+        try { bytes.resize(length); }
+        catch (...) { state.gpr[3]=0xC0000017U; return; }
+        const auto count=self.guest_files_.read(handle,bytes);
+        if (!count) { state.gpr[3]=0xC0000008U; return; }
+        if (*count && !write_guest_bytes(buffer,
             std::span<const std::uint8_t>(bytes.data(),static_cast<std::size_t>(*count)),
-            *self.thread_address_space_,*self.thread_ram_))) { state.gpr[3]=0xC0000008U; return; }
-        const auto n=*count;
-        const std::array<std::uint8_t,8> io{0,0,0,0,static_cast<std::uint8_t>(n>>24U),
-            static_cast<std::uint8_t>(n>>16U),static_cast<std::uint8_t>(n>>8U),static_cast<std::uint8_t>(n)};
-        if (!write_guest_bytes(iosb,io,*self.thread_address_space_,*self.thread_ram_)) { state.gpr[3]=0xC000000DU; return; }
+            *self.thread_address_space_,*self.thread_ram_)) {
+            state.gpr[3]=0xC000000DU; return;
+        }
+        const auto n=static_cast<std::uint32_t>(*count);
+        const std::array<std::uint8_t,8> io{
+            0,0,0,0,static_cast<std::uint8_t>(n>>24U),
+            static_cast<std::uint8_t>(n>>16U),static_cast<std::uint8_t>(n>>8U),
+            static_cast<std::uint8_t>(n)};
+        if (!write_guest_bytes(iosb,io,*self.thread_address_space_,*self.thread_ram_)) {
+            state.gpr[3]=0xC000000DU; return;
+        }
         state.gpr[3]=0U;
     }
 
