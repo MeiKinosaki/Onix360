@@ -99,8 +99,8 @@ int main() {
           packet.predicate && packet.payload.size() == 2,
           "decodes Type-3 packet and predicate bit");
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) ==
-          Pm4DecodeResult::UnsupportedPacketType,
-          "rejects unsupported Type-1 packet without consuming it");
+          Pm4DecodeResult::TruncatedPacket,
+          "rejects truncated native Type-1 packet without consuming it");
     check(cursor == 7, "cursor remains at unsupported packet");
 
     const std::array<std::uint32_t, 2> truncated{
