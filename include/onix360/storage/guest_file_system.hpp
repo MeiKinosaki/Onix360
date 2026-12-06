@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 #include <functional>
+#include <set>
 
 namespace onix360::storage {
 
@@ -26,9 +27,31 @@ public:
 
     static constexpr std::size_t maximum_mounted_files = 4096U;
 
+    [[nodiscard]] bool create_directory(std::string_view path) {
+        const auto normalized = normalize(path);
+        if (!normalized || files_.contains(*normalized) || readers_.contains(*normalized))
+            return false;
+        directories_.insert(*normalized);
+        return true;
+    }
+
+    [[nodiscard]] bool is_directory(std::string_view path) const {
+        const auto normalized = normalize(path);
+        if (!normalized) return false;
+        if (normalized->empty()) return true;
+        if (directories_.contains(*normalized)) return true;
+        const auto prefix = *normalized + "/";
+        const auto has_child = [&](const auto& mounted) {
+            const auto it = mounted.lower_bound(prefix);
+            return it != mounted.end() && it->first.starts_with(prefix);
+        };
+        return has_child(files_) || has_child(readers_);
+    }
+
     [[nodiscard]] bool create_file(std::string_view path) {
         const auto normalized = normalize(path);
         if (!normalized || files_.contains(*normalized) || readers_.contains(*normalized) ||
+            directories_.contains(*normalized) ||
             files_.size() + readers_.size() >= maximum_mounted_files) return false;
         files_.emplace(*normalized, std::vector<std::uint8_t>{});
         return true;
@@ -109,7 +132,7 @@ public:
     [[nodiscard]] bool mount_read_only_reader(
         std::string_view path, std::uint64_t size, ReadAt reader) {
         const auto normalized = normalize(path);
-        if (!normalized || !reader || files_.contains(*normalized) ||
+        if (!normalized || !reader || files_.contains(*normalized) || directories_.contains(*normalized) ||
             readers_.contains(*normalized) ||
             files_.size() + readers_.size() >= maximum_mounted_files) return false;
         readers_.emplace(*normalized, ReaderFile{size, std::move(reader)});
@@ -118,17 +141,17 @@ public:
 
     [[nodiscard]] bool contains_path(std::string_view path) const {
         const auto normalized = normalize(path);
-        return normalized && (files_.contains(*normalized) || readers_.contains(*normalized));
+        return normalized && (files_.contains(*normalized) || readers_.contains(*normalized) || is_directory(*normalized));
     }
 
     [[nodiscard]] std::optional<std::uint32_t> open(
         std::string_view path, GuestFileMode mode = GuestFileMode::ReadOnly) {
         const auto normalized = normalize(path);
-        if (!normalized || (!files_.contains(*normalized) && !readers_.contains(*normalized)) ||
+        if (!normalized || (!files_.contains(*normalized) && !readers_.contains(*normalized) && !is_directory(*normalized)) ||
             next_handle_ == std::numeric_limits<std::uint32_t>::max())
             return std::nullopt;
         const auto handle = next_handle_++;
-        open_files_.emplace(handle, OpenFile{*normalized, 0, mode});
+        open_files_.emplace(handle, OpenFile{*normalized, 0, mode, is_directory(*normalized)});
         return handle;
     }
 
@@ -136,6 +159,7 @@ public:
         std::uint32_t handle, std::span<std::uint8_t> output) {
         const auto it = open_files_.find(handle);
         if (it == open_files_.end()) return std::nullopt;
+        if (it->second.directory) return std::nullopt;
         const auto file = files_.find(it->second.path);
         if (file != files_.end()) {
             const auto start = (std::min)(it->second.position, file->second.size());
@@ -198,7 +222,7 @@ public:
     }
     [[nodiscard]] std::optional<std::uint64_t> file_size(std::uint32_t handle) const noexcept {
         const auto it = open_files_.find(handle);
-        if (it == open_files_.end()) return std::nullopt;
+        if (it == open_files_.end() || it->second.directory) return std::nullopt;
         return size_of(it->second.path);
     }
     [[nodiscard]] std::size_t mounted_file_count() const noexcept { return files_.size() + readers_.size(); }
@@ -215,6 +239,7 @@ private:
         std::string path;
         std::uint64_t position{};
         GuestFileMode mode{GuestFileMode::ReadOnly};
+        bool directory{};
     };
 
     [[nodiscard]] static std::optional<std::string> normalize(std::string_view path) {
@@ -255,6 +280,7 @@ private:
     std::uint32_t next_handle_{1};
     std::map<std::string, std::vector<std::uint8_t>> files_;
     std::map<std::string, ReaderFile> readers_;
+    std::set<std::string> directories_;
     std::map<std::uint32_t, OpenFile> open_files_;
 };
 
