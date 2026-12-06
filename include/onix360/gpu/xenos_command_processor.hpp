@@ -75,6 +75,41 @@ public:
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
 
+    // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
+    // Register values are stored as host integers; guest accesses are big-endian.
+    static constexpr std::uint32_t mmio_base = 0x7FC80000U;
+    static constexpr std::uint32_t mmio_size = 0x00020000U;
+
+    [[nodiscard]] bool read_mmio(std::uint32_t address,
+                                 std::span<std::uint8_t> output) const noexcept {
+        if (output.size() != 4U || (address & 3U) != 0U ||
+            address < mmio_base || address - mmio_base >= mmio_size)
+            return false;
+        const auto index = (address - mmio_base) / 4U;
+        if (index >= registers_.size()) return false;
+        const auto value = registers_[index];
+        output[0] = static_cast<std::uint8_t>(value >> 24U);
+        output[1] = static_cast<std::uint8_t>(value >> 16U);
+        output[2] = static_cast<std::uint8_t>(value >> 8U);
+        output[3] = static_cast<std::uint8_t>(value);
+        return true;
+    }
+
+    [[nodiscard]] bool write_mmio(std::uint32_t address,
+                                  std::span<const std::uint8_t> input) noexcept {
+        if (input.size() != 4U || (address & 3U) != 0U ||
+            address < mmio_base || address - mmio_base >= mmio_size)
+            return false;
+        const auto index = (address - mmio_base) / 4U;
+        if (index >= registers_.size()) return false;
+        registers_[index] =
+            (static_cast<std::uint32_t>(input[0]) << 24U) |
+            (static_cast<std::uint32_t>(input[1]) << 16U) |
+            (static_cast<std::uint32_t>(input[2]) << 8U) |
+            static_cast<std::uint32_t>(input[3]);
+        return true;
+    }
+
     // Executes a complete bounded stream; unsupported packets fail closed.
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream) noexcept {
         std::size_t cursor = 0;
