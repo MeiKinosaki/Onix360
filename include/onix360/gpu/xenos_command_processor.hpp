@@ -156,6 +156,10 @@ public:
 
         std::size_t packets_processed = 0;
         while (read_index != write_index) {
+            const auto available_dwords = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(write_index) + size_dwords -
+                 read_index) % size_dwords);
+            if (available_dwords == 0U) return false;
             std::uint32_t header = 0;
             const auto header_address = static_cast<std::uint64_t>(base) +
                 static_cast<std::uint64_t>(read_index) * 4U;
@@ -170,7 +174,8 @@ public:
                 return false;
             }
             if (packet_dwords > 16385U ||
-                packet_dwords > size_dwords)
+                packet_dwords > size_dwords ||
+                packet_dwords > available_dwords)
                 return false;
 
             try {
