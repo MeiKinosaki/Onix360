@@ -113,15 +113,19 @@ public:
     struct Snapshot {
         std::vector<std::uint32_t> registers;
         bool wait_pending{false};
+        XenosFramebuffer::Snapshot framebuffer;
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
-        return Snapshot{registers_, wait_pending_};
+        return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot()};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size()) return false;
+        XenosFramebuffer validated_framebuffer;
+        if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
+            return false;
         registers_ = snapshot.registers;
         wait_pending_ = snapshot.wait_pending;
-        return true;
+        return framebuffer_.restore_snapshot(snapshot.framebuffer);
     }
 
     // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
