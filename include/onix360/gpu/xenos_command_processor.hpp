@@ -109,6 +109,7 @@ public:
             std::bit_cast<float>(p[4]), std::bit_cast<float>(p[5]), p[6]);
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
+    [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
 
     // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
     // Register values are stored as host integers; guest accesses are big-endian.
