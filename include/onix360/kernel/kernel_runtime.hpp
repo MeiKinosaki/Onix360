@@ -905,7 +905,10 @@ private:
             }
         }
         if (path.starts_with("??/")) path.erase(0,3);
-        return !path.empty() && path.find("..") == std::string::npos;
+        if (path.starts_with("game/")) path.erase(0,5);
+        if (path.empty() || path.find("..") != std::string::npos) return false;
+        path.insert(0, "game/");
+        return true;
     }
 
     static void guest_nt_open_file(cpu::XenonThreadState& state, void* opaque) noexcept {
