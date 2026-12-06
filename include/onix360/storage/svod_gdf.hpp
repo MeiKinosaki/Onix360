@@ -206,7 +206,7 @@ public:
         }
 
         std::string wanted = requested_name;
-        std::replace(wanted.begin(), wanted.end(), '\\\\', '/');
+        std::replace(wanted.begin(), wanted.end(), '\\', '/');
         while (wanted.starts_with("./")) wanted.erase(0, 2);
         std::transform(wanted.begin(), wanted.end(), wanted.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
