@@ -253,34 +253,34 @@ public:
         const auto tree = read(package_header, fragment_directory, maximum_entries);
         if (!tree) { error = tree.error; return false; }
 
-        std::vector<std::pair<std::string, GuestFileSystem::ReadAt>> staged;
-        staged.reserve(tree.entries.size());
+        struct PendingFile {
+            std::string path;
+            std::uint64_t size{};
+            GuestFileSystem::ReadAt reader;
+        };
+        std::vector<PendingFile> pending;
+        pending.reserve(tree.entries.size());
         for (const auto& entry : tree.entries) {
             if (entry.directory) continue;
-            const auto path = entry.relative_path.generic_string();
-            if (entry.size == 0) {
-                staged.emplace_back(path, GuestFileSystem::ReadAt{
-                    [](std::uint64_t offset, std::span<std::uint8_t> output) {
-                        return offset == 0 && output.empty();
-                    }});
-                continue;
-            }
-            staged.emplace_back(path, make_read_at(tree.inspection, entry));
-        }
-        for (std::size_t i = 0; i < staged.size(); ++i) {
-            const auto* entry = static_cast<const SvodGdfEntry*>(nullptr);
-            (void)entry;
-            const auto found = std::find_if(tree.entries.begin(), tree.entries.end(),
-                [&](const SvodGdfEntry& candidate) {
-                    return !candidate.directory &&
-                        candidate.relative_path.generic_string() == staged[i].first;
-                });
-            if (found == tree.entries.end()) {
+            auto path = entry.relative_path.generic_string();
+            if (guest_files.contains_path(path)) {
                 error = StfsParseError::InvalidDirectoryEntry;
                 return false;
             }
-            if (!guest_files.mount_read_only_reader(staged[i].first, found->size,
-                    std::move(staged[i].second))) {
+            pending.push_back({std::move(path), entry.size,
+                make_read_at(tree.inspection, entry)});
+        }
+
+        // Validate the complete namespace before changing the live guest FS.
+        for (const auto& file : pending) {
+            if (!file.reader) {
+                error = StfsParseError::InvalidDirectoryEntry;
+                return false;
+            }
+        }
+        for (auto& file : pending) {
+            if (!guest_files.mount_read_only_reader(
+                    file.path, file.size, std::move(file.reader))) {
                 error = StfsParseError::InvalidDirectoryEntry;
                 return false;
             }
