@@ -180,6 +180,65 @@ public:
         return result;
     }
 
+    // Build a random-access reader for one already indexed GDF entry.
+    // The returned callable owns its SVOD descriptor/fragment metadata, so it
+    // remains valid after the directory walk and can back a guest file handle.
+    [[nodiscard]] static std::function<bool(std::uint64_t, std::span<std::uint8_t>)>
+    make_read_at(SvodInspection inspection, SvodGdfEntry entry) {
+        return [inspection = std::move(inspection), entry = std::move(entry)](
+            std::uint64_t requested_offset, std::span<std::uint8_t> output) -> bool {
+            if (!inspection || entry.directory || requested_offset > entry.size ||
+                output.size() > static_cast<std::uint64_t>(entry.size) - requested_offset)
+                return false;
+            std::uint64_t copied = 0;
+            while (copied < output.size()) {
+                const auto file_offset = requested_offset + copied;
+                const auto block_delta = file_offset / kBlockSize;
+                if (block_delta > 0xFFFFFFFFull - entry.first_block) return false;
+                const auto logical_block = entry.first_block +
+                    static_cast<std::uint32_t>(block_delta);
+                const auto in_block = static_cast<std::size_t>(file_offset % kBlockSize);
+                const std::uint64_t start =
+                    static_cast<std::uint64_t>(inspection.start_data_block) * 2u;
+                if (logical_block < start) return false;
+                std::uint64_t true_block = logical_block - start;
+                if (inspection.layout == SvodLayout::EnhancedGdf) true_block += 2u;
+                std::uint64_t fragment_index = true_block / kBlocksPerFragment;
+                const std::uint64_t file_block = true_block % kBlocksPerFragment;
+                const std::uint64_t level0 = file_block / kBlocksPerLevel0 + 1u;
+                const std::uint64_t level1 = level0 / kLevel0PerLevel1 + 1u;
+                std::uint64_t physical_offset = file_block * kBlockSize +
+                    (level0 + level1) * 0x1000ull + inspection.base_offset;
+                if (physical_offset >= kFragmentPayloadSize) {
+                    ++fragment_index;
+                    physical_offset = (physical_offset % kFragmentPayloadSize) + 0x2000ull;
+                }
+                if (fragment_index >= inspection.fragments.size()) return false;
+                const auto& fragment = inspection.fragments[
+                    static_cast<std::size_t>(fragment_index)];
+                std::error_code size_error;
+                const auto physical_size = std::filesystem::file_size(fragment, size_error);
+                if (size_error || physical_offset > physical_size ||
+                    in_block > physical_size - physical_offset) return false;
+                physical_offset += in_block;
+                const auto amount = static_cast<std::size_t>((std::min<std::uint64_t>)({
+                    static_cast<std::uint64_t>(output.size() - copied),
+                    static_cast<std::uint64_t>(kBlockSize - in_block),
+                    static_cast<std::uint64_t>(entry.size) - file_offset,
+                    physical_size - physical_offset}));
+                if (amount == 0) return false;
+                std::ifstream input(fragment, std::ios::binary);
+                if (!input) return false;
+                input.seekg(static_cast<std::streamoff>(physical_offset), std::ios::beg);
+                input.read(reinterpret_cast<char*>(output.data() + copied),
+                           static_cast<std::streamsize>(amount));
+                if (!input || static_cast<std::size_t>(input.gcount()) != amount) return false;
+                copied += amount;
+            }
+            return true;
+        };
+    }
+
     // Read one GDF file directly from the SVOD fragment stream. This avoids
     // expanding an entire GOD title merely to obtain default.xex.
     [[nodiscard]] static bool read_file_by_name(
