@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
