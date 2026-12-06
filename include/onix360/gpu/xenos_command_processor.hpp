@@ -25,6 +25,7 @@ struct Pm4PacketView {
     std::span<const std::uint32_t> payload{};
     std::size_t dword_count{}; // Header plus payload.
     bool one_register_write{}; // Type-0 ONE_REG_WR: repeat the same MMIO index.
+    std::uint16_t register_index2{}; // Xenos Type-1 second register index.
 };
 
 class XenosCommandProcessor {
@@ -48,6 +49,7 @@ public:
             return packet.payload.empty() && packet.dword_count == 1U;
         if (packet.dword_count != packet.payload.size() + 1U) return false;
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
+        if (packet.type == Pm4PacketType::Type1) return execute_type1(packet);
         if (packet.type != Pm4PacketType::Type3) return false;
         // Native PM4 NOP is a legal padding/no-operation packet. Its payload
         // is ignored by hardware; no framebuffer or register state is changed.
@@ -241,6 +243,19 @@ public:
         return true;
     }
 
+    // Xenos Type-1 packets carry two 11-bit register indices in the
+    // header followed by exactly two register values.
+    [[nodiscard]] bool execute_type1(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type1 || packet.predicate ||
+            packet.dword_count != 3U || packet.payload.size() != 2U ||
+            packet.register_index >= 0x800U ||
+            packet.register_index2 >= 0x800U)
+            return false;
+        registers_[packet.register_index] = packet.payload[0];
+        registers_[packet.register_index2] = packet.payload[1];
+        return true;
+    }
+
     [[nodiscard]] std::uint32_t register_value(std::uint16_t index) const noexcept {
         return index < registers_.size() ? registers_[index] : 0U;
     }
@@ -250,7 +265,21 @@ public:
         if (cursor >= stream.size()) return Pm4DecodeResult::EndOfStream;
         const std::uint32_t header = stream[cursor];
         const auto raw_type = static_cast<std::uint8_t>(header >> 30U);
-        if (raw_type == 1U) return Pm4DecodeResult::UnsupportedPacketType;
+
+        if (raw_type == 1U) {
+            // Xenos Type-1: bits 29:22 reserved, two 11-bit register
+            // indices in bits 21:11 and 10:0, then two data dwords.
+            if ((header & 0x3FC00000U) != 0U)
+                return Pm4DecodeResult::UnsupportedPacketType;
+            if (stream.size() - cursor < 3U)
+                return Pm4DecodeResult::TruncatedPacket;
+            packet = {Pm4PacketType::Type1, 0,
+                      static_cast<std::uint16_t>(header & 0x7FFU), false,
+                      stream.subspan(cursor + 1U, 2U), 3U, false,
+                      static_cast<std::uint16_t>((header >> 11U) & 0x7FFU)};
+            cursor += 3U;
+            return Pm4DecodeResult::Ok;
+        }
 
         if (raw_type == 2U) {
             // Type-2 is the one-dword NOP/padding packet. Its remaining
