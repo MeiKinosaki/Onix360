@@ -246,7 +246,7 @@ int main() {
     s.reset(0x1010U);
     s.lr = 0xABCDEF00U;
     s.ctr = 2U;
-    const std::uint32_t bclr_ctr_nonzero = (19U << 26U) | (0x02U << 21U) |
+    const std::uint32_t bclr_ctr_nonzero = (19U << 26U) | (0x10U << 21U) |
         (16U << 1U);
     check(execute(s, bclr_ctr_nonzero) == StepResult::Executed &&
           s.ctr == 1U && s.pc == 0xABCDEF00U,
@@ -260,7 +260,7 @@ int main() {
     s.reset(0x1030U);
     s.lr = 0xABCDEF00U;
     s.ctr = 5U;
-    const std::uint32_t bclrl_ctr_preserved = (19U << 26U) | (0x12U << 21U) |
+    const std::uint32_t bclrl_ctr_preserved = (19U << 26U) | (0x14U << 21U) |
         (16U << 1U) | 1U;
     check(execute(s, bclrl_ctr_preserved) == StepResult::Executed &&
           s.pc == 0xABCDEF00U && s.lr == 0x1034U && s.ctr == 5U,
