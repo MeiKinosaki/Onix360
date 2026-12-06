@@ -318,6 +318,23 @@ struct XenonCore {
                 return physical_ram.write(physical_address, bytes) ==
                     memory::MemoryResult::Ok;
             }, &ram);
+        gpu.set_physical_read(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::uint32_t& value) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                std::array<std::uint8_t, 4> bytes{};
+                if (physical_ram.read(physical_address, bytes,
+                                      memory::Access::Read) !=
+                    memory::MemoryResult::Ok)
+                    return false;
+                value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                        (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                        (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                        static_cast<std::uint32_t>(bytes[3]);
+                return true;
+            }, &ram);
     }
 
     [[nodiscard]] bool process_gpu_ring_buffer(
