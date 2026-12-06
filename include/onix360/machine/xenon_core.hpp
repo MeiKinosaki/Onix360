@@ -319,7 +319,18 @@ struct XenonCore {
                     static_cast<std::uint32_t>(bytes[3]);
             return true;
         };
-        return gpu.process_ring_buffer(read_dword);
+        const auto write_dword = [this, &ram](std::uint64_t address,
+                                              std::uint32_t value) noexcept {
+            std::array<std::uint8_t, 4> bytes{
+                static_cast<std::uint8_t>(value >> 24U),
+                static_cast<std::uint8_t>(value >> 16U),
+                static_cast<std::uint8_t>(value >> 8U),
+                static_cast<std::uint8_t>(value)};
+            const auto physical_address =
+                resolve_untranslated_guest_address(address);
+            return ram.write(physical_address, bytes) == memory::MemoryResult::Ok;
+        };
+        return gpu.process_ring_buffer(read_dword, write_dword);
     }
 
     [[nodiscard]] bool execute_gpu_command_buffer(
