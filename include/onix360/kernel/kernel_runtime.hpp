@@ -829,6 +829,31 @@ private:
         return ram.write(physical, bytes) == memory::MemoryResult::Ok;
     }
 
+    [[nodiscard]] static bool read_guest_bytes(
+        std::uint64_t guest_address, std::span<std::uint8_t> output,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        if (guest_address == 0 || output.empty()) return false;
+        const auto translated = address_space.translate_range(
+            guest_address, output.size(), memory::Access::Read, ram);
+        if (translated.result == memory::MemoryResult::Ok)
+            return ram.read(translated.physical_address, output) == memory::MemoryResult::Ok;
+        if (ram.check_access(guest_address, output.size(), memory::Access::Read) ==
+            memory::MemoryResult::Ok)
+            return ram.read(guest_address, output) == memory::MemoryResult::Ok;
+        return false;
+    }
+
+    [[nodiscard]] static bool read_guest_u32(
+        std::uint64_t address, std::uint32_t& value,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        std::array<std::uint8_t,4> b{};
+        if (!read_guest_bytes(address, b, address_space, ram)) return false;
+        value = (static_cast<std::uint32_t>(b[0]) << 24U) |
+                (static_cast<std::uint32_t>(b[1]) << 16U) |
+                (static_cast<std::uint32_t>(b[2]) << 8U) | b[3];
+        return true;
+    }
+
     [[nodiscard]] static bool write_guest_bytes(
         std::uint64_t guest_address, std::span<const std::uint8_t> bytes,
         memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
