@@ -222,6 +222,10 @@ private:
 
         core_ = XenonCore{};
         core_.attach_kernel_runtime(kernel_runtime_);
+        // Bind guest physical RAM before any title code can touch Xenos MMIO;
+        // scratch-register writeback must work for direct CPU register writes,
+        // not only after the first command-ring submission.
+        core_.bind_gpu_physical_writeback(*ram_);
         // GameSession reuses its KernelRuntime across title launches. Reset
         // per-image defaults before parsing the next XEX so a title without
         // DefaultStackSize cannot inherit the previous title's setting.
