@@ -52,7 +52,7 @@ inline constexpr std::array<ExportMetadata, 35> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x009D, "KeSetEvent", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00B0, "KeWaitForSingleObject", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00BB, "NtClose", ExportMetadataKind::Function},
-    {"xboxkrnl.exe", 0x00DE, "NtOpenFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00DF, "NtOpenFile", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00E8, "NtQueryInformationFile", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00F0, "NtReadFile", ExportMetadataKind::Function},
 }};
