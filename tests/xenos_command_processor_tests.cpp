@@ -194,5 +194,26 @@ int main() {
         (3U << 30U) | (0xE1U << 8U), 0U
     };
     check(!stream_gpu.execute_stream(unknown_stream), "rejects unknown PM4 command");
+
+    const auto gpu_snapshot = stream_gpu.capture_snapshot();
+    XenosCommandProcessor restored_gpu;
+    check(restored_gpu.restore_snapshot(gpu_snapshot),
+          "restores Xenos registers and framebuffer snapshot");
+    check(restored_gpu.framebuffer().pixels() == stream_gpu.framebuffer().pixels() &&
+          restored_gpu.framebuffer().front_buffer() ==
+              stream_gpu.framebuffer().front_buffer() &&
+          restored_gpu.framebuffer().present_count() ==
+              stream_gpu.framebuffer().present_count(),
+          "GPU save state preserves presented and working framebuffer contents");
+    auto malformed_gpu_snapshot = gpu_snapshot;
+    malformed_gpu_snapshot.registers.pop_back();
+    check(!restored_gpu.restore_snapshot(malformed_gpu_snapshot),
+          "rejects malformed GPU register snapshot");
+
+    auto malformed_framebuffer_snapshot = gpu_snapshot;
+    malformed_framebuffer_snapshot.framebuffer.width = 1920U;
+    check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
+          "rejects framebuffer snapshot with inconsistent pixel storage");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
