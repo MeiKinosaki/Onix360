@@ -21,6 +21,19 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    const std::array<std::uint32_t, 2> wait_for_idle_stream{
+        (3U << 30U) | (XenosCommandProcessor::native_pm4_wait_for_idle_opcode << 8U),
+        0x00000000U
+    };
+    check(processor.execute_stream(wait_for_idle_stream),
+          "executes native PM4 WAIT_FOR_IDLE after synchronous prior commands");
+    const std::array<std::uint32_t, 3> malformed_wait_for_idle_stream{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_for_idle_opcode << 8U),
+        0x00000000U, 0x00000000U
+    };
+    check(!processor.execute_stream(malformed_wait_for_idle_stream),
+          "rejects WAIT_FOR_IDLE packets with an invalid payload length");
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type0 && packet.register_index == 0x123U &&
           packet.payload.size() == 2 && packet.payload[0] == 0xAABBCCDDU,
