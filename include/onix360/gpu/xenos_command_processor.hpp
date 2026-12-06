@@ -281,12 +281,17 @@ public:
         const auto target = static_cast<std::uint16_t>(info & 0x1FFFU);
         const auto and_operand = packet.payload[1];
         const auto or_operand = packet.payload[2];
-        if (target >= registers_.size()) return false;
+        const auto and_register = static_cast<std::uint16_t>(and_operand & 0x1FFFU);
+        const auto or_register = static_cast<std::uint16_t>(or_operand & 0x1FFFU);
+        if (target >= registers_.size() ||
+            ((info & 0x80000000U) != 0U && and_register >= registers_.size()) ||
+            ((info & 0x40000000U) != 0U && or_register >= registers_.size()))
+            return false;
         auto value = registers_[target];
-        value &= (info & 0x80000000U)
-            ? registers_[and_operand & 0x1FFFU] : and_operand;
-        value |= (info & 0x40000000U)
-            ? registers_[or_operand & 0x1FFFU] : or_operand;
+        value &= (info & 0x80000000U) != 0U
+            ? registers_[and_register] : and_operand;
+        value |= (info & 0x40000000U) != 0U
+            ? registers_[or_register] : or_operand;
         return write_register(target, value);
     }
 
