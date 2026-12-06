@@ -246,7 +246,47 @@ public:
             return result;
         }
         result = start_xex_bytes(executable, package_header);
-        if (result) image_path_ = package_header;
+        if (!result) return result;
+
+        // Mount the complete title tree before the frontend can dispatch the
+        // first guest instruction batch. Every file is backed by its original
+        // SVOD fragments and fetched by range; no title-wide extraction or
+        // per-file RAM copy is performed.
+        const auto tree = storage::SvodGdfReader::read(
+            package_header, fragment_directory);
+        if (!tree) {
+            stop();
+            status_ = Status::LoadFailed;
+            result.status = status_;
+            result.package_error = tree.error;
+            return result;
+        }
+        for (const auto& entry : tree.entries) {
+            if (entry.directory) continue;
+            const auto guest_path = std::string("game/") +
+                entry.relative_path.generic_string();
+            if (entry.size == 0) {
+                if (!kernel_runtime_.guest_file_system().mount_file(guest_path, {})) {
+                    stop();
+                    status_ = Status::LoadFailed;
+                    result.status = status_;
+                    result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
+                    return result;
+                }
+                continue;
+            }
+            auto reader = storage::SvodGdfReader::make_read_at(
+                tree.inspection, entry);
+            if (!kernel_runtime_.guest_file_system().mount_read_only_reader(
+                    guest_path, entry.size, std::move(reader))) {
+                stop();
+                status_ = Status::LoadFailed;
+                result.status = status_;
+                result.package_error = storage::StfsParseError::InvalidDirectoryEntry;
+                return result;
+            }
+        }
+        image_path_ = package_header;
         return result;
     }
 
