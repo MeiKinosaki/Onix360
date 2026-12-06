@@ -95,6 +95,17 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A function thunk occupies 16 bytes. An import metadata slot placed
+    // inside that range must be rejected before either patch is committed.
+    const std::array overlapping_patches{
+        XexImport{"xboxkrnl.exe", 0x123, 0x320, ImportKind::Function, 0x32C}
+    };
+    if (resolver.resolve(overlapping_patches, ram) != ImportResolveError::DuplicateThunk ||
+        bytes[0x320] != 0 || bytes[0x32C] != 0) {
+        std::cerr << "Overlapping thunk and metadata slot were not rejected atomically\\n";
+        return EXIT_FAILURE;
+    }
+
     XexImportResolver invalid_registry;
     if (invalid_registry.register_export({"xboxkrnl.exe", 1, 0, ImportKind::Function})) {
         std::cerr << "Zero guest address was accepted as an export\n";
@@ -137,6 +148,23 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A guest page without write permission must not be patched even
+    // when the physical backing memory itself is writable.
+    if (address_space.map_page(0x20000, 0x2000, 5) !=
+        onix360::memory::MemoryResult::Ok) {
+        std::cerr << "Could not install read/execute-only import mapping\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array read_only_import{
+        XexImport{"xboxkrnl.exe", 0x123, 0x20020, ImportKind::Function, 0x20000}
+    };
+    if (resolver.resolve_virtual(read_only_import, address_space, ram) !=
+            ImportResolveError::TranslationFailed ||
+        bytes[0x2020] != 0 || bytes[0x2000] != 0) {
+        std::cerr << "Read-only guest import page was modified\\n";
+        return EXIT_FAILURE;
+    }
+
     const std::array virtual_late_failure{
         XexImport{"xboxkrnl.exe", 0x123, 0x10240, ImportKind::Function, 0x10260},
         XexImport{"xboxkrnl.exe", 0x123, 0x30000, ImportKind::Function, 0x10280}
@@ -147,5 +175,23 @@ int main() {
         std::cerr << "Unmapped later import caused a partial virtual patch\\n";
         return EXIT_FAILURE;
     }
+    // Different guest virtual pages may alias the same physical page.
+    // Duplicate patch detection must therefore run after MMU translation.
+    if (address_space.map_page(0x30000, 0x1000, 7) !=
+        onix360::memory::MemoryResult::Ok) {
+        std::cerr << "Could not install aliased guest mapping\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array aliased_virtual_imports{
+        XexImport{"xboxkrnl.exe", 0x123, 0x10280, ImportKind::Function, 0x102A0},
+        XexImport{"xboxkrnl.exe", 0x123, 0x30280, ImportKind::Function, 0x302C0}
+    };
+    if (resolver.resolve_virtual(aliased_virtual_imports, address_space, ram) !=
+            ImportResolveError::DuplicateThunk ||
+        bytes[0x1280] != 0 || bytes[0x12A0] != 0) {
+        std::cerr << "Aliased virtual import patches were not rejected atomically\\n";
+        return EXIT_FAILURE;
+    }
+
     return EXIT_SUCCESS;
 }

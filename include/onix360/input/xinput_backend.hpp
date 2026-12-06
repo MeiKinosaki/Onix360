@@ -42,6 +42,21 @@ public:
         return true;
     }
 
+    // Drives the physical controller motors from the guest XInput API.
+    [[nodiscard]] bool set_vibration(unsigned user_index, std::uint16_t left,
+                                     std::uint16_t right) const noexcept {
+#ifdef _WIN32
+        if (user_index >= XUSER_MAX_COUNT) return false;
+        XINPUT_VIBRATION vibration{};
+        vibration.wLeftMotorSpeed = left;
+        vibration.wRightMotorSpeed = right;
+        return XInputSetState(user_index, &vibration) == ERROR_SUCCESS;
+#else
+        (void)user_index; (void)left; (void)right;
+        return false;
+#endif
+    }
+
     [[nodiscard]] bool poll(ControllerState& output, unsigned user_index = 0,
                             std::uint32_t* packet_number = nullptr) const noexcept {
 #ifdef _WIN32

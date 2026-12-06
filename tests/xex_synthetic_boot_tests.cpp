@@ -1,4 +1,5 @@
 #include "onix360/machine/xenon_core.hpp"
+#include "onix360/machine/game_session.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/crypto/sha1.hpp"
 
@@ -34,35 +35,39 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe() {
     put16(image, coff + 2, 1); put16(image, coff + 16, 224);
     put16(image, optional, 0x010B); put32(image, optional + 16, 0x1000);
     put32(image, optional + 28, 0x82000000); put32(image, optional + 32, 0x1000);
-    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x2000);
+    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x2000); put32(image, optional + 72, 0x10000);
+    put32(image, optional + 76, 0x1000);
     put32(image, optional + 60, 0x200); put16(image, optional + 68, 14);
     put32(image, optional + 92, 16);
     image[section] = '.'; image[section + 1] = 't'; image[section + 2] = 'e';
     image[section + 3] = 'x'; image[section + 4] = 't';
-    put32(image, section + 8, 0x100); put32(image, section + 12, 0x1000);
+    put32(image, section + 8, 0x200); put32(image, section + 12, 0x1000);
     put32(image, section + 16, 0x200); put32(image, section + 20, static_cast<std::uint32_t>(raw));
-    put32(image, section + 36, 0x60000020);
+    put32(image, section + 36, 0xE0000020); // writable executable synthetic test page
     // XEX import records used by the loader-to-kernel integration test.
     // They are included before page hashing so the synthetic image remains
     // integrity-valid when loaded through the production path.
     put_be32(image, raw + 0x40, 0x00000123U); // type 0: descriptor, ordinal 0x123
     put_be32(image, raw + 0x44, 0x01000123U); // type 1: callable thunk, same ordinal
-    // Synthetic PPC payload: ADDI r3,0,42; ADDI r4,0,7; STW r3,0x20(0); LWZ r5,0x20(0).
-    put_be32(image, raw, 0x3860002AU);
-    put_be32(image, raw + 4U, 0x38800007U);
-    put_be32(image, raw + 8U, 0x90600020U);
-    put_be32(image, raw + 12U, 0x80A00020U);
-    put_be32(image, raw + 16U, 0x38000042U); // li r0, 0x42
-    put_be32(image, raw + 20U, 0x44000002U); // sc -> host-backed test service
+    // Synthetic PPC payload: LIS r6,0x8200; initialize r3/r4; STW/LWZ through
+    // the mapped guest image page; then invoke the development test service.
+    put_be32(image, raw, 0x3CC08200U);       // lis r6, 0x8200
+    put_be32(image, raw + 4U, 0x3860002AU);  // li r3, 42
+    put_be32(image, raw + 8U, 0x38800007U);  // li r4, 7
+    put_be32(image, raw + 12U, 0x90661100U); // stw r3, 0x1100(r6)
+    put_be32(image, raw + 16U, 0x80A61100U); // lwz r5, 0x1100(r6)
+    put_be32(image, raw + 20U, 0x38000042U); // li r0, 0x42
+    put_be32(image, raw + 24U, 0x44000002U); // sc -> host-backed test service
     return image;
 }
 std::vector<std::uint8_t> make_synthetic_xex2(const std::vector<std::uint8_t>& pe) {
     constexpr std::size_t format_info = 0x80, security_info = 0x100, pe_offset = 0x300;
     std::vector<std::uint8_t> xex(pe_offset + pe.size(), 0);
     xex[0] = 'X'; xex[1] = 'E'; xex[2] = 'X'; xex[3] = '2';
-    put_be32(xex, 8, pe_offset); put_be32(xex, 16, security_info); put_be32(xex, 20, 2);
+    put_be32(xex, 8, pe_offset); put_be32(xex, 16, security_info); put_be32(xex, 20, 3);
     put_be32(xex, 24, 0x00010100); put_be32(xex, 28, 0x82001000);
     put_be32(xex, 32, 0x000003FF); put_be32(xex, 36, format_info);
+    put_be32(xex, 40, 0x00020200); put_be32(xex, 44, 0x00020000); // XEX DefaultStackSize
     put_be32(xex, format_info, 8);
     put_be32(xex, security_info, 0x184 + 24);
     put_be32(xex, security_info + 4, static_cast<std::uint32_t>(pe.size()));
@@ -102,10 +107,12 @@ int main() {
         complete_image.bytes.size() != xex_bytes.size() ||
         complete_image.security.image_size != pe.size() ||
         complete_image.format.compression != xex::XexCompression::None) {
-        std::cerr << "Complete synthetic XEX2 read/SecurityInfo parse failed\\n";
+        std::cerr << "Complete synthetic XEX2 read/SecurityInfo parse failed\n";
         return EXIT_FAILURE;
     }
-    if (!inspected || inspected.plan.entry_point != 0x82001000) {
+    if (!inspected || inspected.plan.entry_point != 0x82001000 ||
+        !complete_image.header.has_default_stack_size ||
+        complete_image.header.default_stack_size != 0x00020000U) {
         std::cerr << "Synthetic XEX2 header inspection failed\n"; return EXIT_FAILURE;
     }
     xex::Header header{};
@@ -127,18 +134,26 @@ int main() {
         std::cerr << "Synthetic XEX2 integrity validation or PE mapping failed\n";
         return EXIT_FAILURE;
     }
+    if (validated->stack_reserve_size() != 0x10000U ||
+        validated->stack_commit_size() != 0x1000U ||
+        !validated->has_default_stack_size() ||
+        validated->default_stack_size() != 0x00020000U) {
+        std::cerr << "Validated XEX did not preserve PE32 stack sizing metadata\n";
+        return EXIT_FAILURE;
+    }
     machine::XenonCore core;
-    if (core.start_xex(*validated, ram) != machine::LaunchResult::Started) {
+    if (core.map_validated_xex(*validated) != memory::MemoryResult::Ok ||
+        core.start_xex(*validated, ram) != machine::LaunchResult::Started) {
         std::cerr << "XenonCore rejected the loader-validated synthetic XEX2\n";
         return EXIT_FAILURE;
     }
-    const auto first_batch = core.run(ram, 2);
-    if (first_batch.instructions_executed != 2 ||
+    const auto first_batch = core.run(ram, 3);
+    if (first_batch.instructions_executed != 3 ||
         !first_batch.instruction_limit_reached ||
         first_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[3] != 42 || core.state.gpr[4] != 7 ||
-        core.state.pc != validated->entry_point() + 8) {
-        std::cerr << "Bounded Xenon batch did not execute first two XEX instructions\\n";
+        core.state.pc != validated->guest_entry_point() + 12) {
+        std::cerr << "Bounded Xenon batch did not execute first two XEX instructions\n";
         return EXIT_FAILURE;
     }
     const auto resumed_batch = core.run(ram, 2);
@@ -146,8 +161,8 @@ int main() {
         !resumed_batch.instruction_limit_reached ||
         resumed_batch.stop_reason != machine::RunResult::Executed ||
         core.state.gpr[5] != 42 ||
-        core.state.pc != validated->entry_point() + 16) {
-        std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload\\n";
+        core.state.pc != validated->guest_entry_point() + 20) {
+        std::cerr << "Resumed Xenon batch did not complete synthetic XEX payload: executed=" << resumed_batch.instructions_executed << " limit=" << resumed_batch.instruction_limit_reached << " reason=" << static_cast<int>(resumed_batch.stop_reason) << " r5=" << core.state.gpr[5] << " pc=0x" << std::hex << core.state.pc << " expected=0x" << (validated->guest_entry_point() + 20) << std::dec << "\n";
         return EXIT_FAILURE;
     }
     // Launch the same validated image through its guest virtual entry.
@@ -161,21 +176,21 @@ int main() {
         mmu_core.map_guest_page(0x00000000, 0x6000, 7) != memory::MemoryResult::Ok ||
         mmu_core.start_xex(*validated, ram) != machine::LaunchResult::Started ||
         mmu_core.state.pc != validated->guest_entry_point()) {
-        std::cerr << "Automatic PE-section MMU mapping or XEX entry validation failed\\n";
+        std::cerr << "Automatic PE-section MMU mapping or XEX entry validation failed\n";
         return EXIT_FAILURE;
     }
-    const auto mmu_batch = mmu_core.run(ram, 4);
-    if (mmu_batch.instructions_executed != 4 || core.state.gpr[3] != 42 ||
+    const auto mmu_batch = mmu_core.run(ram, 5);
+    if (mmu_batch.instructions_executed != 5 || core.state.gpr[3] != 42 ||
         mmu_core.state.gpr[3] != 42 || mmu_core.state.gpr[4] != 7 ||
-        mmu_core.state.gpr[5] != 42 || mmu_core.state.pc != 0x82001010) {
-        std::cerr << "MMU-backed XEX code/data execution failed\\n";
+        mmu_core.state.gpr[5] != 42 || mmu_core.state.pc != 0x82001014) {
+        std::cerr << "MMU-backed XEX code/data execution failed\n";
         return EXIT_FAILURE;
     }
     const auto kernel_batch = mmu_core.run(ram, 2);
     if (kernel_batch.instructions_executed != 2 ||
         mmu_core.state.gpr[3] != 0xBEEFU ||
-        mmu_core.state.pc != 0x82001018) {
-        std::cerr << "XEX guest system-call dispatch failed\\n";
+        mmu_core.state.pc != 0x8200101C) {
+        std::cerr << "XEX guest system-call dispatch failed\n";
         return EXIT_FAILURE;
     }
     // Verify guest data translation independently across the same address space.
@@ -184,7 +199,7 @@ int main() {
     if (mmu_core.write_guest(ram, 0x24, guest_data) != memory::MemoryResult::Ok ||
         mmu_core.read_guest(ram, 0x24, guest_readback) != memory::MemoryResult::Ok ||
         guest_readback != guest_data) {
-        std::cerr << "Guest virtual data read/write translation failed\\n";
+        std::cerr << "Guest virtual data read/write translation failed\n";
         return EXIT_FAILURE;
     }
 
@@ -202,7 +217,7 @@ int main() {
         !mmu_core.execute_gpu_command_buffer(ram, 0x82004000, 4) ||
         mmu_core.gpu.framebuffer().present_count() != 1 ||
         mmu_core.gpu.framebuffer().pixels().front() != 0xFF336699U) {
-        std::cerr << "MMU-backed guest PM4 clear/present bridge failed\\n";
+        std::cerr << "MMU-backed guest PM4 clear/present bridge failed\n";
         return EXIT_FAILURE;
     }
     // End-to-end production loader integration: XEX type-0/type-1
@@ -211,12 +226,13 @@ int main() {
     // XenonCore at the guest thunk PC.
     memory::PhysicalMemory import_ram(0x10000);
     kernel::KernelRuntime import_kernel;
-    memory::AddressSpace import_address_space;
+    machine::XenonCore import_core;
+    import_core.attach_kernel_runtime(import_kernel);
     constexpr std::uint16_t import_ordinal = 0x0123U;
     constexpr std::uint16_t import_service_id = 0x0043U;
     if (!import_kernel.register_function_export("xboxkrnl.exe", import_ordinal,
             import_service_id, 0x1000U, &synthetic_kernel_service, import_ram)) {
-        std::cerr << "Could not register synthetic production kernel export\\n";
+        std::cerr << "Could not register synthetic production kernel export\n";
         return EXIT_FAILURE;
     }
     auto import_image = complete_image;
@@ -226,18 +242,19 @@ int main() {
     import_library.import_count = 2;
     import_library.import_thunks = {0x82001040U, 0x82001044U};
     import_image.imports.libraries.push_back(std::move(import_library));
+    // Mirror GameSession: load_validated commits the import-bearing image
+    // mappings directly into the core's own address space. The session then
+    // enables the MMU and starts the guest entry without a second map pass.
     const auto import_validated = xex::XexImageLoader::load_validated(
         import_image, import_ram, 0x2000U, 0x82000000U,
-        crypto::XexKeySet::Retail, &import_kernel, &import_address_space);
+        crypto::XexKeySet::Retail, &import_kernel, &import_core.address_space);
     if (!import_validated) {
-        std::cerr << "Production XEX loader failed to resolve synthetic imports\\n";
+        std::cerr << "Production XEX loader failed to resolve synthetic imports\n";
         return EXIT_FAILURE;
     }
-    machine::XenonCore import_core;
-    import_core.attach_kernel_runtime(import_kernel);
-    if (import_core.map_validated_xex(*import_validated) != memory::MemoryResult::Ok ||
-        import_core.start_xex(*import_validated, import_ram) != machine::LaunchResult::Started) {
-        std::cerr << "Validated import-bearing XEX could not be installed\\n";
+    import_core.mmu_enabled = true;
+    if (import_core.start_xex(*import_validated, import_ram) != machine::LaunchResult::Started) {
+        std::cerr << "Validated import-bearing XEX could not be installed through session MMU path\n";
         return EXIT_FAILURE;
     }
     std::array<std::uint8_t, 4> patched_descriptor{};
@@ -247,7 +264,7 @@ int main() {
         patched_descriptor != std::array<std::uint8_t,4>{0xDE,0xAD,0xC0,0xDE} ||
         patched_thunk != std::array<std::uint8_t,8>{
             0x44,0x00,0x00,0x42, 0x4E,0x80,0x00,0x20}) {
-        std::cerr << "Production loader did not patch the XEX import descriptor/thunk\\n";
+        std::cerr << "Production loader did not patch the XEX import descriptor/thunk\n";
         return EXIT_FAILURE;
     }
     import_core.state.reset(0x82001044U);
@@ -257,7 +274,7 @@ int main() {
         import_core.state.pc != 0x82001048U ||
         import_core.step(import_ram) != machine::RunResult::Executed ||
         import_core.state.pc != 0x82000200U) {
-        std::cerr << "Loader-resolved XEX import did not dispatch and return\\n";
+        std::cerr << "Loader-resolved XEX import did not dispatch and return\n";
         return EXIT_FAILURE;
     }
 
@@ -281,9 +298,65 @@ int main() {
             crypto::XexKeySet::Retail, &rejected_kernel,
             &rejected_address_space).has_value() ||
         rejected_address_space.has_page_mapping(0x82001000U)) {
-        std::cerr << "Unknown XEX kernel import was accepted or leaked MMU mappings\\n";
+        std::cerr << "Unknown XEX kernel import was accepted or leaked MMU mappings\n";
         return EXIT_FAILURE;
     }
+
+    // Exercise the actual GameSession launch path, including its 512 MiB
+    // guest RAM ownership, validated loader mapping, initial guest-thread
+    // adoption, scheduler gate, and first bounded CPU batch. This is a
+    // synthetic executable test, not a claim of commercial-game compatibility.
+    machine::GameSession session;
+    const auto session_start = session.start_xex_bytes(
+        xex_bytes, "synthetic-session-test.xex");
+    if (!session_start || session.status() != machine::GameSession::Status::Running ||
+        !session.core().guest_scheduler_enabled ||
+        session.core().state.pc != 0x82001000U ||
+        session.core().state.gpr[1] == 0U ||
+        (session.core().state.gpr[1] & 15U) != 0U ||
+        !session.core().address_space.has_page_mapping(
+            (session.core().state.gpr[1] - 16U) & ~0xFFFULL)) {
+        std::cerr << "GameSession failed to launch the validated synthetic XEX"
+                  << " status=" << static_cast<int>(session_start.status)
+                  << " load_error=" << static_cast<int>(session_start.load_error)
+                  << " launch_result=" << static_cast<int>(session_start.launch_result)
+                  << " diagnostic=" << static_cast<int>(session_start.diagnostics.error)
+                  << " pc=0x" << std::hex << session.core().state.pc << std::dec
+                  << " r1=0x" << std::hex << session.core().state.gpr[1] << std::dec
+                  << "\\n";
+        return EXIT_FAILURE;
+    }
+    const auto session_batch = session.run_batch(5);
+    if (session_batch.instructions_executed != 5 ||
+        !session_batch.instruction_limit_reached ||
+        session_batch.stop_reason != machine::RunResult::Executed ||
+        session_batch.instruction_pc != 0x82001010U ||
+        session_batch.instruction_word != 0x80A61100U ||
+        session_batch.guest_pc != 0x82001014U ||
+        session.core().state.gpr[3] != 42U ||
+        session.core().state.gpr[4] != 7U ||
+        session.core().state.gpr[5] != 42U ||
+        session.core().state.pc != 0x82001014U ||
+        session.status() != machine::GameSession::Status::Running) {
+        std::cerr << "GameSession did not execute arithmetic and guest memory instructions\\n";
+        return EXIT_FAILURE;
+    }
+    // An unhandled development syscall is delivered as a guest program
+    // exception. GameSession must remain Running so a mapped guest handler
+    // can execute on a subsequent batch; delivery alone is not title exit.
+    const auto exception_batch = session.run_batch(2);
+    if (exception_batch.stop_reason != machine::RunResult::ExceptionTaken ||
+        exception_batch.instruction_pc != 0x82001018U ||
+        exception_batch.instruction_word != 0x44000002U ||
+        exception_batch.guest_pc != 0xC00U ||
+        exception_batch.exception_vector != 0xC00U ||
+        session.status() != machine::GameSession::Status::Running ||
+        !session.core().state.exception_pending ||
+        session.core().state.pc != 0xC00U) {
+        std::cerr << "GameSession treated a delivered guest exception as title termination\\n";
+        return EXIT_FAILURE;
+    }
+    session.stop();
 
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;

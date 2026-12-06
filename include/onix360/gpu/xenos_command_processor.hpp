@@ -24,12 +24,38 @@ struct Pm4PacketView {
     bool predicate{};
     std::span<const std::uint32_t> payload{};
     std::size_t dword_count{}; // Header plus payload.
+    bool one_register_write{}; // Type-0 ONE_REG_WR: repeat the same MMIO index.
+    std::uint16_t register_index2{}; // Xenos Type-1 second register index.
 };
 
 class XenosCommandProcessor {
 public:
+    using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
+    using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
+    void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
+        physical_writeback_ = callback;
+        physical_writeback_context_ = context;
+    }
+    void set_physical_read(PhysicalRead callback, void* context) noexcept {
+        physical_read_ = callback;
+        physical_read_context_ = context;
+    }
+    void clear_physical_writeback() noexcept {
+        physical_writeback_ = nullptr;
+        physical_writeback_context_ = nullptr;
+        physical_read_ = nullptr;
+        physical_read_context_ = nullptr;
+        wait_pending_ = false;
+    }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
+    static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
+    static constexpr std::uint8_t native_pm4_set_constant_opcode = 0x2DU;
+    static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
+    static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
+    static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
+    static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
+    static constexpr std::uint8_t native_pm4_wait_for_idle_opcode = 0x26U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -38,9 +64,35 @@ public:
         return framebuffer_.resize(width, height);
     }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
+        // Predicated PM4 execution depends on GPU predicate state. Until that
+        // state is modeled, fail closed instead of executing commands whose
+        // condition has not been evaluated.
+        if (packet.predicate) return false;
+        if (packet.type == Pm4PacketType::Type2)
+            return packet.payload.empty() && packet.dword_count == 1U;
+        if (packet.dword_count != packet.payload.size() + 1U) return false;
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
-        if (packet.type == Pm4PacketType::Type2) return packet.payload.empty();
+        if (packet.type == Pm4PacketType::Type1) return execute_type1(packet);
         if (packet.type != Pm4PacketType::Type3) return false;
+        // Native PM4 NOP is a legal padding/no-operation packet. Its payload
+        // is ignored by hardware; no framebuffer or register state is changed.
+        if (packet.opcode == native_pm4_nop_opcode) return true;
+        // The CP processes commands synchronously for now, so WAIT_FOR_IDLE
+        // completes after all preceding packets have returned. Xenia consumes
+        // one payload DWORD for this native opcode.
+        if (packet.opcode == native_pm4_wait_for_idle_opcode)
+            return packet.payload.size() == 1U;
+        // Native Xenos PM4_SET_CONSTANT / PM4_SET_CONSTANT2. These packets
+        // populate the GPU register/constant banks and are required before
+        // shader and draw state can be consumed.
+        if (packet.opcode == native_pm4_set_constant_opcode)
+            return execute_set_constant(packet, false);
+        if (packet.opcode == native_pm4_set_constant2_opcode)
+            return execute_set_constant(packet, true);
+        if (packet.opcode == native_pm4_mem_write_opcode)
+            return execute_mem_write(packet);
+        if (packet.opcode == native_pm4_reg_rmw_opcode)
+            return execute_reg_rmw(packet);
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
             return true;
@@ -63,6 +115,187 @@ public:
             std::bit_cast<float>(p[4]), std::bit_cast<float>(p[5]), p[6]);
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
+    [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    struct Snapshot {
+        std::vector<std::uint32_t> registers;
+        bool wait_pending{false};
+        XenosFramebuffer::Snapshot framebuffer;
+    };
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot()};
+    }
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.registers.size() != registers_.size()) return false;
+        XenosFramebuffer validated_framebuffer;
+        if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
+            return false;
+        registers_ = snapshot.registers;
+        wait_pending_ = snapshot.wait_pending;
+        return framebuffer_.restore_snapshot(snapshot.framebuffer);
+    }
+
+    // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
+    // Register values are stored as host integers; guest accesses are big-endian.
+    static constexpr std::uint32_t mmio_base = 0x7FC80000U;
+    static constexpr std::uint32_t mmio_size = 0x00020000U;
+
+    [[nodiscard]] bool read_mmio(std::uint32_t address,
+                                 std::span<std::uint8_t> output) const noexcept {
+        if (output.empty() || output.size() > 4U ||
+            address < mmio_base || address - mmio_base >= mmio_size ||
+            (address & 3U) + output.size() > 4U)
+            return false;
+        const auto index = (address - mmio_base) / 4U;
+        if (index >= registers_.size()) return false;
+        const auto value = registers_[index];
+        const auto byte_offset = address & 3U;
+        for (std::size_t i = 0; i < output.size(); ++i) {
+            const auto shift = 24U - static_cast<unsigned>(byte_offset + i) * 8U;
+            output[i] = static_cast<std::uint8_t>(value >> shift);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool write_mmio(std::uint32_t address,
+                                  std::span<const std::uint8_t> input) noexcept {
+        if (input.empty() || input.size() > 4U ||
+            address < mmio_base || address - mmio_base >= mmio_size ||
+            (address & 3U) + input.size() > 4U)
+            return false;
+        const auto index = (address - mmio_base) / 4U;
+        if (index >= registers_.size()) return false;
+        auto value = registers_[index];
+        const auto byte_offset = address & 3U;
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            const auto shift = 24U - static_cast<unsigned>(byte_offset + i) * 8U;
+            const auto mask = static_cast<std::uint32_t>(0xFFU) << shift;
+            value = (value & ~mask) |
+                (static_cast<std::uint32_t>(input[i]) << shift);
+        }
+        return write_register(static_cast<std::uint16_t>(index), value);
+    }
+
+    static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
+    static constexpr std::uint16_t cp_rb_cntl_index = 0x01C1U;
+    static constexpr std::uint16_t cp_rb_rptr_addr_index = 0x01C3U;
+    static constexpr std::uint16_t cp_rb_rptr_index = 0x01C4U;
+    static constexpr std::uint16_t cp_rb_wptr_index = 0x01C5U;
+
+    [[nodiscard]] std::uint32_t ring_buffer_base() const noexcept {
+        return registers_[cp_rb_base_index] & 0xFFFFFFFCU;
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_size_dwords() const noexcept {
+        const auto size_log2 = registers_[cp_rb_cntl_index] & 0x3FU;
+        if (size_log2 <= 1U) return 8U;
+        if (size_log2 > 22U) return 1U << 23U;
+        return 1U << (size_log2 + 1U);
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_read_pointer_address() const noexcept {
+        return registers_[cp_rb_rptr_addr_index] & 0xFFFFFFFCU;
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_read_pointer() const noexcept {
+        return registers_[cp_rb_rptr_index];
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_write_pointer() const noexcept {
+        return registers_[cp_rb_wptr_index];
+    }
+    void set_ring_buffer_read_pointer(std::uint32_t value) noexcept {
+        registers_[cp_rb_rptr_index] = value;
+    }
+
+    // Consume complete PM4 packets from the guest ring. The caller supplies
+    // physical-memory reads; the read pointer advances only after a packet
+    // has been decoded and accepted by the command processor.
+    template <typename ReadDword, typename WriteDword>
+    [[nodiscard]] bool process_ring_buffer(ReadDword&& read_dword,
+                                           WriteDword&& write_dword) noexcept {
+        const auto size_dwords = ring_buffer_size_dwords();
+        const auto base = ring_buffer_base();
+        auto read_index = ring_buffer_read_pointer();
+        const auto write_index = ring_buffer_write_pointer();
+        if (base == 0U || size_dwords < 8U ||
+            read_index >= size_dwords || write_index >= size_dwords)
+            return false;
+
+        std::size_t packets_processed = 0;
+        while (read_index != write_index) {
+            const auto available_dwords = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(write_index) + size_dwords -
+                 read_index) % size_dwords);
+            if (available_dwords == 0U) return false;
+            std::uint32_t header = 0;
+            const auto header_address = static_cast<std::uint64_t>(base) +
+                static_cast<std::uint64_t>(read_index) * 4U;
+            if (!read_dword(header_address, header)) return false;
+
+            const auto raw_type = static_cast<std::uint8_t>(header >> 30U);
+            std::size_t packet_dwords = 1U;
+            if (raw_type == 0U || raw_type == 3U) {
+                packet_dwords = static_cast<std::size_t>(
+                    (header >> 16U) & 0x3FFFU) + 2U;
+            } else if (raw_type == 1U) {
+                // Xenos Type-1 has a fixed three-dword layout: header and
+                // two register values. Keep it distinct from Type-0/Type-3,
+                // whose payload length is encoded in the header.
+                packet_dwords = 3U;
+            } else if (raw_type != 2U) {
+                return false;
+            }
+            if (packet_dwords > 16385U ||
+                packet_dwords > size_dwords ||
+                packet_dwords > available_dwords)
+                return false;
+
+            try {
+                ring_scratch_.resize(packet_dwords);
+            } catch (...) {
+                return false;
+            }
+            for (std::size_t i = 0; i < packet_dwords; ++i) {
+                const auto ring_index =
+                    (static_cast<std::uint64_t>(read_index) + i) % size_dwords;
+                const auto address = static_cast<std::uint64_t>(base) +
+                    ring_index * 4U;
+                if (!read_dword(address, ring_scratch_[i])) return false;
+            }
+            Pm4PacketView ring_packet{};
+            std::size_t packet_cursor = 0;
+            const auto packet_decode = decode_one(ring_scratch_, packet_cursor, ring_packet);
+            if (packet_decode != Pm4DecodeResult::Ok) return false;
+            if (ring_packet.type == Pm4PacketType::Type3 &&
+                ring_packet.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto wait_result = evaluate_wait_reg_mem(ring_packet, read_dword, matched);
+                if (wait_result == WaitResult::Error) return false;
+                if (!matched) {
+                    // Keep RPTR on the WAIT packet. The guest may continue
+                    // updating memory/registers; the next GPU scheduler tick
+                    // re-evaluates it without blocking the host thread.
+                    wait_pending_ = true;
+                    const auto pending_writeback = ring_buffer_read_pointer_address();
+                    if (pending_writeback != 0U &&
+                        !write_dword(pending_writeback, read_index))
+                        return false;
+                    return true;
+                }
+                wait_pending_ = false;
+            } else {
+                if (!execute_stream(ring_scratch_)) return false;
+                wait_pending_ = false;
+            }
+
+            read_index = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(read_index) + packet_dwords) %
+                size_dwords);
+            set_ring_buffer_read_pointer(read_index);
+            if (++packets_processed >= 65536U) return false;
+        }
+        const auto writeback_address = ring_buffer_read_pointer_address();
+        if (writeback_address != 0U &&
+            !write_dword(writeback_address, read_index))
+            return false;
+        return true;
+    }
 
     // Executes a complete bounded stream; unsupported packets fail closed.
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream) noexcept {
@@ -75,17 +308,183 @@ public:
         return true;
     }
 
+    enum class WaitResult : std::uint8_t { Satisfied, Pending, Error };
+
+    template <typename ReadDword>
+    [[nodiscard]] WaitResult evaluate_wait_reg_mem(
+        const Pm4PacketView& packet, ReadDword&& read_dword,
+        bool& matched) const noexcept {
+        matched = false;
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.opcode != native_pm4_wait_reg_mem_opcode ||
+            packet.payload.size() != 5U)
+            return WaitResult::Error;
+        const auto wait_info = packet.payload[0];
+        const auto poll_address = packet.payload[1];
+        const auto reference = packet.payload[2];
+        const auto mask = packet.payload[3];
+        const auto memory_space = (wait_info & 0x10U) != 0U;
+        std::uint32_t value = 0U;
+        if (memory_space) {
+            if (!physical_read_) return WaitResult::Error;
+            const auto aligned_address = poll_address & ~0x3U;
+            if (!physical_read_(physical_read_context_, aligned_address, value))
+                return WaitResult::Error;
+            // Xenos encodes the GPU memory endian mode in address[1:0].
+            switch (poll_address & 0x3U) {
+                case 0U: break; // Endian::kNone
+                case 1U: // Endian::k8in16
+                    value = ((value & 0x00FF00FFU) << 8U) |
+                            ((value & 0xFF00FF00U) >> 8U);
+                    break;
+                case 2U: // Endian::k8in32
+                    value = ((value & 0x000000FFU) << 24U) |
+                            ((value & 0x0000FF00U) << 8U) |
+                            ((value & 0x00FF0000U) >> 8U) |
+                            ((value & 0xFF000000U) >> 24U);
+                    break;
+                case 3U: // Endian::k16in32
+                    value = (value << 16U) | (value >> 16U);
+                    break;
+            }
+        } else {
+            if (poll_address >= registers_.size()) return WaitResult::Error;
+            value = registers_[poll_address];
+        }
+        switch (wait_info & 0x7U) {
+            case 0U: matched = false; break; // Never.
+            case 1U: matched = (value & mask) < reference; break;
+            case 2U: matched = (value & mask) <= reference; break;
+            case 3U: matched = (value & mask) == reference; break;
+            case 4U: matched = (value & mask) != reference; break;
+            case 5U: matched = (value & mask) >= reference; break;
+            case 6U: matched = (value & mask) > reference; break;
+            case 7U: matched = true; break; // Always.
+        }
+        return matched ? WaitResult::Satisfied : WaitResult::Pending;
+    }
+
     // Type-0 packets write consecutive MMIO registers. The register file is
     // intentionally a bounded software model; device-specific side effects
     // are added only when their Xenos register semantics are implemented.
-    [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
-        if (packet.type != Pm4PacketType::Type0 || packet.payload.empty() ||
-            packet.register_index >= registers_.size() ||
-            packet.payload.size() > registers_.size() - packet.register_index)
+    [[nodiscard]] bool execute_mem_write(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() < 2U || !physical_writeback_)
             return false;
-        for (std::size_t i = 0; i < packet.payload.size(); ++i)
-            registers_[packet.register_index + i] = packet.payload[i];
+        const auto encoded_address = packet.payload[0];
+        // This first implementation accepts only the documented no-swap
+        // aligned form. Other Xenos endian modes must be decoded explicitly.
+        if ((encoded_address & 3U) != 0U) return false;
+        auto address = encoded_address;
+        for (std::size_t i = 1; i < packet.payload.size(); ++i) {
+            if (!physical_writeback_(physical_writeback_context_, address,
+                                     packet.payload[i]))
+                return false;
+            if (address > UINT32_MAX - 4U) return false;
+            address += 4U;
+        }
         return true;
+    }
+
+    [[nodiscard]] bool execute_reg_rmw(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U)
+            return false;
+        const auto info = packet.payload[0];
+        const auto target = static_cast<std::uint16_t>(info & 0x1FFFU);
+        const auto and_operand = packet.payload[1];
+        const auto or_operand = packet.payload[2];
+        const auto and_register = static_cast<std::uint16_t>(and_operand & 0x1FFFU);
+        const auto or_register = static_cast<std::uint16_t>(or_operand & 0x1FFFU);
+        if (target >= registers_.size() ||
+            ((info & 0x80000000U) != 0U && and_register >= registers_.size()) ||
+            ((info & 0x40000000U) != 0U && or_register >= registers_.size()))
+            return false;
+        auto value = registers_[target];
+        value &= (info & 0x80000000U) != 0U
+            ? registers_[and_register] : and_operand;
+        value |= (info & 0x40000000U) != 0U
+            ? registers_[or_register] : or_operand;
+        return write_register(target, value);
+    }
+
+    [[nodiscard]] bool execute_set_constant(const Pm4PacketView& packet,
+                                               bool direct_register_index) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() < 2U)
+            return false;
+        const auto offset_type = packet.payload[0];
+        std::uint32_t index = 0;
+        if (direct_register_index) {
+            index = offset_type & 0xFFFFU;
+        } else {
+            index = offset_type & 0x7FFU;
+            const auto type = (offset_type >> 16U) & 0xFFU;
+            switch (type) {
+                case 0U: index += 0x4000U; break; // ALU constants
+                case 1U: index += 0x4800U; break; // Fetch constants
+                case 2U: index += 0x4900U; break; // Boolean constants
+                case 3U: index += 0x4908U; break; // Loop constants
+                case 4U: index += 0x2000U; break; // Register constants
+                default: return false;
+            }
+        }
+        const auto value_count = packet.payload.size() - 1U;
+        if (index >= registers_.size() ||
+            value_count > registers_.size() - index)
+            return false;
+        for (std::size_t i = 0; i < value_count; ++i)
+            if (!write_register(static_cast<std::uint16_t>(index + i),
+                                packet.payload[i + 1U]))
+                return false;
+        return true;
+    }
+
+    [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type0 || packet.predicate ||
+            packet.dword_count != packet.payload.size() + 1U ||
+            packet.payload.empty() || packet.register_index >= registers_.size() ||
+            (!packet.one_register_write &&
+             packet.payload.size() > registers_.size() - packet.register_index))
+            return false;
+        if (packet.one_register_write) {
+            for (const auto value : packet.payload)
+                if (!write_register(packet.register_index, value)) return false;
+        } else {
+            for (std::size_t i = 0; i < packet.payload.size(); ++i)
+                if (!write_register(static_cast<std::uint16_t>(
+                        packet.register_index + i), packet.payload[i])) return false;
+        }
+        return true;
+    }
+
+    // Xenos Type-1 packets carry two 11-bit register indices in the
+    // header followed by exactly two register values.
+    [[nodiscard]] bool execute_type1(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type1 || packet.predicate ||
+            packet.dword_count != 3U || packet.payload.size() != 2U ||
+            packet.register_index >= 0x800U ||
+            packet.register_index2 >= 0x800U)
+            return false;
+        return write_register(packet.register_index, packet.payload[0]) &&
+               write_register(packet.register_index2, packet.payload[1]);
+    }
+
+    [[nodiscard]] bool write_register(std::uint16_t index,
+                                      std::uint32_t value) noexcept {
+        if (index >= registers_.size()) return false;
+        registers_[index] = value;
+        if (index < 0x0578U || index > 0x057FU) return true;
+        const auto scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
+        const auto mask = registers_[0x01DCU];
+        if ((mask & (1U << scratch_number)) == 0U) return true;
+        if (!physical_writeback_) return true;
+        const auto base = registers_[0x01DDU];
+        const auto address64 = static_cast<std::uint64_t>(base) +
+                               static_cast<std::uint64_t>(scratch_number) * 4U;
+        if (address64 > UINT32_MAX || (address64 & 3U) != 0U) return false;
+        return physical_writeback_(physical_writeback_context_,
+                                   static_cast<std::uint32_t>(address64), value);
     }
 
     [[nodiscard]] std::uint32_t register_value(std::uint16_t index) const noexcept {
@@ -97,13 +496,36 @@ public:
         if (cursor >= stream.size()) return Pm4DecodeResult::EndOfStream;
         const std::uint32_t header = stream[cursor];
         const auto raw_type = static_cast<std::uint8_t>(header >> 30U);
-        if (raw_type == 1U) return Pm4DecodeResult::UnsupportedPacketType;
+
+        if (raw_type == 1U) {
+            // Xenos Type-1: bits 29:22 reserved, two 11-bit register
+            // indices in bits 21:11 and 10:0, then two data dwords.
+            if ((header & 0x3FC00000U) != 0U)
+                return Pm4DecodeResult::UnsupportedPacketType;
+            if (stream.size() - cursor < 3U)
+                return Pm4DecodeResult::TruncatedPacket;
+            packet = {Pm4PacketType::Type1, 0,
+                      static_cast<std::uint16_t>(header & 0x7FFU), false,
+                      stream.subspan(cursor + 1U, 2U), 3U, false,
+                      static_cast<std::uint16_t>((header >> 11U) & 0x7FFU)};
+            cursor += 3U;
+            return Pm4DecodeResult::Ok;
+        }
 
         if (raw_type == 2U) {
+            // Type-2 is the one-dword NOP/padding packet. Its remaining
+            // header bits are reserved and must not be silently discarded.
+            if (header != 0x80000000U)
+                return Pm4DecodeResult::UnsupportedPacketType;
             packet = {Pm4PacketType::Type2, 0, 0, false, {}, 1};
             ++cursor;
             return Pm4DecodeResult::Ok;
         }
+
+        // Type-3 reserves bits 7:1; only bit 0 is the predicate flag.
+        // Reject malformed headers before consuming any payload.
+        if (raw_type == 3U && (header & 0x000000FEU) != 0U)
+            return Pm4DecodeResult::UnsupportedPacketType;
 
         const std::size_t encoded_count =
             static_cast<std::size_t>((header >> 16U) & 0x3FFFU);
@@ -115,7 +537,8 @@ public:
         if (raw_type == 0U) {
             packet = {Pm4PacketType::Type0, 0,
                       static_cast<std::uint16_t>(header & 0x7FFFU), false,
-                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U};
+                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U,
+                      (header & 0x00008000U) != 0U};
         } else {
             packet = {Pm4PacketType::Type3,
                       static_cast<std::uint8_t>((header >> 8U) & 0xFFU), 0,
@@ -129,6 +552,12 @@ private:
     // Keep the 128 KiB MMIO register file off the host stack. XenonCore embeds
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
+    std::vector<std::uint32_t> ring_scratch_{};
+    PhysicalWriteback physical_writeback_{nullptr};
+    void* physical_writeback_context_{nullptr};
+    PhysicalRead physical_read_{nullptr};
+    void* physical_read_context_{nullptr};
+    bool wait_pending_{false};
     XenosFramebuffer framebuffer_{};
 };
 

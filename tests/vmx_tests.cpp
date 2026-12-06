@@ -82,6 +82,70 @@ int main() {
 
 
 
+ // Unsigned word maximum must compare the full 32-bit values, not signed lanes.
+ s.vr[10].lane={0xFFFFFFFFU,0x80000000U,0x00000001U,0x7FFFFFFFU};
+ s.vr[11].lane={0x7FFFFFFFU,0xFFFFFFFFU,0x00000002U,0x80000000U};
+ auto unsigned_word_max=vmx::max_u32(s.vr[10],s.vr[11]);
+ check(unsigned_word_max.lane[0]==0xFFFFFFFFU &&
+       unsigned_word_max.lane[1]==0xFFFFFFFFU &&
+       unsigned_word_max.lane[2]==0x00000002U &&
+       unsigned_word_max.lane[3]==0x80000000U,
+       "VMX unsigned word maximum compares lanes as uint32");
+ auto signed_word_max=vmx::max_s32(s.vr[10],s.vr[11]);
+ check(signed_word_max.lane[0]==0x7FFFFFFFU &&
+       signed_word_max.lane[1]==0xFFFFFFFFU &&
+       signed_word_max.lane[2]==0x00000002U &&
+       signed_word_max.lane[3]==0x7FFFFFFFU,
+       "VMX signed word maximum handles signed boundary values");
+
+ // Cross-check all signed and unsigned word min/max operations with the same
+ // boundary vectors. These values distinguish signed from unsigned ordering.
+ s.vr[12].lane={0xFFFFFFFFU,0x80000000U,0x7FFFFFFFU,0x00000000U};
+ s.vr[13].lane={0x7FFFFFFFU,0xFFFFFFFFU,0x80000000U,0xFFFFFFFFU};
+ const auto boundary_min_s=vmx::min_s32(s.vr[12],s.vr[13]);
+ const auto boundary_max_s=vmx::max_s32(s.vr[12],s.vr[13]);
+ const auto boundary_min_u=vmx::min_u32(s.vr[12],s.vr[13]);
+ const auto boundary_max_u=vmx::max_u32(s.vr[12],s.vr[13]);
+ check(boundary_min_s.lane[0]==0xFFFFFFFFU && boundary_min_s.lane[1]==0x80000000U &&
+       boundary_min_s.lane[2]==0x80000000U && boundary_min_s.lane[3]==0xFFFFFFFFU,
+       "signed word minimum orders INT_MIN, -1, zero and INT_MAX correctly");
+ check(boundary_max_s.lane[0]==0x7FFFFFFFU && boundary_max_s.lane[1]==0xFFFFFFFFU &&
+       boundary_max_s.lane[2]==0x7FFFFFFFU && boundary_max_s.lane[3]==0x00000000U,
+       "signed word maximum orders INT_MIN, -1, zero and INT_MAX correctly");
+ check(boundary_min_u.lane[0]==0x7FFFFFFFU && boundary_min_u.lane[1]==0x80000000U &&
+       boundary_min_u.lane[2]==0x7FFFFFFFU && boundary_min_u.lane[3]==0x00000000U,
+       "unsigned word minimum compares full uint32 boundary values");
+ check(boundary_max_u.lane[0]==0xFFFFFFFFU && boundary_max_u.lane[1]==0xFFFFFFFFU &&
+       boundary_max_u.lane[2]==0x80000000U && boundary_max_u.lane[3]==0xFFFFFFFFU,
+       "unsigned word maximum compares full uint32 boundary values");
+
+
+ // 16-bit VMX lanes: exercise signed/unsigned ordering and independent wrap.
+ s.vr[14].lane={0x7FFF8000U,0xFFFF0001U,0x80007FFFU,0x1234FEDCU};
+ s.vr[15].lane={0x0001FFFFU,0x0001FFFFU,0x7FFF8000U,0xFEDC1234U};
+ const auto half_add=vmx::add_u16(s.vr[14],s.vr[15]);
+ check(half_add.lane[0]==0x80007FFFU && half_add.lane[1]==0x00000000U,
+       "VMX halfword addition wraps each 16-bit lane independently");
+ const auto half_sub=vmx::sub_u16(s.vr[14],s.vr[15]);
+ check(half_sub.lane[0]==0x7FFE8001U && half_sub.lane[1]==0xFFFE0002U,
+       "VMX halfword subtraction wraps each 16-bit lane independently");
+ const auto half_min_s=vmx::min_s16(s.vr[14],s.vr[15]);
+ const auto half_max_s=vmx::max_s16(s.vr[14],s.vr[15]);
+ check(half_min_s.lane[0]==0x00018000U && half_min_s.lane[1]==0xFFFFFFFFU &&
+       half_min_s.lane[2]==0x80008000U && half_min_s.lane[3]==0xFEDCFEDCU,
+       "VMX signed halfword minimum handles signed boundaries");
+ check(half_max_s.lane[0]==0x7FFFFFFFU && half_max_s.lane[1]==0x00010001U &&
+       half_max_s.lane[2]==0x7FFF7FFFU && half_max_s.lane[3]==0x12341234U,
+       "VMX signed halfword maximum handles signed boundaries");
+ const auto half_min_u=vmx::min_u16(s.vr[14],s.vr[15]);
+ const auto half_max_u=vmx::max_u16(s.vr[14],s.vr[15]);
+ check(half_min_u.lane[0]==0x00018000U && half_min_u.lane[1]==0x00010001U &&
+       half_min_u.lane[2]==0x7FFF7FFFU && half_min_u.lane[3]==0x12341234U,
+       "VMX unsigned halfword minimum compares uint16 lanes");
+ check(half_max_u.lane[0]==0x7FFFFFFFU && half_max_u.lane[1]==0xFFFFFFFFU &&
+       half_max_u.lane[2]==0x80008000U && half_max_u.lane[3]==0xFEDCFEDCU,
+       "VMX unsigned halfword maximum compares uint16 lanes");
+
  s.set_fpscr_exception(0x10U);
  check((s.fpscr&0x10U)!=0,"FPSCR exception flag can be set");
  s.clear_fpscr_exceptions();

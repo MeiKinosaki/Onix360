@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 int main(){
  onix360::gpu::XenosFramebuffer fb;int failures=0;
  auto check=[&](bool ok,const char* s){if(!ok){std::cerr<<"FAIL: "<<s<<'\n';++failures;}};
@@ -12,7 +13,15 @@ int main(){
  check(fb.present(),"presents frame");
  check(fb.front_buffer().size()==640U*480U &&
        fb.front_buffer()[4U*640U+3U]==0xFFAABBCCU,"front buffer receives rendered frame");
+ const auto first_present_count=fb.present_count();
  fb.clear(0xFF000000U);
+ check(fb.front_buffer()[4U*640U+3U]==0xFFAABBCCU &&
+       fb.present_count()==first_present_count,
+       "drawing next frame does not mutate last presented snapshot");
+ check(fb.present(),"presents subsequent frame");
+ check(fb.front_buffer()[4U*640U+3U]==0xFF000000U &&
+       fb.present_count()==first_present_count+1U,
+       "successful present atomically publishes next frame");
  check(fb.draw_triangle(10.0F,10.0F,30.0F,10.0F,10.0F,30.0F,0xFFFF0000U),
        "rasterizes a bounded software triangle");
  check(fb.pixels()[15U*640U+15U]==0xFFFF0000U,
@@ -21,6 +30,35 @@ int main(){
        "triangle rasterizer leaves pixels outside primitive unchanged");
  check(!fb.draw_triangle(1.0F,1.0F,2.0F,2.0F,3.0F,3.0F,0xFFFFFFFFU),
        "rejects degenerate triangle");
+ check(fb.draw_triangle(30.0F,30.0F,10.0F,30.0F,30.0F,10.0F,0xFF00FF00U),
+       "rasterizes triangle with reversed winding");
+ check(fb.pixels()[20U*640U+20U]==0xFF00FF00U,
+       "reversed winding fills an interior pixel");
+ // Two triangles form a rectangle. The shared diagonal must be owned by
+ // exactly one triangle under the top-left fill convention.
+ onix360::gpu::XenosFramebuffer tiled;
+ check(tiled.resize(8, 8), "initializes adjacent-triangle coverage target");
+ tiled.clear(0xFF000000U);
+ check(tiled.draw_triangle(1,1,5,1,5,5,0xFFFF0000U),
+       "draws first half of adjacent-triangle rectangle");
+ check(tiled.draw_triangle(1,1,5,5,1,5,0xFF00FF00U),
+       "draws second half of adjacent-triangle rectangle");
+ check(tiled.pixels()[2U*8U+2U] == 0xFFFF0000U,
+       "shared diagonal is included by first triangle");
+ check(tiled.pixels()[2U*8U+2U] != 0xFF00FF00U,
+       "shared diagonal is excluded by adjacent triangle to prevent double ownership");
+ check(tiled.pixels()[1U*8U+4U] == 0xFFFF0000U &&
+       tiled.pixels()[4U*8U+1U] == 0xFF00FF00U,
+       "top and left outer edges follow the top-left fill convention");
+ check(fb.draw_triangle(-10.0F,-10.0F,10.0F,-10.0F,10.0F,10.0F,0xFF0000FFU),
+       "clips partially off-screen triangle to framebuffer bounds");
+ check(fb.pixels()[0]==0xFF0000FFU,
+       "clipped triangle writes its visible corner without out-of-bounds access");
+ const auto before_offscreen = fb.pixels()[100U*640U+100U];
+ check(fb.draw_triangle(-30.0F,-30.0F,-20.0F,-30.0F,-30.0F,-20.0F,0xFFFFFFFFU),
+       "accepts fully off-screen non-degenerate triangle as a no-op");
+ check(fb.pixels()[100U*640U+100U]==before_offscreen,
+       "fully off-screen triangle leaves framebuffer unchanged");
  const std::array<std::uint32_t,4> texture{
   0xFF000001U,0xFF000002U,0xFF000003U,0xFF000004U};
  check(fb.blit_rgba8(texture,2,2,100,100,4,4),
@@ -30,6 +68,38 @@ int main(){
        "texture blit maps source texels to destination rectangle");
  check(!fb.blit_rgba8(texture,3,2,100,100,4,4),
        "rejects texture dimensions inconsistent with source storage");
+ check(!fb.draw_triangle(0.0F,0.0F,10.0F,0.0F,
+                         std::numeric_limits<float>::infinity(),10.0F,0xFFFFFFFFU),
+       "rejects non-finite triangle coordinates");
+ check(!fb.draw_triangle(0.0F,0.0F,10.0F,0.0F,
+                         std::numeric_limits<float>::quiet_NaN(),10.0F,0xFFFFFFFFU),
+       "rejects NaN triangle coordinates");
+ check(!fb.draw_triangle(0.0F,0.0F,1000001.0F,0.0F,
+                         0.0F,10.0F,0xFFFFFFFFU),
+       "rejects coordinates outside the rasterizer safety bound");
+ check(fb.pixels()[0]==0xFF0000FFU,
+       "invalid triangle inputs leave framebuffer pixels unchanged");
  check(!fb.resize(4096,4096),"rejects excessive framebuffer dimensions");
+ check(fb.width()==640U && fb.height()==480U && fb.pixels().size()==640U*480U,
+       "rejected resize preserves the previous framebuffer state");
+ check(fb.front_buffer().size()==640U*480U &&
+       fb.front_buffer()[0]==0xFF000000U && fb.present_count()==first_present_count+1U,
+       "rejected resize preserves the last presented snapshot and count");
+ // Blitting from the framebuffer's own storage must behave as if the
+ // source were immutable for the duration of the operation.
+ onix360::gpu::XenosFramebuffer alias;
+ check(alias.resize(4,1), "initializes overlapping-blit test target");
+ alias.write_pixel(0,0,0xFF000001U);
+ alias.write_pixel(1,0,0xFF000002U);
+ alias.write_pixel(2,0,0xFF000003U);
+ alias.write_pixel(3,0,0xFF000004U);
+ const std::span<const std::uint32_t> self_source(alias.pixels());
+ check(alias.blit_rgba8(self_source,4,1,1,0,3,1),
+       "supports blitting from framebuffer-owned pixel storage");
+ check(alias.pixels()[0]==0xFF000001U &&
+       alias.pixels()[1]==0xFF000001U &&
+       alias.pixels()[2]==0xFF000002U &&
+       alias.pixels()[3]==0xFF000003U,
+       "overlapping self-blit samples the original source snapshot");
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }

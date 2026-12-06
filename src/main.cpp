@@ -72,8 +72,8 @@ int main(int argc, char** argv) {
               << "Status: limited PowerPC interpreter; not a complete Xenon CPU.\n";
     if (result != onix360::cpu::StepResult::Executed || thread.gpr[3] != 1) return 2;
 #if defined(_WIN32)
-    onix360::ui::AuroraWindow dashboard;
-    return dashboard.run(GetModuleHandleW(nullptr), SW_SHOW, directories.roms());
+    onix360::ui::PCSX2Window desktop;
+    return desktop.run(GetModuleHandleW(nullptr), SW_SHOW, directories.roms());
 #else
     return 0;
 #endif

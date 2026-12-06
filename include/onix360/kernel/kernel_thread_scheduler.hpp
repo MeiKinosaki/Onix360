@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <optional>
@@ -100,6 +101,28 @@ public:
         return true;
     }
 
+    // Adopt the machine's boot/current context into the cooperative
+    // scheduler so creating a child thread never loses the caller context.
+    [[nodiscard]] std::optional<std::uint32_t> adopt_current(
+        const cpu::XenonThreadState& live_context, std::uint8_t priority = 16) {
+        if (current_ || threads_.size() >= capacity_ ||
+            next_id_ == std::numeric_limits<std::uint32_t>::max())
+            return std::nullopt;
+        const auto id = next_id_++;
+        KernelThread thread{};
+        thread.id = id;
+        thread.priority = priority;
+        thread.status = ThreadStatus::Running;
+        thread.context = live_context;
+        try {
+            if (!threads_.emplace(id, thread).second) return std::nullopt;
+        } catch (...) {
+            return std::nullopt;
+        }
+        current_ = id;
+        return id;
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> create(
         const cpu::XenonThreadState& initial, std::uint8_t priority = 16) {
         if (threads_.size() >= capacity_ ||
@@ -111,8 +134,17 @@ public:
         thread.priority = priority;
         thread.status = ThreadStatus::Ready;
         thread.context = initial;
-        threads_.emplace(id, thread);
-        ready_.push_back(id);
+        try {
+            if (!threads_.emplace(id, thread).second) return std::nullopt;
+            try {
+                ready_.push_back(id);
+            } catch (...) {
+                threads_.erase(id);
+                return std::nullopt;
+            }
+        } catch (...) {
+            return std::nullopt;
+        }
         return id;
     }
 
@@ -121,9 +153,13 @@ public:
             auto it = threads_.find(*current_);
             if (it == threads_.end() || it->second.status != ThreadStatus::Running)
                 return false;
+            try {
+                ready_.push_back(it->first);
+            } catch (...) {
+                return false;
+            }
             it->second.context = live_context;
             it->second.status = ThreadStatus::Ready;
-            ready_.push_back(it->first);
             current_.reset();
         }
         return schedule(live_context);
@@ -175,8 +211,25 @@ public:
         auto it = threads_.find(id);
         if (it == threads_.end() || it->second.status != ThreadStatus::Blocked)
             return false;
+        try {
+            ready_.push_back(id);
+        } catch (...) {
+            return false;
+        }
         it->second.status = ThreadStatus::Ready;
-        ready_.push_back(id);
+        return true;
+    }
+
+    // Roll back a newly-created thread before it becomes runnable. This is
+    // used when a kernel API cannot publish its output handle/ID to guest RAM.
+    [[nodiscard]] bool discard_ready_thread(std::uint32_t id) noexcept {
+        const auto thread = threads_.find(id);
+        if (thread == threads_.end() || thread->second.status != ThreadStatus::Ready)
+            return false;
+        const auto queued = std::find(ready_.begin(), ready_.end(), id);
+        if (queued == ready_.end()) return false;
+        ready_.erase(queued);
+        threads_.erase(thread);
         return true;
     }
 

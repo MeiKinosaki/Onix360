@@ -110,11 +110,25 @@ int main() {
  check(runtime.dispatch(tagged_alloc) && tagged_alloc.gpr[3]>=0x3000 &&
        tagged_alloc.gpr[3]<0x4000 && heap.allocation_count()==1,
        "tagged pool allocation returns bounded guest address");
+ cpu::XenonThreadState aligned_pool{};
+ aligned_pool.gpr[0]=22; aligned_pool.gpr[3]=4; aligned_pool.gpr[4]=64;
+ check(runtime.dispatch(aligned_pool) && aligned_pool.gpr[3]!=0 &&
+       (aligned_pool.gpr[3] % 128U)==0U && heap.allocation_count()==2,
+       "cache-aligned Xbox pool variant returns a 128-byte aligned allocation");
+ cpu::XenonThreadState aligned_free{};
+ aligned_free.gpr[0]=21; aligned_free.gpr[3]=aligned_pool.gpr[3];
+ check(runtime.dispatch(aligned_free) && heap.allocation_count()==1,
+       "frees cache-aligned pool allocation through ExFreePool");
+ cpu::XenonThreadState unsupported_pool{};
+ unsupported_pool.gpr[0]=22; unsupported_pool.gpr[3]=2; unsupported_pool.gpr[4]=32;
+ check(runtime.dispatch(unsupported_pool) && unsupported_pool.gpr[3]==0 &&
+       heap.allocation_count()==1,
+       "rejects contiguous pool class until its physical guarantees are implemented");
  cpu::XenonThreadState bad_pool{};
- bad_pool.gpr[0]=22; bad_pool.gpr[3]=2; bad_pool.gpr[4]=96;
+ bad_pool.gpr[0]=22; bad_pool.gpr[3]=3; bad_pool.gpr[4]=96;
  check(runtime.dispatch(bad_pool) && bad_pool.gpr[3]==0 &&
        heap.allocation_count()==1,
-       "tagged pool allocation rejects unsupported pool type");
+       "rejects reserved Xbox pool type");
  const auto tag_stats=runtime.pool_tag_statistics(0x54455354);
  check(tag_stats.live_allocations==1 && tag_stats.live_bytes==96,
        "tracks live tagged allocation count and bytes");

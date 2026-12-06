@@ -19,7 +19,7 @@ struct ExportMetadata {
     ExportMetadataKind kind;
 };
 
-inline constexpr std::array<ExportMetadata, 17> kKnownExportMetadata{{
+inline constexpr std::array<ExportMetadata, 31> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0001, "DbgBreakPoint", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0002, "DbgBreakPointWithStatus", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0003, "DbgPrint", ExportMetadataKind::Function},
@@ -30,6 +30,12 @@ inline constexpr std::array<ExportMetadata, 17> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x000D, "ExCreateThread", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x000F, "ExFreePool", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0010, "ExGetXConfigSetting", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0066, "KeGetCurrentProcessType", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00CC, "NtAllocateVirtualMemory", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0125, "RtlEnterCriticalSection", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x012E, "RtlInitializeCriticalSection", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x012F, "RtlInitializeCriticalSectionAndSpinCount", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0130, "RtlLeaveCriticalSection", ExportMetadataKind::Function},
     {"xam.xex", 0x0001, "NetDll_WSAStartup", ExportMetadataKind::Function},
     {"xam.xex", 0x0002, "NetDll_WSACleanup", ExportMetadataKind::Function},
     {"xam.xex", 0x0003, "NetDll_socket", ExportMetadataKind::Function},
@@ -37,6 +43,14 @@ inline constexpr std::array<ExportMetadata, 17> kKnownExportMetadata{{
     {"xam.xex", 0x0005, "NetDll_shutdown", ExportMetadataKind::Function},
     {"xam.xex", 0x0006, "NetDll_ioctlsocket", ExportMetadataKind::Function},
     {"xam.xex", 0x0191, "XamInputGetState", ExportMetadataKind::Function},
+    {"xam.xex", 0x0192, "XamInputGetCapabilities", ExportMetadataKind::Function},
+    {"xam.xex", 0x0193, "XamInputSetState", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0070, "KeInitializeEvent", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0074, "KeInitializeSemaphore", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0088, "KeReleaseSemaphore", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x008F, "KeResetEvent", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x009D, "KeSetEvent", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00B0, "KeWaitForSingleObject", ExportMetadataKind::Function},
 }};
 
 [[nodiscard]] constexpr char export_ascii_lower(char ch) noexcept {

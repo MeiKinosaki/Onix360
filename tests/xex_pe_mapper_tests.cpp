@@ -12,6 +12,12 @@ static void put16(std::vector<std::uint8_t>& b, std::size_t o, std::uint16_t v) 
 static void put32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i) b[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
 }
+static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
+    b[o] = static_cast<std::uint8_t>(v >> 24);
+    b[o + 1] = static_cast<std::uint8_t>(v >> 16);
+    b[o + 2] = static_cast<std::uint8_t>(v >> 8);
+    b[o + 3] = static_cast<std::uint8_t>(v);
+}
 
 int main() {
     std::vector<std::uint8_t> pe(0x400, 0);
@@ -80,7 +86,7 @@ int main() {
     auto reloc_pe = pe;
     put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
     put32(reloc_pe, opt + 96 + 5 * 8 + 4, 10);
-    put32(reloc_pe, 0x220, 0x82000123); // pointer at RVA 0x1020
+    put_be32(reloc_pe, 0x220, 0x82000123); // PowerPC BE pointer at RVA 0x1020
     put32(reloc_pe, 0x300, 0x1000);    // relocation block page RVA
     put32(reloc_pe, 0x304, 10);        // header + one 16-bit entry
     put16(reloc_pe, 0x308, 0x3020);    // HIGHLOW at RVA 0x1020
@@ -89,13 +95,38 @@ int main() {
         reloc_pe, relocated_ram, 0x2000, 0x83000000);
     std::uint32_t relocated_pointer = 0;
     const auto relocated_bytes = relocated_ram.raw_bytes();
-    relocated_pointer = static_cast<std::uint32_t>(relocated_bytes[0x3020]) |
-        (static_cast<std::uint32_t>(relocated_bytes[0x3021]) << 8U) |
-        (static_cast<std::uint32_t>(relocated_bytes[0x3022]) << 16U) |
-        (static_cast<std::uint32_t>(relocated_bytes[0x3023]) << 24U);
+    relocated_pointer = (static_cast<std::uint32_t>(relocated_bytes[0x3020]) << 24U) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3021]) << 16U) |
+        (static_cast<std::uint32_t>(relocated_bytes[0x3022]) << 8U) |
+        static_cast<std::uint32_t>(relocated_bytes[0x3023]);
     if (!relocated || relocated_pointer != 0x83000123) {
         std::cerr << "PE HIGHLOW relocation was not applied correctly\n";
         return EXIT_FAILURE;
+    }
+
+    // The same HIGHLOW relocation must work when the transformed XEX
+    // payload is already laid out by RVA instead of raw section offsets.
+    {
+        auto flat_reloc = reloc_pe;
+        flat_reloc.resize(0x2000, 0);
+        put_be32(flat_reloc, 0x1020, 0x82000123);
+        put32(flat_reloc, 0x1100, 0x1000); // relocation block page RVA
+        put32(flat_reloc, 0x1104, 10);
+        put16(flat_reloc, 0x1108, 0x3020);
+        onix360::memory::PhysicalMemory flat_relocated_ram(0x10000);
+        const auto flat_relocated = onix360::xex::XexPeMapper::map(
+            flat_reloc, flat_relocated_ram, 0x2000, 0x83000000, 0,
+            onix360::xex::PeImageLayout::MemoryImage);
+        const auto flat_relocated_bytes = flat_relocated_ram.raw_bytes();
+        const auto flat_relocated_pointer =
+            (static_cast<std::uint32_t>(flat_relocated_bytes[0x3020]) << 24U) |
+            (static_cast<std::uint32_t>(flat_relocated_bytes[0x3021]) << 16U) |
+            (static_cast<std::uint32_t>(flat_relocated_bytes[0x3022]) << 8U) |
+            static_cast<std::uint32_t>(flat_relocated_bytes[0x3023]);
+        if (!flat_relocated || flat_relocated_pointer != 0x83000123) {
+            std::cerr << "MemoryImage HIGHLOW relocation failed\\n";
+            return EXIT_FAILURE;
+        }
     }
 
     // Unknown relocation types are rejected and must not commit the staged PE.
@@ -133,6 +164,40 @@ int main() {
         missing_reloc_after != missing_reloc_sentinel) {
         std::cerr << "PE rebasing without relocation directory was not rejected atomically\n";
         return EXIT_FAILURE;
+    }
+
+    // Overlapping virtual section ranges are ambiguous: reject before
+    // writing any guest bytes or widening page permissions.
+    {
+        auto overlapping_pe = pe;
+        put16(overlapping_pe, 0x86, 2);
+        put32(overlapping_pe, opt + 56, 0x3000);
+        const auto overlap_sh = sh + 40;
+        overlapping_pe[overlap_sh] = '.';
+        overlapping_pe[overlap_sh + 1] = 'd';
+        overlapping_pe[overlap_sh + 2] = 'a';
+        overlapping_pe[overlap_sh + 3] = 't';
+        overlapping_pe[overlap_sh + 4] = 'a';
+        put32(overlapping_pe, overlap_sh + 8, 0x100);
+        put32(overlapping_pe, overlap_sh + 12, 0x1080); // overlaps .text [0x1000, 0x1100)
+        put32(overlapping_pe, overlap_sh + 16, 0x100);
+        put32(overlapping_pe, overlap_sh + 20, 0x300);
+        put32(overlapping_pe, overlap_sh + 36, 0xC0000040);
+        onix360::memory::PhysicalMemory overlap_ram(0x10000);
+        const std::array<std::uint8_t, 4> overlap_sentinel{{0x31, 0x41, 0x59, 0x26}};
+        if (overlap_ram.write(0x2000, overlap_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto overlap_result = onix360::xex::XexPeMapper::map(
+            overlapping_pe, overlap_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> overlap_after{};
+        if (overlap_result ||
+            overlap_result.error != onix360::xex::PeMapError::InvalidSectionTable ||
+            overlap_ram.read(0x2000, overlap_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            overlap_after != overlap_sentinel) {
+            std::cerr << "Overlapping PE sections were not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
     }
 
     // Section-level protection: .text is RX, .data is RW and not executable.
@@ -190,5 +255,96 @@ int main() {
         std::cerr << "PE section permissions were not preserved by virtual MMU mappings\n";
         return EXIT_FAILURE;
     }
+    // Transformed retail XEX payloads may already be laid out by RVA. Auto
+    // must recognize that layout from the complete section byte range and
+    // must not consult stale PointerToRawData values.
+    {
+        auto flat = pe;
+        flat.resize(0x2000, 0);
+        flat[0x1000] = 0x38; flat[0x1001] = 0x60;
+        flat[0x1002] = 0; flat[0x1003] = 99;
+        put32(flat, sh + 20, 0xFFFFFF00); // stale raw pointer in flat XEX layout
+        onix360::memory::PhysicalMemory flat_ram(0x10000);
+        const auto flat_result = onix360::xex::XexPeMapper::map(
+            flat, flat_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::Auto);
+        std::array<std::uint8_t, 4> flat_word{};
+        if (!flat_result ||
+            flat_ram.read(0x3000, flat_word) != onix360::memory::MemoryResult::Ok ||
+            flat_word != std::array<std::uint8_t, 4>{{0x38, 0x60, 0, 99}}) {
+            std::cerr << "Auto layout did not map a flat XEX payload by RVA\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // When both layouts are plausible, Auto must prefer conventional PE
+    // semantics; it must not guess that an ordinary PE is a flat XEX image.
+    {
+        auto ambiguous = pe;
+        ambiguous.resize(0x2000, 0);
+        ambiguous[0x1000] = 0xAA;
+        onix360::memory::PhysicalMemory ambiguous_ram(0x10000);
+        const auto ambiguous_result = onix360::xex::XexPeMapper::map(
+            ambiguous, ambiguous_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::Auto);
+        std::uint32_t ambiguous_instruction = 0;
+        if (!ambiguous_result ||
+            ambiguous_ram.fetch_u32(0x3000, ambiguous_instruction) !=
+                onix360::memory::MemoryResult::Ok ||
+            ambiguous_instruction != 0x3860002A) {
+            std::cerr << "Auto did not prefer raw sections when layout was ambiguous\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // A short conventional PE file cannot contain the section at its RVA;
+    // Auto must retain PointerToRawData copying for this input.
+    {
+        onix360::memory::PhysicalMemory raw_ram(0x10000);
+        const auto raw_result = onix360::xex::XexPeMapper::map(
+            pe, raw_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::Auto);
+        std::uint32_t raw_instruction = 0;
+        if (!raw_result ||
+            raw_ram.fetch_u32(0x3000, raw_instruction) != onix360::memory::MemoryResult::Ok ||
+            raw_instruction != 0x3860002A) {
+            std::cerr << "Auto layout did not retain raw PE section mapping\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // Explicit MemoryImage mode must reject a truncated section payload rather
+    // than silently zero-filling bytes that the section header says are present.
+    {
+        auto truncated = pe;
+        truncated.resize(0x1100, 0);
+        onix360::memory::PhysicalMemory truncated_ram(0x10000);
+        const auto truncated_result = onix360::xex::XexPeMapper::map(
+            truncated, truncated_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::MemoryImage);
+        if (truncated_result ||
+            truncated_result.error != onix360::xex::PeMapError::InvalidSectionTable) {
+            std::cerr << "Truncated MemoryImage section payload was not rejected\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // A zero-filled relocation directory is harmless at the preferred base:
+    // no relocation records need to be consumed when the delta is zero.
+    {
+        auto flat = pe;
+        flat.resize(0x2000, 0);
+        put32(flat, opt + 96 + 5 * 8, 0x1100);
+        put32(flat, opt + 96 + 5 * 8 + 4, 0x40);
+        onix360::memory::PhysicalMemory zero_reloc_ram(0x10000);
+        const auto zero_reloc = onix360::xex::XexPeMapper::map(
+            flat, zero_reloc_ram, 0x2000, 0x82000000, 0,
+            onix360::xex::PeImageLayout::MemoryImage);
+        if (!zero_reloc) {
+            std::cerr << "Unused zero-filled relocation directory was rejected\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }

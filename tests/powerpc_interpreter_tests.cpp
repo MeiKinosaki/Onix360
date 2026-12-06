@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -45,6 +46,152 @@ int main() {
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
 
+    // Immediate compare instructions (CMPLI/CMPI) update the selected CR field.
+    s.reset(0x1010U);
+    const auto immediate_compare = [](unsigned opcode, unsigned bf, bool is64,
+                                      unsigned ra, unsigned immediate) {
+        return (opcode << 26U) | ((bf & 7U) << 23U) |
+               (static_cast<unsigned>(is64) << 21U) | (ra << 16U) |
+               (immediate & 0xFFFFU);
+    };
+    s.gpr[4] = 0x00000000FFFFFFFFULL;
+    check(execute(s, immediate_compare(10, 2, false, 4, 1)) == StepResult::Executed &&
+          s.condition_field(2) == 0x4U,
+          "CMPLI compares low 32-bit operands as unsigned values");
+    s.gpr[4] = 0xFFFFFFFFFFFFFFFFULL;
+    check(execute(s, immediate_compare(10, 3, true, 4, 1)) == StepResult::Executed &&
+          s.condition_field(3) == 0x4U,
+          "CMPLDI compares full 64-bit operands as unsigned values");
+    s.gpr[4] = 0x00000000FFFFFFFFULL;
+    check(execute(s, immediate_compare(11, 4, false, 4, 1)) == StepResult::Executed &&
+          s.condition_field(4) == 0x8U,
+          "CMPI compares low 32-bit operands as signed values");
+    s.gpr[4] = 0x0000000000000001ULL;
+    check(execute(s, immediate_compare(11, 5, true, 4, 0xFFFFU)) == StepResult::Executed &&
+          s.condition_field(5) == 0x4U,
+          "CMPDI sign-extends its immediate for 64-bit signed comparison");
+    s.xer = std::uint64_t{1} << 31U;
+    check(execute(s, immediate_compare(11, 6, false, 4, 1)) == StepResult::Executed &&
+          s.condition_field(6) == 0x3U,
+          "CMPI copies XER summary overflow into the CR field");
+
+    // Xenon 64-bit DS-form memory operations use big-endian data and
+    // update the base register only after a successful transfer.
+    std::array<std::uint8_t, 32> ds_memory{};
+    ds_memory[8] = 0x80U; ds_memory[9] = 0x00U;
+    ds_memory[10] = 0x00U; ds_memory[11] = 0x00U;
+    ds_memory[12] = 0x00U; ds_memory[13] = 0x00U;
+    ds_memory[14] = 0x00U; ds_memory[15] = 0x05U;
+    ds_memory[16] = 0x80U; ds_memory[17] = 0x00U;
+    ds_memory[18] = 0x00U; ds_memory[19] = 0x00U;
+    ds_memory[20] = 0x00U; ds_memory[21] = 0x00U;
+    ds_memory[22] = 0x00U; ds_memory[23] = 0x05U;
+    s.reset(0x10E0U);
+    s.gpr[4] = 0U;
+    const auto ds_form = [](unsigned opcode, unsigned rt, unsigned ra,
+                            unsigned displacement, unsigned xo) {
+        return (opcode << 26U) | (rt << 21U) | (ra << 16U) |
+               (displacement & 0xFFFCU) | (xo & 3U);
+    };
+    check(execute(s, ds_form(58U, 3U, 4U, 8U, 0U), ds_memory) ==
+              StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000005ULL,
+          "LD loads a big-endian 64-bit doubleword");
+    s.reset(0x10E4U);
+    s.gpr[4] = 0U;
+    check(execute(s, ds_form(58U, 3U, 4U, 8U, 2U), ds_memory) ==
+              StepResult::Executed &&
+          s.gpr[3] == 0xFFFFFFFF80000000ULL,
+          "LWA sign-extends a big-endian 32-bit word to 64 bits");
+    s.reset(0x10E8U);
+    s.gpr[4] = 0U;
+    s.gpr[3] = 0x1122334455667788ULL;
+    check(execute(s, ds_form(62U, 3U, 4U, 24U, 0U), ds_memory) ==
+              StepResult::Executed &&
+          ds_memory[24] == 0x11U && ds_memory[25] == 0x22U &&
+          ds_memory[30] == 0x77U && ds_memory[31] == 0x88U,
+          "STD stores a big-endian 64-bit doubleword");
+    s.reset(0x10ECU);
+    s.gpr[4] = 24U;
+    check(execute(s, ds_form(58U, 3U, 4U, 0xFFF0U, 1U), ds_memory) ==
+              StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000005ULL && s.gpr[4] == 8U,
+          "LDU loads from a negative DS displacement and updates RA to EA");
+    s.reset(0x10F0U);
+    s.gpr[4] = 8U;
+    s.gpr[3] = 0xAABBCCDDEEFF0011ULL;
+    check(execute(s, ds_form(62U, 3U, 4U, 8U, 1U), ds_memory) ==
+              StepResult::Executed && s.gpr[4] == 16U &&
+          ds_memory[16] == 0xAAU && ds_memory[23] == 0x11U,
+          "STDU stores a doubleword and updates its base register");
+    s.reset(0x10F4U);
+    s.gpr[4] = 1U;
+    std::uint64_t ds_fault = 0U;
+    check(execute(s, ds_form(58U, 3U, 4U, 0U, 0U), ds_memory,
+                  &ds_fault) == StepResult::AlignmentFault &&
+          ds_fault == 1U,
+          "LD reports the effective address on an alignment fault");
+    s.reset(0x10F8U);
+    s.gpr[4] = 0U;
+    check(execute(s, ds_form(58U, 4U, 4U, 8U, 1U), ds_memory) ==
+              StepResult::UnsupportedInstruction && s.gpr[4] == 0U,
+          "LDU rejects RA equal to RT without modifying the base");
+    s.reset(0x10FCU);
+    s.gpr[4] = 0U;
+    check(execute(s, ds_form(62U, 3U, 4U, 8U, 2U), ds_memory) ==
+              StepResult::UnsupportedInstruction,
+          "STD rejects reserved DS-form XO values");
+
+    // Memory and instruction-stream ordering barriers must decode and retire.
+    s.reset(0x10F0U);
+    const std::uint32_t sync_full = (31U << 26U) | (598U << 1U);
+    check(execute(s, sync_full) == StepResult::Executed && s.pc == 0x10F4U,
+          "SYNC executes and advances the Xenon PC");
+    s.reset(0x10F8U);
+    const std::uint32_t lwsync = (31U << 26U) | (1U << 21U) | (598U << 1U);
+    check(execute(s, lwsync) == StepResult::Executed && s.pc == 0x10FCU,
+          "LWSYNC executes and advances the Xenon PC");
+    s.reset(0x1100U);
+    const std::uint32_t eieio = (31U << 26U) | (854U << 1U);
+    check(execute(s, eieio) == StepResult::Executed && s.pc == 0x1104U,
+          "EIEIO executes and advances the Xenon PC");
+    s.reset(0x1108U);
+    const std::uint32_t isync = (19U << 26U) | (150U << 1U);
+    check(execute(s, isync) == StepResult::Executed && s.pc == 0x110CU,
+          "ISYNC executes and advances the Xenon PC");
+    // Register compare instructions (CMP/CMPD/CMPL/CMPLD).
+    s.reset(0x1020U);
+    s.gpr[4] = 0xFFFFFFFFULL;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(1, false, 4, 5, 0)) == StepResult::Executed &&
+          s.condition_field(1) == 0x8U,
+          "CMP compares 32-bit register operands as signed values");
+    s.reset(0x1030U);
+    s.gpr[4] = 0xFFFFFFFFULL;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(2, false, 4, 5, 32)) == StepResult::Executed &&
+          s.condition_field(2) == 0x4U,
+          "CMPL compares 32-bit register operands as unsigned values");
+    s.reset(0x1040U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(3, true, 4, 5, 0)) == StepResult::Executed &&
+          s.condition_field(3) == 0x8U,
+          "CMPD compares full 64-bit register operands as signed values");
+    s.reset(0x1050U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 1U;
+    check(execute(s, compare_form(4, true, 4, 5, 32)) == StepResult::Executed &&
+          s.condition_field(4) == 0x4U,
+          "CMPLD compares full 64-bit register operands as unsigned values");
+    s.reset(0x1060U);
+    s.gpr[4] = 7U;
+    s.gpr[5] = 7U;
+    s.xer = std::uint64_t{1} << 31U;
+    check(execute(s, compare_form(5, true, 4, 5, 0)) == StepResult::Executed &&
+          s.condition_field(5) == 0x3U,
+          "CMPD copies XER summary overflow into the selected CR field");
+
     // System call enters the 0xC00 vector and RFI resumes after SC.
     s.reset(0x1000U);
     s.msr = 0x8000U;
@@ -57,6 +204,23 @@ int main() {
     check(execute(s, sc_rfi) == StepResult::Executed &&
           !s.exception_pending && s.pc == 0x1004U && s.msr == 0x8000U,
           "RFI returns from system-call exception to the next instruction");
+    // Noncanonical SC encodings are rejected without partial exception entry.
+    s.reset(0x1800U);
+    s.msr = 0x8000U;
+    s.srr0 = 0x1111U;
+    s.srr1 = 0x2222U;
+    check(execute(s, 0x44000022U) == StepResult::UnsupportedInstruction &&
+          s.pc == 0x1800U && s.msr == 0x8000U &&
+          s.srr0 == 0x1111U && s.srr1 == 0x2222U &&
+          !s.exception_pending,
+          "noncanonical SC reserved-bit encoding is rejected without changing CPU state");
+    s.reset(0x1900U);
+    s.msr = 0x4000U;
+    check(execute(s, 0x44000006U) == StepResult::UnsupportedInstruction &&
+          s.pc == 0x1900U && s.msr == 0x4000U &&
+          !s.exception_pending,
+          "SC with unsupported level/reserved encoding is rejected without side effects");
+
     s.reset(0x1000U);
     s.set_condition_field(1, 0xAU);
     const std::uint32_t mcrf = (19U << 26U) | (3U << 23U) | (1U << 18U);
@@ -76,6 +240,58 @@ int main() {
     check(execute(s, crxor) == StepResult::Executed &&
           ((s.cr >> (31U - 10U)) & 1U) == 1U,
           "CRXOR writes the exclusive-or of selected CR bits");
+    // BCLR decrements CTR only when BO requests a count test, and branches
+    // to the pre-link LR value. This path is common in compiler-generated
+    // function returns and indirect control flow.
+    s.reset(0x1010U);
+    s.lr = 0xABCDEF00U;
+    s.ctr = 2U;
+    const std::uint32_t bclr_ctr_nonzero = (19U << 26U) | (0x10U << 21U) |
+        (16U << 1U);
+    check(execute(s, bclr_ctr_nonzero) == StepResult::Executed &&
+          s.ctr == 1U && s.pc == 0xABCDEF00U,
+          "BCLR decrements CTR and branches when the count condition remains nonzero");
+    s.reset(0x1020U);
+    s.lr = 0xABCDEF00U;
+    s.ctr = 1U;
+    check(execute(s, bclr_ctr_nonzero) == StepResult::Executed &&
+          s.ctr == 0U && s.pc == 0x1024U,
+          "BCLR falls through when the decremented CTR reaches zero");
+    s.reset(0x1030U);
+    s.lr = 0xABCDEF00U;
+    s.ctr = 5U;
+    const std::uint32_t bclrl_ctr_preserved = (19U << 26U) | (0x14U << 21U) |
+        (16U << 1U) | 1U;
+    check(execute(s, bclrl_ctr_preserved) == StepResult::Executed &&
+          s.pc == 0xABCDEF00U && s.lr == 0x1034U && s.ctr == 5U,
+          "BCLRL links the return address without decrementing CTR when ignored");
+    // SRAWI sign-extends the 32-bit word and sets XER[CA] only when
+    // discarded low bits include a one from a negative source.
+    s.reset(0x1A00U);
+    s.gpr[3] = 0x80000003U;
+    s.xer = 0;
+    const std::uint32_t srawi_shift2 = (31U << 26U) | (3U << 21U) |
+        (4U << 16U) | (2U << 11U) | (824U << 1U);
+    check(execute(s, srawi_shift2) == StepResult::Executed &&
+          s.gpr[4] == 0xFFFFFFFFE0000000ULL &&
+          (s.xer & xer_ca) != 0U && s.pc == 0x1A04U,
+          "SRAWI sign-extends a negative word and sets carry for discarded one bits");
+    s.reset(0x1A10U);
+    s.gpr[3] = 0x80000000U;
+    s.xer = xer_ca;
+    check(execute(s, srawi_shift2) == StepResult::Executed &&
+          s.gpr[4] == 0xFFFFFFFFE0000000ULL &&
+          (s.xer & xer_ca) == 0U,
+          "SRAWI clears carry when all discarded bits are zero");
+    s.reset(0x1A20U);
+    s.gpr[3] = 0x7FFFFFFFU;
+    const std::uint32_t srawi_zero = (31U << 26U) | (3U << 21U) |
+        (4U << 16U) | (0U << 11U) | (824U << 1U) | 1U;
+    check(execute(s, srawi_zero) == StepResult::Executed &&
+          s.gpr[4] == 0x7FFFFFFFU && (s.xer & xer_ca) == 0U &&
+          s.condition_field(0) == 0x4U,
+          "SRAWI shift zero preserves value and Rc updates CR0");
+
     s.gpr[1] = 0xA5A5A5A5U;
     s.gpr[2] = 0x12345678U;
     const std::uint32_t rlwimi = (20U << 26U) | (2U << 21U) | (1U << 16U) |
@@ -100,11 +316,14 @@ int main() {
     s.set_condition_field(2, 0x4U);
     check(execute(s, isel_cr2_lt) == StepResult::Executed && s.gpr[4] == 0x2222U,
           "ISEL chooses RB when the selected CR bit is clear");
-    s.set_condition_field(2, 0x8U); // BI=8 must be true to test RA=0 selection.
-    const std::uint32_t isel_zero = (31U << 26U) | (5U << 21U) |
+    s.gpr[0] = 0xCAFEBABE12345678ULL;
+    s.set_condition_field(2, 0x8U); // BI=8 selects the RA source.
+    const std::uint32_t isel_r0 = (31U << 26U) | (5U << 21U) |
         (2U << 11U) | (8U << 6U) | (15U << 1U);
-    check(execute(s, isel_zero) == StepResult::Executed && s.gpr[5] == 0U,
-          "ISEL treats RA zero as a literal zero source");
+    check(execute(s, isel_r0) == StepResult::Executed &&
+          s.gpr[5] == 0xCAFEBABE12345678ULL,
+          "ISEL reads GPR0 when the RA field is zero");
+    s.gpr[0] = 0U;
     s.gpr[1] = 0x0000000010000000ULL;
     check(execute(s, x_form(1, 6, 0, 26)) == StepResult::Executed &&
           s.gpr[6] == 3U,
@@ -113,6 +332,19 @@ int main() {
     check(execute(s, x_form(1, 7, 0, 26)) == StepResult::Executed &&
           s.gpr[7] == 32U,
           "CNTLZW returns 32 for a zero low word");
+
+    s.gpr[1] = 0x0000000000000001ULL;
+    check(execute(s, x_form(1, 8, 0, 58)) == StepResult::Executed &&
+          s.gpr[8] == 63U,
+          "CNTLZD counts leading zeroes across the full doubleword");
+    s.gpr[1] = 0U;
+    check(execute(s, x_form(1, 9, 0, 58)) == StepResult::Executed &&
+          s.gpr[9] == 64U,
+          "CNTLZD returns 64 for a zero doubleword");
+    s.gpr[1] = 0x8000000000000000ULL;
+    check(execute(s, x_form(1, 10, 0, 58)) == StepResult::Executed &&
+          s.gpr[10] == 0U,
+          "CNTLZD returns zero when the most significant bit is set");
     s.gpr[1] = 0x80FF010203040506ULL;
     check(execute(s, x_form(1, 2, 0, 122)) == StepResult::Executed &&
           s.gpr[2] == 0x0108010102010202ULL,
@@ -339,8 +571,40 @@ int main() {
     s.fpr[3] = std::bit_cast<std::uint64_t>(2.5);
     s.fpscr = 0U;
     check(execute(s, round_instruction(392U, 29U)) == StepResult::Executed &&
-          std::bit_cast<double>(s.fpr[29]) == 2.0,
-          "FRIN uses nearest-even rounding");
+          std::bit_cast<double>(s.fpr[29]) == 3.0,
+          "FRIN rounds positive halfway values away from zero");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-2.5);
+    s.fpscr = 3U; // FRIN must ignore the FPSCR rounding-control field.
+    check(execute(s, round_instruction(392U, 30U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[30]) == -3.0,
+          "FRIN rounds negative halfway values away from zero regardless of FPSCR[RN]");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(2.5);
+    s.fpscr = 1U;
+    check(execute(s, round_instruction(392U, 31U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[31]) == 3.0,
+          "FRIN ignores round-toward-zero FPSCR mode");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-2.5);
+    s.fpscr = 2U;
+    check(execute(s, round_instruction(392U, 0U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[0]) == -3.0,
+          "FRIN ignores round-toward-positive FPSCR mode");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(-0.25);
+    s.fpscr = 0U;
+    check(execute(s, round_instruction(392U, 1U)) == StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[1]) == 0.0 &&
+          std::signbit(std::bit_cast<double>(s.fpr[1])),
+          "FRIN preserves the sign of a rounded negative zero");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::infinity());
+    check(execute(s, round_instruction(392U, 2U)) == StepResult::Executed &&
+          std::isinf(std::bit_cast<double>(s.fpr[2])) &&
+          std::bit_cast<double>(s.fpr[2]) > 0.0,
+          "FRIN preserves positive infinity");
+    s.fpr[3] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::quiet_NaN());
+    check(execute(s, round_instruction(392U, 3U)) == StepResult::Executed &&
+          std::isnan(std::bit_cast<double>(s.fpr[3])),
+          "FRIN preserves a quiet NaN result");
 
     // FCFID converts a signed 64-bit integer stored in an FPR to double.
     s.fpr[20] = std::bit_cast<std::uint64_t>(std::int64_t{-9007199254740991LL});
@@ -448,6 +712,65 @@ int main() {
         (1U << 16U) | (2U << 11U) | (18U << 1U);
     check(execute(s, fdiv_zero) == StepResult::Executed, "FDIV by zero executes with FPSCR status");
     check((s.fpscr & 0x84000000U) == 0x84000000U, "FDIV by zero sets sticky FX and ZX flags");
+
+    s.fpr[1] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::max());
+    s.fpr[2] = s.fpr[1];
+    s.fpscr = 0U;
+    const std::uint32_t fadd_overflow = (63U << 26U) | (14U << 21U) |
+        (1U << 16U) | (2U << 11U) | (21U << 1U);
+    check(execute(s, fadd_overflow) == StepResult::Executed &&
+          std::isinf(std::bit_cast<double>(s.fpr[14])) &&
+          (s.fpscr & 0x90000000U) == 0x90000000U,
+          "FADD overflow records sticky FX and OX");
+
+    s.fpr[1] = std::bit_cast<std::uint64_t>(
+        std::numeric_limits<double>::infinity());
+    s.fpr[2] = s.fpr[1];
+    s.fpscr = 0U;
+    const std::uint32_t fsub_invalid = (63U << 26U) | (15U << 21U) |
+        (1U << 16U) | (2U << 11U) | (20U << 1U);
+    check(execute(s, fsub_invalid) == StepResult::Executed &&
+          std::isnan(std::bit_cast<double>(s.fpr[15])) &&
+          (s.fpscr & 0xA0000000U) == 0xA0000000U,
+          "FSUB infinity minus infinity records sticky FX and VX");
+
+    // Indexed Xenon floating-point transfers use X-form XO decoding.
+    std::array<std::uint8_t, 64> indexed_fp_ram{};
+    s.reset(0x10F0U);
+    s.gpr[4] = 8U;
+    s.gpr[5] = 8U;
+    s.fpr[2] = std::bit_cast<std::uint64_t>(6.25);
+    const std::uint32_t stfdx = x_form(2U, 4U, 5U, 727U);
+    check(execute(s, stfdx, indexed_fp_ram) == StepResult::Executed &&
+          indexed_fp_ram[16] == 0x40U && indexed_fp_ram[17] == 0x19U,
+          "STFDX stores indexed big-endian double precision");
+    s.fpr[3] = 0U;
+    check(execute(s, x_form(3U, 4U, 5U, 599U), indexed_fp_ram) ==
+              StepResult::Executed &&
+          s.fpr[3] == std::bit_cast<std::uint64_t>(6.25),
+          "LFDX loads indexed double precision");
+    s.fpr[4] = std::bit_cast<std::uint64_t>(1.5);
+    check(execute(s, x_form(4U, 4U, 5U, 663U), indexed_fp_ram) ==
+              StepResult::Executed &&
+          indexed_fp_ram[16] == 0x3FU && indexed_fp_ram[17] == 0xC0U,
+          "STFSX converts and stores indexed single precision");
+    s.fpr[5] = 0U;
+    check(execute(s, x_form(5U, 4U, 5U, 535U), indexed_fp_ram) ==
+              StepResult::Executed &&
+          std::bit_cast<double>(s.fpr[5]) == 1.5,
+          "LFSX converts indexed single precision to internal double");
+    s.gpr[4] = 8U;
+    s.gpr[5] = 24U;
+    check(execute(s, x_form(6U, 4U, 5U, 631U), indexed_fp_ram) ==
+              StepResult::Executed && s.gpr[4] == 32U,
+          "LFDUX updates RA after a successful indexed double load");
+    s.gpr[4] = 64U;
+    s.gpr[5] = 8U;
+    const auto failed_update_base = s.gpr[4];
+    check(execute(s, x_form(6U, 4U, 5U, 631U), indexed_fp_ram) ==
+              StepResult::MemoryFault && s.gpr[4] == failed_update_base,
+          "LFDUX preserves RA when the indexed memory access faults");
 
     // VMX vector maximum XO encodings (VX form).
 
@@ -1085,6 +1408,19 @@ int main() {
     s.ctr = 0x8877665544332211ULL;
     check(execute(s, encode_spr(5, 9, 339)) == StepResult::Executed, "MFSPR reads CTR");
     check(s.gpr[5] == s.ctr, "MFSPR copies CTR to RT");
+    check(execute(s, encode_spr(16, 287, 339)) == StepResult::Executed &&
+          s.gpr[16] == 0x00710000U,
+          "MFSPR reads the Xenon PVR identification value");
+    s.gpr[16] = 0xFFFFFFFFU;
+    check(execute(s, encode_spr(16, 287, 467)) == StepResult::UnsupportedInstruction &&
+          s.gpr[16] == 0xFFFFFFFFU,
+          "MTSPR rejects writes to the read-only PVR");
+    s.msr = 0x4000U;
+    s.gpr[16] = 0xCAFEBABEU;
+    check(execute(s, encode_spr(16, 287, 339)) == StepResult::ProgramException &&
+          s.gpr[16] == 0xCAFEBABEU,
+          "MFSPR PVR is privileged in problem state");
+    s.msr = 0;
     s.gpr[6] = 0xAABBCCDDEEFF0011ULL;
     check(execute(s, encode_spr(6, 8, 467)) == StepResult::Executed, "MTSPR writes LR");
     check(s.lr == s.gpr[6], "MTSPR copies RS to LR");
@@ -1195,6 +1531,129 @@ int main() {
     check(execute(s, indexed(16, 3, 5, 918), indexed_ram) == StepResult::Executed &&
           indexed_ram[4] == 0xCD && indexed_ram[5] == 0xAB,
           "STHBRX stores indexed halfword in reversed byte order");
+
+    // Halfword min/max instructions distinguish signed from unsigned lanes.
+    s.vr[1].lane = {0x7FFF8000U, 0xFFFF0001U, 0x80007FFFU, 0x1234FEDCU};
+    s.vr[2].lane = {0x0001FFFFU, 0x0001FFFFU, 0x7FFF8000U, 0xFEDC1234U};
+    check(execute(s, vx_form(12, 1, 2, 194U)) == StepResult::Executed &&
+          s.vr[12].lane == std::array<std::uint32_t,4>{0x00018000U,0x00010001U,0x7FFF7FFFU,0x12341234U},
+          "VMX VMINUH compares unsigned halfword lanes");
+    check(execute(s, vx_form(13, 1, 2, 450U)) == StepResult::Executed &&
+          s.vr[13].lane == std::array<std::uint32_t,4>{0x00018000U,0xFFFFFFFFU,0x80008000U,0xFEDCFEDCU},
+          "VMX VMINSH compares signed halfword lanes");
+    check(execute(s, vx_form(14, 1, 2, 706U)) == StepResult::Executed &&
+          s.vr[14].lane == std::array<std::uint32_t,4>{0x7FFFFFFFU,0xFFFFFFFFU,0x80008000U,0xFEDCFEDCU},
+          "VMX VMAXUH compares unsigned halfword lanes");
+    check(execute(s, vx_form(15, 1, 2, 962U)) == StepResult::Executed &&
+          s.vr[15].lane == std::array<std::uint32_t,4>{0x7FFFFFFFU,0x00010001U,0x7FFF7FFFU,0x12341234U},
+          "VMX VMAXSH compares signed halfword lanes");
+
+    // Unsigned and signed saturating halfword operations.
+    s.vr[1].lane = {0xFFFF0000U,0x7FFF8000U,0x00010002U,0xFFFF0001U};
+    s.vr[2].lane = {0x00010001U,0x0001FFFFU,0xFFFF0003U,0x00010002U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(18,1,2,576U)) == StepResult::Executed &&
+          s.vr[18].lane == std::array<std::uint32_t,4>{
+              0xFFFF0001U,0x8000FFFFU,0xFFFF0005U,0xFFFF0003U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDUHS saturates unsigned halfwords and sets VSCR[SAT]");
+    s.vscr = 0U;
+    check(execute(s, vx_form(19,1,2,1600U)) == StepResult::Executed &&
+          s.vr[19].lane == std::array<std::uint32_t,4>{
+              0xFFFE0000U,0x7FFE0000U,0x00000000U,0xFFFE0000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBUHS saturates unsigned halfword underflow");
+    s.vr[1].lane = {0x7FFF8000U,0x4000C000U,0x7FFF0001U,0x8000FFFFU};
+    s.vr[2].lane = {0x0001FFFFU,0x4000C000U,0x0001FFFFU,0xFFFF0001U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(20,1,2,832U)) == StepResult::Executed &&
+          s.vr[20].lane == std::array<std::uint32_t,4>{
+              0x7FFF8000U,0x7FFF8000U,0x7FFF0000U,0x80000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDSHS saturates signed halfword sums");
+    // Use a distinct RHS vector to force signed subtraction saturation.
+    s.vr[2].lane = {0x0001FFFFU,0x4000C000U,0xFFFFFFFFU,0xFFFF0001U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(21,1,2,1856U)) == StepResult::Executed &&
+          s.vr[21].lane == std::array<std::uint32_t,4>{
+              0x7FFE8001U,0x00000000U,0x7FFF0002U,0x8001FFFEU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBSHS saturates signed halfword differences");
+
+    // Signed and unsigned saturating word operations.
+    s.vr[1].lane = {0x7FFFFFFFU,0x80000000U,0x00000064U,0xFFFFFF9CU};
+    s.vr[2].lane = {0x00000001U,0xFFFFFFFFU,0x000000C8U,0xFFFFFFCEU};
+    s.vscr = 0U;
+    check(execute(s, vx_form(29,1,2,896U)) == StepResult::Executed &&
+          s.vr[29].lane == std::array<std::uint32_t,4>{
+              0x7FFFFFFFU,0x80000000U,0x0000012CU,0xFFFFFF6AU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDSWS saturates signed word overflow");
+    s.vr[2].lane = {0xFFFFFFFFU,0x00000001U,0xFFFFFF38U,0x00000032U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(30,1,2,1920U)) == StepResult::Executed &&
+          s.vr[30].lane == std::array<std::uint32_t,4>{
+              0x7FFFFFFFU,0x80000000U,0x0000012CU,0xFFFFFF6AU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBSWS saturates signed word overflow");
+    s.vr[1].lane = {0xFFFFFFFFU,0x00000000U,0x00000064U,0x00000001U};
+    s.vr[2].lane = {0x00000001U,0x00000001U,0x000000C8U,0x00000002U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(31,1,2,640U)) == StepResult::Executed &&
+          s.vr[31].lane == std::array<std::uint32_t,4>{
+              0xFFFFFFFFU,0x00000001U,0x0000012CU,0x00000003U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDUWS saturates unsigned word overflow");
+    s.vr[1].lane = {0x00000000U,0xFFFFFFFFU,0x00000064U,0x00000001U};
+    s.vr[2].lane = {0x00000001U,0x00000001U,0x000000C8U,0x00000002U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(17,1,2,1664U)) == StepResult::Executed &&
+          s.vr[17].lane == std::array<std::uint32_t,4>{
+              0x00000000U,0xFFFFFFFEU,0x00000000U,0x00000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBUWS saturates unsigned word underflow");
+
+    // Saturating byte arithmetic and sticky VSCR[SAT].
+    s.vr[1].lane = {0xFF010203U, 0xFEFF0001U, 0x01020304U, 0xF0F0F0F0U};
+    s.vr[2].lane = {0x0102FE04U, 0x020101FFU, 0x01020304U, 0x10101010U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(22, 1, 2, 512U)) == StepResult::Executed &&
+          s.vr[22].lane == std::array<std::uint32_t,4>{
+              0xFF03FF07U,0xFFFF01FFU,0x02040608U,0xFFFFFFFFU} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDUBS saturates unsigned bytes and sets VSCR[SAT]");
+    s.vr[1].lane = {0x000102FFU, 0xFF010203U, 0x807F0001U, 0x01020304U};
+    s.vr[2].lane = {0x01010001U, 0x01020304U, 0x01010002U, 0x01020304U};
+    check(execute(s, vx_form(23, 1, 2, 1536U)) == StepResult::Executed &&
+          s.vr[23].lane == std::array<std::uint32_t,4>{
+              0x000002FEU,0xFE000000U,0x7F7E0000U,0x00000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBUBS clamps unsigned underflow and preserves sticky VSCR[SAT]");
+    s.vr[1].lane = {0x7F80FE01U, 0x01020304U, 0x807F0001U, 0x10203040U};
+    s.vr[2].lane = {0x0101FF01U, 0xFFFE0102U, 0x80FF0001U, 0x01020304U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(24, 1, 2, 768U)) == StepResult::Executed &&
+          s.vr[24].lane == std::array<std::uint32_t,4>{
+              0x7F81FD02U,0x00000406U,0x807E0002U,0x11223344U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VADDSBS clamps signed byte overflow and underflow");
+    s.vr[1].lane = {0x807F0102U, 0x7F80FF00U, 0x10203040U, 0x00000000U};
+    s.vr[2].lane = {0x0101FF01U, 0xFF0101FFU, 0x01020304U, 0x00000000U};
+    s.vscr = 0U;
+    check(execute(s, vx_form(25, 1, 2, 1792U)) == StepResult::Executed &&
+          s.vr[25].lane == std::array<std::uint32_t,4>{
+              0x807E0201U,0x7F80FE01U,0x0F1E2D3CU,0x00000000U} &&
+          (s.vscr & 1U) != 0U,
+          "VMX VSUBSBS clamps signed byte overflow and underflow");
+    s.vr[26].lane = {0xFFFFFFFFU,0xFFFFFFFFU,0xFFFFFFFFU,0x00000001U};
+    check(execute(s, vx_form(27, 0, 26, 1604U)) == StepResult::Executed &&
+          s.vscr == 1U, "VMX MTVSCR writes and can clear VSCR[SAT]");
+    check(execute(s, vx_form(28, 0, 0, 1540U)) == StepResult::Executed &&
+          s.vr[28].lane == std::array<std::uint32_t,4>{0U,0U,0U,1U},
+          "VMX MFVSCR right-justifies VSCR in the destination vector");
+    s.vr[26].lane[3] = 0U;
+    check(execute(s, vx_form(27, 0, 26, 1604U)) == StepResult::Executed &&
+          s.vscr == 0U, "VMX MTVSCR clears sticky VSCR[SAT]");
 
     // VX-form VMX arithmetic: opcode extension includes its low bit.
     s.vr[1].lane = {0xFF01FE02U, 0xFFFFFFFFU, 0xFFFF0001U, 0x3F800000U};
@@ -1500,6 +1959,57 @@ int main() {
           "ordinary store executes while reservation is active");
     check(!s.reservation_valid, "overlapping ordinary store invalidates reservation");
 
+    // 64-bit reservation instructions use the same 32-byte reservation granule.
+    s.reset(0x3100);
+    s.gpr[3] = 8; s.gpr[5] = 0;
+    indexed_ram[8] = 0x01; indexed_ram[9] = 0x23;
+    indexed_ram[10] = 0x45; indexed_ram[11] = 0x67;
+    indexed_ram[12] = 0x89; indexed_ram[13] = 0xAB;
+    indexed_ram[14] = 0xCD; indexed_ram[15] = 0xEF;
+    check(execute(s, indexed(6, 3, 5, 84), indexed_ram) == StepResult::Executed &&
+          s.gpr[6] == 0x0123456789ABCDEFULL && s.reservation_valid &&
+          s.reservation_address == 8U,
+          "LDARX loads a big-endian doubleword and establishes reservation");
+    s.gpr[7] = 0xFEDCBA9876543210ULL;
+    check(execute(s, indexed(7, 3, 5, 214, true), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0xFE && indexed_ram[9] == 0xDC &&
+          indexed_ram[14] == 0x32 && indexed_ram[15] == 0x10 &&
+          s.condition_field(0) == 0x2 && !s.reservation_valid,
+          "STDCX stores reserved doubleword and sets CR0 EQ");
+    s.gpr[7] = 0x1111222233334444ULL;
+    check(execute(s, indexed(7, 3, 5, 214, true), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0xFE && indexed_ram[15] == 0x10 &&
+          s.condition_field(0) == 0,
+          "STDCX without reservation fails without modifying memory");
+
+    // Indexed 64-bit loads/stores and algebraic word loads.
+    s.reset(0x3200);
+    s.gpr[3] = 8; s.gpr[5] = 0;
+    check(execute(s, indexed(6, 3, 5, 21), indexed_ram) == StepResult::Executed &&
+          s.gpr[6] == 0xFEDCBA9876543210ULL,
+          "LDX reads a big-endian indexed doubleword");
+    check(execute(s, indexed(6, 3, 5, 53), indexed_ram) == StepResult::Executed &&
+          s.gpr[6] == 0xFEDCBA9876543210ULL && s.gpr[3] == 8U,
+          "LDUX loads indexed doubleword and updates RA");
+    s.gpr[7] = 0x0123456789ABCDEFULL;
+    check(execute(s, indexed(7, 3, 5, 149), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0x01 && indexed_ram[15] == 0xEF,
+          "STDX stores indexed doubleword in big-endian order");
+    s.gpr[3] = 8;
+    check(execute(s, indexed(7, 3, 5, 181), indexed_ram) == StepResult::Executed &&
+          indexed_ram[8] == 0x01 && indexed_ram[15] == 0xEF && s.gpr[3] == 8U,
+          "STDUX stores indexed doubleword and updates RA");
+    indexed_ram[4] = 0x80; indexed_ram[5] = 0x00;
+    indexed_ram[6] = 0x00; indexed_ram[7] = 0x01;
+    s.gpr[3] = 4;
+    check(execute(s, indexed(9, 3, 5, 341), indexed_ram) == StepResult::Executed &&
+          s.gpr[9] == 0xFFFFFFFF80000001ULL,
+          "LWAX sign-extends indexed word to 64 bits");
+    s.gpr[3] = 4;
+    check(execute(s, indexed(9, 3, 5, 373), indexed_ram) == StepResult::Executed &&
+          s.gpr[9] == 0xFFFFFFFF80000001ULL && s.gpr[3] == 4U,
+          "LWAUX sign-extends indexed word and updates RA");
+
     // X-form integer logical instructions, including Rc/CR0 behavior.
     s.reset(0x4800);
     s.gpr[3] = 0xF0F00FF0F0F00FF0ULL;
@@ -1594,6 +2104,18 @@ int main() {
     check(execute(s, d_form(7, 4, 3, 0xFFFEU)) == StepResult::Executed &&
           s.gpr[4] == 0xFFFFFFFE00000000ULL,
           "MULLI multiplies 64-bit RA by signed immediate");
+    s.reset(0x6008);
+    s.gpr[3] = 0xFFFFFFFFULL;
+    s.gpr[4] = 2U;
+    check(execute(s, x_form(5, 3, 4, 75)) == StepResult::Executed &&
+          s.gpr[5] == UINT64_MAX,
+          "MULHW returns the signed high word and sign-extends it");
+    s.reset(0x600C);
+    s.gpr[3] = 0xFFFFFFFFULL;
+    s.gpr[4] = 2U;
+    check(execute(s, x_form(6, 3, 4, 11)) == StepResult::Executed &&
+          s.gpr[6] == 1U,
+          "MULHWU returns the unsigned high word");
     s.reset(0x6010);
     s.gpr[3] = 0x7FFFFFFFULL;
     s.gpr[5] = 2U;
@@ -1994,6 +2516,66 @@ int main() {
           s.segment_registers[15] == 0,
           "MTSRIN is privileged and leaves SR unchanged in problem state");
 
+    // Cache-management instructions decode without inventing host cache effects.
+    std::array<std::uint8_t, 64> cache_hint_memory{};
+    cache_hint_memory.fill(0xA5U);
+    for (const unsigned cache_xo : {54U, 86U, 246U, 278U, 982U}) {
+        s.reset(0x62A0U);
+        s.gpr[4] = 16U;
+        const auto before = cache_hint_memory;
+        check(execute(s, x_form(0, 0, 4, cache_xo), cache_hint_memory) ==
+                  StepResult::Executed &&
+              s.pc == 0x62A4U && cache_hint_memory == before,
+              "cache flush, prefetch and instruction-invalidate hints retire without corrupting guest RAM");
+    }
+    s.reset(0x62A8U);
+    s.gpr[4] = 16U;
+    check(execute(s, x_form(0, 0, 4, 470), cache_hint_memory) ==
+              StepResult::Executed && s.pc == 0x62ACU,
+          "DCBI retires in supervisor state");
+    s.reset(0x62B0U);
+    s.msr = 0x4000U;
+    const auto dcbi_user_pc = s.pc;
+    check(execute(s, x_form(0, 0, 4, 470), cache_hint_memory) ==
+              StepResult::ProgramException && s.pc == dcbi_user_pc,
+          "DCBI is privileged in problem state");
+
+    // DCBZ zeros the aligned 32-byte cache block, independent of EA low bits.
+    {
+        std::array<std::uint8_t, 96> dcbz_memory{};
+        dcbz_memory.fill(0xA5U);
+        s.reset(0x62A8U);
+        s.gpr[4] = 37U;
+        const auto dcbz_result = execute(s, x_form(0, 0, 4, 1014), dcbz_memory);
+        const bool dcbz_prefix_unchanged = std::all_of(
+            dcbz_memory.begin(), dcbz_memory.begin() + 32,
+            [](std::uint8_t value) { return value == 0xA5U; });
+        const bool dcbz_block_zeroed = std::all_of(
+            dcbz_memory.begin() + 32, dcbz_memory.begin() + 64,
+            [](std::uint8_t value) { return value == 0U; });
+        const bool dcbz_suffix_unchanged = std::all_of(
+            dcbz_memory.begin() + 64, dcbz_memory.end(),
+            [](std::uint8_t value) { return value == 0xA5U; });
+        if (dcbz_result != StepResult::Executed || s.pc != 0x62ACU ||
+            !dcbz_prefix_unchanged || !dcbz_block_zeroed || !dcbz_suffix_unchanged) {
+            std::cerr << "DCBZ diagnostics: result=" << static_cast<unsigned>(dcbz_result)
+                      << " pc=0x" << std::hex << s.pc << std::dec
+                      << " prefix=" << dcbz_prefix_unchanged
+                      << " block=" << dcbz_block_zeroed
+                      << " suffix=" << dcbz_suffix_unchanged << '\n';
+            check(false, "DCBZ zeros exactly the aligned 32-byte cache block");
+        }
+        dcbz_memory.fill(0x5AU);
+        s.reset(0x62ACU);
+        s.gpr[4] = 96U;
+        check(execute_with_exception_delivery(s, x_form(0, 0, 4, 1014),
+                  dcbz_memory) == StepResult::MemoryFault &&
+              s.pc == 0x300U && s.dar == 96U &&
+              std::all_of(dcbz_memory.begin(), dcbz_memory.end(),
+                          [](std::uint8_t value) { return value == 0x5AU; }),
+              "DCBZ reports a data-storage exception without partial block writes");
+    }
+
     // Decrementer SPR access and timer interrupt edge behavior.
     s.reset(0x62B0);
     s.decrementer = 0x12345678U;
@@ -2059,6 +2641,99 @@ int main() {
     check(s.take_pending_interrupt() && s.exception_vector == 0x900U &&
           s.srr0 == 0x6320U && !s.decrementer_interrupt_pending,
           "latched DEC interrupt is delivered after external interrupt");
+
+    // 64-bit integer multiply/divide subset. High-half multiplication uses
+    // portable 32-bit limbs and is therefore valid on MSVC as well as GCC/Clang.
+    s.reset(0x6400U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 2U;
+    check(execute(s, x_form(3, 4, 5, 233)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX - 1U,
+          "MULLD returns the low 64 bits without compiler-specific wide integers");
+    s.reset(0x6410U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = UINT64_MAX;
+    check(execute(s, x_form(3, 4, 5, 9)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX - 1U,
+          "MULHDU returns the unsigned high half of a 64-bit product");
+    s.reset(0x6420U);
+    s.gpr[4] = UINT64_MAX; // -1
+    s.gpr[5] = 3U;
+    check(execute(s, x_form(3, 4, 5, 73)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX,
+          "MULHD returns the signed high half of a negative product");
+    s.reset(0x6430U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(INT64_MIN);
+    s.gpr[5] = 2U;
+    check(execute(s, x_form(3, 4, 5, 73)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX,
+          "MULHD handles the most-negative signed operand without overflow");
+    s.reset(0x6440U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(INT64_MIN);
+    s.gpr[5] = UINT64_MAX; // -1
+    check(execute(s, x_form(3, 4, 5, 489)) == StepResult::Executed &&
+          s.gpr[3] == 0U,
+          "DIVD avoids signed overflow for INT64_MIN divided by -1");
+    s.reset(0x6450U);
+    s.gpr[4] = 100U;
+    s.gpr[5] = 9U;
+    check(execute(s, x_form(3, 4, 5, 489)) == StepResult::Executed &&
+          s.gpr[3] == 11U,
+          "DIVD performs signed doubleword division");
+    s.reset(0x6460U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 3U;
+    check(execute(s, x_form(3, 4, 5, 457)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX / 3U,
+          "DIVDU performs unsigned doubleword division");
+    s.reset(0x6470U);
+    s.gpr[4] = 99U;
+    s.gpr[5] = 0U;
+    s.xer = std::uint64_t{1} << 31U;
+    check(execute(s, x_form(3, 4, 5, 1001)) == StepResult::Executed &&
+          s.gpr[3] == 0U && (s.xer & (std::uint64_t{1} << 30U)) != 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "DIVDO reports divide-by-zero overflow and preserves sticky SO");
+    s.reset(0x6480U);
+    s.gpr[4] = 99U;
+    s.gpr[5] = 0U;
+    check(execute(s, x_form(3, 4, 5, 969)) == StepResult::Executed &&
+          s.gpr[3] == 0U &&
+          (s.xer & (std::uint64_t{1} << 30U)) != 0U,
+          "DIVDUO reports divide-by-zero overflow");
+
+    s.reset(0x6490U);
+    s.gpr[4] = std::uint64_t{1} << 63U;
+    s.gpr[5] = 2U;
+    check(execute(s, x_form(3, 4, 5, 745)) == StepResult::Executed &&
+          s.gpr[3] == 0U &&
+          (s.xer & (std::uint64_t{1} << 30U)) != 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "MULLDO detects signed doubleword multiplication overflow");
+    s.reset(0x64A0U);
+    s.gpr[4] = 6U;
+    s.gpr[5] = 7U;
+    s.xer = (std::uint64_t{1} << 30U) | (std::uint64_t{1} << 31U);
+    check(execute(s, x_form(3, 4, 5, 745)) == StepResult::Executed &&
+          s.gpr[3] == 42U &&
+          (s.xer & (std::uint64_t{1} << 30U)) == 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "MULLDO clears OV after a non-overflowing product and preserves sticky SO");
+    s.reset(0x64B0U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(INT64_MIN);
+    s.gpr[5] = UINT64_MAX;
+    check(execute(s, x_form(3, 4, 5, 1001)) == StepResult::Executed &&
+          s.gpr[3] == 0U &&
+          (s.xer & (std::uint64_t{1} << 30U)) != 0U &&
+          (s.xer & (std::uint64_t{1} << 31U)) != 0U,
+          "DIVDO detects the signed INT64_MIN divided by -1 overflow case");
+    s.reset(0x64C0U);
+    s.gpr[4] = std::bit_cast<std::uint64_t>(-100LL);
+    s.gpr[5] = 9U;
+    check(execute(s, x_form(3, 4, 5, 1001)) == StepResult::Executed &&
+          s.gpr[3] == std::bit_cast<std::uint64_t>(-11LL) &&
+          (s.xer & (std::uint64_t{1} << 30U)) == 0U,
+          "DIVDO performs signed division and clears OV on success");
 
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
