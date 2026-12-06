@@ -260,9 +260,9 @@ int main() {
     s.reset(0x1030U);
     s.lr = 0xABCDEF00U;
     s.ctr = 5U;
-    const std::uint32_t bclrl = (19U << 26U) | (0x12U << 21U) |
+    const std::uint32_t bclrl_ctr_preserved = (19U << 26U) | (0x12U << 21U) |
         (16U << 1U) | 1U;
-    check(execute(s, bclrl) == StepResult::Executed &&
+    check(execute(s, bclrl_ctr_preserved) == StepResult::Executed &&
           s.pc == 0xABCDEF00U && s.lr == 0x1034U && s.ctr == 5U,
           "BCLRL links the return address without decrementing CTR when ignored");
     // SRAWI sign-extends the 32-bit word and sets XER[CA] only when
@@ -2562,7 +2562,7 @@ int main() {
                       << " pc=0x" << std::hex << s.pc << std::dec
                       << " prefix=" << dcbz_prefix_unchanged
                       << " block=" << dcbz_block_zeroed
-                      << " suffix=" << dcbz_suffix_unchanged << '\\n';
+                      << " suffix=" << dcbz_suffix_unchanged << '\n';
             check(false, "DCBZ zeros exactly the aligned 32-byte cache block");
         }
         dcbz_memory.fill(0x5AU);
