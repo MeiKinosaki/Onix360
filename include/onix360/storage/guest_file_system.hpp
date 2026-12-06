@@ -46,15 +46,19 @@ public:
         }
         const std::string prefix = normalized.empty() ? std::string{} : normalized + "/";
         std::map<std::string, bool> entries;
-        for (const auto& [file_path, bytes] : files_) {
-            (void)bytes;
-            if (!file_path.starts_with(prefix)) continue;
-            const auto remainder = file_path.substr(prefix.size());
-            if (remainder.empty()) continue;
-            const auto separator = remainder.find('/');
-            const auto name = remainder.substr(0, separator);
-            entries.emplace(name, separator != std::string::npos);
-        }
+        const auto add_entries = [&](const auto& mounted) {
+            for (const auto& [file_path, backing] : mounted) {
+                (void)backing;
+                if (!file_path.starts_with(prefix)) continue;
+                const auto remainder = file_path.substr(prefix.size());
+                if (remainder.empty()) continue;
+                const auto separator = remainder.find('/');
+                const auto name = remainder.substr(0, separator);
+                entries.emplace(name, separator != std::string::npos);
+            }
+        };
+        add_entries(files_);
+        add_entries(readers_);
         std::vector<std::string> result;
         result.reserve(entries.size());
         for (const auto& [name, is_directory] : entries) {
@@ -95,7 +99,8 @@ public:
     [[nodiscard]] bool mount_file(std::string_view path,
                                   std::span<const std::uint8_t> bytes) {
         const auto normalized = normalize(path);
-        if (!normalized || bytes.size() > maximum_file_size) return false;
+        if (!normalized || bytes.size() > maximum_file_size ||
+            readers_.contains(*normalized)) return false;
         files_[*normalized] = std::vector<std::uint8_t>(bytes.begin(), bytes.end());
         return true;
     }
