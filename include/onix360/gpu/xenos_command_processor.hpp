@@ -329,12 +329,12 @@ public:
         }
         switch (wait_info & 0x7U) {
             case 0U: matched = false; break; // Never.
-            case 1U: matched = (value & mask) < reference; break; // Less.
-            case 2U: matched = (value & mask) == reference; break; // Equal.
-            case 3U: matched = (value & mask) <= reference; break; // Less/equal.
-            case 4U: matched = (value & mask) > reference; break; // Greater.
-            case 5U: matched = (value & mask) != reference; break; // Not equal.
-            case 6U: matched = (value & mask) >= reference; break; // Greater/equal.
+            case 1U: matched = (value & mask) < reference; break;
+            case 2U: matched = (value & mask) <= reference; break;
+            case 3U: matched = (value & mask) == reference; break;
+            case 4U: matched = (value & mask) != reference; break;
+            case 5U: matched = (value & mask) >= reference; break;
+            case 6U: matched = (value & mask) > reference; break;
             case 7U: matched = true; break; // Always.
         }
         return matched ? WaitResult::Satisfied : WaitResult::Pending;
