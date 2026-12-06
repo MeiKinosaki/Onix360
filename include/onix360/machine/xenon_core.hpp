@@ -443,12 +443,59 @@ struct XenonCore {
         return guest_address;
     }
 
+    [[nodiscard]] static bool xenos_mmio_access(
+        XenonCore& core, std::uint64_t guest_address,
+        std::span<std::uint8_t> output) noexcept {
+        if (guest_address > 0xFFFFFFFFULL || output.empty() ||
+            guest_address < gpu::XenosCommandProcessor::mmio_base ||
+            guest_address - gpu::XenosCommandProcessor::mmio_base >=
+                gpu::XenosCommandProcessor::mmio_size ||
+            output.size() > gpu::XenosCommandProcessor::mmio_size -
+                static_cast<std::size_t>(guest_address -
+                    gpu::XenosCommandProcessor::mmio_base))
+            return false;
+        std::size_t offset = 0;
+        while (offset < output.size()) {
+            const auto address = static_cast<std::uint32_t>(guest_address + offset);
+            const auto chunk = (std::min)(output.size() - offset,
+                4U - static_cast<std::size_t>(address & 3U));
+            if (!core.gpu.read_mmio(address, output.subspan(offset, chunk)))
+                return false;
+            offset += chunk;
+        }
+        return true;
+    }
+
+    [[nodiscard]] static bool xenos_mmio_write(
+        XenonCore& core, std::uint64_t guest_address,
+        std::span<const std::uint8_t> input) noexcept {
+        if (guest_address > 0xFFFFFFFFULL || input.empty() ||
+            guest_address < gpu::XenosCommandProcessor::mmio_base ||
+            guest_address - gpu::XenosCommandProcessor::mmio_base >=
+                gpu::XenosCommandProcessor::mmio_size ||
+            input.size() > gpu::XenosCommandProcessor::mmio_size -
+                static_cast<std::size_t>(guest_address -
+                    gpu::XenosCommandProcessor::mmio_base))
+            return false;
+        std::size_t offset = 0;
+        while (offset < input.size()) {
+            const auto address = static_cast<std::uint32_t>(guest_address + offset);
+            const auto chunk = (std::min)(input.size() - offset,
+                4U - static_cast<std::size_t>(address & 3U));
+            if (!core.gpu.write_mmio(address, input.subspan(offset, chunk)))
+                return false;
+            offset += chunk;
+        }
+        return true;
+    }
+
     [[nodiscard]] static bool interpreter_read(
         void* opaque, std::uint64_t guest_address,
         std::span<std::uint8_t> output) noexcept {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        if (xenos_mmio_access(core, guest_address, output)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.read(alias_address, output, memory::Access::Read) ==
@@ -468,6 +515,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        if (xenos_mmio_write(core, guest_address, input)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.write(alias_address, input) == memory::MemoryResult::Ok;
