@@ -82,31 +82,38 @@ public:
 
     [[nodiscard]] bool read_mmio(std::uint32_t address,
                                  std::span<std::uint8_t> output) const noexcept {
-        if (output.size() != 4U || (address & 3U) != 0U ||
-            address < mmio_base || address - mmio_base >= mmio_size)
+        if (output.empty() || output.size() > 4U ||
+            address < mmio_base || address - mmio_base >= mmio_size ||
+            (address & 3U) + output.size() > 4U)
             return false;
         const auto index = (address - mmio_base) / 4U;
         if (index >= registers_.size()) return false;
         const auto value = registers_[index];
-        output[0] = static_cast<std::uint8_t>(value >> 24U);
-        output[1] = static_cast<std::uint8_t>(value >> 16U);
-        output[2] = static_cast<std::uint8_t>(value >> 8U);
-        output[3] = static_cast<std::uint8_t>(value);
+        const auto byte_offset = address & 3U;
+        for (std::size_t i = 0; i < output.size(); ++i) {
+            const auto shift = 24U - static_cast<unsigned>(byte_offset + i) * 8U;
+            output[i] = static_cast<std::uint8_t>(value >> shift);
+        }
         return true;
     }
 
     [[nodiscard]] bool write_mmio(std::uint32_t address,
                                   std::span<const std::uint8_t> input) noexcept {
-        if (input.size() != 4U || (address & 3U) != 0U ||
-            address < mmio_base || address - mmio_base >= mmio_size)
+        if (input.empty() || input.size() > 4U ||
+            address < mmio_base || address - mmio_base >= mmio_size ||
+            (address & 3U) + input.size() > 4U)
             return false;
         const auto index = (address - mmio_base) / 4U;
         if (index >= registers_.size()) return false;
-        registers_[index] =
-            (static_cast<std::uint32_t>(input[0]) << 24U) |
-            (static_cast<std::uint32_t>(input[1]) << 16U) |
-            (static_cast<std::uint32_t>(input[2]) << 8U) |
-            static_cast<std::uint32_t>(input[3]);
+        auto value = registers_[index];
+        const auto byte_offset = address & 3U;
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            const auto shift = 24U - static_cast<unsigned>(byte_offset + i) * 8U;
+            const auto mask = static_cast<std::uint32_t>(0xFFU) << shift;
+            value = (value & ~mask) |
+                (static_cast<std::uint32_t>(input[i]) << shift);
+        }
+        registers_[index] = value;
         return true;
     }
 
