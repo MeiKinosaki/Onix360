@@ -716,6 +716,13 @@ struct XenonCore {
 
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
         if (execution_paused) return RunResult::Paused;
+        // A guest WAIT_REG_MEM must be polled while the CPU continues running:
+        // the condition may be changed by ordinary guest stores, not only by
+        // another CP_RB_WPTR write. Never block the host execution thread.
+        if (gpu.wait_pending()) {
+            if (!process_gpu_ring_buffer(ram))
+                last_stop_reason = RunResult::DataMemoryFault;
+        }
         last_instruction_pc = state.pc;
         last_instruction_word = 0;
         last_fault_address = 0;
