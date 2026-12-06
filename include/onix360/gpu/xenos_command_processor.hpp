@@ -308,14 +308,20 @@ public:
                 return WaitResult::Error;
             // Xenos encodes the GPU memory endian mode in address[1:0].
             switch (poll_address & 0x3U) {
-                case 0U: break; // 8-in-32 / native big-endian
-                case 1U: value = ((value & 0x00FF00FFU) << 8U) |
-                                  ((value & 0xFF00FF00U) >> 8U); break;
-                case 2U: value = (value << 16U) | (value >> 16U); break;
-                case 3U: value = ((value & 0x000000FFU) << 24U) |
-                                  ((value & 0x0000FF00U) << 8U) |
-                                  ((value & 0x00FF0000U) >> 8U) |
-                                  ((value & 0xFF000000U) >> 24U); break;
+                case 0U: break; // Endian::kNone
+                case 1U: // Endian::k8in16
+                    value = ((value & 0x00FF00FFU) << 8U) |
+                            ((value & 0xFF00FF00U) >> 8U);
+                    break;
+                case 2U: // Endian::k8in32
+                    value = ((value & 0x000000FFU) << 24U) |
+                            ((value & 0x0000FF00U) << 8U) |
+                            ((value & 0x00FF0000U) >> 8U) |
+                            ((value & 0xFF000000U) >> 24U);
+                    break;
+                case 3U: // Endian::k16in32
+                    value = (value << 16U) | (value >> 16U);
+                    break;
             }
         } else {
             if (poll_address >= registers_.size()) return WaitResult::Error;
@@ -323,13 +329,13 @@ public:
         }
         switch (wait_info & 0x7U) {
             case 0U: matched = false; break; // Never.
-            case 1U: matched = (value & mask) < reference; break;
-            case 2U: matched = (value & mask) <= reference; break;
-            case 3U: matched = (value & mask) == reference; break;
-            case 4U: matched = (value & mask) != reference; break;
-            case 5U: matched = (value & mask) >= reference; break;
-            case 6U: matched = (value & mask) > reference; break;
-            default: return WaitResult::Error;
+            case 1U: matched = (value & mask) < reference; break; // Less.
+            case 2U: matched = (value & mask) == reference; break; // Equal.
+            case 3U: matched = (value & mask) <= reference; break; // Less/equal.
+            case 4U: matched = (value & mask) > reference; break; // Greater.
+            case 5U: matched = (value & mask) != reference; break; // Not equal.
+            case 6U: matched = (value & mask) >= reference; break; // Greater/equal.
+            case 7U: matched = true; break; // Always.
         }
         return matched ? WaitResult::Satisfied : WaitResult::Pending;
     }
