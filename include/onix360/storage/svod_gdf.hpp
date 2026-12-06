@@ -206,15 +206,17 @@ public:
         }
 
         std::string wanted = requested_name;
+        std::replace(wanted.begin(), wanted.end(), '\\\\', '/');
+        while (wanted.starts_with("./")) wanted.erase(0, 2);
         std::transform(wanted.begin(), wanted.end(), wanted.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const SvodGdfEntry* selected = nullptr;
         for (const auto& entry : tree.entries) {
             if (entry.directory) continue;
-            auto name = entry.name;
-            std::transform(name.begin(), name.end(), name.begin(),
+            auto relative = entry.relative_path.generic_string();
+            std::transform(relative.begin(), relative.end(), relative.begin(),
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            if (name != wanted) continue;
+            if (relative != wanted) continue;
             if (selected) {
                 error = StfsParseError::InvalidDirectoryEntry;
                 return false;
