@@ -127,7 +127,7 @@ public:
         return handle;
     }
 
-    [[nodiscard]] std::optional<std::size_t> read(
+    [[nodiscard]] std::optional<std::uint64_t> read(
         std::uint32_t handle, std::span<std::uint8_t> output) {
         const auto it = open_files_.find(handle);
         if (it == open_files_.end()) return std::nullopt;
@@ -141,15 +141,15 @@ public:
         }
         const auto source = readers_.find(it->second.path);
         if (source == readers_.end()) return std::nullopt;
-        const auto start = static_cast<std::uint64_t>(it->second.position);
+        const auto start = it->second.position;
         const auto count = static_cast<std::size_t>((std::min)(source->second.size -
             (std::min)(source->second.size, start), static_cast<std::uint64_t>(output.size())));
         if (count && !source->second.read_at(start, output.first(count))) return std::nullopt;
-        it->second.position = static_cast<std::size_t>(start + count);
+        it->second.position = start + count;
         return count;
     }
 
-    [[nodiscard]] std::optional<std::size_t> write(
+    [[nodiscard]] std::optional<std::uint64_t> write(
         std::uint32_t handle, std::span<const std::uint8_t> input) {
         const auto it = open_files_.find(handle);
         if (it == open_files_.end() || it->second.mode != GuestFileMode::ReadWrite)
@@ -159,11 +159,11 @@ public:
             (std::min)(it->second.position, maximum_file_size))
             return std::nullopt;
         const auto end = it->second.position + input.size();
-        if (end > maximum_file_size) return std::nullopt;
+        if (end > maximum_file_size || end > (std::numeric_limits<std::size_t>::max)()) return std::nullopt;
         if (end > file->second.size()) file->second.resize(end);
         std::copy(input.begin(), input.end(),
                   file->second.begin() + static_cast<std::ptrdiff_t>(it->second.position));
-        it->second.position = end;
+        it->second.position = static_cast<std::uint64_t>(end);
         return input.size();
     }
 
@@ -179,13 +179,11 @@ public:
         if (offset < 0) {
             const auto magnitude = static_cast<std::uint64_t>(-(offset + 1)) + 1U;
             if (magnitude > base) return false;
-            it->second.position = static_cast<std::size_t>(base - magnitude);
+            it->second.position = base - magnitude;
         } else {
             const auto positive = static_cast<std::uint64_t>(offset);
-            const auto max_position = static_cast<std::uint64_t>(
-                (std::numeric_limits<std::size_t>::max)());
-            if (base > max_position || positive > max_position - base) return false;
-            it->second.position = static_cast<std::size_t>(base + positive);
+            if (positive > (std::numeric_limits<std::uint64_t>::max)() - base) return false;
+            it->second.position = base + positive;
         }
         return true;
     }
@@ -193,7 +191,7 @@ public:
     [[nodiscard]] bool close(std::uint32_t handle) noexcept {
         return open_files_.erase(handle) == 1U;
     }
-    [[nodiscard]] std::optional<std::size_t> file_size(std::uint32_t handle) const noexcept {
+    [[nodiscard]] std::optional<std::uint64_t> file_size(std::uint32_t handle) const noexcept {
         const auto it = open_files_.find(handle);
         if (it == open_files_.end()) return std::nullopt;
         return size_of(it->second.path);
@@ -203,14 +201,14 @@ public:
 
 private:
     struct ReaderFile { std::uint64_t size{}; ReadAt read_at; };
-    [[nodiscard]] std::optional<std::size_t> size_of(const std::string& path) const noexcept {
+    [[nodiscard]] std::optional<std::uint64_t> size_of(const std::string& path) const noexcept {
         if (const auto it = files_.find(path); it != files_.end()) return it->second.size();
         if (const auto it = readers_.find(path); it != readers_.end() && it->second.size <= (std::numeric_limits<std::size_t>::max)()) return static_cast<std::size_t>(it->second.size);
         return std::nullopt;
     }
     struct OpenFile {
         std::string path;
-        std::size_t position{};
+        std::uint64_t position{};
         GuestFileMode mode{GuestFileMode::ReadOnly};
     };
 
