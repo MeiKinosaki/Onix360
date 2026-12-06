@@ -141,6 +141,48 @@ struct XenonCore {
         return true;
     }
 
+    // XAM ordinal 0x0192: report a connected host controller through the
+    // retail XINPUT_CAPABILITIES guest ABI (20 bytes, big-endian fields).
+    [[nodiscard]] bool register_guest_xam_input_get_capabilities(
+        std::uint32_t host_trampoline_address, memory::PhysicalMemory& ram,
+        std::uint16_t service_id = 0x0192U) {
+        if (!kernel_runtime || !guest_input_context.core) return false;
+        return kernel_runtime->register_context_function_export(
+            "xam.xex", 0x0192U, service_id, host_trampoline_address,
+            &XenonCore::xam_input_get_capabilities_service, &guest_input_context, ram);
+    }
+
+    static void xam_input_get_capabilities_service(
+        cpu::XenonThreadState& guest, void* opaque) noexcept {
+        auto& context = *static_cast<GuestInputContext*>(opaque);
+        if (!context.core || !context.ram || guest.gpr[3] >= 4U ||
+            guest.gpr[4] > 1U || guest.gpr[5] == 0U || guest.gpr[5] > 0xFFFFFFFFULL) {
+            guest.gpr[3] = 87U; // ERROR_INVALID_PARAMETER
+            return;
+        }
+        auto& core = *context.core;
+        if (!core.poll_guest_controller(2, static_cast<unsigned>(guest.gpr[3]))) {
+            guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED
+            return;
+        }
+        // XINPUT_CAPABILITIES: type/subtype/flags, XINPUT_GAMEPAD and vibration.
+        // Report the standard gamepad controls exposed by the XInput backend.
+        const std::array<std::uint8_t, 20> capabilities{
+            0x01U, 0x01U, 0x00U, 0x00U, // gamepad type, subtype, flags
+            0xF3U, 0xFFU,             // supported buttons
+            0xFFU, 0xFFU,             // trigger range
+            0x7FU, 0xFFU, 0x80U, 0x00U, // left stick range
+            0x7FU, 0xFFU, 0x80U, 0x00U, // right stick range
+            0xFFU, 0xFFU, 0xFFU, 0xFFU  // vibration motor range
+        };
+        if (core.write_guest(*context.ram, guest.gpr[5], capabilities) !=
+            memory::MemoryResult::Ok) {
+            guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
+            return;
+        }
+        guest.gpr[3] = 0U; // ERROR_SUCCESS
+    }
+
     [[nodiscard]] static std::array<std::uint8_t, 16> encode_xam_input_state(
         const GuestControllerInput& input, std::uint32_t packet_number) noexcept {
         const auto be16 = [](std::uint16_t value, std::size_t offset,
