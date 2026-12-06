@@ -2,12 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.17b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.18b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
+## Marco v1.0.18b — diagnóstico de execução Xenon e imports XEX
 
-
+- Progresso registrado: **78%** (avanço de 77% para 78%, sem declarar compatibilidade comercial).
+- Commits: `749dc081`, `b1823da4`, `fe4dbe23`, `e10af178` e `ba5c4dbc`.
+- O núcleo Xenon expõe PC da instrução, opcode, endereço de falha e vetor de exceção no resultado de cada lote; os testes sintéticos verificam esses dados.
+- A interface apresenta os dados de falha para orientar a correção da instrução ou do serviço de kernel que interrompe a inicialização.
+- Falhas de resolução de imports XEX agora mostram biblioteca, ordinal e código do erro, quando identificados pelo loader.
+- CI do commit `ba5c4dbc922fb4bce5a986a7bcf8e839d3bf297f`: Configure/Build/Test aprovados em Windows e Ubuntu.
+- **Limite desta versão:** o marco valida instrumentação e diagnóstico, não a execução de jogos comerciais. O próximo objetivo é usar os diagnósticos para corrigir a primeira falha real de boot e alcançar a primeira tela de jogo.
 
 ## Validação complementar v1.0.17b — correção do reconhecimento de ISO Xbox clássico
 
