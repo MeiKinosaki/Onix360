@@ -141,6 +141,42 @@ struct XenonCore {
         return true;
     }
 
+    // XAM ordinal 0x0193: forward guest motor speeds to the host XInput device.
+    [[nodiscard]] bool register_guest_xam_input_set_state(
+        std::uint32_t host_trampoline_address, memory::PhysicalMemory& ram,
+        std::uint16_t service_id = 0x0193U) {
+        if (!kernel_runtime || !guest_input_context.core) return false;
+        return kernel_runtime->register_context_function_export(
+            "xam.xex", 0x0193U, service_id, host_trampoline_address,
+            &XenonCore::xam_input_set_state_service, &guest_input_context, ram);
+    }
+
+    static void xam_input_set_state_service(
+        cpu::XenonThreadState& guest, void* opaque) noexcept {
+        auto& context = *static_cast<GuestInputContext*>(opaque);
+        if (!context.core || !context.ram || guest.gpr[3] >= 4U ||
+            guest.gpr[4] == 0U || guest.gpr[4] > UINT32_MAX) {
+            guest.gpr[3] = 87U; // ERROR_INVALID_PARAMETER
+            return;
+        }
+        std::array<std::uint8_t, 4> bytes{};
+        if (context.core->read_guest(*context.ram, guest.gpr[4], bytes) !=
+            memory::MemoryResult::Ok) {
+            guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
+            return;
+        }
+        const auto left = static_cast<std::uint16_t>(
+            (static_cast<std::uint16_t>(bytes[0]) << 8U) | bytes[1]);
+        const auto right = static_cast<std::uint16_t>(
+            (static_cast<std::uint16_t>(bytes[2]) << 8U) | bytes[3]);
+        if (!context.core->xinput.set_vibration(
+                static_cast<unsigned>(guest.gpr[3]), left, right)) {
+            guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED / backend unavailable
+            return;
+        }
+        guest.gpr[3] = 0U; // ERROR_SUCCESS
+    }
+
     // XAM ordinal 0x0192: report a connected host controller through the
     // retail XINPUT_CAPABILITIES guest ABI (20 bytes, big-endian fields).
     [[nodiscard]] bool register_guest_xam_input_get_capabilities(
