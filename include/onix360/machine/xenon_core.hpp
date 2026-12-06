@@ -303,6 +303,22 @@ struct XenonCore {
         return kernel_runtime && kernel_runtime->terminate_guest_thread(state);
     }
 
+    [[nodiscard]] bool process_gpu_ring_buffer(
+        memory::PhysicalMemory& ram) noexcept {
+        const auto read_dword = [this, &ram](std::uint64_t address,
+                                             std::uint32_t& value) noexcept {
+            std::array<std::uint8_t, 4> bytes{};
+            if (read_guest(ram, address, bytes) != memory::MemoryResult::Ok)
+                return false;
+            value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[3]);
+            return true;
+        };
+        return gpu.process_ring_buffer(read_dword);
+    }
+
     [[nodiscard]] bool execute_gpu_command_buffer(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::size_t dword_count) {
