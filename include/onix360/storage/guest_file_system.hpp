@@ -182,10 +182,12 @@ public:
             it->second.position = static_cast<std::size_t>(base - magnitude);
         } else {
             const auto positive = static_cast<std::uint64_t>(offset);
-            if (positive > maximum_file_size - base) return false;
+            const auto max_position = static_cast<std::uint64_t>(
+                (std::numeric_limits<std::size_t>::max)());
+            if (base > max_position || positive > max_position - base) return false;
             it->second.position = static_cast<std::size_t>(base + positive);
         }
-        return it->second.position <= maximum_file_size;
+        return true;
     }
 
     [[nodiscard]] bool close(std::uint32_t handle) noexcept {
