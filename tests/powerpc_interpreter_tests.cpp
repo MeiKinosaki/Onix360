@@ -291,11 +291,14 @@ int main() {
     s.set_condition_field(2, 0x4U);
     check(execute(s, isel_cr2_lt) == StepResult::Executed && s.gpr[4] == 0x2222U,
           "ISEL chooses RB when the selected CR bit is clear");
-    s.set_condition_field(2, 0x8U); // BI=8 must be true to test RA=0 selection.
-    const std::uint32_t isel_zero = (31U << 26U) | (5U << 21U) |
+    s.gpr[0] = 0xCAFEBABE12345678ULL;
+    s.set_condition_field(2, 0x8U); // BI=8 selects the RA source.
+    const std::uint32_t isel_r0 = (31U << 26U) | (5U << 21U) |
         (2U << 11U) | (8U << 6U) | (15U << 1U);
-    check(execute(s, isel_zero) == StepResult::Executed && s.gpr[5] == 0U,
-          "ISEL treats RA zero as a literal zero source");
+    check(execute(s, isel_r0) == StepResult::Executed &&
+          s.gpr[5] == 0xCAFEBABE12345678ULL,
+          "ISEL reads GPR0 when the RA field is zero");
+    s.gpr[0] = 0U;
     s.gpr[1] = 0x0000000010000000ULL;
     check(execute(s, x_form(1, 6, 0, 26)) == StepResult::Executed &&
           s.gpr[6] == 3U,
