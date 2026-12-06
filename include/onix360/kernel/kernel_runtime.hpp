@@ -626,7 +626,7 @@ public:
             (first_thunk & 3U) != 0 || thread_ram_ != &ram ||
             !thread_address_space_) return false;
         const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
-            {0x00BBU, first_service}, // NtClose
+            {0x00CFU, first_service}, // NtClose
             {0x00DFU, static_cast<std::uint16_t>(first_service + 1U)}, // NtOpenFile
             {0x00E8U, static_cast<std::uint16_t>(first_service + 2U)}, // NtQueryInformationFile
             {0x00F0U, static_cast<std::uint16_t>(first_service + 3U)}}}; // NtReadFile
@@ -640,7 +640,7 @@ public:
                 export_services_.erase(make_export_key("xboxkrnl.exe", item.first));
             }
         };
-        if (!register_context_function_export("xboxkrnl.exe", 0x00BBU,
+        if (!register_context_function_export("xboxkrnl.exe", 0x00CFU,
                 exports[0].second, first_thunk,
                 &KernelRuntime::guest_nt_close_file, this, ram) ||
             !register_context_function_export("xboxkrnl.exe", 0x00DFU,
