@@ -13,6 +13,33 @@ namespace onix360::gpu {
 // they are not claimed to decode native Xenos PM4 packets.
 class XenosFramebuffer {
 public:
+    struct Snapshot {
+        std::uint32_t width{0}, height{0};
+        std::vector<std::uint32_t> pixels, front_buffer;
+        std::uint64_t present_count{0}, generation{0};
+    };
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        return Snapshot{width_, height_, pixels_, front_buffer_,
+                        present_count_, generation_};
+    }
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.width > 1920U || snapshot.height > 1080U ||
+            ((snapshot.width == 0U) != (snapshot.height == 0U)))
+            return false;
+        const auto expected = static_cast<std::uint64_t>(snapshot.width) *
+                              snapshot.height;
+        if (expected != snapshot.pixels.size() ||
+            (!snapshot.front_buffer.empty() &&
+             snapshot.front_buffer.size() != snapshot.pixels.size()))
+            return false;
+        width_ = snapshot.width;
+        height_ = snapshot.height;
+        pixels_ = snapshot.pixels;
+        front_buffer_ = snapshot.front_buffer;
+        present_count_ = snapshot.present_count;
+        generation_ = snapshot.generation;
+        return true;
+    }
     [[nodiscard]] bool resize(std::uint32_t width,std::uint32_t height) {
         if(width==0||height==0||width>1920||height>1080) return false;
         const std::uint64_t count=static_cast<std::uint64_t>(width)*height;
