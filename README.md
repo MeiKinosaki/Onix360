@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.22b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.23b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.23b — validação do intervalo real de vertex fetch
+
+- Progresso registrado: **83%** (de 82% para 83%).
+- A montagem de layout VFETCH agora calcula o tamanho do atributo pelo formato decodificado e valida o offset + tamanho dentro do stride.
+- Também verifica o último endereço efetivamente acessado (`stride * (vertex_count - 1) + offset + attribute_size`) contra o tamanho declarado do vertex buffer.
+- Isso impede aceitar layouts em que o stride total parece caber, mas o atributo deslocado ou largo ultrapassa o buffer.
+- Commit: `fea449fe9357f6936d707fdd7b4d3b666a38a373`.
+- **Validação pendente:** não há CI concluída confirmada para este commit. Nenhum build, teste ou pacote portátil novo está declarado como aprovado.
+- **Limite:** validação do fetch não significa execução completa dos shaders nem compatibilidade de jogos comerciais.
 
 ## Marco v1.0.22b — validação de intervalo DMA em DRAW_INDX
 
