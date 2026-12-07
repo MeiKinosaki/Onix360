@@ -402,6 +402,21 @@ public:
         if (!deadline) return false;
         return threads_.block_current_until(live, *deadline);
     }
+    // KeDelayExecutionThread (xboxkrnl ordinal 0x005A). The guest ABI is
+    // ProcessorMode, Alertable, Interval*. Intervals use signed NT 100-ns
+    // units: negative is relative, positive is an absolute virtual deadline.
+    [[nodiscard]] bool register_guest_delay_execution_thread_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram) {
+        if (thread_ram_ != &ram || !thread_address_space_ ||
+            service_id > 0x7FFFU || services_.contains(service_id) ||
+            context_services_.contains(service_id) ||
+            imports_.has_export("xboxkrnl.exe", 0x005AU)) return false;
+        return register_context_function_export("xboxkrnl.exe", 0x005AU,
+            service_id, guest_thunk,
+            &KernelRuntime::guest_delay_execution_thread_service, this, ram);
+    }
+
     [[nodiscard]] bool set_guest_event(std::uint32_t event_id) {
         const auto waiters = synchronization_.event_waiters(event_id);
         if (!waiters) return false;
@@ -927,6 +942,62 @@ private:
         const auto it = guest_event_objects_.find(guest_address);
         return it == guest_event_objects_.end()
             ? std::nullopt : std::optional<std::uint32_t>{it->second};
+    }
+
+    static void guest_delay_execution_thread_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        constexpr std::uint32_t status_success = 0x00000000U;
+        constexpr std::uint32_t status_user_apc = 0x000000C0U;
+        constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
+        constexpr std::uint32_t status_access_violation = 0xC0000005U;
+        const auto processor_mode = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto alertable = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto interval_address = static_cast<std::uint32_t>(state.gpr[5]);
+        if (processor_mode > 1U || alertable > 1U || interval_address == 0U) {
+            state.gpr[3] = status_invalid_parameter;
+            return;
+        }
+        std::uint32_t high = 0U, low = 0U;
+        if (!self.read_guest_u32(interval_address, high) ||
+            !self.read_guest_u32(static_cast<std::uint64_t>(interval_address) + 4U, low)) {
+            state.gpr[3] = status_access_violation;
+            return;
+        }
+        const auto interval = static_cast<std::int64_t>(
+            (static_cast<std::uint64_t>(high) << 32U) | low);
+        std::optional<std::uint64_t> deadline;
+        if (interval < 0) deadline = self.threads_.relative_deadline(interval);
+        else if (interval == 0) deadline = self.threads_.virtual_time_100ns();
+        else deadline = self.threads_.absolute_deadline(interval);
+        if (!deadline) {
+            state.gpr[3] = status_invalid_parameter;
+            return;
+        }
+        const auto current = self.threads_.current_id();
+        if (!current) {
+            state.gpr[3] = status_invalid_parameter;
+            return;
+        }
+        if (alertable != 0U) {
+            try { self.alertable_apc_waiters_.insert(*current); }
+            catch (...) { state.gpr[3] = 0xC0000017U; return; }
+            if (self.dispatch_pending_guest_apc(state)) return;
+        }
+        if (*deadline <= self.threads_.virtual_time_100ns()) {
+            if (alertable != 0U) self.alertable_apc_waiters_.erase(*current);
+            state.gpr[3] = status_success;
+            return;
+        }
+        state.gpr[3] = status_success;
+        if (!self.threads_.block_current_until(state, *deadline)) {
+            self.alertable_apc_waiters_.erase(*current);
+            state.gpr[3] = status_invalid_parameter;
+            return;
+        }
+        // The saved thread context already carries STATUS_SUCCESS. A queued
+        // APC can replace it with STATUS_USER_APC through the common wake path.
+        (void)status_user_apc;
     }
 
     static void guest_initialize_event_service(
