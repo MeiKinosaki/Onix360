@@ -309,6 +309,13 @@ public:
         return virtual_time_100ns_;
     }
 
+    [[nodiscard]] std::vector<std::uint32_t> advance_idle_to_next_deadline() noexcept {
+        if (timed_waiters_.empty()) return {};
+        virtual_time_100ns_ = std::max(virtual_time_100ns_, timed_waiters_.begin()->first);
+        cycle_remainder_ = 0;
+        return expire_timers(virtual_time_100ns_);
+    }
+
     [[nodiscard]] std::optional<std::uint64_t> relative_deadline(
         std::int64_t relative_100ns) const noexcept {
         if (relative_100ns >= 0) return std::nullopt;
