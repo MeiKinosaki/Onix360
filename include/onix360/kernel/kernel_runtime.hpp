@@ -380,15 +380,19 @@ public:
 
     void advance_guest_time(std::uint64_t instructions) noexcept {
         const auto expired = threads_.advance_guest_instructions(instructions);
-        for (const auto id : expired)
+        for (const auto id : expired) {
             synchronization_.cancel_thread(id);
+            alertable_apc_waiters_.erase(id);
+        }
     }
 
     [[nodiscard]] bool advance_idle_guest_time() noexcept {
         const auto expired = threads_.advance_idle_to_next_deadline();
         if (expired.empty()) return false;
-        for (const auto id : expired)
+        for (const auto id : expired) {
             synchronization_.cancel_thread(id);
+            alertable_apc_waiters_.erase(id);
+        }
         return true;
     }
 
@@ -406,8 +410,10 @@ public:
             if (!thread || thread->status != ThreadStatus::Blocked) return false;
         }
         const auto released = synchronization_.set_event(event_id);
-        for (const auto id : released)
+        for (const auto id : released) {
+            alertable_apc_waiters_.erase(id);
             if (!threads_.wake_timed_or_blocked(id, 0U)) return false;
+        }
         return true;
     }
     [[nodiscard]] bool reset_guest_event(std::uint32_t event_id) noexcept {
@@ -483,8 +489,10 @@ public:
         }
         const auto released = synchronization_.release_semaphore(semaphore_id, count);
         if (!released) return false;
-        for (const auto id : *released)
+        for (const auto id : *released) {
+            alertable_apc_waiters_.erase(id);
             if (!threads_.wake_timed_or_blocked(id, 0U)) return false;
+        }
         return true;
     }
 
