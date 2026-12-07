@@ -827,6 +827,8 @@ struct XenonCore {
         std::uint64_t fault_address{0};
         std::uint32_t instruction_word{0};
         std::uint32_t exception_vector{0};
+        // Set by GameSession when a guest-submitted Xenos ring packet cannot be consumed.
+        bool gpu_command_fault{false};
     };
 
     // Bounded guest execution loop. It stops immediately on a fault or
