@@ -13,7 +13,7 @@
 
 namespace onix360::kernel {
 
-enum class ThreadStatus : std::uint8_t { Ready, Running, Blocked, Terminated };
+enum class ThreadStatus : std::uint8_t { Ready, Running, Blocked, Suspended, Terminated };
 
 struct KernelThread {
     std::uint32_t id{};
@@ -217,6 +217,53 @@ public:
             return false;
         }
         it->second.status = ThreadStatus::Ready;
+        return true;
+    }
+
+    // Suspend a runnable thread without destroying its architectural context.
+    // Suspending the current thread performs an immediate cooperative handoff.
+    [[nodiscard]] bool suspend(std::uint32_t id,
+                               cpu::XenonThreadState& live_context) noexcept {
+        auto it = threads_.find(id);
+        if (it == threads_.end() ||
+            (it->second.status != ThreadStatus::Ready &&
+             it->second.status != ThreadStatus::Running))
+            return false;
+        if (current_ && *current_ == id) {
+            it->second.context = live_context;
+            it->second.status = ThreadStatus::Suspended;
+            current_.reset();
+            (void)schedule(live_context);
+            return true;
+        }
+        const auto queued = std::find(ready_.begin(), ready_.end(), id);
+        if (queued == ready_.end()) return false;
+        ready_.erase(queued);
+        it->second.status = ThreadStatus::Suspended;
+        return true;
+    }
+
+    // Resume is intentionally valid only for Suspended threads. Blocked
+    // threads must be released by the synchronization object they await.
+    [[nodiscard]] bool resume(std::uint32_t id) noexcept {
+        auto it = threads_.find(id);
+        if (it == threads_.end() || it->second.status != ThreadStatus::Suspended)
+            return false;
+        try {
+            ready_.push_back(id);
+        } catch (...) {
+            return false;
+        }
+        it->second.status = ThreadStatus::Ready;
+        return true;
+    }
+
+    [[nodiscard]] bool set_priority(std::uint32_t id,
+                                    std::uint8_t priority) noexcept {
+        auto it = threads_.find(id);
+        if (it == threads_.end() || it->second.status == ThreadStatus::Terminated)
+            return false;
+        it->second.priority = priority;
         return true;
     }
 
