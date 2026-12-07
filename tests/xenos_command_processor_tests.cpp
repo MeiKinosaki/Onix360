@@ -238,7 +238,7 @@ int main() {
     const std::array<std::uint32_t, 4> malformed_index_draw{
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
-        indexed_initiator, 0U, 2U};
+        indexed_initiator, 0U, 1U};
     const auto draw_count_before_bad_packet = indexed_gpu.draw_count();
     check(!indexed_gpu.execute_stream(malformed_index_draw,
                                       read_index_memory) &&
