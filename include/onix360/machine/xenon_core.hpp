@@ -394,7 +394,18 @@ struct XenonCore {
                 (static_cast<std::uint32_t>(bytes[2]) << 8U) |
                 static_cast<std::uint32_t>(bytes[3]);
         }
-        return gpu.execute_stream(gpu_command_scratch);
+        const auto read_dword = [this, &ram](std::uint64_t address,
+                                             std::uint32_t& value) noexcept {
+            std::array<std::uint8_t, 4> word{};
+            if (read_guest(ram, address, word) != memory::MemoryResult::Ok)
+                return false;
+            value = (static_cast<std::uint32_t>(word[0]) << 24U) |
+                    (static_cast<std::uint32_t>(word[1]) << 16U) |
+                    (static_cast<std::uint32_t>(word[2]) << 8U) |
+                    static_cast<std::uint32_t>(word[3]);
+            return true;
+        };
+        return gpu.execute_stream(gpu_command_scratch, read_dword);
     }
 
     [[nodiscard]] bool submit_audio_pcm16(
