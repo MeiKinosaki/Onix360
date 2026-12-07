@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <memory>
@@ -778,8 +779,8 @@ public:
         std::uint32_t first_constant,
         std::uint32_t count) const noexcept {
         if (status_ != Status::Running || !ram_ || count == 0U ||
-            count > shader_state.bool_constants.size() - first_constant ||
             first_constant >= shader_state.bool_constants.size() ||
+            count > shader_state.bool_constants.size() - first_constant ||
             (physical_address & 3U) != 0U ||
             count > 256U ||
             physical_address > (std::numeric_limits<std::uint64_t>::max)() -
