@@ -232,6 +232,84 @@ public:
     // Build a conditional branch for a decoded native BOOL predicate.
     // The caller supplies the resolved IR destination after laying out the
     // guarded block; this avoids guessing native sequence/address semantics.
+    // Translate the currently understood native EXEC and conditional-EXEC
+    // subset into one IR stream. Conditional blocks branch over their own ALU
+    // range when the BOOL predicate is false. Native address/count fields are
+    // treated as ALU slot ranges; unsupported loop/call/jump records fail closed.
+    [[nodiscard]] static bool translate_control_flow_with_predicates(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        if (!decode_control_flow_stream(control_dwords, native) ||
+            native.empty() || alu_slot_count == 0U || alu_slot_count > 65536U)
+            return false;
+        using Flow = XenosShaderProgram::FlowOpcode;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        translated.reserve(native.size() * 8U + 1U);
+        bool terminated = false;
+        for (const auto& instruction : native) {
+            if (terminated) {
+                if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                    instruction.opcode == XenosControlFlowOpcode::Alloc)
+                    continue;
+                return false;
+            }
+            const bool conditional =
+                instruction.opcode == XenosControlFlowOpcode::CondExec ||
+                instruction.opcode == XenosControlFlowOpcode::CondExecEnd ||
+                instruction.opcode == XenosControlFlowOpcode::CondExecPred ||
+                instruction.opcode == XenosControlFlowOpcode::CondExecPredEnd;
+            const bool exec =
+                instruction.opcode == XenosControlFlowOpcode::Exec ||
+                instruction.opcode == XenosControlFlowOpcode::ExecEnd;
+            if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                instruction.opcode == XenosControlFlowOpcode::Alloc)
+                continue;
+            if (!conditional && !exec) return false;
+            const std::uint64_t first = instruction.address;
+            const std::uint64_t count =
+                static_cast<std::uint64_t>(instruction.count) + 1U;
+            if (first > alu_slot_count || count > alu_slot_count - first)
+                return false;
+            std::size_t branch_index = 0U;
+            if (conditional) {
+                if (instruction.bool_address >= 256U ||
+                    instruction.predicate_clean)
+                    return false;
+                XenosShaderProgram::FlowInstruction branch{};
+                branch.opcode = instruction.condition
+                    ? Flow::BranchBoolTrue : Flow::BranchBoolFalse;
+                branch.predicate_bool_index =
+                    static_cast<std::uint8_t>(instruction.bool_address);
+                branch_index = translated.size();
+                translated.push_back(branch);
+            }
+            for (std::uint64_t slot = first; slot < first + count; ++slot) {
+                XenosShaderProgram::FlowInstruction op{};
+                op.opcode = Flow::Alu;
+                op.alu_index = static_cast<std::uint32_t>(slot);
+                translated.push_back(op);
+            }
+            if (conditional) {
+                translated[branch_index].target =
+                    static_cast<std::uint32_t>(translated.size());
+            }
+            if (instruction.opcode == XenosControlFlowOpcode::ExecEnd ||
+                instruction.opcode == XenosControlFlowOpcode::CondExecEnd ||
+                instruction.opcode == XenosControlFlowOpcode::CondExecPredEnd) {
+                XenosShaderProgram::FlowInstruction end{};
+                end.opcode = Flow::End;
+                translated.push_back(end);
+                terminated = true;
+            }
+            if (translated.size() > 65536U) return false;
+        }
+        if (!terminated || translated.empty()) return false;
+        output = std::move(translated);
+        return true;
+    }
+
     [[nodiscard]] static bool translate_conditional_predicate(
         const XenosNativeControlFlow& native,
         std::uint32_t resolved_skip_target,
