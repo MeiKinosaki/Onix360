@@ -751,6 +751,15 @@ struct XenonCore {
         // Sample pending IRQs at instruction boundaries; masked requests stay latched.
         if (state.take_external_interrupt()) return RunResult::ExceptionTaken;
         if (state.take_decrementer_interrupt()) return RunResult::ExceptionTaken;
+        // APCs are delivered only for threads currently inside an alertable
+        // wait; the runtime saves the wait continuation and restores it when
+        // the APC routine returns through the sentinel.
+        if (kernel_runtime && guest_scheduler_enabled &&
+            kernel_runtime->complete_guest_apc(state))
+            return RunResult::Executed;
+        if (kernel_runtime && guest_scheduler_enabled &&
+            kernel_runtime->dispatch_pending_guest_apc(state))
+            return RunResult::Executed;
         if ((state.pc & 0x3U) != 0) {
             state.raise_exception(0x600U, state.pc);
             return RunResult::ExceptionTaken;
