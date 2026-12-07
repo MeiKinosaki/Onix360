@@ -310,6 +310,80 @@ public:
         return true;
     }
 
+    // Translate a restricted subroutine stream. Call destinations are
+    // supplied as resolved IR PCs by the caller because native CF address
+    // units and fetch-allocation layout are not yet fully modeled here.
+    // Only unconditional, non-predicated COND_CALL and RETURN are accepted.
+    [[nodiscard]] static bool translate_control_flow_with_subroutines(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::span<const std::uint32_t> resolved_call_targets,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        if (!decode_control_flow_stream(control_dwords, native) ||
+            native.empty() || alu_slot_count == 0U || alu_slot_count > 65536U ||
+            resolved_call_targets.size() != native.size())
+            return false;
+        using Flow = XenosShaderProgram::FlowOpcode;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        translated.reserve(native.size() * 8U + 1U);
+        bool terminated = false;
+        for (std::size_t i = 0; i < native.size(); ++i) {
+            const auto& instruction = native[i];
+            if (terminated) {
+                if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                    instruction.opcode == XenosControlFlowOpcode::Alloc)
+                    continue;
+                return false;
+            }
+            if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                instruction.opcode == XenosControlFlowOpcode::Alloc)
+                continue;
+            if (instruction.opcode == XenosControlFlowOpcode::Exec ||
+                instruction.opcode == XenosControlFlowOpcode::ExecEnd) {
+                const std::uint64_t first = instruction.address;
+                const std::uint64_t count =
+                    static_cast<std::uint64_t>(instruction.count) + 1U;
+                if (first > alu_slot_count || count > alu_slot_count - first)
+                    return false;
+                for (std::uint64_t slot = first; slot < first + count; ++slot) {
+                    XenosShaderProgram::FlowInstruction op{};
+                    op.opcode = Flow::Alu;
+                    op.alu_index = static_cast<std::uint32_t>(slot);
+                    translated.push_back(op);
+                }
+                if (instruction.opcode == XenosControlFlowOpcode::ExecEnd) {
+                    XenosShaderProgram::FlowInstruction end{};
+                    end.opcode = Flow::End;
+                    translated.push_back(end);
+                    terminated = true;
+                }
+            } else if (instruction.opcode == XenosControlFlowOpcode::CondCall) {
+                if (!instruction.unconditional || instruction.predicated ||
+                    resolved_call_targets[i] == UINT32_MAX)
+                    return false;
+                XenosShaderProgram::FlowInstruction call{};
+                call.opcode = Flow::Call;
+                call.target = resolved_call_targets[i];
+                translated.push_back(call);
+            } else if (instruction.opcode == XenosControlFlowOpcode::Return) {
+                XenosShaderProgram::FlowInstruction ret{};
+                ret.opcode = Flow::Return;
+                translated.push_back(ret);
+            } else {
+                return false;
+            }
+            if (translated.size() > 65536U) return false;
+        }
+        if (!terminated || translated.empty()) return false;
+        for (const auto& op : translated) {
+            if (op.opcode == Flow::Call && op.target >= translated.size())
+                return false;
+        }
+        output = std::move(translated);
+        return true;
+    }
+
     // Translate EXEC blocks and lexically nested native loops. Loop counts
     // are supplied by the caller after resolving the guest loop-constant bank;
     // the translator never guesses a hardware loop count from LOOP_START bits.
