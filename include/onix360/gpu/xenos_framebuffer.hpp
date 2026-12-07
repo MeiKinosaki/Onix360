@@ -17,10 +17,11 @@ public:
     struct Snapshot {
         std::uint32_t width{0}, height{0};
         std::vector<std::uint32_t> pixels, front_buffer;
+        std::vector<float> depth_buffer;
         std::uint64_t present_count{0}, generation{0};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
-        return Snapshot{width_, height_, pixels_, front_buffer_,
+        return Snapshot{width_, height_, pixels_, front_buffer_, depth_buffer_,
                         present_count_, generation_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
@@ -31,12 +32,17 @@ public:
                               snapshot.height;
         if (expected != snapshot.pixels.size() ||
             (!snapshot.front_buffer.empty() &&
-             snapshot.front_buffer.size() != snapshot.pixels.size()))
+             snapshot.front_buffer.size() != snapshot.pixels.size()) ||
+            (!snapshot.depth_buffer.empty() &&
+             snapshot.depth_buffer.size() != snapshot.pixels.size()))
             return false;
         width_ = snapshot.width;
         height_ = snapshot.height;
         pixels_ = snapshot.pixels;
         front_buffer_ = snapshot.front_buffer;
+        depth_buffer_ = snapshot.depth_buffer;
+        if (depth_buffer_.empty() && expected != 0U)
+            depth_buffer_.assign(static_cast<std::size_t>(expected), 1.0F);
         present_count_ = snapshot.present_count;
         generation_ = snapshot.generation;
         return true;
@@ -51,7 +57,10 @@ public:
         try {
             std::vector<std::uint32_t> replacement(
                 static_cast<std::size_t>(count), 0xFF000000U);
+            std::vector<float> replacement_depth(
+                static_cast<std::size_t>(count), 1.0F);
             pixels_.swap(replacement);
+            depth_buffer_.swap(replacement_depth);
         } catch (...) {
             return false;
         }
@@ -122,52 +131,87 @@ public:
         }
         return true;
     }
+    // Rasterize a clipped triangle with a per-pixel depth test. Screen-space
+    // z is linearly interpolated, while color is perspective-corrected using
+    // reciprocal clip-w supplied by the vertex stage.
     [[nodiscard]] bool draw_triangle_interpolated(
         const std::array<float,3>& a, const std::array<float,3>& b,
         const std::array<float,3>& c,
         const std::array<float,4>& ca, const std::array<float,4>& cb,
-        const std::array<float,4>& cc) noexcept {
-        if (pixels_.empty()) return false;
+        const std::array<float,4>& cc,
+        float inv_wa = 1.0F, float inv_wb = 1.0F,
+        float inv_wc = 1.0F) noexcept {
+        if (pixels_.empty() || depth_buffer_.size() != pixels_.size())
+            return false;
         const auto finite_vertex=[](const auto& v) noexcept {
             return std::isfinite(v[0]) && std::isfinite(v[1]) &&
                    std::isfinite(v[2]);
         };
-        if (!finite_vertex(a) || !finite_vertex(b) || !finite_vertex(c))
+        if (!finite_vertex(a) || !finite_vertex(b) || !finite_vertex(c) ||
+            !std::isfinite(inv_wa) || !std::isfinite(inv_wb) ||
+            !std::isfinite(inv_wc) || inv_wa <= 0.0F ||
+            inv_wb <= 0.0F || inv_wc <= 0.0F)
             return false;
         const auto edge=[](float ax,float ay,float bx,float by,
                            float px,float py) noexcept {
             return (bx-ax)*(py-ay)-(by-ay)*(px-ax);
         };
-        const float area=edge(a[0],a[1],b[0],b[1],c[0],c[1]);
+        const std::array<float,3>* v0=&a;
+        const std::array<float,3>* v1=&b;
+        const std::array<float,3>* v2=&c;
+        const std::array<float,4>* c0=&ca;
+        const std::array<float,4>* c1=&cb;
+        const std::array<float,4>* c2=&cc;
+        float iw0=inv_wa,iw1=inv_wb,iw2=inv_wc;
+        float area=edge(a[0],a[1],b[0],b[1],c[0],c[1]);
         if (!std::isfinite(area) || std::fabs(area)<1.0e-8F) return true;
+        if (area < 0.0F) {
+            std::swap(v1,v2);
+            std::swap(c1,c2);
+            std::swap(iw1,iw2);
+            area=-area;
+        }
         const int min_x=(std::max)(0,static_cast<int>(std::floor(
-            (std::min)({a[0],b[0],c[0]}))));
+            (std::min)({(*v0)[0],(*v1)[0],(*v2)[0]}))));
         const int min_y=(std::max)(0,static_cast<int>(std::floor(
-            (std::min)({a[1],b[1],c[1]}))));
+            (std::min)({(*v0)[1],(*v1)[1],(*v2)[1]}))));
         const int max_x=(std::min)(static_cast<int>(width_)-1,
-            static_cast<int>(std::ceil((std::max)({a[0],b[0],c[0]}))));
+            static_cast<int>(std::ceil((std::max)({(*v0)[0],(*v1)[0],(*v2)[0]}))));
         const int max_y=(std::min)(static_cast<int>(height_)-1,
-            static_cast<int>(std::ceil((std::max)({a[1],b[1],c[1]}))));
+            static_cast<int>(std::ceil((std::max)({(*v0)[1],(*v1)[1],(*v2)[1]}))));
         if(min_x>max_x||min_y>max_y)return true;
         const float inv_area=1.0F/area;
         for(int y=min_y;y<=max_y;++y)for(int x=min_x;x<=max_x;++x){
             const float px=static_cast<float>(x)+0.5F;
             const float py=static_cast<float>(y)+0.5F;
-            const float w0=edge(b[0],b[1],c[0],c[1],px,py)*inv_area;
-            const float w1=edge(c[0],c[1],a[0],a[1],px,py)*inv_area;
+            const float w0=edge((*v1)[0],(*v1)[1],(*v2)[0],(*v2)[1],px,py)*inv_area;
+            const float w1=edge((*v2)[0],(*v2)[1],(*v0)[0],(*v0)[1],px,py)*inv_area;
             const float w2=1.0F-w0-w1;
             if(w0<0.0F||w1<0.0F||w2<0.0F)continue;
+            const float depth=w0*(*v0)[2]+w1*(*v1)[2]+w2*(*v2)[2];
+            if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
+            const auto offset=static_cast<std::size_t>(y)*width_+
+                              static_cast<std::size_t>(x);
+            if(depth>=depth_buffer_[offset])continue;
+            const float reciprocal_w=w0*iw0+w1*iw1+w2*iw2;
+            if(!std::isfinite(reciprocal_w)||reciprocal_w<=1.0e-20F)continue;
             const auto channel=[&](std::size_t k) noexcept {
-                const float value=w0*ca[k]+w1*cb[k]+w2*cc[k];
+                const float value=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
+                                   w2*(*c2)[k]*iw2)/reciprocal_w;
                 if(!std::isfinite(value))return 0U;
                 return static_cast<std::uint32_t>(
                     (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
             };
-            pixels_[static_cast<std::size_t>(y)*width_+
-                    static_cast<std::size_t>(x)]=
-                0xFF000000U|(channel(0)<<16U)|(channel(1)<<8U)|channel(2);
+            pixels_[offset]=0xFF000000U|(channel(0)<<16U)|
+                            (channel(1)<<8U)|channel(2);
+            depth_buffer_[offset]=depth;
         }
         return true;
+    }
+    void clear_depth(float depth = 1.0F) noexcept {
+        if (!std::isfinite(depth)) return;
+        std::fill(depth_buffer_.begin(), depth_buffer_.end(),
+                  (std::max)(0.0F, (std::min)(1.0F, depth)));
     }
     // Bounded linear RGBA8 texture copy with nearest-neighbour scaling.
     // This is a software texture stage, not Xenos tiled/swizzled memory decoding.
@@ -250,6 +294,7 @@ public:
 private:
     std::uint32_t width_{},height_{};
     std::vector<std::uint32_t> pixels_,front_buffer_;
+    std::vector<float> depth_buffer_;
     std::uint64_t present_count_{},generation_{};
 };
 } // namespace onix360::gpu
