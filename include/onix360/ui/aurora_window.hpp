@@ -926,7 +926,7 @@ private:
  }
  void run_game_frame(HWND owner) {
   if (game_session_.status() != machine::GameSession::Status::Running) return;
-  const auto batch = game_session_.run_batch(20000);
+  const auto batch = game_session_.run_frame(4U, 20000U);
   const auto telemetry_now = std::chrono::steady_clock::now();
   bool telemetry_updated = false;
   if (telemetry_window_start_.time_since_epoch().count() == 0) telemetry_window_start_ = telemetry_now;
