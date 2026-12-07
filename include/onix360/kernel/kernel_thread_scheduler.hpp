@@ -295,6 +295,10 @@ public:
         return expire_timers(virtual_time_100ns_);
     }
 
+    // NT relative intervals are negative 100 ns durations. Absolute
+    // intervals are positive system-time deadlines. This emulator currently
+    // uses a deterministic virtual system-time epoch (zero at session start);
+    // it does not claim wall-clock/Xenon RTC synchronization.
     [[nodiscard]] std::optional<std::uint64_t> relative_deadline(
         std::int64_t relative_100ns) const noexcept {
         if (relative_100ns >= 0) return std::nullopt;
@@ -302,6 +306,13 @@ public:
         if (duration > std::numeric_limits<std::uint64_t>::max() - virtual_time_100ns_)
             return std::nullopt;
         return virtual_time_100ns_ + duration;
+    }
+
+    [[nodiscard]] std::optional<std::uint64_t> absolute_deadline(
+        std::int64_t absolute_100ns) const noexcept {
+        if (absolute_100ns <= 0) return std::nullopt;
+        const auto deadline = static_cast<std::uint64_t>(absolute_100ns);
+        return deadline <= virtual_time_100ns_ ? virtual_time_100ns_ : deadline;
     }
 
     [[nodiscard]] bool wake_timed_or_blocked(std::uint32_t id,
