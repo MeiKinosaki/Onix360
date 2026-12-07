@@ -1073,7 +1073,7 @@ public:
             const auto num_words = dma_size & 0x00FFFFFFU;
             draw.endian_mode = dma_size >> 30U;
             const std::uint64_t byte_length =
-                static_cast<std::uint64_t>(num_words) * index_size_bytes;
+                static_cast<std::uint64_t>(num_words) * sizeof(std::uint32_t);
             if (byte_length > UINT32_MAX) return false;
             draw.index_byte_length = static_cast<std::uint32_t>(byte_length);
 
