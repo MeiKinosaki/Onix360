@@ -1,4 +1,14 @@
 # Onix360
+## Marco v1.0.39b — subrotinas nativas Xenos com destino resolvido
+
+- Progresso global registrado: **99%** (índice de andamento, não compatibilidade).
+- Adicionada `translate_control_flow_with_subroutines`: traduz o subconjunto de `COND_CALL` incondicional/não predicado e `RETURN` para `Call/Return` no IR.
+- Destinos das chamadas são fornecidos pelo chamador como PCs IR já resolvidos. O tradutor rejeita chamadas condicionais/predicadas e alvos inválidos; não presume a unidade dos endereços nativos.
+- Adicionada `GameSession::install_native_vertex_control_flow_with_subroutines_from_guest_memory`, que traduz o fluxo e a ALU vetorial suportada, carrega BOOL guest e instala o programa no estágio vertex.
+- Commits: `5c623a32daedebe2f134a6693b055dcf3d9017ec` (tradutor) e `36a9309a7df4f1aa87253819e1ecd27ea883f401` (integração à sessão).
+- **Limites:** destinos ainda precisam ser resolvidos externamente; não há construção automática de subrotinas, conversão de endereços CF, pilha de hardware completa, chamadas condicionais, saltos nativos ou integração automática a draws PM4.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.38b — integração de loops nativos Xenos à sessão
 
 - Progresso global registrado: **98%** (índice de andamento do projeto, não compatibilidade).
