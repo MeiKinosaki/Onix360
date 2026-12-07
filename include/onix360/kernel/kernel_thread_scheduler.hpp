@@ -32,6 +32,7 @@ public:
         std::uint32_t next_id{1};
         std::vector<KernelThread> threads;
         std::vector<std::uint32_t> ready_order;
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> timed_waiters;
         std::optional<std::uint32_t> current;
     };
 
@@ -48,6 +49,9 @@ public:
             snapshot.threads.push_back(thread);
         }
         snapshot.ready_order.assign(ready_.begin(), ready_.end());
+        snapshot.timed_waiters.reserve(timed_waiters_.size());
+        for (const auto& [deadline, id] : timed_waiters_)
+            snapshot.timed_waiters.emplace_back(deadline, id);
         snapshot.current = current_;
         return snapshot;
     }
@@ -93,10 +97,20 @@ public:
             return false;
         }
 
+        std::multimap<std::uint64_t, std::uint32_t> restored_timers;
+        std::map<std::uint32_t, bool> timed_ids;
+        for (const auto& [deadline, id] : snapshot.timed_waiters) {
+            const auto thread = restored_threads.find(id);
+            if (deadline == 0 || thread == restored_threads.end() ||
+                thread->second.status != ThreadStatus::Blocked ||
+                !timed_ids.emplace(id, true).second) return false;
+            restored_timers.emplace(deadline, id);
+        }
         capacity_ = snapshot.capacity;
         next_id_ = snapshot.next_id;
         threads_.swap(restored_threads);
         ready_.swap(restored_ready);
+        timed_waiters_.swap(restored_timers);
         current_ = snapshot.current;
         return true;
     }
