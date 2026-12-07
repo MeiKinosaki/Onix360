@@ -9,6 +9,7 @@
 #include "onix360/gpu/xenos_framebuffer.hpp"
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
 #include "onix360/gpu/xenos_microcode.hpp"
+#include "onix360/gpu/xenos_shader.hpp"
 
 namespace onix360::gpu {
 
@@ -70,6 +71,24 @@ public:
     static constexpr std::uint8_t onix360_texture_blit_opcode = 0xF3U;
     [[nodiscard]] bool configure_framebuffer(std::uint32_t width, std::uint32_t height) {
         return framebuffer_.resize(width, height);
+    }
+    // Installs the translated fragment-stage program used by subsequent draws.
+    // The program is copied into the GPU device so guest draw lifetime is safe.
+    [[nodiscard]] bool set_fragment_program(
+        std::span<const XenosShaderProgram::Instruction> program,
+        const XenosShaderProgram::State& initial_state) {
+        if(program.empty()||program.size()>4096U)return false;
+        try {
+            fragment_program_.assign(program.begin(),program.end());
+        } catch (...) { return false; }
+        fragment_state_=initial_state;
+        fragment_program_enabled_=true;
+        return true;
+    }
+    void clear_fragment_program() noexcept {
+        fragment_program_.clear();
+        fragment_program_enabled_=false;
+        fragment_state_=XenosShaderProgram::State{};
     }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
         // Predicated PM4 execution depends on GPU predicate state. Until that
@@ -393,7 +412,10 @@ public:
                             return false;
                     if(!framebuffer_.draw_triangle_interpolated(
                         screen[0],screen[1],screen[2],tri[0].color,tri[1].color,
-                        tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w))
+                        tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w,
+                        &tri[0].texcoord,&tri[1].texcoord,&tri[2].texcoord,
+                        fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
+                        fragment_program_enabled_?this:nullptr))
                         return false;
                 }
             }
@@ -1209,6 +1231,28 @@ private:
     bool wait_pending_{false};
     bool blend_state_supported_{true};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
+    std::vector<XenosShaderProgram::Instruction> fragment_program_{};
+    XenosShaderProgram::State fragment_state_{};
+    bool fragment_program_enabled_{false};
+    static bool shade_fragment(void* context,const std::array<float,4>& color,
+        const std::array<float,4>& uv,float depth,
+        std::array<float,4>& output) noexcept {
+        auto* self=static_cast<XenosCommandProcessor*>(context);
+        if(self==nullptr||!self->fragment_program_enabled_||
+           self->fragment_program_.empty())return false;
+        auto state=self->fragment_state_;
+        state.instruction_pointer=0U;
+        state.instruction_budget=static_cast<std::uint32_t>(
+            (std::min)(65536U,self->fragment_program_.size()));
+        XenosShaderProgram::FragmentInput input{};
+        input.color=color;input.texcoord=uv;input.depth=depth;
+        XenosShaderProgram::FragmentOutput result{};
+        if(!XenosShaderProgram::execute_fragment(self->fragment_program_,
+            input,state,result))return false;
+        if(result.discard)return false;
+        output=result.color;
+        return true;
+    }
     XenosFramebuffer framebuffer_{};
 };
 
