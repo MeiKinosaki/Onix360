@@ -179,7 +179,7 @@ public:
     struct NativeVertexFetchInstruction {
         std::uint32_t opcode{0}, source_register{0}, destination_register{0};
         std::uint32_t fetch_constant_index{0}, prefetch_count{0};
-        std::uint32_t destination_swizzle{0}, format{0};
+        std::uint32_t destination_swizzle{0}, source_swizzle{0}, format{0};
         std::uint32_t component_signed{0}, number_format{0}, signed_fraction_mode{0};
         std::int32_t exponent_adjust{0}, stride_dwords{0}, offset_dwords{0};
         bool source_relative{false}, destination_relative{false};
@@ -201,6 +201,7 @@ public:
         v.fetch_constant_index = (((words[0] >> 20U) & 0x1FU) * 3U) +
                                  ((words[0] >> 25U) & 0x3U);
         v.prefetch_count = ((words[0] >> 27U) & 0x7U) + 1U;
+        v.source_swizzle = (words[0] >> 30U) & 0x3U;
         v.destination_swizzle = words[1] & 0xFFFU;
         v.component_signed = (words[1] >> 12U) & 1U;
         v.number_format = (words[1] >> 13U) & 1U;
@@ -215,8 +216,10 @@ public:
         v.offset_dwords = static_cast<std::int32_t>((words[2] >> 8U) & 0x7FFFFFU);
         if ((v.offset_dwords & 0x400000) != 0) v.offset_dwords -= 0x800000;
         v.predicate_condition = (words[2] >> 31U) != 0U;
-        if (v.fetch_constant_index >= 96U || v.format == 0U ||
-            v.stride_dwords < 0 || (v.predicated && v.predicate_condition))
+        // Opcode zero is VFETCH. Predicated and mini fetches require the
+        // preceding shader execution state and are rejected by this stage.
+        if (v.opcode != 0U || v.fetch_constant_index >= 96U || v.format == 0U ||
+            v.stride_dwords < 0 || v.predicated || v.mini_fetch)
             return false;
         output = v;
         return true;
@@ -235,6 +238,10 @@ public:
             case 25U:
                 decoded = is_signed ? VertexElementFormat::SNorm16x2
                                     : VertexElementFormat::UNorm16x2;
+                break;
+            case 26U:
+                decoded = is_signed ? VertexElementFormat::SNorm16x4
+                                    : VertexElementFormat::UNorm16x4;
                 break;
             case 31U: decoded = VertexElementFormat::Float16x2; break;
             case 32U: decoded = VertexElementFormat::Float16x4; break;
@@ -257,9 +264,10 @@ public:
     [[nodiscard]] static bool native_fetch_address(
         std::uint32_t fetch_base, std::uint32_t fetch_size_bytes,
         const NativeVertexFetchInstruction& instruction,
-        std::uint32_t vertex_index, std::uint32_t& address) noexcept {
-        if (instruction.mini_fetch || instruction.stride_dwords <= 0 ||
-            fetch_size_bytes == 0U) return false;
+        std::uint32_t vertex_index, std::uint32_t element_size_bytes,
+        std::uint32_t& address) noexcept {
+        if (instruction.mini_fetch || instruction.stride_dwords < 0 ||
+            fetch_size_bytes == 0U || element_size_bytes == 0U) return false;
         const std::int64_t relative =
             static_cast<std::int64_t>(instruction.stride_dwords) * 4 *
                 vertex_index +
@@ -267,7 +275,8 @@ public:
         const std::int64_t start = static_cast<std::int64_t>(fetch_base) + relative;
         const std::int64_t end = static_cast<std::int64_t>(fetch_base) +
                                  fetch_size_bytes;
-        if (start < fetch_base || start + 4 > end || start > UINT32_MAX)
+        if (start < fetch_base ||
+            start + element_size_bytes > end || start > UINT32_MAX)
             return false;
         address = static_cast<std::uint32_t>(start);
         return true;
@@ -276,24 +285,9 @@ public:
     [[nodiscard]] static bool native_format_element(
         const NativeVertexFetchInstruction& v, std::uint16_t stream,
         std::uint16_t offset, VertexElement& element) noexcept {
-        VertexElementFormat format{};
-        switch (v.format) {
-            case 6U: format = v.component_signed ? VertexElementFormat::SNorm8x4
-                                                 : VertexElementFormat::UNorm8x4; break;
-            case 25U: format = v.component_signed ? VertexElementFormat::SNorm16x2
-                                                  : VertexElementFormat::UNorm16x2; break;
-            case 26U: format = v.component_signed ? VertexElementFormat::SNorm16x4
-                                                  : VertexElementFormat::UNorm16x4; break;
-            case 31U: format = VertexElementFormat::Float16x2; break;
-            case 32U: format = VertexElementFormat::Float16x4; break;
-            case 36U: format = VertexElementFormat::Float32x1; break;
-            case 37U: format = VertexElementFormat::Float32x2; break;
-            case 38U: format = VertexElementFormat::Float32x4; break;
-            case 57U: format = VertexElementFormat::Float32x3; break;
-            default: return false;
-        }
-        element = VertexElement{stream, offset, format};
-        return true;
+        return decode_native_vertex_element(v.format,
+            v.component_signed != 0U, v.number_format == 0U,
+            stream, offset, element);
     }
 
 private:
