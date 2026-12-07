@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.20b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.21b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.21b — caminho de DRAW_INDX conectado ao ring buffer Xenos
+
+- Progresso registrado: **81%** (de 80% para 81%).
+- O consumo do ring buffer PM4 agora executa streams pelo caminho memory-aware, encaminhando `DRAW_INDX` e `DRAW_INDX_2` ao decodificador que lê índices na memória física guest.
+- Foi acrescentada a rotina `execute_stream_with_memory`, preservando a rotina sem memória para streams sintéticos/host-owned.
+- Isso conecta a decodificação de índices DMA ao caminho de comandos enviados pelo jogo; não completa ainda vertex fetch, tradução integral de shaders, clipping ou rasterização nativa.
+- Commit: `38ddc457ee8c32a04e52ad4550e1b1a635e69302`.
+- **Validação pendente:** não há CI concluída confirmada para este commit. Não declarar build, testes ou pacote portátil validados.
+- **Limite:** nenhum jogo comercial foi comprovado iniciando ou alcançando gameplay.
 
 ## Marco v1.0.20b — expiração de timers do scheduler com rollback seguro
 
