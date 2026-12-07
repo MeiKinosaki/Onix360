@@ -296,6 +296,14 @@ public:
         const auto it = threads_.find(id);
         return it == threads_.end() ? nullptr : &it->second;
     }
+    [[nodiscard]] bool set_saved_return(std::uint32_t id,
+                                        std::uint64_t value) noexcept {
+        const auto it = threads_.find(id);
+        if (it == threads_.end() || it->second.status == ThreadStatus::Terminated)
+            return false;
+        it->second.context.gpr[3] = value;
+        return true;
+    }
     [[nodiscard]] std::optional<std::uint32_t> current_id() const noexcept {
         return current_;
     }
