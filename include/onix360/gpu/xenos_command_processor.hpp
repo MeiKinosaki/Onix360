@@ -495,12 +495,30 @@ public:
             if (draw.endian_mode == 0U &&
                 requested_index_bytes > byte_length)
                 return false;
-            if (draw.endian_mode == 0U && draw.index_count != 0U) {
+            if (draw.index_count != 0U) {
                 try {
                     draw.indices.reserve(draw.index_count);
                 } catch (...) {
                     return false;
                 }
+                const auto apply_endian = [](std::uint32_t value,
+                                             std::uint32_t mode) noexcept {
+                    switch (mode) {
+                        case 0U: return value;
+                        case 1U: // Swap bytes within each 16-bit halfword.
+                            return ((value & 0x00FF00FFU) << 8U) |
+                                   ((value & 0xFF00FF00U) >> 8U);
+                        case 2U: // Reverse all four bytes.
+                            return ((value & 0x000000FFU) << 24U) |
+                                   ((value & 0x0000FF00U) << 8U) |
+                                   ((value & 0x00FF0000U) >> 8U) |
+                                   ((value & 0xFF000000U) >> 24U);
+                        case 3U: // Swap the two 16-bit halfwords.
+                            return (value << 16U) | (value >> 16U);
+                        default: return 0U;
+                    }
+                };
+                if (draw.endian_mode > 3U) return false;
                 if (draw.index_format == 1U) {
                     for (std::uint32_t i = 0; i < draw.index_count; ++i) {
                         std::uint32_t value = 0;
@@ -508,6 +526,7 @@ public:
                             static_cast<std::uint64_t>(draw.index_address) +
                             static_cast<std::uint64_t>(i) * 4U;
                         if (!read_dword(address, value)) return false;
+                        value = apply_endian(value, draw.endian_mode);
                         draw.indices.push_back(value & 0x00FFFFFFU);
                     }
                 } else {
@@ -520,6 +539,7 @@ public:
                             static_cast<std::uint64_t>(i / 2U) * 4U;
                         if (!cache_valid || address != cached_address) {
                             if (!read_dword(address, cached_word)) return false;
+                            cached_word = apply_endian(cached_word, draw.endian_mode);
                             cached_address = address;
                             cache_valid = true;
                         }
