@@ -240,27 +240,6 @@ public:
         return true;
     }
 
-    [[nodiscard]] bool block_current_until(
-        cpu::XenonThreadState& live_context, std::uint64_t deadline_100ns) noexcept {
-        if (deadline_100ns == 0 || !current_) return false;
-        const auto id = *current_;
-        auto it = threads_.find(id);
-        if (it == threads_.end() || it->second.status != ThreadStatus::Running)
-            return false;
-        it->second.context = live_context;
-        it->second.status = ThreadStatus::Blocked;
-        current_.reset();
-        try {
-            timed_waiters_.emplace(deadline_100ns, id);
-        } catch (...) {
-            it->second.status = ThreadStatus::Running;
-            current_ = id;
-            return false;
-        }
-        (void)schedule(live_context);
-        return true;
-    }
-
     [[nodiscard]] std::vector<std::uint32_t> expire_timers(
         std::uint64_t now_100ns) noexcept {
         std::vector<std::uint32_t> expired;
