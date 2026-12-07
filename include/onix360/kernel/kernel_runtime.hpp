@@ -278,10 +278,11 @@ public:
         if (first_service > 0x7FFDU || first_thunk == 0 ||
             (first_thunk & 3U) != 0 || thread_ram_ != &ram ||
             !thread_address_space_) return false;
-        const std::array<std::pair<std::uint16_t,std::uint16_t>,3> exports{{
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
             {0x0070U, first_service},
             {0x009DU, static_cast<std::uint16_t>(first_service + 1U)},
-            {0x008FU, static_cast<std::uint16_t>(first_service + 2U)}}};
+            {0x008FU, static_cast<std::uint16_t>(first_service + 2U)},
+            {0x00B0U, static_cast<std::uint16_t>(first_service + 3U)}}};
         for (const auto& item : exports)
             if (services_.contains(item.second) || context_services_.contains(item.second) ||
                 imports_.has_export("xboxkrnl.exe", item.first)) return false;
@@ -293,7 +294,10 @@ public:
                 &KernelRuntime::guest_set_event_service, this, ram) ||
             !register_context_function_export("xboxkrnl.exe", 0x008FU,
                 exports[2].second, first_thunk + 0x20U,
-                &KernelRuntime::guest_reset_event_service, this, ram)) {
+                &KernelRuntime::guest_reset_event_service, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x00B0U,
+                exports[3].second, first_thunk + 0x30U,
+                &KernelRuntime::guest_wait_for_single_object_service, this, ram)) {
             for (const auto& item : exports) {
                 context_services_.erase(item.second);
                 services_.erase(item.second);
@@ -810,6 +814,37 @@ private:
             return;
         }
         state.gpr[3] = previous;
+    }
+
+    // KeWaitForSingleObject bridge for guest event objects. The current
+    // scheduler is cooperative: an infinite, non-alertable wait blocks the
+    // calling guest thread and resumes it when KeSetEvent releases the waiter.
+    // Finite timeouts and alertable waits are rejected until timer/APC delivery
+    // is implemented rather than being silently treated as infinite waits.
+    static void guest_wait_for_single_object_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto object = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto alertable = static_cast<std::uint32_t>(state.gpr[6]);
+        const auto timeout = static_cast<std::uint32_t>(state.gpr[7]);
+        const auto event = self.guest_event_id(object);
+        if (!event || alertable != 0U || timeout != 0U) {
+            state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
+            return;
+        }
+        const auto result = self.wait_guest_event(*event, state);
+        switch (result) {
+        case WaitResult::Acquired:
+            state.gpr[3] = 0U; // STATUS_SUCCESS
+            return;
+        case WaitResult::Blocked:
+            state.gpr[3] = 0U; // resumed caller observes successful wait
+            return;
+        case WaitResult::InvalidObject:
+        default:
+            state.gpr[3] = 0xC0000008U; // STATUS_INVALID_HANDLE
+            return;
+        }
     }
 
     [[nodiscard]] static std::optional<std::uint32_t>
