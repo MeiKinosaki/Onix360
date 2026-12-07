@@ -144,6 +144,8 @@ public:
         std::vector<std::uint32_t> line_indices;
         bool points_available{false};
         std::vector<std::uint32_t> point_indices;
+        bool adjacency_available{false};
+        std::vector<std::uint32_t> adjacency_indices;
     };
     struct Snapshot {
         std::vector<std::uint32_t> registers;
@@ -162,6 +164,7 @@ public:
             snapshot.last_draw.triangle_indices.size() > 196605U ||
             snapshot.last_draw.line_indices.size() > 131070U ||
             snapshot.last_draw.point_indices.size() > 65535U ||
+            snapshot.last_draw.adjacency_indices.size() > 65535U ||
             snapshot.last_draw.index_count > 65535U ||
             (snapshot.last_draw.indices_available &&
              snapshot.last_draw.indices.size() != snapshot.last_draw.index_count) ||
@@ -631,6 +634,14 @@ public:
                         }
                     }
                     draw.lines_available = true;
+                } else if (draw.primitive_type == 0x08U ||
+                           draw.primitive_type == 0x09U) {
+                    // Triangle-list adjacency: retain the six-index groups
+                    // intact so later geometry stages can consume neighbour
+                    // vertices without losing their association.
+                    if ((indices.size() % 6U) != 0U) return false;
+                    draw.adjacency_indices = indices;
+                    draw.adjacency_available = true;
                 }
             } catch (...) {
                 return false;
