@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.18b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.19b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.19b — registro de espera temporizada na sessão XEX
+
+- Progresso registrado: **79%** (de 78% para 79%).
+- A inicialização de `GameSession` agora mapeia a página de thunk dedicada e registra o serviço guest de `KeDelayExecutionThread` (ordinal `0x005A`) no runtime do kernel antes da resolução/execução dos imports do título.
+- A integração preserva o registro já existente de `ExCreateThread` e do thunk de saída; o caminho de criação de threads não é substituído pelo novo serviço de espera.
+- A espera relativa usa o scheduler convidado e pode bloquear/desbloquear threads pelo temporizador virtual. Prazos absolutos e temporização de parede continuam aproximados; não declarar equivalência temporal completa com o Xbox 360.
+- Commit de integração: `36d30e53c9563a21b360926cfb28c51e269d363b`.
+- CI #47894808233: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu; no Windows também passaram o diagnóstico de integração Xenon e a geração/upload do pacote portátil.
+- **Limite desta versão:** integração do import e pipeline validado não comprovam que um XEX comercial ultrapasse o boot, alcance gameplay ou funcione de ponta a ponta. Nenhum jogo comercial está confirmado como executável.
 
 ## Marco v1.0.18b — diagnóstico de execução Xenon e imports XEX
 
