@@ -1,4 +1,14 @@
 # Onix360
+## Marco v1.0.34b — resolução de endereço virtual para constantes BOOL Xenos
+
+- Progresso global registrado: **94%** (de 93% para 94%); índice de andamento do projeto, não percentual de compatibilidade.
+- Adicionada `GameSession::load_shader_bool_constants_from_guest_address`: recebe um endereço virtual guest, traduz a faixa completa pelo `AddressSpace::translate_range` com permissão de leitura e encaminha o endereço físico validado à ponte de RAM da v1.0.33b.
+- A operação rejeita sessão inativa, quantidade/índice fora do banco BOOL, endereço desalinhado, faixa virtual não contígua ou não mapeada e páginas sem permissão de leitura.
+- A tradução usa o mapa de páginas/BAT de software já presente na sessão; não equivale à implementação completa da MMU Xenon nem à tradução via hashed page table.
+- Commit de código: `f986fc2c89f71ec3964295ecd828933e5731cedc`.
+- **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados.
+- **Limite:** a sessão agora oferece uma API de ponta a ponta para buscar BOOL constants a partir de VA guest, mas o processador Xenos ainda não chama essa API automaticamente durante a tradução/execução de shaders. A base nativa e a semântica de endereçamento BOOL ainda precisam ser decodificadas. Nenhum jogo comercial foi comprovado em boot ou gameplay.
+
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
