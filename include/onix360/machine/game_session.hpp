@@ -592,6 +592,15 @@ public:
             return result;
         }
         auto result = core_.run(*ram_, performance_.scale_instruction_budget(instruction_budget));
+        // Consume guest submissions from the Xenos CP ring after each CPU
+        // batch. The guest programs the ring through the emulated MMIO
+        // registers; an empty/unconfigured ring is normal during early boot.
+        const auto ring_base = core_.gpu.ring_buffer_base();
+        const auto ring_read = core_.gpu.ring_buffer_read_pointer();
+        const auto ring_write = core_.gpu.ring_buffer_write_pointer();
+        if (ring_base != 0U && ring_read != ring_write) {
+            result.gpu_command_fault = !core_.process_gpu_ring_buffer(*ram_);
+        }
         // A delivered guest exception transfers control to its vector;
         // it is not itself proof that the title has terminated. Keep the
         // session runnable so the next batch can execute the guest handler.
