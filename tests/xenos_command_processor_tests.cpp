@@ -181,7 +181,7 @@ int main() {
         return true;
     };
     const std::uint32_t indexed_initiator =
-        (3U << 16U) | (1U << 11U) | (0U << 6U) | 4U;
+        (3U << 16U) | (0U << 11U) | (0U << 6U) | 4U;
     const std::array<std::uint32_t, 4> draw_indx_2{
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
