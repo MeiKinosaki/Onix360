@@ -565,27 +565,39 @@ private:
         // 0x70000000 is unused: retail XEX images may install additional
         // mappings/BAT windows there. Probe the complete stack span before
         // asking KernelRuntime to allocate physical backing.
-        constexpr std::uint32_t stack_search_begin = 0x70000000U;
-        constexpr std::uint32_t stack_search_end = 0x7F000000U;
         constexpr std::uint32_t stack_search_step = 0x10000U;
         std::optional<std::uint32_t> boot_stack_virtual_base;
-        for (std::uint32_t candidate = stack_search_begin;
-             candidate <= stack_search_end - boot_stack_size;
-             candidate += stack_search_step) {
-            bool available = true;
-            for (std::uint32_t offset = 0; offset < boot_stack_size;
-                 offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)) {
-                if (core_.address_space.has_page_mapping(
-                        static_cast<std::uint64_t>(candidate) + offset)) {
-                    available = false;
-                    break;
+        const auto find_stack_range = [&](std::uint32_t begin,
+                                          std::uint32_t end) {
+            if (end < boot_stack_size) return;
+            const auto last = end - boot_stack_size;
+            for (std::uint32_t candidate = begin; candidate <= last;) {
+                bool available = true;
+                for (std::uint32_t offset = 0; offset < boot_stack_size;
+                     offset += static_cast<std::uint32_t>(
+                         memory::PhysicalMemory::page_size)) {
+                    if (core_.address_space.has_page_mapping(
+                            static_cast<std::uint64_t>(candidate) + offset)) {
+                        available = false;
+                        break;
+                    }
                 }
+                if (available) {
+                    boot_stack_virtual_base = candidate;
+                    return;
+                }
+                if (candidate > last - (std::min)(stack_search_step, last))
+                    break;
+                candidate += stack_search_step;
             }
-            if (available) {
-                boot_stack_virtual_base = candidate;
-                break;
-            }
-        }
+        };
+        // Prefer the conventional high stack window. Some titles establish
+        // broad BAT windows before their entry point is adopted; if those
+        // windows cover the entire preferred range, fall back to an unused
+        // lower user virtual range instead of aborting the XEX launch.
+        find_stack_range(0x70000000U, 0x7F000000U);
+        if (!boot_stack_virtual_base)
+            find_stack_range(0x10000000U, 0x6F000000U);
         // Register the XEX entry context as the initial guest thread with a
         // real mapped stack and a 16-byte aligned r1 before scheduling starts.
         if (!boot_stack_virtual_base ||
