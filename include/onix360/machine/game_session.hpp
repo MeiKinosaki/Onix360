@@ -822,6 +822,35 @@ public:
             shader_state, translated.physical_address, first_constant, count);
     }
 
+    // Loads guest BOOL constants and installs the translated vertex control-flow
+    // program into the live Xenos command processor used by subsequent draws.
+    // Flow/ALU are already translated IR; this does not decode native Xenos
+    // control-flow microcode or infer the BOOL constant base automatically.
+    [[nodiscard]] bool install_vertex_control_flow_from_guest_memory(
+        std::span<const gpu::XenosShaderProgram::FlowInstruction> flow,
+        std::span<const gpu::XenosShaderProgram::Instruction> alu,
+        const gpu::XenosShaderProgram::State& initial_state,
+        std::uint64_t bool_guest_virtual_address,
+        std::uint32_t first_bool_constant,
+        std::uint32_t bool_constant_count,
+        std::uint8_t position_input = 0U,
+        std::uint8_t color_input = 1U,
+        std::uint8_t texcoord_input = 2U,
+        std::uint8_t position_output = 0U,
+        std::uint8_t color_output = 1U,
+        std::uint8_t texcoord_output = 2U) {
+        if (status_ != Status::Running || flow.empty() || alu.empty())
+            return false;
+        auto shader_state = initial_state;
+        if (!load_shader_bool_constants_from_guest_address(
+                shader_state, bool_guest_virtual_address,
+                first_bool_constant, bool_constant_count))
+            return false;
+        return core_.gpu.set_vertex_control_flow_program(
+            flow, alu, shader_state, position_input, color_input,
+            texcoord_input, position_output, color_output, texcoord_output);
+    }
+
     [[nodiscard]] bool save_state(const std::filesystem::path& path,
                                   std::string* error = nullptr) const {
         if (status_ != Status::Running || !ram_) {
