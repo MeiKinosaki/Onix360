@@ -229,6 +229,28 @@ public:
         return true;
     }
 
+    // Build a conditional branch for a decoded native BOOL predicate.
+    // The caller supplies the resolved IR destination after laying out the
+    // guarded block; this avoids guessing native sequence/address semantics.
+    [[nodiscard]] static bool translate_conditional_predicate(
+        const XenosNativeControlFlow& native,
+        std::uint32_t resolved_skip_target,
+        XenosShaderProgram::FlowInstruction& output) noexcept {
+        using Flow=XenosShaderProgram::FlowOpcode;
+        if((native.opcode!=XenosControlFlowOpcode::CondExec &&
+            native.opcode!=XenosControlFlowOpcode::CondExecEnd &&
+            native.opcode!=XenosControlFlowOpcode::CondExecPred &&
+            native.opcode!=XenosControlFlowOpcode::CondExecPredEnd) ||
+           native.bool_address>=256U)
+            return false;
+        XenosShaderProgram::FlowInstruction branch{};
+        branch.opcode=native.condition?Flow::BranchBoolTrue:Flow::BranchBoolFalse;
+        branch.predicate_bool_index=static_cast<std::uint8_t>(native.bool_address);
+        branch.target=resolved_skip_target;
+        output=branch;
+        return true;
+    }
+
     [[nodiscard]] static bool translate_texture_fetch(
         const XenosTextureFetchInstruction& native,
         XenosShaderProgram::Instruction& output) noexcept {
