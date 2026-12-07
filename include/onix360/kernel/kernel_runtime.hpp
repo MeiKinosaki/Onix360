@@ -315,6 +315,14 @@ public:
             synchronization_.cancel_thread(id);
     }
 
+    [[nodiscard]] bool advance_idle_guest_time() noexcept {
+        const auto expired = threads_.advance_idle_to_next_deadline();
+        if (expired.empty()) return false;
+        for (const auto id : expired)
+            synchronization_.cancel_thread(id);
+        return true;
+    }
+
     [[nodiscard]] bool delay_current_guest_thread(
         cpu::XenonThreadState& live, std::int64_t relative_100ns) noexcept {
         const auto deadline = threads_.relative_deadline(relative_100ns);
