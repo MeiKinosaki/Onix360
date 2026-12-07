@@ -44,6 +44,7 @@ public:
         for(std::size_t i=0;i<level_count_;++i) levels_[i]=levels[i];
         reader_=reader;
         context_=context;
+        tiled_morton_=false;
         configured_=true;
         return true;
     }
@@ -71,6 +72,43 @@ public:
         }
         return configure(format,std::span<const Level>(levels.data(),mip_count),
                          reader,context);
+    }
+
+    // Morton-order 2D address helper for power-of-two texture tiles.
+    [[nodiscard]] static bool morton_offset(std::uint32_t x,std::uint32_t y,
+        std::uint32_t width,std::uint32_t height,std::uint32_t bytes_per_texel,
+        std::uint64_t& byte_offset) noexcept {
+        if(width==0U||height==0U||bytes_per_texel==0U||
+           (width&(width-1U))!=0U||(height&(height-1U))!=0U||
+           x>=width||y>=height||width>8192U||height>8192U)return false;
+        std::uint64_t index=0U;
+        unsigned out_bit=0U;
+        const unsigned xb=static_cast<unsigned>(std::countr_zero(width));
+        const unsigned yb=static_cast<unsigned>(std::countr_zero(height));
+        const unsigned max_bits=(std::max)(xb,yb);
+        for(unsigned bit=0;bit<max_bits;++bit){
+            if(bit<xb){index|=static_cast<std::uint64_t>((x>>bit)&1U)<<out_bit;++out_bit;}
+            if(bit<yb){index|=static_cast<std::uint64_t>((y>>bit)&1U)<<out_bit;++out_bit;}
+        }
+        if(index>UINT64_MAX/bytes_per_texel)return false;
+        byte_offset=index*bytes_per_texel;
+        return true;
+    }
+
+    // Configure one power-of-two Morton tiled level. This covers the
+    // common 2D Morton layout only; Xenos macro/micro tiling is not implied.
+    [[nodiscard]] bool configure_morton(Format format,std::uint32_t address,
+        std::uint32_t width,std::uint32_t height,ReadDword reader,
+        void* context) noexcept {
+        const auto bpp=bytes_per_pixel(format);
+        if(bpp==0U||width==0U||height==0U||width>8192U||height>8192U||
+           (width&(width-1U))!=0U||(height&(height-1U))!=0U||reader==nullptr)
+            return false;
+        const std::uint64_t bytes=static_cast<std::uint64_t>(width)*height*bpp;
+        if(static_cast<std::uint64_t>(address)+bytes>0x100000000ULL)return false;
+        format_=format;levels_[0]=Level{address,width,height,width*bpp};
+        level_count_=1U;reader_=reader;context_=context;
+        tiled_morton_=true;configured_=true;return true;
     }
 
     [[nodiscard]] bool sample(float u,float v,float lod,const Sampler& sampler,
@@ -117,8 +155,15 @@ private:
     [[nodiscard]] bool read_pixel(const Level& l,std::uint32_t x,std::uint32_t y,
                                   std::array<float,4>& out) const noexcept {
         const auto bpp=bytes_per_pixel(format_);
-        const std::uint64_t addr=static_cast<std::uint64_t>(l.address)+
-            static_cast<std::uint64_t>(y)*l.pitch+static_cast<std::uint64_t>(x)*bpp;
+        std::uint64_t addr{};
+        if(tiled_morton_){
+            std::uint64_t offset{};
+            if(!morton_offset(x,y,l.width,l.height,bpp,offset))return false;
+            addr=static_cast<std::uint64_t>(l.address)+offset;
+        } else {
+            addr=static_cast<std::uint64_t>(l.address)+
+                static_cast<std::uint64_t>(y)*l.pitch+static_cast<std::uint64_t>(x)*bpp;
+        }
         std::array<std::uint8_t,8> raw{};
         for(std::uint32_t i=0;i<bpp;++i){
             const auto current=addr+i;
@@ -181,5 +226,6 @@ private:
     ReadDword reader_{nullptr};
     void* context_{nullptr};
     bool configured_{false};
+    bool tiled_morton_{false};
 };
 } // namespace onix360::gpu
