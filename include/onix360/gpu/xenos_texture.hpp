@@ -40,7 +40,8 @@ public:
                 return false;
         }
         format_=format;
-        levels_=levels;
+        level_count_=levels.size();
+        for(std::size_t i=0;i<level_count_;++i) levels_[i]=levels[i];
         reader_=reader;
         context_=context;
         configured_=true;
@@ -55,10 +56,10 @@ public:
             return false;
         const float selected=std::clamp(lod+sampler.lod_bias,
             sampler.min_lod,sampler.max_lod);
-        const auto max_level=static_cast<float>(levels_.size()-1U);
+        const auto max_level=static_cast<float>(level_count_-1U);
         const float clamped=std::clamp(selected,0.0F,max_level);
         const auto lo=static_cast<std::size_t>(std::floor(clamped));
-        const auto hi=(std::min)(lo+1U,levels_.size()-1U);
+        const auto hi=(std::min)(lo+1U,level_count_-1U);
         std::array<float,4> a{},b{};
         const auto filter=lod<=0.0F?sampler.mag_filter:sampler.min_filter;
         if(!sample_level(levels_[lo],u,v,sampler,filter,a))return false;
@@ -70,7 +71,7 @@ public:
     }
 
     [[nodiscard]] bool configured() const noexcept { return configured_; }
-    [[nodiscard]] std::size_t mip_count() const noexcept { return levels_.size(); }
+    [[nodiscard]] std::size_t mip_count() const noexcept { return level_count_; }
     [[nodiscard]] static constexpr std::uint32_t bytes_per_pixel(Format f) noexcept {
         switch(f){case Format::RGBA8:case Format::BGRA8:return 4U;
         case Format::R8:return 1U;case Format::RG8:return 2U;
@@ -152,7 +153,6 @@ private:
     Format format_{Format::RGBA8};
     std::array<Level,16> levels_{};
     std::size_t level_count_{0};
-    std::span<const Level> unused_{};
     ReadDword reader_{nullptr};
     void* context_{nullptr};
     bool configured_{false};
