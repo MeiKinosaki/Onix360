@@ -703,6 +703,22 @@ public:
     void resume() noexcept {
         if (status_ == Status::Running) core_.resume();
     }
+
+    // Frontend/kernel control surface for guest thread lifecycle. These
+    // operations manipulate emulated Xenon contexts, never host OS threads.
+    [[nodiscard]] bool suspend_guest_thread(std::uint32_t thread_id) noexcept {
+        return status_ == Status::Running &&
+            kernel_runtime_.suspend_guest_thread(thread_id, core_.state);
+    }
+    [[nodiscard]] bool resume_guest_thread(std::uint32_t thread_id) noexcept {
+        return status_ == Status::Running &&
+            kernel_runtime_.resume_guest_thread(thread_id);
+    }
+    [[nodiscard]] bool set_guest_thread_priority(
+        std::uint32_t thread_id, std::uint8_t priority) noexcept {
+        return status_ == Status::Running &&
+            kernel_runtime_.set_guest_thread_priority(thread_id, priority);
+    }
     [[nodiscard]] bool is_paused() const noexcept {
         return status_ == Status::Running && core_.is_paused();
     }
