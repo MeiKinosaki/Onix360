@@ -182,6 +182,23 @@ public:
         vertex_control_flow_enabled_=false;
         vertex_state_=XenosShaderProgram::State{};
     }
+    // Convenience bridge: retain an already translated control-flow
+    // schedule while decoding the native 96-bit vector-ALU stream that its
+    // EXEC nodes reference. Unsupported scalar/predicated ALU is rejected.
+    [[nodiscard]] bool load_vertex_control_flow_with_native_alu(
+        std::span<const XenosShaderProgram::FlowInstruction> flow,
+        std::span<const std::uint32_t> native_alu_dwords,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        std::vector<XenosShaderProgram::Instruction> translated_alu;
+        if(!XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
+            native_alu_dwords,translated_alu)) return false;
+        return set_vertex_control_flow_program(flow,translated_alu,
+            initial_state,position_input,color_input,texcoord_input,
+            position_output,color_output,texcoord_output);
+    }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
         // Predicated PM4 execution depends on GPU predicate state. Until that
         // state is modeled, fail closed instead of executing commands whose
