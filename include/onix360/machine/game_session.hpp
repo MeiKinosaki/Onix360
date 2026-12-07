@@ -600,6 +600,13 @@ public:
         const auto ring_write = core_.gpu.ring_buffer_write_pointer();
         if (ring_base != 0U && ring_read != ring_write) {
             result.gpu_command_fault = !core_.process_gpu_ring_buffer(*ram_);
+            if (result.gpu_command_fault) {
+                // A malformed or unreadable guest command stream cannot be
+                // silently ignored: stop this title session and surface the
+                // GPU fault to the frontend instead of presenting stale frames.
+                status_ = Status::GuestStopped;
+                return result;
+            }
         }
         // A delivered guest exception transfers control to its vector;
         // it is not itself proof that the title has terminated. Keep the
