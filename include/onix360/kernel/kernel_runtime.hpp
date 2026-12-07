@@ -1070,6 +1070,11 @@ private:
                 state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
                 return;
             }
+            if (*deadline <= self.threads_.virtual_time_100ns()) {
+                if (current_thread) self.alertable_apc_waiters_.erase(*current_thread);
+                state.gpr[3] = 0x00000102U; // STATUS_TIMEOUT
+                return;
+            }
         }
         const auto result = event
             ? (deadline ? self.wait_guest_event_until(*event, state, *deadline)
