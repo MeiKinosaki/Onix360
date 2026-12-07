@@ -121,6 +121,53 @@ public:
         }
         return true;
     }
+    [[nodiscard]] bool draw_triangle_interpolated(
+        const std::array<float,3>& a, const std::array<float,3>& b,
+        const std::array<float,3>& c,
+        const std::array<float,4>& ca, const std::array<float,4>& cb,
+        const std::array<float,4>& cc) noexcept {
+        if (pixels_.empty()) return false;
+        const auto finite_vertex=[](const auto& v) noexcept {
+            return std::isfinite(v[0]) && std::isfinite(v[1]) &&
+                   std::isfinite(v[2]);
+        };
+        if (!finite_vertex(a) || !finite_vertex(b) || !finite_vertex(c))
+            return false;
+        const auto edge=[](float ax,float ay,float bx,float by,
+                           float px,float py) noexcept {
+            return (bx-ax)*(py-ay)-(by-ay)*(px-ax);
+        };
+        const float area=edge(a[0],a[1],b[0],b[1],c[0],c[1]);
+        if (!std::isfinite(area) || std::fabs(area)<1.0e-8F) return true;
+        const int min_x=(std::max)(0,static_cast<int>(std::floor(
+            (std::min)({a[0],b[0],c[0]}))));
+        const int min_y=(std::max)(0,static_cast<int>(std::floor(
+            (std::min)({a[1],b[1],c[1]}))));
+        const int max_x=(std::min)(static_cast<int>(width_)-1,
+            static_cast<int>(std::ceil((std::max)({a[0],b[0],c[0]}))));
+        const int max_y=(std::min)(static_cast<int>(height_)-1,
+            static_cast<int>(std::ceil((std::max)({a[1],b[1],c[1]}))));
+        if(min_x>max_x||min_y>max_y)return true;
+        const float inv_area=1.0F/area;
+        for(int y=min_y;y<=max_y;++y)for(int x=min_x;x<=max_x;++x){
+            const float px=static_cast<float>(x)+0.5F;
+            const float py=static_cast<float>(y)+0.5F;
+            const float w0=edge(b[0],b[1],c[0],c[1],px,py)*inv_area;
+            const float w1=edge(c[0],c[1],a[0],a[1],px,py)*inv_area;
+            const float w2=1.0F-w0-w1;
+            if(w0<0.0F||w1<0.0F||w2<0.0F)continue;
+            const auto channel=[&](std::size_t k) noexcept {
+                const float value=w0*ca[k]+w1*cb[k]+w2*cc[k];
+                if(!std::isfinite(value))return 0U;
+                return static_cast<std::uint32_t>(
+                    (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
+            };
+            pixels_[static_cast<std::size_t>(y)*width_+
+                    static_cast<std::size_t>(x)]=
+                0xFF000000U|(channel(0)<<16U)|(channel(1)<<8U)|channel(2);
+        }
+        return true;
+    }
     // Bounded linear RGBA8 texture copy with nearest-neighbour scaling.
     // This is a software texture stage, not Xenos tiled/swizzled memory decoding.
     [[nodiscard]] bool blit_rgba8(std::span<const std::uint32_t> source,
