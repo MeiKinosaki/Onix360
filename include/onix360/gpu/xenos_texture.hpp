@@ -1,0 +1,160 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace onix360::gpu {
+
+// Bounded software texture representation. Guest addresses are read only
+// through the physical-memory callback. Native Xenos tiled/swizzled layouts
+// and format-register decoding are intentionally not guessed here.
+class XenosTexture {
+public:
+    enum class Format : std::uint8_t { RGBA8, BGRA8, R8, RG8, RGBA16F };
+    enum class Filter : std::uint8_t { Nearest, Linear };
+    enum class Address : std::uint8_t { Clamp, Repeat, Mirror };
+    using ReadDword = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
+    struct Level {
+        std::uint32_t address{}, width{}, height{}, pitch{};
+    };
+    struct Sampler {
+        Filter min_filter{Filter::Nearest}, mag_filter{Filter::Nearest};
+        Address u{Address::Clamp}, v{Address::Clamp};
+        float min_lod{0.0F}, max_lod{16.0F}, lod_bias{0.0F};
+    };
+
+    [[nodiscard]] bool configure(Format format, std::span<const Level> levels,
+                                 ReadDword reader, void* context) noexcept {
+        if (reader == nullptr || levels.empty() || levels.size() > 16U) return false;
+        const auto bytes=bytes_per_pixel(format);
+        if(bytes==0U)return false;
+        for(const auto& level:levels){
+            if(level.width==0U||level.height==0U||level.width>8192U||
+               level.height>8192U||level.pitch<level.width*bytes||
+               static_cast<std::uint64_t>(level.address)+
+                 static_cast<std::uint64_t>(level.pitch)*level.height>0x100000000ULL)
+                return false;
+        }
+        format_=format;
+        levels_=levels;
+        reader_=reader;
+        context_=context;
+        configured_=true;
+        return true;
+    }
+
+    [[nodiscard]] bool sample(float u,float v,float lod,const Sampler& sampler,
+                              std::array<float,4>& output) const noexcept {
+        if(!configured_||!std::isfinite(u)||!std::isfinite(v)||!std::isfinite(lod)||
+           !std::isfinite(sampler.min_lod)||!std::isfinite(sampler.max_lod)||
+           !std::isfinite(sampler.lod_bias)||sampler.min_lod>sampler.max_lod)
+            return false;
+        const float selected=std::clamp(lod+sampler.lod_bias,
+            sampler.min_lod,sampler.max_lod);
+        const auto max_level=static_cast<float>(levels_.size()-1U);
+        const float clamped=std::clamp(selected,0.0F,max_level);
+        const auto lo=static_cast<std::size_t>(std::floor(clamped));
+        const auto hi=(std::min)(lo+1U,levels_.size()-1U);
+        std::array<float,4> a{},b{};
+        const auto filter=lod<=0.0F?sampler.mag_filter:sampler.min_filter;
+        if(!sample_level(levels_[lo],u,v,sampler,filter,a))return false;
+        if(hi==lo){output=a;return true;}
+        if(!sample_level(levels_[hi],u,v,sampler,filter,b))return false;
+        const float t=clamped-static_cast<float>(lo);
+        for(std::size_t i=0;i<4U;++i)output[i]=a[i]+(b[i]-a[i])*t;
+        return true;
+    }
+
+    [[nodiscard]] bool configured() const noexcept { return configured_; }
+    [[nodiscard]] std::size_t mip_count() const noexcept { return levels_.size(); }
+    [[nodiscard]] static constexpr std::uint32_t bytes_per_pixel(Format f) noexcept {
+        switch(f){case Format::RGBA8:case Format::BGRA8:return 4U;
+        case Format::R8:return 1U;case Format::RG8:return 2U;
+        case Format::RGBA16F:return 8U;} return 0U;
+    }
+private:
+    [[nodiscard]] static float half_to_float(std::uint16_t h) noexcept {
+        const std::uint32_t sign=static_cast<std::uint32_t>(h&0x8000U)<<16U;
+        std::uint32_t exp=(h>>10U)&0x1FU, mant=h&0x3FFU, bits{};
+        if(exp==0U){
+            if(mant==0U)bits=sign;
+            else {int e=-14;while((mant&0x400U)==0U){mant<<=1U;--e;}
+                mant&=0x3FFU;bits=sign|(static_cast<std::uint32_t>(e+127)<<23U)|(mant<<13U);}
+        } else if(exp==31U) bits=sign|0x7F800000U|(mant<<13U);
+        else bits=sign|((exp+112U)<<23U)|(mant<<13U);
+        return std::bit_cast<float>(bits);
+    }
+    [[nodiscard]] bool read_pixel(const Level& l,std::uint32_t x,std::uint32_t y,
+                                  std::array<float,4>& out) const noexcept {
+        const auto bpp=bytes_per_pixel(format_);
+        const std::uint64_t addr=static_cast<std::uint64_t>(l.address)+
+            static_cast<std::uint64_t>(y)*l.pitch+static_cast<std::uint64_t>(x)*bpp;
+        std::array<std::uint8_t,8> raw{};
+        for(std::uint32_t i=0;i<bpp;++i){
+            const auto current=addr+i;
+            std::uint32_t word{};
+            if(current>UINT32_MAX||!reader_(context_,static_cast<std::uint32_t>(current)&~3U,word))
+                return false;
+            raw[i]=static_cast<std::uint8_t>(word>>(24U-
+                static_cast<unsigned>(current&3U)*8U));
+        }
+        out={0.0F,0.0F,0.0F,1.0F};
+        switch(format_){
+        case Format::RGBA8: for(int i=0;i<4;++i)out[i]=raw[i]/255.0F;break;
+        case Format::BGRA8: out={raw[2]/255.0F,raw[1]/255.0F,raw[0]/255.0F,raw[3]/255.0F};break;
+        case Format::R8:out[0]=raw[0]/255.0F;break;
+        case Format::RG8:out[0]=raw[0]/255.0F;out[1]=raw[1]/255.0F;break;
+        case Format::RGBA16F:
+            for(int i=0;i<4;++i)out[i]=half_to_float(
+                static_cast<std::uint16_t>((raw[i*2]<<8U)|raw[i*2+1]));
+            break;
+        }
+        for(float& c:out)if(!std::isfinite(c))c=0.0F;
+        return true;
+    }
+    [[nodiscard]] static float address_coord(float x,Address mode) noexcept {
+        switch(mode){
+        case Address::Clamp:return std::clamp(x,0.0F,1.0F);
+        case Address::Repeat:return x-std::floor(x);
+        case Address::Mirror:{float t=x-2.0F*std::floor(x/2.0F);return t<=1.0F?t:2.0F-t;}
+        }return 0.0F;
+    }
+    [[nodiscard]] bool sample_level(const Level& l,float u,float v,const Sampler& s,
+        Filter filter,std::array<float,4>& out) const noexcept {
+        u=address_coord(u,s.u);v=address_coord(v,s.v);
+        const float fx=u*static_cast<float>(l.width)-0.5F;
+        const float fy=v*static_cast<float>(l.height)-0.5F;
+        if(filter==Filter::Nearest){
+            const auto x=static_cast<std::uint32_t>(std::clamp(std::floor(fx+0.5F),0.0F,static_cast<float>(l.width-1U)));
+            const auto y=static_cast<std::uint32_t>(std::clamp(std::floor(fy+0.5F),0.0F,static_cast<float>(l.height-1U)));
+            return read_pixel(l,x,y,out);
+        }
+        const float cx=std::clamp(fx,0.0F,static_cast<float>(l.width-1U));
+        const float cy=std::clamp(fy,0.0F,static_cast<float>(l.height-1U));
+        const auto x0=static_cast<std::uint32_t>(std::floor(cx));
+        const auto y0=static_cast<std::uint32_t>(std::floor(cy));
+        const auto x1=(std::min)(x0+1U,l.width-1U),y1=(std::min)(y0+1U,l.height-1U);
+        std::array<float,4> c00{},c10{},c01{},c11{};
+        if(!read_pixel(l,x0,y0,c00)||!read_pixel(l,x1,y0,c10)||
+           !read_pixel(l,x0,y1,c01)||!read_pixel(l,x1,y1,c11))return false;
+        const float tx=cx-static_cast<float>(x0),ty=cy-static_cast<float>(y0);
+        for(std::size_t i=0;i<4U;++i){
+            const float top=c00[i]+(c10[i]-c00[i])*tx;
+            const float bottom=c01[i]+(c11[i]-c01[i])*tx;
+            out[i]=top+(bottom-top)*ty;
+        }
+        return true;
+    }
+    Format format_{Format::RGBA8};
+    std::array<Level,16> levels_{};
+    std::size_t level_count_{0};
+    std::span<const Level> unused_{};
+    ReadDword reader_{nullptr};
+    void* context_{nullptr};
+    bool configured_{false};
+};
+} // namespace onix360::gpu
