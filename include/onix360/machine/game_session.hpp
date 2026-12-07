@@ -798,6 +798,30 @@ public:
             0U, 0U, first_constant, count);
     }
 
+    // Resolves a guest virtual address through the session address space,
+    // then loads BOOL constants from the resulting contiguous physical range.
+    // This uses the current software page/BAT mappings; it is not a replacement
+    // for the Xenon hardware MMU or hashed-page-table translation.
+    [[nodiscard]] bool load_shader_bool_constants_from_guest_address(
+        gpu::XenosShaderProgram::State& shader_state,
+        std::uint64_t guest_virtual_address,
+        std::uint32_t first_constant,
+        std::uint32_t count) const noexcept {
+        if (status_ != Status::Running || !ram_ || count == 0U ||
+            first_constant >= shader_state.bool_constants.size() ||
+            count > shader_state.bool_constants.size() - first_constant ||
+            count > 256U ||
+            (guest_virtual_address & 3U) != 0U)
+            return false;
+        const auto byte_count = static_cast<std::size_t>(count) * 4U;
+        const auto translated = core_.address_space.translate_range(
+            guest_virtual_address, byte_count, memory::Access::Read, *ram_);
+        if (translated.result != memory::MemoryResult::Ok)
+            return false;
+        return load_shader_bool_constants_from_guest_ram(
+            shader_state, translated.physical_address, first_constant, count);
+    }
+
     [[nodiscard]] bool save_state(const std::filesystem::path& path,
                                   std::string* error = nullptr) const {
         if (status_ != Status::Running || !ram_) {
