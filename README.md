@@ -1,4 +1,15 @@
 # Onix360
+## Marco v1.0.38b — integração de loops nativos Xenos à sessão
+
+- Progresso global registrado: **98%** (índice de andamento do projeto, não compatibilidade).
+- Adicionada `GameSession::install_native_vertex_control_flow_with_loops_from_guest_memory`.
+- A sessão agora pode traduzir o subconjunto `EXEC/EXEC_END` + `LOOP_START/LOOP_END`, traduzir a ALU vetorial suportada, carregar constantes BOOL pelo endereço virtual guest e instalar o programa no estágio vertex Xenos.
+- A contagem de cada loop permanece um parâmetro explícito resolvido pelo chamador; não foi inventada uma interpretação da tabela nativa de loop constants.
+- A instalação só ocorre após as etapas de tradução e leitura BOOL terem sucesso; programas condicionais/calls/jumps mistos continuam rejeitados nesta rota.
+- Commits: `96fa96e319dab6e35d0a56977e76f417ffe2280a` (tradutor de loops) e `326fc104df0c70d33381f3c6bf88e303dfeb4c12` (integração à sessão).
+- **Limites:** não há descoberta automática das contagens de loop nem da base BOOL; o subconjunto não cobre predicados, chamadas, retornos, saltos, ALLOC funcional ou a semântica completa de endereçamento/sequence do hardware. A tradução ainda não é acionada automaticamente por pacotes PM4 de jogos.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.37b — tradução estrutural de loops nativos Xenos
 
 - Progresso global registrado: **97%** (índice de andamento do projeto, não compatibilidade).
