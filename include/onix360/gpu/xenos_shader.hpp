@@ -68,6 +68,24 @@ public:
         bool has_color_export{false};
         bool fragment_killed{false};
     };
+    // Load a guest BOOL-constant window into the shader state. The caller
+    // resolves the native constant-bank base/addressing before calling this;
+    // range checks prevent a partial update on invalid input.
+    [[nodiscard]] static bool load_bool_constants(
+        State& state,std::uint32_t first,
+        std::span<const std::uint32_t> values) noexcept {
+        if(values.empty()||first>=state.bool_constants.size()||
+           values.size()>state.bool_constants.size()-first)
+            return false;
+        std::array<bool,256> updated=state.bool_constants;
+        for(std::size_t i=0;i<values.size();++i){
+            if(values[i]>1U)return false;
+            updated[first+i]=values[i]!=0U;
+        }
+        state.bool_constants=updated;
+        return true;
+    }
+
     // Executes translated control-flow blocks while sharing the same
     // vector register file, constants, texture bindings and instruction budget.
     // The translator must preserve native EXEC/loop/call ordering when building
