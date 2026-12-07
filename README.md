@@ -2,9 +2,20 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.25b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.26b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.26b — execução contínua por quadro e vertex shader IR conectado
+
+- Progresso registrado: **86%** (de 85% para 86%).
+- A sessão Xenon ganhou `run_frame`: executa vários quanta limitados por chamada, preservando a troca de threads, avanço do relógio virtual, consumo do ring buffer Xenos e propagação de falhas entre fatias.
+- A janela agora solicita quatro quanta de até 20.000 instruções por atualização do jogo, em vez de apenas um quantum. O limite mantém a execução convidada limitada por chamada e evita monopolizar indefinidamente a thread da interface.
+- O processador Xenos agora aceita um programa de vertex shader no IR de software, inicializa os registradores de entrada com atributos buscados da memória guest, executa o programa e encaminha os registradores de saída ao estágio de transformação/clipping/rasterização.
+- Foi conectado um caminho de carregamento para o subconjunto de ALU vetorial nativa já traduzível: slots de três DWORDs são decodificados e traduzidos para o IR antes de serem instalados no estágio de vértices.
+- Commits: `1ad745bf8d29f60778e8bf8e6d4e75d0e640cddf` (execução de vertex IR), `d8392653c1da912aa681c47b68fa12813d919206` (conexão da tradução ALU), `93d24c38e3fc3e4c575a83f3d000f4ae8ff1afa8` (quanta por quadro), `2caaf673c9317e12fc363736e48f41dfcd6f4bd5` (integração na janela) e `79539ff594bb62f68d8d6743c98e255d8c3e7b4f` (versão do executável).
+- **Validação pendente:** não foram executados testes nem compilação nesta rodada. CI, executável portátil e artefato de download não estão confirmados.
+- **Limites:** a tradução ainda cobre somente o subconjunto vetorial aceito pelo tradutor; controle de fluxo nativo, ALU escalar, predicação e vários modos de operandos permanecem incompletos. A execução por quadro amplia o trabalho por atualização, mas não garante que um título passe do boot. Nenhum jogo comercial foi comprovado em gameplay.
 
 ## Marco v1.0.25b — clipping homogêneo de linhas no pipeline Xenos
 
