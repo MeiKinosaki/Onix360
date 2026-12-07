@@ -240,6 +240,62 @@ public:
         return true;
     }
 
+    // Homogeneous segment clipping against the same six clip planes
+    // used by triangles. A fully clipped segment is a successful operation
+    // with visible=false; invalid/non-finite input is a failure.
+    [[nodiscard]] static bool clip_line(const ClipVertex& input_a,
+        const ClipVertex& input_b, ClipVertex& output_a,
+        ClipVertex& output_b, bool& visible) noexcept {
+        const auto finite_vertex=[](const ClipVertex& v) noexcept {
+            if(!std::isfinite(v.x)||!std::isfinite(v.y)||
+               !std::isfinite(v.z)||!std::isfinite(v.w)) return false;
+            for(float c:v.color) if(!std::isfinite(c)) return false;
+            for(float t:v.texcoord) if(!std::isfinite(t)) return false;
+            return true;
+        };
+        if(!finite_vertex(input_a)||!finite_vertex(input_b)) return false;
+        const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
+            switch(plane){
+                case 0:return v.x+v.w;
+                case 1:return v.w-v.x;
+                case 2:return v.y+v.w;
+                case 3:return v.w-v.y;
+                case 4:return v.z;
+                default:return v.w-v.z;
+            }
+        };
+        float first=0.0F,last=1.0F;
+        for(std::size_t plane=0;plane<6U;++plane){
+            const float da=distance(input_a,plane);
+            const float db=distance(input_b,plane);
+            if(da<0.0F&&db<0.0F){visible=false;return true;}
+            if((da<0.0F)!=(db<0.0F)){
+                const float denominator=da-db;
+                if(!std::isfinite(denominator)||std::fabs(denominator)<1.0e-20F)
+                    return false;
+                const float t=da/denominator;
+                if(da<0.0F) first=(std::max)(first,t);
+                else last=(std::min)(last,t);
+                if(first>last){visible=false;return true;}
+            }
+        }
+        const auto interpolate=[](const ClipVertex& a,const ClipVertex& b,
+                                  float t) noexcept {
+            ClipVertex v{};
+            v.x=a.x+(b.x-a.x)*t; v.y=a.y+(b.y-a.y)*t;
+            v.z=a.z+(b.z-a.z)*t; v.w=a.w+(b.w-a.w)*t;
+            for(std::size_t i=0;i<4U;++i){
+                v.color[i]=a.color[i]+(b.color[i]-a.color[i])*t;
+                v.texcoord[i]=a.texcoord[i]+(b.texcoord[i]-a.texcoord[i])*t;
+            }
+            return v;
+        };
+        output_a=interpolate(input_a,input_b,first);
+        output_b=interpolate(input_a,input_b,last);
+        visible=true;
+        return true;
+    }
+
     [[nodiscard]] static bool to_screen(const Layout& layout,
                                         const ClipVertex& input,
                                         std::array<float, 3>& output) noexcept {
