@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include "onix360/gpu/xenos_texture.hpp"
 
 namespace onix360::gpu {
 
@@ -15,11 +16,13 @@ public:
     using Vec4=std::array<float,4>;
     enum class Opcode : std::uint8_t {
         Nop, Mov, Add, Mul, Mad, Min, Max, Dot3, Dot4, Reciprocal,
-        ReciprocalSqrt, Saturate, Select
+        ReciprocalSqrt, Saturate, Select, LoadConstant, TextureSample
     };
     struct Instruction {
         Opcode opcode{Opcode::Nop};
         std::uint8_t destination{}, source_a{}, source_b{}, source_c{};
+        std::uint16_t constant_index{};
+        std::uint8_t texture_slot{};
         std::array<std::uint8_t,4> swizzle{0,1,2,3};
         bool negate_a{false}, negate_b{false}, saturate{false};
         std::uint8_t write_mask{0x0F};
@@ -27,6 +30,8 @@ public:
     struct State {
         std::array<Vec4,128> registers{};
         std::array<Vec4,256> constants{};
+        std::array<const XenosTexture*,16> textures{};
+        std::array<XenosTexture::Sampler,16> samplers{};
         std::uint32_t instruction_pointer{0};
         std::uint32_t instruction_budget{4096};
     };
@@ -54,6 +59,17 @@ public:
             }
             switch(ins.opcode){
             case Opcode::Nop:continue;
+            case Opcode::LoadConstant:
+                if(ins.constant_index>=state.constants.size())return false;
+                result=state.constants[ins.constant_index];
+                break;
+            case Opcode::TextureSample: {
+                if(ins.texture_slot>=state.textures.size() ||
+                   state.textures[ins.texture_slot]==nullptr)return false;
+                if(!state.textures[ins.texture_slot]->sample(
+                    a[0],a[1],b[0],state.samplers[ins.texture_slot],result))return false;
+                break;
+            }
             case Opcode::Mov:result=a;break;
             case Opcode::Add:for(int i=0;i<4;++i)result[i]=a[i]+b[i];break;
             case Opcode::Mul:for(int i=0;i<4;++i)result[i]=a[i]*b[i];break;
