@@ -280,6 +280,47 @@ public:
         }
         return result;
     }
+
+    [[nodiscard]] WaitResult wait_guest_event_until(
+        std::uint32_t event_id, cpu::XenonThreadState& live,
+        std::uint64_t deadline_100ns) {
+        const auto current = threads_.current_id();
+        if (!current) return WaitResult::InvalidObject;
+        const auto result = synchronization_.wait_event(event_id, *current);
+        if (result == WaitResult::Blocked &&
+            !threads_.block_current_until(live, deadline_100ns)) {
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
+        return result;
+    }
+
+    [[nodiscard]] WaitResult wait_guest_semaphore_until(
+        std::uint32_t semaphore_id, cpu::XenonThreadState& live,
+        std::uint64_t deadline_100ns) {
+        const auto current = threads_.current_id();
+        if (!current) return WaitResult::InvalidObject;
+        const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
+        if (result == WaitResult::Blocked &&
+            !threads_.block_current_until(live, deadline_100ns)) {
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
+        return result;
+    }
+
+    void advance_guest_time(std::uint64_t instructions) noexcept {
+        const auto expired = threads_.advance_guest_instructions(instructions);
+        for (const auto id : expired)
+            synchronization_.cancel_thread(id);
+    }
+
+    [[nodiscard]] bool delay_current_guest_thread(
+        cpu::XenonThreadState& live, std::int64_t relative_100ns) noexcept {
+        const auto deadline = threads_.relative_deadline(relative_100ns);
+        if (!deadline) return false;
+        return threads_.block_current_until(live, *deadline);
+    }
     [[nodiscard]] bool set_guest_event(std::uint32_t event_id) {
         const auto waiters = synchronization_.event_waiters(event_id);
         if (!waiters) return false;
