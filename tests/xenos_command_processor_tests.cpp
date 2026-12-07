@@ -193,9 +193,25 @@ int main() {
           indexed_gpu.last_draw().indices_available &&
           indexed_gpu.last_draw().primitive_type == 4U &&
           indexed_gpu.last_draw().index_count == 3U &&
+          indexed_gpu.last_draw().index_byte_length == 12U &&
           indexed_gpu.last_draw().indices ==
               std::vector<std::uint32_t>{1U, 2U, 3U},
-          "fetches 16-bit indices from guest physical memory");
+          "fetches 16-bit indices and reports DWORD-sized DMA range");
+
+    // A 32-bit index stream still reports the complete DWORD range, not
+    // merely the number of index elements multiplied by a guessed stride.
+    const std::uint32_t indexed_32_initiator =
+        (2U << 16U) | (1U << 11U) | 4U;
+    const std::array<std::uint32_t, 4> draw_indx_32{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_32_initiator, 0U, 2U};
+    check(indexed_gpu.execute_stream(draw_indx_32, read_index_memory) &&
+          indexed_gpu.last_draw().indices_available &&
+          indexed_gpu.last_draw().index_byte_length == 8U &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{0x00010002U, 0x00030000U},
+          "fetches 32-bit indices with DWORD-accurate DMA byte length");
 
     // DRAW_INDX has a leading visualization-query token before the initiator.
     const std::array<std::uint32_t, 5> draw_indx{
