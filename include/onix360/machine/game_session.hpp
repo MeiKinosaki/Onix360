@@ -602,6 +602,11 @@ public:
             return result;
         }
         auto result = core_.run(*ram_, performance_.scale_instruction_budget(instruction_budget));
+        // Advance kernel time from guest execution, never host wall-clock time.
+        // This keeps title behavior deterministic and lets expired waits enter
+        // the same ready queue before the next guest CPU quantum is selected.
+        if (core_.guest_scheduler_enabled && result.instructions_executed != 0U)
+            kernel_runtime_.advance_guest_time(result.instructions_executed);
         // Consume guest submissions from the Xenos CP ring after each CPU
         // batch. The guest programs the ring through the emulated MMIO
         // registers; an empty/unconfigured ring is normal during early boot.
