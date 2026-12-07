@@ -876,11 +876,16 @@ private:
         const auto alertable = static_cast<std::uint32_t>(state.gpr[6]);
         const auto timeout = static_cast<std::uint32_t>(state.gpr[7]);
         const auto event = self.guest_event_id(object);
-        if (!event || alertable != 0U || timeout != 0U) {
+        const auto semaphore = self.guest_semaphore_objects_.find(object);
+        if (alertable != 0U || timeout != 0U) {
             state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
             return;
         }
-        const auto result = self.wait_guest_event(*event, state);
+        const auto result = event
+            ? self.wait_guest_event(*event, state)
+            : (semaphore != self.guest_semaphore_objects_.end()
+                ? self.wait_guest_semaphore_object(semaphore->second, state)
+                : WaitResult::InvalidObject);
         switch (result) {
         case WaitResult::Acquired:
             state.gpr[3] = 0U; // STATUS_SUCCESS
