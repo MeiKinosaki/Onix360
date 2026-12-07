@@ -142,7 +142,14 @@ public:
         const std::array<float,4>& ca, const std::array<float,4>& cb,
         const std::array<float,4>& cc,
         float inv_wa = 1.0F, float inv_wb = 1.0F,
-        float inv_wc = 1.0F) noexcept {
+        float inv_wc = 1.0F,
+        const std::array<float,4>* ta=nullptr,
+        const std::array<float,4>* tb=nullptr,
+        const std::array<float,4>* tc=nullptr,
+        bool (*fragment)(void*,const std::array<float,4>&,
+                         const std::array<float,4>&,float,
+                         std::array<float,4>&) noexcept=nullptr,
+        void* fragment_context=nullptr) noexcept {
         if (pixels_.empty() || depth_buffer_.size() != pixels_.size())
             return false;
         const auto finite_vertex=[](const auto& v) noexcept {
@@ -164,12 +171,17 @@ public:
         const std::array<float,4>* c0=&ca;
         const std::array<float,4>* c1=&cb;
         const std::array<float,4>* c2=&cc;
+        const std::array<float,4> zero_uv{};
+        const auto* t0=ta?ta:&zero_uv;
+        const auto* t1=tb?tb:&zero_uv;
+        const auto* t2=tc?tc:&zero_uv;
         float iw0=inv_wa,iw1=inv_wb,iw2=inv_wc;
         float area=edge(a[0],a[1],b[0],b[1],c[0],c[1]);
         if (!std::isfinite(area) || std::fabs(area)<1.0e-8F) return true;
         if (area < 0.0F) {
             std::swap(v1,v2);
             std::swap(c1,c2);
+            std::swap(t1,t2);
             std::swap(iw1,iw2);
             area=-area;
         }
@@ -204,6 +216,40 @@ public:
                 return static_cast<std::uint32_t>(
                     (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
             };
+            if(fragment!=nullptr){
+                std::array<float,4> interpolated_color{},uv{},shaded{};
+                for(std::size_t k=0;k<4U;++k){
+                    interpolated_color[k]=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
+                                           w2*(*c2)[k]*iw2)/reciprocal_w;
+                    uv[k]=(w0*(*t0)[k]*iw0+w1*(*t1)[k]*iw1+
+                           w2*(*t2)[k]*iw2)/reciprocal_w;
+                }
+                if(!fragment(fragment_context,interpolated_color,uv,depth,shaded))
+                    continue;
+                for(std::size_t k=0;k<4U;++k){
+                    if(!std::isfinite(shaded[k]))return false;
+                    shaded[k]=std::clamp(shaded[k],0.0F,1.0F);
+                }
+                const auto pack=[](float v) noexcept {
+                    return static_cast<std::uint32_t>(v*255.0F+0.5F);
+                };
+                const std::uint32_t src_alpha=pack(shaded[3]);
+                const std::uint32_t src_red=pack(shaded[0]);
+                const std::uint32_t src_green=pack(shaded[1]);
+                const std::uint32_t src_blue=pack(shaded[2]);
+                if(alpha_blend_enabled_&&src_alpha<255U){
+                    const std::uint32_t dst=pixels_[offset],ia=255U-src_alpha;
+                    const auto blend=[&](std::uint32_t s,std::uint32_t d) noexcept {
+                        return (s*src_alpha+d*ia+127U)/255U;};
+                    pixels_[offset]=(src_alpha+(((dst>>24U)&255U)*ia+127U)/255U)<<24U |
+                        blend(src_red,(dst>>16U)&255U)<<16U |
+                        blend(src_green,(dst>>8U)&255U)<<8U |
+                        blend(src_blue,dst&255U);
+                }else pixels_[offset]=(src_alpha<<24U)|(src_red<<16U)|
+                    (src_green<<8U)|src_blue;
+                depth_buffer_[offset]=depth;
+                continue;
+            }
             const std::uint32_t src_alpha=channel(3);
             const std::uint32_t src_red=channel(0);
             const std::uint32_t src_green=channel(1);
