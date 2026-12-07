@@ -25,6 +25,8 @@ enum class VertexElementFormat : std::uint8_t {
     UNorm16x2,
     Float32x1,
     SNorm8x4,
+    UNorm16x4,
+    SNorm16x4,
 };
 
 struct VertexElement {
@@ -245,7 +247,8 @@ public:
         // Integer vertex formats are normalized by the shader instruction's
         // NUM_FORMAT bit; raw integer conversion is intentionally not treated
         // as normalized data.
-        if (!is_normalized && (format == 6U || format == 25U))
+        if (!is_normalized &&
+            (format == 6U || format == 25U || format == 26U))
             return false;
         element = VertexElement{stream, offset, decoded};
         return true;
@@ -279,6 +282,8 @@ public:
                                                  : VertexElementFormat::UNorm8x4; break;
             case 25U: format = v.component_signed ? VertexElementFormat::SNorm16x2
                                                   : VertexElementFormat::UNorm16x2; break;
+            case 26U: format = v.component_signed ? VertexElementFormat::SNorm16x4
+                                                  : VertexElementFormat::UNorm16x4; break;
             case 31U: format = VertexElementFormat::Float16x2; break;
             case 32U: format = VertexElementFormat::Float16x4; break;
             case 36U: format = VertexElementFormat::Float32x1; break;
@@ -302,7 +307,9 @@ private:
             case VertexElementFormat::Float16x4: return 8U;
             case VertexElementFormat::UNorm8x4: return 4U;
             case VertexElementFormat::SNorm16x2:
-            case VertexElementFormat::UNorm16x2: return 4U;
+            case VertexElementFormat::UNorm16x2:
+            case VertexElementFormat::UNorm16x4:
+            case VertexElementFormat::SNorm16x4: return 8U;
             case VertexElementFormat::Float32x1: return 4U;
             case VertexElementFormat::SNorm8x4: return 4U;
         }
@@ -404,7 +411,10 @@ private:
                 return true;
             case VertexElementFormat::SNorm16x2:
             case VertexElementFormat::UNorm16x2:
-                for (std::size_t i=0;i<2U;++i) {
+            case VertexElementFormat::SNorm16x4:
+            case VertexElementFormat::UNorm16x4: {
+                const std::size_t count = size / 2U;
+                for (std::size_t i=0;i<count;++i) {
                     const auto raw = static_cast<std::uint16_t>(
                         (static_cast<std::uint16_t>(bytes[i*2]) << 8U) |
                         bytes[i*2+1]);
@@ -417,6 +427,7 @@ private:
                     }
                 }
                 return true;
+            }
             case VertexElementFormat::Float32x1: {
                 const std::uint32_t bits =
                     (static_cast<std::uint32_t>(bytes[0]) << 24U) |
