@@ -33,6 +33,8 @@ public:
         std::vector<KernelThread> threads;
         std::vector<std::uint32_t> ready_order;
         std::vector<std::pair<std::uint64_t, std::uint32_t>> timed_waiters;
+        std::uint64_t virtual_time_100ns{};
+        std::uint64_t cycle_remainder{};
         std::optional<std::uint32_t> current;
     };
 
@@ -52,6 +54,8 @@ public:
         snapshot.timed_waiters.reserve(timed_waiters_.size());
         for (const auto& [deadline, id] : timed_waiters_)
             snapshot.timed_waiters.emplace_back(deadline, id);
+        snapshot.virtual_time_100ns = virtual_time_100ns_;
+        snapshot.cycle_remainder = cycle_remainder_;
         snapshot.current = current_;
         return snapshot;
     }
@@ -111,6 +115,8 @@ public:
         threads_.swap(restored_threads);
         ready_.swap(restored_ready);
         timed_waiters_.swap(restored_timers);
+        virtual_time_100ns_ = snapshot.virtual_time_100ns;
+        cycle_remainder_ = snapshot.cycle_remainder % 320U;
         current_ = snapshot.current;
         return true;
     }
