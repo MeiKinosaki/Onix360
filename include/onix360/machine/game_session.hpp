@@ -478,7 +478,7 @@ private:
             result.failure_stage = 10U;
         } else if (!kernel_runtime_.register_ke_get_current_process_type_export(0x0067U, 0x00009000U, *ram_)) {
             result.failure_stage = 11U;
-        } else if (!kernel_runtime_.register_critical_section_exports(0x0068U, 0x0000A000U, *ram_)) {
+        } else if (!kernel_runtime_.register_critical_section_exports(0x0070U, 0x0000A000U, *ram_)) {
             result.failure_stage = 12U;
         } else if (core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) != memory::MemoryResult::Ok) {
             result.failure_stage = 13U;
