@@ -321,6 +321,7 @@ int main() {
                   << " load_error=" << static_cast<int>(session_start.load_error)
                   << " launch_result=" << static_cast<int>(session_start.launch_result)
                   << " diagnostic=" << static_cast<int>(session_start.diagnostics.error)
+                  << " failure_stage=" << static_cast<int>(session_start.failure_stage)
                   << " pc=0x" << std::hex << session.core().state.pc << std::dec
                   << " r1=0x" << std::hex << session.core().state.gpr[1] << std::dec
                   << "\\n";
