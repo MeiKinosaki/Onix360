@@ -1,4 +1,14 @@
 # Onix360
+## Marco v1.0.36b — tradução nativa inicial de EXEC/COND_EXEC para vertex shader
+
+- Progresso global registrado: **96%** (de 95% para 96%); índice de andamento do projeto, não percentual de compatibilidade.
+- Adicionada `translate_control_flow_with_predicates`: decodifica registros nativos e monta blocos `EXEC`/`EXEC_END` e `COND_EXEC`/`COND_EXEC_END`/`COND_EXEC_PRED`/`COND_EXEC_PRED_END` em IR, resolvendo o destino de salto para o fim do bloco protegido.
+- Adicionada `GameSession::install_native_vertex_control_flow_from_guest_memory`: traduz o fluxo de controle e a ALU vetorial suportada, carrega BOOL constants da memória virtual guest e instala o resultado no processador Xenos da sessão.
+- Corrigida a polaridade dos desvios condicionais: como o ramo IR salta sobre o bloco protegido, ele deve saltar quando a condição nativa não é satisfeita.
+- Commits de código: `791ce3c427707a930419bf991a53c5feb1668673` (tradutor), `f8aa040847a0428592f2d223c3b69b508e714050` (integração na sessão), `265b86395e4a798161f744a1c6ef8cf17052263b` (dependência explícita) e `7398e3b2448f58430d0c24d3c2707d13ed1efee6` (correção da polaridade).
+- **Limites:** `LOOP_START/END`, `COND_CALL`, `RETURN`, `COND_JUMP`, `ALLOC` com semântica de alocação e `predicate_clean` continuam sem tradução executável; `predicate_clean` é rejeitado. Os campos `address/count` são interpretados como intervalos de slots ALU no subconjunto atual, sem resolver todos os modos/semânticas de endereçamento do hardware. A base BOOL ainda é informada pelo chamador. Não equivale ao microcódigo Xenos completo.
+- **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.35b — instalação de vertex control-flow com BOOL constants da memória guest
 
 - Progresso global registrado: **95%** (de 94% para 95%); índice de andamento do projeto, não percentual de compatibilidade.
