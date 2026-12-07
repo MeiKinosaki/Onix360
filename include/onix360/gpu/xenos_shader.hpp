@@ -16,7 +16,9 @@ public:
     using Vec4=std::array<float,4>;
     enum class Opcode : std::uint8_t {
         Nop, Mov, Add, Mul, Mad, Min, Max, Dot3, Dot4, Reciprocal,
-        ReciprocalSqrt, Saturate, Select, LoadConstant, TextureSample
+        ReciprocalSqrt, Saturate, Select, LoadConstant, TextureSample,
+        Sub, CompareEqual, CompareGreater, Fraction, Floor, Truncate,
+        ConditionalMove, Dot2Add, Exp2, Log2
     };
     struct Instruction {
         Opcode opcode{Opcode::Nop};
@@ -82,6 +84,19 @@ public:
             case Opcode::ReciprocalSqrt:for(int i=0;i<4;++i)result[i]=a[i]>0.0F?1.0F/std::sqrt(a[i]):0.0F;break;
             case Opcode::Saturate:for(int i=0;i<4;++i)result[i]=std::clamp(a[i],0.0F,1.0F);break;
             case Opcode::Select:for(int i=0;i<4;++i)result[i]=a[i]>=0.0F?b[i]:c[i];break;
+            case Opcode::Sub:for(int i=0;i<4;++i)result[i]=a[i]-b[i];break;
+            case Opcode::CompareEqual:for(int i=0;i<4;++i)result[i]=a[i]==b[i]?1.0F:0.0F;break;
+            case Opcode::CompareGreater:for(int i=0;i<4;++i)result[i]=a[i]>b[i]?1.0F:0.0F;break;
+            case Opcode::Fraction:for(int i=0;i<4;++i)result[i]=a[i]-std::floor(a[i]);break;
+            case Opcode::Floor:for(int i=0;i<4;++i)result[i]=std::floor(a[i]);break;
+            case Opcode::Truncate:for(int i=0;i<4;++i)result[i]=std::trunc(a[i]);break;
+            case Opcode::ConditionalMove:
+                for(int i=0;i<4;++i)result[i]=a[i]>=0.0F?b[i]:c[i];break;
+            case Opcode::Dot2Add:{
+                const float d=a[0]*b[0]+a[1]*b[1]+c[0];result.fill(d);break;}
+            case Opcode::Exp2:for(int i=0;i<4;++i)result[i]=std::exp2(a[i]);break;
+            case Opcode::Log2:for(int i=0;i<4;++i)
+                result[i]=a[i]>0.0F?std::log2(a[i]):-126.0F;break;
             default:return false;
             }
             for(float value:result)if(!std::isfinite(value))return false;
