@@ -18,7 +18,8 @@ public:
         Nop, Mov, Add, Mul, Mad, Min, Max, Dot3, Dot4, Reciprocal,
         ReciprocalSqrt, Saturate, Select, LoadConstant, TextureSample,
         Sub, CompareEqual, CompareGreater, Fraction, Floor, Truncate,
-        ConditionalMove, Dot2Add, Exp2, Log2
+        ConditionalMove, Dot2Add, Exp2, Log2, ConditionalEqual,
+        ConditionalGreater, CompareGreaterEqual
     };
     struct Instruction {
         Opcode opcode{Opcode::Nop};
@@ -26,6 +27,8 @@ public:
         std::uint16_t constant_index{};
         std::uint8_t texture_slot{};
         std::array<std::uint8_t,4> swizzle{0,1,2,3};
+        std::array<std::uint8_t,4> swizzle_b{0,1,2,3};
+        std::array<std::uint8_t,4> swizzle_c{0,1,2,3};
         bool negate_a{false}, negate_b{false}, saturate{false};
         std::uint8_t write_mask{0x0F};
     };
@@ -189,8 +192,9 @@ public:
             for(std::size_t i=0;i<4U;++i){
                 if(ins.swizzle[i]>=4U)return false;
                 a[i]=state.registers[ins.source_a][ins.swizzle[i]];
-                b[i]=state.registers[ins.source_b][ins.swizzle[i]];
-                c[i]=state.registers[ins.source_c][ins.swizzle[i]];
+                if(ins.swizzle_b[i]>=4U||ins.swizzle_c[i]>=4U)return false;
+                b[i]=state.registers[ins.source_b][ins.swizzle_b[i]];
+                c[i]=state.registers[ins.source_c][ins.swizzle_c[i]];
                 if(ins.negate_a)a[i]=-a[i];
                 if(ins.negate_b)b[i]=-b[i];
             }
@@ -222,11 +226,16 @@ public:
             case Opcode::Sub:for(int i=0;i<4;++i)result[i]=a[i]-b[i];break;
             case Opcode::CompareEqual:for(int i=0;i<4;++i)result[i]=a[i]==b[i]?1.0F:0.0F;break;
             case Opcode::CompareGreater:for(int i=0;i<4;++i)result[i]=a[i]>b[i]?1.0F:0.0F;break;
+            case Opcode::CompareGreaterEqual:for(int i=0;i<4;++i)result[i]=a[i]>=b[i]?1.0F:0.0F;break;
             case Opcode::Fraction:for(int i=0;i<4;++i)result[i]=a[i]-std::floor(a[i]);break;
             case Opcode::Floor:for(int i=0;i<4;++i)result[i]=std::floor(a[i]);break;
             case Opcode::Truncate:for(int i=0;i<4;++i)result[i]=std::trunc(a[i]);break;
             case Opcode::ConditionalMove:
                 for(int i=0;i<4;++i)result[i]=a[i]>=0.0F?b[i]:c[i];break;
+            case Opcode::ConditionalEqual:
+                for(int i=0;i<4;++i)result[i]=a[i]==0.0F?b[i]:c[i];break;
+            case Opcode::ConditionalGreater:
+                for(int i=0;i<4;++i)result[i]=a[i]>0.0F?b[i]:c[i];break;
             case Opcode::Dot2Add:{
                 const float d=a[0]*b[0]+a[1]*b[1]+c[0];result.fill(d);break;}
             case Opcode::Exp2:for(int i=0;i<4;++i)result[i]=std::exp2(a[i]);break;
