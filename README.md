@@ -2,9 +2,18 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.21b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.22b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.22b — validação de intervalo DMA em DRAW_INDX
+
+- Progresso registrado: **82%** (de 81% para 82%).
+- A leitura de índices DMA agora valida o tamanho completo requerido em DWORDs contra o tamanho declarado pelo pacote antes de acessar a memória guest, independentemente do modo de endian.
+- A validação evita que formatos com byte swap contornem a checagem de comprimento e causem leitura além do intervalo DMA declarado.
+- Commit: `854ba9c1bbf5ff7c55f8ebf4fc91b706883450de`.
+- **Validação pendente:** CI ainda não confirmada para este commit. Nenhum build, teste ou pacote portátil novo está declarado como aprovado.
+- **Limite:** isso endurece a decodificação de índices; não completa vertex fetch, shaders, rasterização geral nem comprova execução de jogos comerciais.
 
 ## Marco v1.0.21b — caminho de DRAW_INDX conectado ao ring buffer Xenos
 
