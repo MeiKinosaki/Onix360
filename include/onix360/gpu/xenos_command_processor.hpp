@@ -104,6 +104,7 @@ public:
             return execute_reg_rmw(packet);
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
+            framebuffer_.clear_depth();
             return true;
         }
         if (packet.opcode == onix360_present_opcode && packet.payload.size() == 1U && packet.payload[0] == 0U) return framebuffer_.present();
@@ -370,7 +371,8 @@ public:
                         return false;
                 if(!framebuffer_.draw_triangle_interpolated(
                     screen[0],screen[1],screen[2],
-                    triangle[0].color,triangle[1].color,triangle[2].color))
+                    triangle[0].color,triangle[1].color,triangle[2].color,
+                    1.0F/triangle[0].w,1.0F/triangle[1].w,1.0F/triangle[2].w))
                     return false;
             }
         }
