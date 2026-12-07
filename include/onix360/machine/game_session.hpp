@@ -554,7 +554,8 @@ private:
         // Register the XEX entry context as the initial guest thread with a
         // real mapped stack and a 16-byte aligned r1 before scheduling starts.
         if (!kernel_runtime_.adopt_current_guest_thread_with_stack(
-                core_.state, boot_stack_size, 0x70000000U)) {
+                core_.state, boot_stack_size, 0x70000000U,
+                exit_thunk_guest)) {
             stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
