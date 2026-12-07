@@ -324,7 +324,7 @@ public:
         const auto current = threads_.current_id();
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
-        if (result == WaitResult::Blocked && !block_current_after_syscall(live)) {
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
@@ -353,7 +353,7 @@ public:
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_event(event_id, *current);
         if (result == WaitResult::Blocked &&
-            !block_current_after_syscall_until(live, deadline_100ns, 0x00000102U)) {
+            !threads_.block_current_until(live, deadline_100ns)) {
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
@@ -369,7 +369,7 @@ public:
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
         if (result == WaitResult::Blocked &&
-            !block_current_after_syscall_until(live, deadline_100ns, 0x00000102U)) {
+            !threads_.block_current_until(live, deadline_100ns)) {
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
@@ -400,7 +400,7 @@ public:
         cpu::XenonThreadState& live, std::int64_t relative_100ns) noexcept {
         const auto deadline = threads_.relative_deadline(relative_100ns);
         if (!deadline) return false;
-        return block_current_after_syscall_until(live, *deadline, 0U);
+        return threads_.block_current_until(live, *deadline);
     }
     [[nodiscard]] bool set_guest_event(std::uint32_t event_id) {
         const auto waiters = synchronization_.event_waiters(event_id);
@@ -468,7 +468,7 @@ public:
         const auto current = threads_.current_id();
         if (!current) return WaitResult::InvalidObject;
         const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
-        if (result == WaitResult::Blocked && !block_current_after_syscall(live)) {
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
             // Keep scheduler and synchronization state consistent if the
             // scheduler cannot transition the current thread to Blocked.
             synchronization_.cancel_thread(*current);
@@ -916,31 +916,6 @@ public:
     }
 
 private:
-    // Kernel imports enter through a 4-byte sc 2 instruction. If the
-    // current guest blocks inside that import, its saved continuation must
-    // point after the syscall; otherwise waking the thread re-enters the same
-    // wait and can block forever. Preserve the scheduler's selected context
-    // in live while saving the outgoing thread with the advanced PC.
-    [[nodiscard]] bool block_current_after_syscall(
-        cpu::XenonThreadState& live) noexcept {
-        auto continuation = live;
-        continuation.pc += 4U;
-        if (!threads_.block_current(continuation)) return false;
-        live = continuation;
-        return true;
-    }
-
-    [[nodiscard]] bool block_current_after_syscall_until(
-        cpu::XenonThreadState& live, std::uint64_t deadline_100ns,
-        std::uint64_t wake_status) noexcept {
-        auto continuation = live;
-        continuation.pc += 4U;
-        if (!threads_.block_current_until(
-                continuation, deadline_100ns, wake_status)) return false;
-        live = continuation;
-        return true;
-    }
-
     struct GuestThreadStack {
         std::uint32_t physical_base{};
         std::uint32_t virtual_base{};
