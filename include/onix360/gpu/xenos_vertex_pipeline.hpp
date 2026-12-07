@@ -34,6 +34,9 @@ struct VertexStream {
     std::uint32_t guest_address{0};
     std::uint32_t stride{0};
     std::uint32_t vertex_count{0};
+    // Xenos fetch-constant endian selector: 0 none, 1 swap bytes in
+    // 16-bit lanes, 2 reverse DWORD bytes, 3 swap 16-bit lanes.
+    std::uint32_t endian{0};
 };
 
 struct GuestVertex {
@@ -78,7 +81,7 @@ public:
             if (e.stream >= layout.streams.size()) return false;
             const auto& s = layout.streams[e.stream];
             const auto bytes = element_size(e.format);
-            if (s.stride == 0U || bytes == 0U ||
+            if (s.stride == 0U || bytes == 0U || s.endian > 3U ||
                 static_cast<std::uint32_t>(e.offset) + bytes > s.stride)
                 return false;
         }
@@ -98,7 +101,7 @@ public:
             const std::uint64_t base = static_cast<std::uint64_t>(stream.guest_address) +
                 static_cast<std::uint64_t>(index) * stream.stride + element.offset;
             std::array<float, 4> values{0.0F, 0.0F, 0.0F, 1.0F};
-            if (!decode_element(base, element.format, reader, context, values))
+            if (!decode_element(base, element.format, stream.endian, reader, context, values))
                 return false;
             if (i == layout.position_element) {
                 vertex.position = values;
@@ -184,7 +187,8 @@ private:
     }
 
     [[nodiscard]] static bool read_bytes(std::uint64_t address,
-        std::span<std::uint8_t> bytes, ReadDword reader, void* context) noexcept {
+        std::span<std::uint8_t> bytes, std::uint32_t endian,
+        ReadDword reader, void* context) noexcept {
         if (address > UINT32_MAX || bytes.empty() || bytes.size() > 16U)
             return false;
         for (std::size_t i = 0; i < bytes.size(); ++i) {
@@ -193,6 +197,21 @@ private:
             std::uint32_t word = 0;
             const auto aligned = static_cast<std::uint32_t>(current & ~3ULL);
             if (!reader(context, aligned, word)) return false;
+            switch (endian) {
+                case 0U: break;
+                case 1U:
+                    word = ((word & 0x00FF00FFU) << 8U) |
+                           ((word & 0xFF00FF00U) >> 8U);
+                    break;
+                case 2U:
+                    word = ((word & 0x000000FFU) << 24U) |
+                           ((word & 0x0000FF00U) << 8U) |
+                           ((word & 0x00FF0000U) >> 8U) |
+                           ((word & 0xFF000000U) >> 24U);
+                    break;
+                case 3U: word = (word << 16U) | (word >> 16U); break;
+                default: return false;
+            }
             const auto shift = 24U - static_cast<unsigned>(current & 3ULL) * 8U;
             bytes[i] = static_cast<std::uint8_t>(word >> shift);
         }
@@ -222,12 +241,12 @@ private:
     }
 
     [[nodiscard]] static bool decode_element(std::uint64_t address,
-        VertexElementFormat format, ReadDword reader, void* context,
-        std::array<float,4>& out) noexcept {
+        VertexElementFormat format, std::uint32_t endian,
+        ReadDword reader, void* context, std::array<float,4>& out) noexcept {
         const auto size = element_size(format);
         std::array<std::uint8_t,16> bytes{};
         if (size == 0U || !read_bytes(address,
-            std::span<std::uint8_t>(bytes.data(), size), reader, context))
+            std::span<std::uint8_t>(bytes.data(), size), endian, reader, context))
             return false;
         switch (format) {
             case VertexElementFormat::Float32x2:
