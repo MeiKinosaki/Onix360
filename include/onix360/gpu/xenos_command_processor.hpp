@@ -483,9 +483,12 @@ public:
             if (byte_length > UINT32_MAX) return false;
             draw.index_byte_length = static_cast<std::uint32_t>(byte_length);
 
-            if (draw.endian_mode == 0U && draw.index_count != 0U &&
-                static_cast<std::uint64_t>(draw.index_count) * index_size_bytes <=
-                    byte_length) {
+            const auto requested_index_bytes =
+                static_cast<std::uint64_t>(draw.index_count) * index_size_bytes;
+            if (draw.endian_mode == 0U &&
+                requested_index_bytes > byte_length)
+                return false;
+            if (draw.endian_mode == 0U && draw.index_count != 0U) {
                 try {
                     draw.indices.reserve(draw.index_count);
                 } catch (...) {
