@@ -69,6 +69,9 @@ public:
         xex::LoadDiagnostics diagnostics{};
         LaunchResult launch_result{LaunchResult::EntryPointNotExecutable};
         storage::StfsParseError package_error{storage::StfsParseError::None};
+        // Identifies the exact bootstrap phase that rejected a launch.
+        // Zero means no phase-specific failure was recorded.
+        std::uint8_t failure_stage{};
         [[nodiscard]] explicit operator bool() const noexcept {
             return status == Status::Running;
         }
@@ -446,48 +449,49 @@ private:
             result.status = status_;
             return result;
         }
-        if (!kernel_heap_->valid() ||
-            core_.address_space.map_page(exit_thunk_guest, exit_thunk_physical, 7U) !=
-                memory::MemoryResult::Ok ||
-            // These ordinals are checked against the source-listed Xbox
-            // kernel export catalog. Service IDs are private Onix360 IDs.
-            !kernel_runtime_.register_kernel_heap_exports(
-                *kernel_heap_, 0x0062U, 0x0063U,
-                0x00004000U, 0x00005000U, *ram_) ||
-            !kernel_runtime_.register_kernel_heap_tagged_export(
-                *kernel_heap_, 0x0064U, 0x00006000U, *ram_) ||
-            !kernel_runtime_.register_kernel_thread_exports(
-                *kernel_heap_, 0x0060U, 0x0061U,
-                create_thread_stub_physical, exit_thunk_guest,
-                *ram_, core_.address_space) ||
-            // Register the implemented retail event lifecycle exports before
-            // resolving XEX imports. Titles commonly use these during startup
-            // to coordinate worker threads and asynchronous initialization.
-            core_.address_space.map_page(event_stub_physical, event_stub_physical, 7U) !=
-                memory::MemoryResult::Ok ||
-            !kernel_runtime_.register_guest_event_exports(
-                0x0069U, event_stub_physical, *ram_) ||
-            !kernel_runtime_.register_guest_semaphore_exports(
-                0x006DU, event_stub_physical + 0x40U, *ram_) ||
-            !kernel_runtime_.register_xconfig_export(
-                0x0065U, xconfig_stub_physical, *ram_) ||
-            !kernel_runtime_.register_nt_allocate_virtual_memory_export(
-                0x0066U, 0x00008000U, *kernel_heap_, *ram_, core_.address_space) ||
-            !kernel_runtime_.register_ke_get_current_process_type_export(
-                0x0067U, 0x00009000U, *ram_) ||
-            !kernel_runtime_.register_critical_section_exports(
-                0x0068U, 0x0000A000U, *ram_) ||
-            core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) != memory::MemoryResult::Ok ||
-            !kernel_runtime_.register_guest_file_exports(
-                0x0075U, 0x0000C000U, *ram_) ||
-            // XAM's source-listed XamInputGetState export must be callable
-            // before XEX import resolution. The guest stub is placed in the
-            // reserved bootstrap page; the context remains owned by XenonCore.
-            !core_.register_guest_xam_input_get_state(0x0000B000U, *ram_) ||
-            !core_.register_guest_xam_input_get_capabilities(
-                0x0000B100U, *ram_) ||
-            !core_.register_guest_xam_input_set_state(
-                0x0000B200U, *ram_)) {
+        // Keep bootstrap registration failures attributable. A single
+        // short-circuit expression hid which kernel subsystem rejected boot.
+        if (!kernel_heap_->valid()) {
+            result.failure_stage = 1U;
+        } else if (core_.address_space.map_page(exit_thunk_guest, exit_thunk_physical, 7U) != memory::MemoryResult::Ok) {
+            result.failure_stage = 2U;
+        } else if (!kernel_runtime_.register_kernel_heap_exports(
+                       *kernel_heap_, 0x0062U, 0x0063U, 0x00004000U, 0x00005000U, *ram_)) {
+            result.failure_stage = 3U;
+        } else if (!kernel_runtime_.register_kernel_heap_tagged_export(
+                       *kernel_heap_, 0x0064U, 0x00006000U, *ram_)) {
+            result.failure_stage = 4U;
+        } else if (!kernel_runtime_.register_kernel_thread_exports(
+                       *kernel_heap_, 0x0060U, 0x0061U, create_thread_stub_physical,
+                       exit_thunk_guest, *ram_, core_.address_space)) {
+            result.failure_stage = 5U;
+        } else if (core_.address_space.map_page(event_stub_physical, event_stub_physical, 7U) != memory::MemoryResult::Ok) {
+            result.failure_stage = 6U;
+        } else if (!kernel_runtime_.register_guest_event_exports(0x0069U, event_stub_physical, *ram_)) {
+            result.failure_stage = 7U;
+        } else if (!kernel_runtime_.register_guest_semaphore_exports(0x006DU, event_stub_physical + 0x40U, *ram_)) {
+            result.failure_stage = 8U;
+        } else if (!kernel_runtime_.register_xconfig_export(0x0065U, xconfig_stub_physical, *ram_)) {
+            result.failure_stage = 9U;
+        } else if (!kernel_runtime_.register_nt_allocate_virtual_memory_export(
+                       0x0066U, 0x00008000U, *kernel_heap_, *ram_, core_.address_space)) {
+            result.failure_stage = 10U;
+        } else if (!kernel_runtime_.register_ke_get_current_process_type_export(0x0067U, 0x00009000U, *ram_)) {
+            result.failure_stage = 11U;
+        } else if (!kernel_runtime_.register_critical_section_exports(0x0068U, 0x0000A000U, *ram_)) {
+            result.failure_stage = 12U;
+        } else if (core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) != memory::MemoryResult::Ok) {
+            result.failure_stage = 13U;
+        } else if (!kernel_runtime_.register_guest_file_exports(0x0075U, 0x0000C000U, *ram_)) {
+            result.failure_stage = 14U;
+        } else if (!core_.register_guest_xam_input_get_state(0x0000B000U, *ram_)) {
+            result.failure_stage = 15U;
+        } else if (!core_.register_guest_xam_input_get_capabilities(0x0000B100U, *ram_)) {
+            result.failure_stage = 16U;
+        } else if (!core_.register_guest_xam_input_set_state(0x0000B200U, *ram_)) {
+            result.failure_stage = 17U;
+        }
+        if (result.failure_stage != 0U) {
             kernel_runtime_ = kernel::KernelRuntime{};
             kernel_heap_.reset();
             ram_.reset();
@@ -496,6 +500,7 @@ private:
             return result;
         }
 
+        result.failure_stage = 18U;
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
@@ -513,6 +518,7 @@ private:
         // payload size. Reject any collision with the kernel heap before
         // allowing guest code or kernel allocations to run.
         if (image_mappings_overlap_kernel_heap(validated->page_mappings())) {
+            result.failure_stage = 19U;
             stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
@@ -522,6 +528,7 @@ private:
         // XEX DefaultStackSize configures the default stack requested by
         // subsequent ExCreateThread calls (r4 == 0). Keep the runtime's
         // conservative 64 KiB fallback when the optional header is absent.
+        result.failure_stage = 20U;
         if (validated->has_default_stack_size() &&
             !kernel_runtime_.set_default_guest_stack_size(
                 validated->default_stack_size())) {
@@ -534,6 +541,7 @@ private:
         // Import-bearing images commit their staged address-space mappings
         // inside load_validated(); images without imports need the explicit
         // validated mapping step here.
+        result.failure_stage = 21U;
         if (image.header.has_import_libraries) {
             // The loader committed import patches and the page table together.
             core_.mmu_enabled = true;
@@ -544,6 +552,7 @@ private:
             return result;
         }
 
+        result.failure_stage = 22U;
         result.launch_result = core_.start_xex(*validated, *ram_);
         if (result.launch_result != LaunchResult::Started) {
             ram_.reset();
@@ -555,6 +564,7 @@ private:
         // The PE stack reserve is the best per-image startup hint exposed
         // by the current validated loader. Map it fully for now; guard-page
         // and reserve-vs-commit semantics remain future kernel work.
+        result.failure_stage = 23U;
         std::uint32_t boot_stack_size = validated->stack_reserve_size();
         if (boot_stack_size < 16U * 1024U ||
             boot_stack_size > 16U * 1024U * 1024U)
@@ -600,6 +610,7 @@ private:
             find_stack_range(0x10000000U, 0x6F000000U);
         // Register the XEX entry context as the initial guest thread with a
         // real mapped stack and a 16-byte aligned r1 before scheduling starts.
+        result.failure_stage = 24U;
         if (!boot_stack_virtual_base ||
             !kernel_runtime_.adopt_current_guest_thread_with_stack(
                 core_.state, boot_stack_size, *boot_stack_virtual_base,
@@ -617,6 +628,7 @@ private:
         // This is a bounded software presentation surface, not a claim that the
         // native Xenos display registers/shaders are fully emulated. Later guest
         // display programming will replace these dimensions with the title mode.
+        result.failure_stage = 25U;
         if (!core_.gpu.configure_framebuffer(kBootstrapFramebufferWidth,
                                              kBootstrapFramebufferHeight)) {
             stop();
@@ -628,6 +640,7 @@ private:
         image_path_ = source;
         status_ = Status::Running;
         result.status = status_;
+        result.failure_stage = 0U;
         return result;
     }
 
