@@ -27,6 +27,14 @@ enum class VertexElementFormat : std::uint8_t {
     SNorm8x4,
     UNorm16x4,
     SNorm16x4,
+    UInt32x1,
+    UInt32x2,
+    UInt32x4,
+    SInt32x1,
+    SInt32x2,
+    SInt32x4,
+    UNorm10_10_10_2,
+    SNorm10_10_10_2,
 };
 
 struct VertexElement {
@@ -243,6 +251,14 @@ public:
                 decoded = is_signed ? VertexElementFormat::SNorm16x4
                                     : VertexElementFormat::UNorm16x4;
                 break;
+            case 7U: decoded = is_signed ? VertexElementFormat::SNorm10_10_10_2
+                                           : VertexElementFormat::UNorm10_10_10_2; break;
+            case 33U: decoded = is_signed ? VertexElementFormat::SInt32x1
+                                           : VertexElementFormat::UInt32x1; break;
+            case 34U: decoded = is_signed ? VertexElementFormat::SInt32x2
+                                           : VertexElementFormat::UInt32x2; break;
+            case 35U: decoded = is_signed ? VertexElementFormat::SInt32x4
+                                           : VertexElementFormat::UInt32x4; break;
             case 31U: decoded = VertexElementFormat::Float16x2; break;
             case 32U: decoded = VertexElementFormat::Float16x4; break;
             case 36U: decoded = VertexElementFormat::Float32x1; break;
@@ -304,7 +320,15 @@ private:
             case VertexElementFormat::UNorm16x2: return 4U;
             case VertexElementFormat::UNorm16x4:
             case VertexElementFormat::SNorm16x4: return 8U;
-            case VertexElementFormat::Float32x1: return 4U;
+            case VertexElementFormat::Float32x1:
+            case VertexElementFormat::UInt32x1:
+            case VertexElementFormat::SInt32x1: return 4U;
+            case VertexElementFormat::UInt32x2:
+            case VertexElementFormat::SInt32x2: return 8U;
+            case VertexElementFormat::UInt32x4:
+            case VertexElementFormat::SInt32x4: return 16U;
+            case VertexElementFormat::UNorm10_10_10_2:
+            case VertexElementFormat::SNorm10_10_10_2: return 4U;
             case VertexElementFormat::SNorm8x4: return 4U;
         }
         return 0U;
@@ -420,6 +444,49 @@ private:
                             ? -1.0F : static_cast<float>(signed_value) / 32767.0F;
                     }
                 }
+                return true;
+            }
+            case VertexElementFormat::UInt32x1:
+            case VertexElementFormat::UInt32x2:
+            case VertexElementFormat::UInt32x4:
+            case VertexElementFormat::SInt32x1:
+            case VertexElementFormat::SInt32x2:
+            case VertexElementFormat::SInt32x4: {
+                const std::size_t count = size / 4U;
+                for (std::size_t i=0;i<count;++i) {
+                    const std::uint32_t raw =
+                        (static_cast<std::uint32_t>(bytes[i*4]) << 24U) |
+                        (static_cast<std::uint32_t>(bytes[i*4+1]) << 16U) |
+                        (static_cast<std::uint32_t>(bytes[i*4+2]) << 8U) |
+                        bytes[i*4+3];
+                    if (format == VertexElementFormat::SInt32x1 ||
+                        format == VertexElementFormat::SInt32x2 ||
+                        format == VertexElementFormat::SInt32x4)
+                        out[i] = static_cast<float>(std::bit_cast<std::int32_t>(raw));
+                    else out[i] = static_cast<float>(raw);
+                }
+                return true;
+            }
+            case VertexElementFormat::UNorm10_10_10_2:
+            case VertexElementFormat::SNorm10_10_10_2: {
+                const std::uint32_t raw =
+                    (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+                for (std::size_t i=0;i<3U;++i) {
+                    const std::uint32_t component = (raw >> (i*10U)) & 0x3FFU;
+                    if (format == VertexElementFormat::UNorm10_10_10_2)
+                        out[i] = static_cast<float>(component) / 1023.0F;
+                    else {
+                        const auto signed_component = (component & 0x200U)
+                            ? static_cast<std::int32_t>(component | 0xFFFFFC00U)
+                            : static_cast<std::int32_t>(component);
+                        out[i] = signed_component == -512 ? -1.0F
+                            : static_cast<float>(signed_component) / 511.0F;
+                    }
+                }
+                const std::uint32_t alpha = raw >> 30U;
+                out[3] = static_cast<float>(alpha) / 3.0F;
                 return true;
             }
             case VertexElementFormat::Float32x1: {
