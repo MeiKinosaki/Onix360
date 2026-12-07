@@ -8,6 +8,7 @@
 #include "onix360/state/state_file.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/storage/content_loader.hpp"
+#include "onix360/gpu/xenos_shader.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -766,6 +767,34 @@ public:
             frame.instruction_limit_reached=true;
         }
         return frame;
+    }
+
+    // Loads Xenos BOOL constants directly from the live physical guest RAM.
+    // physical_address is a physical RAM offset, not a guest virtual address;
+    // callers must resolve guest virtual mappings before using this bridge.
+    [[nodiscard]] bool load_shader_bool_constants_from_guest_ram(
+        gpu::XenosShaderProgram::State& shader_state,
+        std::uint64_t physical_address,
+        std::uint32_t first_constant,
+        std::uint32_t count) const noexcept {
+        if (status_ != Status::Running || !ram_ || count == 0U ||
+            count > shader_state.bool_constants.size() - first_constant ||
+            first_constant >= shader_state.bool_constants.size() ||
+            (physical_address & 3U) != 0U ||
+            count > 256U ||
+            physical_address > (std::numeric_limits<std::uint64_t>::max)() -
+                static_cast<std::uint64_t>(count) * 4U)
+            return false;
+        std::array<std::uint8_t, 256U * 4U> bytes{};
+        const auto byte_count = static_cast<std::size_t>(count) * 4U;
+        if (ram_->read(physical_address,
+                std::span<std::uint8_t>(bytes.data(), byte_count),
+                memory::Access::Read) != memory::MemoryResult::Ok)
+            return false;
+        return gpu::XenosShaderProgram::load_bool_constants_from_guest_memory(
+            shader_state,
+            std::span<const std::uint8_t>(bytes.data(), byte_count),
+            0U, 0U, first_constant, count);
     }
 
     [[nodiscard]] bool save_state(const std::filesystem::path& path,
