@@ -1360,7 +1360,7 @@ private:
         auto state=self->fragment_state_;
         state.instruction_pointer=0U;
         state.instruction_budget=static_cast<std::uint32_t>(
-            (std::min)(65536U,self->fragment_program_.size()));
+            (std::min<std::size_t>)(65536U,self->fragment_program_.size()));
         XenosShaderProgram::FragmentInput input{};
         input.color=color;input.texcoord=uv;input.depth=depth;
         XenosShaderProgram::FragmentOutput result{};
