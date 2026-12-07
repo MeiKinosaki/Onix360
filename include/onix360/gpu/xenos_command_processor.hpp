@@ -140,6 +140,10 @@ public:
         // Each triangle is stored as three indices in submission order.
         bool triangles_available{false};
         std::vector<std::uint32_t> triangle_indices;
+        bool lines_available{false};
+        std::vector<std::uint32_t> line_indices;
+        bool points_available{false};
+        std::vector<std::uint32_t> point_indices;
     };
     struct Snapshot {
         std::vector<std::uint32_t> registers;
@@ -156,6 +160,8 @@ public:
         if (snapshot.registers.size() != registers_.size() ||
             snapshot.last_draw.indices.size() > 65535U ||
             snapshot.last_draw.triangle_indices.size() > 196605U ||
+            snapshot.last_draw.line_indices.size() > 131070U ||
+            snapshot.last_draw.point_indices.size() > 65535U ||
             snapshot.last_draw.index_count > 65535U ||
             (snapshot.last_draw.indices_available &&
              snapshot.last_draw.indices.size() != snapshot.last_draw.index_count) ||
@@ -602,6 +608,29 @@ public:
                         }
                     }
                     draw.triangles_available = true;
+                } else if (draw.primitive_type == 0x01U) { // POINT_LIST
+                    draw.point_indices = indices;
+                    draw.points_available = true;
+                } else if (draw.primitive_type == 0x02U) { // LINE_LIST
+                    if ((indices.size() & 1U) != 0U) return false;
+                    draw.line_indices = indices;
+                    draw.lines_available = true;
+                } else if (draw.primitive_type == 0x03U ||
+                           draw.primitive_type == 0x0CU) { // LINE_STRIP / LINE_LOOP
+                    if (indices.size() >= 2U) {
+                        const auto segments = indices.size() - 1U +
+                            (draw.primitive_type == 0x0CU ? 1U : 0U);
+                        draw.line_indices.reserve(segments * 2U);
+                        for (std::size_t i = 0; i + 1U < indices.size(); ++i) {
+                            draw.line_indices.push_back(indices[i]);
+                            draw.line_indices.push_back(indices[i + 1U]);
+                        }
+                        if (draw.primitive_type == 0x0CU) {
+                            draw.line_indices.push_back(indices.back());
+                            draw.line_indices.push_back(indices.front());
+                        }
+                    }
+                    draw.lines_available = true;
                 }
             } catch (...) {
                 return false;
