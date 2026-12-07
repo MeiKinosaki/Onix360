@@ -122,7 +122,7 @@ private:
 
   HMENU system = CreatePopupMenu();
   AppendMenuW(system, MF_STRING, CmdBoot, L"Iniciar jogo selecionado");
-  AppendMenuW(system, MF_STRING, CmdStop, L"Parar emulacao\tF6");
+  AppendMenuW(system, MF_STRING, CmdStop, L"Encerrar emulacao\tF6");
   AppendMenuW(system, MF_STRING, CmdPause, L"Pausar / continuar");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
@@ -977,9 +977,14 @@ private:
   }
  }
  void stop_emulation() {
+  // Stop the guest first so no further timer tick can execute against its RAM.
   game_session_.stop();
   active_game_path_.clear();
-  emulation_status_ = L"Sessao de jogo encerrada.";
+  last_guest_present_count_ = 0;
+  telemetry_instruction_count_ = 0;
+  guest_instructions_per_second_ = 0;
+  telemetry_window_start_ = {};
+  emulation_status_ = L"Emulacao encerrada. A memoria e os recursos da sessao foram liberados.";
   xex_message_ = emulation_status_;
  }
 
