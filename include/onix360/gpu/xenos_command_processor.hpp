@@ -400,6 +400,33 @@ public:
         return read_register_range(static_cast<std::uint16_t>(0x4000U+index*4U),
                                    output);
     }
+    [[nodiscard]] static constexpr std::uint32_t vertex_element_byte_size(
+        VertexElementFormat format) noexcept {
+        switch (format) {
+            case VertexElementFormat::Float32x1:
+            case VertexElementFormat::UInt32x1:
+            case VertexElementFormat::SInt32x1:
+            case VertexElementFormat::Float16x2:
+            case VertexElementFormat::UNorm8x4:
+            case VertexElementFormat::SNorm8x4:
+            case VertexElementFormat::SNorm16x2:
+            case VertexElementFormat::UNorm16x2:
+            case VertexElementFormat::UNorm10_10_10_2:
+            case VertexElementFormat::SNorm10_10_10_2: return 4U;
+            case VertexElementFormat::Float32x2:
+            case VertexElementFormat::UInt32x2:
+            case VertexElementFormat::SInt32x2:
+            case VertexElementFormat::Float16x4:
+            case VertexElementFormat::SNorm16x4:
+            case VertexElementFormat::UNorm16x4: return 8U;
+            case VertexElementFormat::Float32x3: return 12U;
+            case VertexElementFormat::Float32x4:
+            case VertexElementFormat::UInt32x4:
+            case VertexElementFormat::SInt32x4: return 16U;
+        }
+        return 0U;
+    }
+
     [[nodiscard]] bool build_vertex_layout_from_fetch(
         std::span<const std::array<std::uint32_t,3>> shader_fetches,
         std::uint32_t vertex_count,
@@ -424,7 +451,7 @@ public:
                 return false;
             const auto stride = static_cast<std::uint32_t>(instruction.stride_dwords) * 4U;
             if (stride == 0U || stride > UINT16_MAX ||
-                static_cast<std::uint64_t>(stride) * vertex_count > fetch.byte_size())
+                stream_index >= layout.streams.size())
                 return false;
             std::uint32_t element_offset = 0U;
             if (instruction.offset_dwords < 0) return false;
@@ -437,6 +464,15 @@ public:
                     instruction.number_format == 0U,
                     static_cast<std::uint16_t>(stream_index),
                     static_cast<std::uint16_t>(element_offset), element))
+                return false;
+            const auto element_bytes = vertex_element_byte_size(element.format);
+            const auto element_end = static_cast<std::uint64_t>(element_offset) +
+                                     element_bytes;
+            const auto final_vertex_end =
+                static_cast<std::uint64_t>(stride) * (vertex_count - 1U) +
+                element_end;
+            if (element_bytes == 0U || element_end > stride ||
+                final_vertex_end > fetch.byte_size())
                 return false;
             // Each VFETCH names its own base and stride. A stream is bound
             // independently; the shader destination register identifies the
