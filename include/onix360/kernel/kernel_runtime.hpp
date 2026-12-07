@@ -330,7 +330,7 @@ public:
         }
         const auto released = synchronization_.set_event(event_id);
         for (const auto id : released)
-            if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+            if (!threads_.wake_timed_or_blocked(id, 0U)) return false;
         return true;
     }
     [[nodiscard]] bool reset_guest_event(std::uint32_t event_id) noexcept {
@@ -407,7 +407,7 @@ public:
         const auto released = synchronization_.release_semaphore(semaphore_id, count);
         if (!released) return false;
         for (const auto id : *released)
-            if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+            if (!threads_.wake_timed_or_blocked(id, 0U)) return false;
         return true;
     }
 
@@ -926,17 +926,40 @@ private:
         auto& self = *static_cast<KernelRuntime*>(opaque);
         const auto object = static_cast<std::uint32_t>(state.gpr[3]);
         const auto alertable = static_cast<std::uint32_t>(state.gpr[6]);
-        const auto timeout = static_cast<std::uint32_t>(state.gpr[7]);
+        const auto timeout_address = static_cast<std::uint32_t>(state.gpr[7]);
         const auto event = self.guest_event_id(object);
         const auto semaphore = self.guest_semaphore_objects_.find(object);
-        if (alertable != 0U || timeout != 0U) {
+        if (alertable != 0U) {
             state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
             return;
         }
+        std::optional<std::uint64_t> deadline;
+        if (timeout_address != 0U) {
+            std::uint32_t high = 0, low = 0;
+            if (!self.read_guest_u32(timeout_address, high) ||
+                !self.read_guest_u32(timeout_address + 4U, low)) {
+                state.gpr[3] = 0xC0000005U; // STATUS_ACCESS_VIOLATION
+                return;
+            }
+            const auto signed_timeout = static_cast<std::int64_t>(
+                (static_cast<std::uint64_t>(high) << 32U) | low);
+            if (signed_timeout >= 0) {
+                state.gpr[3] = 0xC000000DU; // absolute deadlines need system-time epoch
+                return;
+            }
+            deadline = self.threads_.relative_deadline(signed_timeout);
+            if (!deadline) {
+                state.gpr[3] = 0xC000000DU;
+                return;
+            }
+        }
         const auto result = event
-            ? self.wait_guest_event(*event, state)
+            ? (deadline ? self.wait_guest_event_until(*event, state, *deadline)
+                        : self.wait_guest_event(*event, state))
             : (semaphore != self.guest_semaphore_objects_.end()
-                ? self.wait_guest_semaphore_object(semaphore->second, state)
+                ? (deadline ? self.wait_guest_semaphore_until(
+                    semaphore->second, state, *deadline)
+                    : self.wait_guest_semaphore_object(semaphore->second, state))
                 : WaitResult::InvalidObject);
         switch (result) {
         case WaitResult::Acquired:
