@@ -435,6 +435,7 @@ private:
         constexpr std::uint32_t create_thread_stub_physical = 0x00002000U;
         constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
         constexpr std::uint32_t xconfig_stub_physical = 0x00007000U;
+        constexpr std::uint32_t event_stub_physical = 0x0000D000U;
         constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
         try {
             kernel_heap_ = std::make_unique<kernel::KernelHeap>(
@@ -459,6 +460,13 @@ private:
                 *kernel_heap_, 0x0060U, 0x0061U,
                 create_thread_stub_physical, exit_thunk_guest,
                 *ram_, core_.address_space) ||
+            // Register the implemented retail event lifecycle exports before
+            // resolving XEX imports. Titles commonly use these during startup
+            // to coordinate worker threads and asynchronous initialization.
+            core_.address_space.map_page(event_stub_physical, event_stub_physical, 7U) !=
+                memory::MemoryResult::Ok ||
+            !kernel_runtime_.register_guest_event_exports(
+                0x0069U, event_stub_physical, *ram_) ||
             !kernel_runtime_.register_xconfig_export(
                 0x0065U, xconfig_stub_physical, *ram_) ||
             !kernel_runtime_.register_nt_allocate_virtual_memory_export(
