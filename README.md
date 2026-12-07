@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.24b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.25b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.25b — clipping homogêneo de linhas no pipeline Xenos
+
+- Progresso registrado: **85%** (de 84% para 85%).
+- Implementado clipping homogêneo de segmentos contra os seis planos do volume de visão, usando o mesmo intervalo de profundidade `[0,w]` e limites laterais ([-w,+w]) do pipeline de triângulos.
+- A rotina interpola posição, cor e coordenadas de textura nos pontos de entrada/saída; segmentos totalmente fora do volume são descartados sem falhar o processamento.
+- O caminho de renderização de primitivas lineares agora aplica esse clipping antes da conversão para tela e da rasterização, em vez de descartar linhas que cruzam o plano do observador.
+- Commits: `ad8c9b10e8a203e1b1c4c5d42365f131ed66af18` (clipping) e `3220fa2308faff5b862c32a5cb0afd5665ab40a9` (integração no command processor).
+- **Validação pendente:** não foram executados testes manuais ou CI nesta rodada; build e pacote portátil não estão declarados como aprovados.
+- **Limite:** isso amplia o tratamento de primitivas lineares no renderer experimental. Não completa shaders Xenos, estados de rasterização, GPU integral ou boot de jogos comerciais.
 
 ## Marco v1.0.24b — validação do intervalo físico completo dos vertex streams
 
