@@ -177,23 +177,27 @@ public:
         XenosFramebuffer validated_framebuffer;
         if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
             return false;
-        registers_ = snapshot.registers;
-        wait_pending_ = snapshot.wait_pending;
         if (snapshot.vertex_layout_valid &&
             !XenosVertexPipeline::valid(snapshot.vertex_layout))
             return false;
+        // Restore the framebuffer before committing the remaining GPU state,
+        // so an invalid snapshot cannot leave a partially restored device.
+        if (!framebuffer_.restore_snapshot(snapshot.framebuffer))
+            return false;
+        registers_ = snapshot.registers;
+        wait_pending_ = snapshot.wait_pending;
         last_draw_ = snapshot.last_draw;
         vertex_layout_ = snapshot.vertex_layout;
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
-        return framebuffer_.restore_snapshot(snapshot.framebuffer);
+        return true;
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
         return last_draw_;
     }
-    // Expose the hardware register banks without copying them. Fetch constants
-    // occupy 0x4800..0x48BF (96 entries, six DWORDs each); shader ALU
-    // constants occupy 0x4000 onward.
+    // Expose the hardware register banks without copying them. Each Xenos
+    // fetch group occupies six DWORDs and contains three vertex fetch
+    // constants of two DWORDs each (96 vertex fetch constants total).
     [[nodiscard]] bool read_register_range(std::uint16_t first,
         std::span<std::uint32_t> output) const noexcept {
         if (output.empty() || first >= registers_.size() ||
@@ -252,7 +256,8 @@ public:
             static_cast<std::uint64_t>(stride) * vertex_count > fetch.byte_size())
             return false;
         layout.streams[stream_index] = VertexStream{
-            static_cast<std::uint32_t>(fetch.byte_address()), stride, vertex_count};
+            static_cast<std::uint32_t>(fetch.byte_address()), stride,
+            vertex_count, fetch.endian};
         return true;
     }
     [[nodiscard]] bool configure_vertex_layout(
