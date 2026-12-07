@@ -19,7 +19,7 @@ public:
         ReciprocalSqrt, Saturate, Select, LoadConstant, TextureSample,
         Sub, CompareEqual, CompareGreater, Fraction, Floor, Truncate,
         ConditionalMove, Dot2Add, Exp2, Log2, ConditionalEqual,
-        ConditionalGreater, CompareGreaterEqual
+        ConditionalGreater, CompareGreaterEqual, ExportColor, KillEqual, KillGreater, KillGreaterEqual
     };
     struct Instruction {
         Opcode opcode{Opcode::Nop};
@@ -61,6 +61,9 @@ public:
         std::array<XenosTexture::Sampler,16> samplers{};
         std::uint32_t instruction_pointer{0};
         std::uint32_t instruction_budget{4096};
+        Vec4 exported_color{};
+        bool has_color_export{false};
+        bool fragment_killed{false};
     };
     // Executes translated control-flow blocks while sharing the same
     // vector register file, constants, texture bindings and instruction budget.
@@ -168,7 +171,9 @@ public:
         if(!execute(code,state,0U,static_cast<std::uint32_t>(code.size())))
             return false;
         FragmentOutput result{};
-        result.color=state.registers[output_register];
+        result.color=state.has_color_export?state.exported_color:
+            state.registers[output_register];
+        result.discard=state.fragment_killed;
         result.depth=input.depth;
         for(float channel:result.color)if(!std::isfinite(channel))return false;
         output=result;
@@ -241,6 +246,25 @@ public:
             case Opcode::Exp2:for(int i=0;i<4;++i)result[i]=std::exp2(a[i]);break;
             case Opcode::Log2:for(int i=0;i<4;++i)
                 result[i]=a[i]>0.0F?std::log2(a[i]):-126.0F;break;
+            case Opcode::ExportColor:
+                state.exported_color=a;
+                state.has_color_export=true;
+                continue;
+            case Opcode::KillEqual:
+                state.fragment_killed=false;
+                for(int i=0;i<4;++i)state.fragment_killed|=
+                    (a[i]==b[i]);
+                result=a;break;
+            case Opcode::KillGreater:
+                state.fragment_killed=false;
+                for(int i=0;i<4;++i)state.fragment_killed|=
+                    (a[i]>b[i]);
+                result=a;break;
+            case Opcode::KillGreaterEqual:
+                state.fragment_killed=false;
+                for(int i=0;i<4;++i)state.fragment_killed|=
+                    (a[i]>=b[i]);
+                result=a;break;
             default:return false;
             }
             for(float value:result)if(!std::isfinite(value))return false;
