@@ -944,6 +944,12 @@ private:
    InvalidateRect(owner, nullptr, FALSE);
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
+  if (batch.gpu_command_fault) {
+   emulation_status_ = L"GPU Xenos interrompida: falha ao ler ou executar comandos PM4 do jogo. A sessao foi parada para evitar imagem antiga.";
+   xex_message_ = emulation_status_;
+   InvalidateRect(owner, nullptr, FALSE);
+   return;
+  }
   if (batch.stop_reason == machine::RunResult::ExceptionTaken) {
    // Preserve the exact faulting guest PC/opcode so unsupported retail
    // instructions and missing kernel paths can be reproduced from reports.
