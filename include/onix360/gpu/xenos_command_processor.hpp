@@ -5,6 +5,7 @@
 #include <array>
 #include <vector>
 #include <bit>
+#include <utility>
 #include "onix360/gpu/xenos_framebuffer.hpp"
 
 namespace onix360::gpu {
@@ -59,6 +60,8 @@ public:
     static constexpr std::uint8_t native_pm4_indirect_buffer_pfd_opcode = 0x37U;
     static constexpr std::uint8_t native_pm4_indirect_buffer_opcode = 0x3FU;
     static constexpr std::uint8_t native_pm4_event_write_shd_opcode = 0x58U;
+    static constexpr std::uint8_t native_pm4_draw_indx_opcode = 0x22U;
+    static constexpr std::uint8_t native_pm4_draw_indx_2_opcode = 0x36U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -121,23 +124,50 @@ public:
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
     [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    struct DrawSubmission {
+        std::uint32_t primitive_type{0};
+        std::uint32_t source_select{0};
+        std::uint32_t major_mode{0};
+        std::uint32_t index_format{0};
+        std::uint32_t index_count{0};
+        std::uint32_t index_address{0};
+        std::uint32_t index_byte_length{0};
+        std::uint32_t endian_mode{0};
+        bool indexed{false};
+        bool indices_available{false};
+        std::vector<std::uint32_t> indices;
+    };
     struct Snapshot {
         std::vector<std::uint32_t> registers;
         bool wait_pending{false};
         XenosFramebuffer::Snapshot framebuffer;
+        DrawSubmission last_draw;
+        std::uint64_t draw_count{0};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
-        return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot()};
+        return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
+                        last_draw_, draw_count_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
-        if (snapshot.registers.size() != registers_.size()) return false;
+        if (snapshot.registers.size() != registers_.size() ||
+            snapshot.last_draw.indices.size() > 65535U ||
+            snapshot.last_draw.index_count > 65535U ||
+            (snapshot.last_draw.indices_available &&
+             snapshot.last_draw.indices.size() != snapshot.last_draw.index_count))
+            return false;
         XenosFramebuffer validated_framebuffer;
         if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
             return false;
         registers_ = snapshot.registers;
         wait_pending_ = snapshot.wait_pending;
+        last_draw_ = snapshot.last_draw;
+        draw_count_ = snapshot.draw_count;
         return framebuffer_.restore_snapshot(snapshot.framebuffer);
     }
+    [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
+        return last_draw_;
+    }
+    [[nodiscard]] std::uint64_t draw_count() const noexcept { return draw_count_; }
 
     // Execute a guest-provided primary/secondary command stream with
     // access to physical memory for indirect buffers and WAIT_REG_MEM.
@@ -162,7 +192,7 @@ public:
                 const auto result =
                     evaluate_wait_reg_mem(packet, read_dword, matched);
                 if (result != WaitResult::Satisfied || !matched) return false;
-            } else if (!execute_packet(packet)) {
+            } else if (!execute_packet_with_memory(packet, read_dword)) {
                 return false;
             }
         }
@@ -323,7 +353,7 @@ public:
                     return false;
                 wait_pending_ = false;
             } else {
-                if (!execute_stream(ring_scratch_)) return false;
+                if (!execute_stream(ring_scratch_, read_dword)) return false;
                 wait_pending_ = false;
             }
 
@@ -668,7 +698,7 @@ private:
                 // rather than replaying already-executed commands next tick.
                 if (wait_result != WaitResult::Satisfied || !matched)
                     return false;
-            } else if (!execute_packet(nested)) {
+            } else if (!execute_packet_with_memory(nested, read_dword)) {
                 return false;
             }
         }
@@ -678,6 +708,8 @@ private:
     // Keep the 128 KiB MMIO register file off the host stack. XenonCore embeds
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
+    DrawSubmission last_draw_{};
+    std::uint64_t draw_count_{0};
     std::vector<std::uint32_t> ring_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
     void* physical_writeback_context_{nullptr};
