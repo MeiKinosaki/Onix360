@@ -310,6 +310,83 @@ public:
         return true;
     }
 
+    // Translate a bounded stream with caller-resolved native branch and
+    // call destinations. This intentionally supports only unconditional,
+    // non-predicated control transfers; predicate/address decoding remains
+    // separate until the native fetch allocation map is modeled.
+    [[nodiscard]] static bool translate_control_flow_with_resolved_transfers(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::span<const std::uint32_t> resolved_targets,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        if (!decode_control_flow_stream(control_dwords, native) ||
+            native.empty() || alu_slot_count == 0U || alu_slot_count > 65536U ||
+            resolved_targets.size() != native.size())
+            return false;
+        using Flow = XenosShaderProgram::FlowOpcode;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        translated.reserve(native.size() * 8U + 1U);
+        bool terminated = false;
+        for (std::size_t i = 0; i < native.size(); ++i) {
+            const auto& instruction = native[i];
+            if (terminated) {
+                if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                    instruction.opcode == XenosControlFlowOpcode::Alloc)
+                    continue;
+                return false;
+            }
+            if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                instruction.opcode == XenosControlFlowOpcode::Alloc)
+                continue;
+            if (instruction.opcode == XenosControlFlowOpcode::Exec ||
+                instruction.opcode == XenosControlFlowOpcode::ExecEnd) {
+                const std::uint64_t first = instruction.address;
+                const std::uint64_t count =
+                    static_cast<std::uint64_t>(instruction.count) + 1U;
+                if (first > alu_slot_count || count > alu_slot_count - first)
+                    return false;
+                for (std::uint64_t slot = first; slot < first + count; ++slot) {
+                    XenosShaderProgram::FlowInstruction op{};
+                    op.opcode = Flow::Alu;
+                    op.alu_index = static_cast<std::uint32_t>(slot);
+                    translated.push_back(op);
+                }
+                if (instruction.opcode == XenosControlFlowOpcode::ExecEnd) {
+                    XenosShaderProgram::FlowInstruction end{};
+                    end.opcode = Flow::End;
+                    translated.push_back(end);
+                    terminated = true;
+                }
+            } else if (instruction.opcode == XenosControlFlowOpcode::CondJump ||
+                       instruction.opcode == XenosControlFlowOpcode::CondCall) {
+                if (!instruction.unconditional || instruction.predicated ||
+                    resolved_targets[i] == UINT32_MAX)
+                    return false;
+                XenosShaderProgram::FlowInstruction transfer{};
+                transfer.opcode = instruction.opcode == XenosControlFlowOpcode::CondJump
+                    ? Flow::Jump : Flow::Call;
+                transfer.target = resolved_targets[i];
+                translated.push_back(transfer);
+            } else if (instruction.opcode == XenosControlFlowOpcode::Return) {
+                XenosShaderProgram::FlowInstruction ret{};
+                ret.opcode = Flow::Return;
+                translated.push_back(ret);
+            } else {
+                return false;
+            }
+            if (translated.size() > 65536U) return false;
+        }
+        if (!terminated || translated.empty()) return false;
+        for (const auto& op : translated) {
+            if ((op.opcode == Flow::Jump || op.opcode == Flow::Call) &&
+                op.target >= translated.size())
+                return false;
+        }
+        output = std::move(translated);
+        return true;
+    }
+
     // Translate a restricted subroutine stream. Call destinations are
     // supplied as resolved IR PCs by the caller because native CF address
     // units and fetch-allocation layout are not yet fully modeled here.
