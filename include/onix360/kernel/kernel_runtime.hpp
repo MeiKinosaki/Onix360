@@ -1055,13 +1055,19 @@ private:
             }
             const auto signed_timeout = static_cast<std::int64_t>(
                 (static_cast<std::uint64_t>(high) << 32U) | low);
-            if (signed_timeout >= 0) {
-                state.gpr[3] = 0xC000000DU; // absolute deadlines need system-time epoch
-                return;
+            // NT timeouts are signed 100-ns intervals: negative values are
+            // relative durations, positive values are absolute deadlines.
+            // The scheduler currently exposes a deterministic session epoch;
+            // this supports absolute deadlines in that epoch, not wall-clock RTC.
+            if (signed_timeout < 0) {
+                deadline = self.threads_.relative_deadline(signed_timeout);
+            } else if (signed_timeout == 0) {
+                deadline = self.threads_.virtual_time_100ns();
+            } else {
+                deadline = self.threads_.absolute_deadline(signed_timeout);
             }
-            deadline = self.threads_.relative_deadline(signed_timeout);
             if (!deadline) {
-                state.gpr[3] = 0xC000000DU;
+                state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
                 return;
             }
         }
