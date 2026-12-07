@@ -267,6 +267,8 @@ public:
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
+        if (result == WaitResult::Blocked && current)
+            (void)threads_.set_saved_return(*current, 0U);
         return result;
     }
     [[nodiscard]] WaitResult wait_guest_event(
@@ -278,6 +280,8 @@ public:
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
+        if (result == WaitResult::Blocked && current)
+            (void)threads_.set_saved_return(*current, 0U);
         return result;
     }
 
@@ -292,6 +296,8 @@ public:
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
+        if (result == WaitResult::Blocked && current)
+            (void)threads_.set_saved_return(*current, 0U);
         return result;
     }
 
@@ -306,6 +312,8 @@ public:
             synchronization_.cancel_thread(*current);
             return WaitResult::InvalidObject;
         }
+        if (result == WaitResult::Blocked && current)
+            (void)threads_.set_saved_return(*current, 0U);
         return result;
     }
 
