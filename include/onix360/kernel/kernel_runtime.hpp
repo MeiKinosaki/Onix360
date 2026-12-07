@@ -10,6 +10,7 @@
 #include "onix360/memory/address_space.hpp"
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <limits>
 #include <optional>
@@ -187,6 +188,60 @@ public:
     [[nodiscard]] const KernelThreadScheduler& thread_scheduler() const noexcept {
         return threads_;
     }
+
+    struct GuestApc {
+        std::uint32_t routine{};
+        std::uint32_t normal_context{};
+        std::uint32_t system_argument1{};
+        std::uint32_t system_argument2{};
+    };
+
+    // Queue a normal APC for a guest thread. Delivery is deferred to an
+    // alertable wait or the next safe guest-dispatch boundary.
+    [[nodiscard]] bool queue_guest_apc(std::uint32_t thread_id, GuestApc apc) {
+        const auto* thread = threads_.find(thread_id);
+        if (!thread || thread->status == ThreadStatus::Terminated ||
+            apc.routine == 0U || (apc.routine & 3U) != 0U) return false;
+        try { pending_apcs_[thread_id].push_back(apc); }
+        catch (...) { return false; }
+        if (thread->status == ThreadStatus::Blocked) {
+            synchronization_.cancel_thread(thread_id);
+            (void)threads_.wake_timed_or_blocked(thread_id, kStatusUserApc);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool dispatch_pending_guest_apc(cpu::XenonThreadState& live) {
+        const auto current = threads_.current_id();
+        if (!current || active_apcs_.contains(*current)) return false;
+        auto queue = pending_apcs_.find(*current);
+        if (queue == pending_apcs_.end() || queue->second.empty()) return false;
+        const auto apc = queue->second.front();
+        auto continuation = live;
+        continuation.pc += 4U;
+        continuation.gpr[3] = kStatusUserApc;
+        try { active_apcs_.emplace(*current, continuation); }
+        catch (...) { return false; }
+        queue->second.pop_front();
+        if (queue->second.empty()) pending_apcs_.erase(queue);
+        live.gpr[3] = apc.normal_context;
+        live.gpr[4] = apc.system_argument1;
+        live.gpr[5] = apc.system_argument2;
+        live.lr = kApcReturnSentinel;
+        live.pc = apc.routine;
+        return true;
+    }
+
+    [[nodiscard]] bool complete_guest_apc(cpu::XenonThreadState& live) noexcept {
+        const auto current = threads_.current_id();
+        if (!current || live.pc != kApcReturnSentinel) return false;
+        const auto saved = active_apcs_.find(*current);
+        if (saved == active_apcs_.end()) return false;
+        live = saved->second;
+        active_apcs_.erase(saved);
+        return true;
+    }
+
 
     struct Snapshot {
         KernelThreadScheduler::Snapshot threads;
@@ -945,10 +1000,8 @@ private:
         const auto timeout_address = static_cast<std::uint32_t>(state.gpr[7]);
         const auto event = self.guest_event_id(object);
         const auto semaphore = self.guest_semaphore_objects_.find(object);
-        if (alertable != 0U) {
-            state.gpr[3] = 0xC000000DU; // STATUS_INVALID_PARAMETER
+        if (alertable != 0U && self.dispatch_pending_guest_apc(state))
             return;
-        }
         std::optional<std::uint64_t> deadline;
         if (timeout_address != 0U) {
             std::uint32_t high = 0, low = 0;
@@ -1875,6 +1928,10 @@ private:
     }
 
     struct ContextService { ContextHandler handler{}; void* context{}; };
+    static constexpr std::uint64_t kApcReturnSentinel = 0xFFFFFFFCULL;
+    static constexpr std::uint32_t kStatusUserApc = 0x000000C0U;
+    std::map<std::uint32_t,std::deque<GuestApc>> pending_apcs_;
+    std::map<std::uint32_t,cpu::XenonThreadState> active_apcs_;
     KernelHeap* heap_{};
     KernelHeap* thread_heap_{};
     memory::PhysicalMemory* thread_ram_{};
