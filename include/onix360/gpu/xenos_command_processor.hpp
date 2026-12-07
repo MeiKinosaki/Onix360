@@ -239,6 +239,22 @@ public:
         return read_register_range(static_cast<std::uint16_t>(0x4000U+index*4U),
                                    output);
     }
+    [[nodiscard]] bool bind_vertex_fetch_constant(
+        std::uint32_t fetch_index, std::uint32_t stream_index,
+        std::uint32_t stride, std::uint32_t vertex_count,
+        XenosVertexPipeline::Layout& layout) const noexcept {
+        if (stream_index >= layout.streams.size() || stride == 0U ||
+            vertex_count == 0U) return false;
+        VertexFetchConstant fetch{};
+        if (!read_vertex_fetch_constant(fetch_index, fetch) ||
+            !fetch.is_vertex_buffer() || fetch.byte_address() > UINT32_MAX ||
+            fetch.byte_size() < stride ||
+            static_cast<std::uint64_t>(stride) * vertex_count > fetch.byte_size())
+            return false;
+        layout.streams[stream_index] = VertexStream{
+            static_cast<std::uint32_t>(fetch.byte_address()), stride, vertex_count};
+        return true;
+    }
     [[nodiscard]] bool configure_vertex_layout(
         const XenosVertexPipeline::Layout& layout) noexcept {
         if (!XenosVertexPipeline::valid(layout)) return false;
