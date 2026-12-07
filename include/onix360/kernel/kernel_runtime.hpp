@@ -140,6 +140,17 @@ public:
     [[nodiscard]] bool unblock_guest_thread(std::uint32_t id) noexcept {
         return threads_.unblock(id);
     }
+    [[nodiscard]] bool suspend_guest_thread(
+        std::uint32_t id, cpu::XenonThreadState& live) noexcept {
+        return threads_.suspend(id, live);
+    }
+    [[nodiscard]] bool resume_guest_thread(std::uint32_t id) noexcept {
+        return threads_.resume(id);
+    }
+    [[nodiscard]] bool set_guest_thread_priority(
+        std::uint32_t id, std::uint8_t priority) noexcept {
+        return threads_.set_priority(id, priority);
+    }
     [[nodiscard]] bool terminate_guest_thread(cpu::XenonThreadState& live) noexcept {
         const auto current = threads_.current_id();
         if (!current) return false;
