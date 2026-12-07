@@ -2,9 +2,20 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.31b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.32b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.32b — leitura de constantes BOOL da memória guest
+
+- Progresso registrado: **92%** (de 91% para 92%).
+- Adicionada `load_bool_constants_from_guest_memory`, que lê constantes BOOL de 32 bits em little-endian a partir de um snapshot da memória guest.
+- A rotina recebe o endereço-base representado pelo snapshot, o endereço guest da janela e o índice inicial do banco BOOL.
+- Valida alinhamento, endereço anterior à base, extensão do snapshot, quantidade de constantes e valores canônicos 0/1 antes de alterar o estado.
+- A atualização permanece transacional: qualquer entrada inválida preserva o banco BOOL anterior.
+- Commit: `c19cf54964598a71cdcb2446628109713ac8184e`.
+- **Validação pendente:** nenhum teste ou build executado nesta rodada; CI e pacote portátil não confirmados.
+- **Limite:** a API consome um snapshot fornecido pelo chamador; ainda não está conectada diretamente ao objeto de memória da sessão nem resolve automaticamente o endereço nativo BOOL a partir do microcódigo. Nenhum jogo comercial foi comprovado em execução.
 
 ## Marco v1.0.31b — carregamento validado da constante BOOL guest
 
