@@ -134,6 +134,44 @@ public:
         return false;
     }
 
+    struct FragmentInput {
+        Vec4 color{1.0F,1.0F,1.0F,1.0F};
+        Vec4 texcoord{};
+        float reciprocal_w{1.0F};
+        float depth{1.0F};
+    };
+    struct FragmentOutput {
+        Vec4 color{};
+        float depth{1.0F};
+        bool discard{false};
+    };
+    // Fragment-stage adapter: initializes conventional input registers,
+    // executes the translated ALU/control-flow stream and returns a color
+    // suitable for the framebuffer. Register mapping is explicit and can be
+    // replaced by shader-export mapping when native export instructions land.
+    [[nodiscard]] static bool execute_fragment(
+        std::span<const Instruction> code,const FragmentInput& input,
+        State& state,FragmentOutput& output,
+        std::uint8_t color_register=0U,
+        std::uint8_t texcoord_register=1U,
+        std::uint8_t output_register=0U) noexcept {
+        if(color_register>=state.registers.size()||
+           texcoord_register>=state.registers.size()||
+           output_register>=state.registers.size()||
+           !std::isfinite(input.depth)||!std::isfinite(input.reciprocal_w)||
+           input.reciprocal_w<=0.0F)return false;
+        state.registers[color_register]=input.color;
+        state.registers[texcoord_register]=input.texcoord;
+        if(!execute(code,state,0U,static_cast<std::uint32_t>(code.size())))
+            return false;
+        FragmentOutput result{};
+        result.color=state.registers[output_register];
+        result.depth=input.depth;
+        for(float channel:result.color)if(!std::isfinite(channel))return false;
+        output=result;
+        return true;
+    }
+
     [[nodiscard]] static bool execute(std::span<const Instruction> code,
         State& state,std::uint32_t entry,std::uint32_t count) noexcept {
         if(code.empty()||entry>=code.size()||count==0U||
