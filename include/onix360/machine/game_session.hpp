@@ -601,6 +601,21 @@ public:
             result.stop_reason = RunResult::Paused;
             return result;
         }
+        // Never execute a stale CPU context after a wait blocks the last
+        // runnable thread. Select a ready guest context first; if all guest
+        // threads are sleeping, advance the deterministic virtual clock to
+        // the nearest timer deadline and wake the expired waiters.
+        if (core_.guest_scheduler_enabled &&
+            !kernel_runtime_.thread_scheduler().current_id()) {
+            if (!kernel_runtime_.schedule_guest_thread(core_.state)) {
+                (void)kernel_runtime_.advance_idle_guest_time();
+                if (!kernel_runtime_.schedule_guest_thread(core_.state)) {
+                    XenonCore::RunBatchResult idle{};
+                    idle.stop_reason = RunResult::Paused;
+                    return idle;
+                }
+            }
+        }
         auto result = core_.run(*ram_, performance_.scale_instruction_budget(instruction_budget));
         // Advance kernel time from guest execution, never host wall-clock time.
         // This keeps title behavior deterministic and lets expired waits enter
