@@ -2,9 +2,20 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.29b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.30b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.30b — predicação BOOL nativa no executor de shaders
+
+- Progresso registrado: **90%** (de 89% para 90%).
+- O estado do shader agora mantém 256 constantes booleanas separadas dos registradores vetoriais.
+- O executor de fluxo ganhou desvios `BranchBoolTrue` e `BranchBoolFalse`, com validação do índice BOOL e do destino IR.
+- O tradutor ganhou `translate_conditional_predicate`: converte registros nativos `COND_EXEC`, `COND_EXEC_END`, `COND_EXEC_PRED` e `COND_EXEC_PRED_END` em um desvio BOOL, recebendo do montador o destino IR já resolvido.
+- O destino é fornecido pelo montador de fluxo; esta mudança não presume que os campos nativos `address`/`count` sejam diretamente um índice IR.
+- Commits: `f3a07522352620f88b31b75d66b40a8e2be2298c` (executor BOOL) e `f489b90221c1db20f1e789b9befdd46e071904d5` (tradução do predicado).
+- **Validação pendente:** nenhum teste ou build executado nesta rodada; CI e pacote portátil não confirmados.
+- **Limite:** ainda falta montar o fluxo completo com resolução real dos blocos/endereços nativos, semântica de `predicate_clean` e integração de predicados com loops/chamadas. Nenhum jogo comercial foi comprovado em execução.
 
 ## Marco v1.0.29b — tradução nativa parcial de EXEC/EXEC_END Xenos
 
