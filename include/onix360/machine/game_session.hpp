@@ -8,6 +8,7 @@
 #include "onix360/state/state_file.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/storage/content_loader.hpp"
+#include "onix360/gpu/xenos_microcode.hpp"
 #include "onix360/gpu/xenos_shader.hpp"
 
 #include <cstddef>
