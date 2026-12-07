@@ -625,6 +625,24 @@ public:
             result.stop_reason != RunResult::Paused &&
             result.stop_reason != RunResult::ExceptionTaken) {
             status_ = Status::GuestStopped;
+            return result;
+        }
+
+        // Enforce a guest CPU quantum at every frontend batch boundary.
+        // ExCreateThread places children in the ready queue; without this
+        // boundary handoff, a CPU-bound boot thread could retain the Xenon
+        // indefinitely unless it happened to call a blocking kernel API.
+        // yield() saves the live architectural state, appends the outgoing
+        // thread to the FIFO ready queue, and selects the highest-priority
+        // runnable context. A blocked/terminated thread has no current ID and
+        // is deliberately not re-enqueued here.
+        if (core_.guest_scheduler_enabled && result.instructions_executed != 0U &&
+            kernel_runtime_.thread_scheduler().current_id()) {
+            if (!kernel_runtime_.yield_guest_thread(core_.state)) {
+                status_ = Status::GuestStopped;
+                result.stop_reason = RunResult::UnsupportedInstruction;
+                return result;
+            }
         }
         return result;
     }
