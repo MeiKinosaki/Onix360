@@ -172,6 +172,10 @@ public:
         return events_.contains(id);
     }
 
+    [[nodiscard]] bool has_semaphore(std::uint32_t id) const noexcept {
+        return semaphores_.contains(id);
+    }
+
     [[nodiscard]] std::optional<bool> event_signaled(std::uint32_t id) const noexcept {
         const auto it = events_.find(id);
         if (it == events_.end()) return std::nullopt;
