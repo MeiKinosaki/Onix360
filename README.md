@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.28b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.29b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.29b — tradução nativa parcial de EXEC/EXEC_END Xenos
+
+- Progresso registrado: **89%** (de 88% para 89%).
+- Adicionada uma ponte que transforma registros nativos de controle de fluxo `EXEC` e `EXEC_END` em operações ALU do IR, usando os endereços e contagens decodificados.
+- O tradutor valida os limites de cada intervalo contra a quantidade de slots ALU disponíveis e encerra o fluxo explicitamente em `EXEC_END`.
+- `NOP` e metadados `ALLOC` podem ser ignorados no subconjunto atual; desvios condicionais, chamadas e loops são rejeitados deliberadamente, sem achatá-los em execução linear incorreta.
+- Commit de código: `a82c0e4d7a5361ad0b803c859aa158d106ee3880`.
+- **Validação pendente:** nenhum teste ou build foi executado nesta rodada; CI e pacote portátil não estão confirmados.
+- **Limite:** tradução nativa parcial, não decodificação/execução completa do ISA de controle Xenos. Predicação, semântica de loops/calls, alocação real de registradores e boot de jogos comerciais continuam sem comprovação.
 
 ## Marco v1.0.28b — destino de saída dos loops no fluxo de shader Xenos
 
