@@ -1600,8 +1600,9 @@ private:
     bitmap.bmiHeader.biBitCount = 32;
     bitmap.bmiHeader.biCompression = BI_RGB;
     SetViewportOrgEx(dc, 0, 0, nullptr);
-    const int target_width = (std::min)(static_cast<int>(guest_frame.width()),
-                                        (std::max)(1, r.right - 250));
+    const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
+    const int target_width = (std::min)(
+        static_cast<int>(guest_frame.width()), available_width);
     const int target_height = static_cast<int>(
         static_cast<std::uint64_t>(guest_frame.height()) * target_width /
         guest_frame.width());
