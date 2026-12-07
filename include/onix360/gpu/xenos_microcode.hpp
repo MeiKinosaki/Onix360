@@ -6,6 +6,7 @@
 #include <vector>
 #include <utility>
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
+#include "onix360/gpu/xenos_shader.hpp"
 
 namespace onix360::gpu {
 
@@ -165,6 +166,71 @@ public:
             }
         }
         output=std::move(decoded);return true;
+    }
+
+    // Translate the well-defined vector ALU subset to the software IR.
+    // Scalar side effects, constant-bank addressing, relative addressing and
+    // predication are rejected rather than silently approximated.
+    [[nodiscard]] static bool translate_vector_alu(
+        const XenosNativeAlu& native,
+        XenosShaderProgram::Instruction& output) noexcept {
+        using Op=XenosShaderProgram::Opcode;
+        if(native.vector_destination_relative||native.scalar_destination_relative||
+           native.predicated||native.scalar_write_mask!=0U||
+           !native.source1_temporary||!native.source2_temporary||
+           native.source1>=128U||native.source2>=128U||
+           native.vector_destination>=128U||
+           native.vector_write_mask==0U)return false;
+        XenosShaderProgram::Instruction ir{};
+        ir.destination=native.vector_destination;
+        ir.source_a=native.source1;
+        ir.source_b=native.source2;
+        ir.source_c=native.source3;
+        ir.write_mask=native.vector_write_mask;
+        ir.saturate=native.vector_clamp;
+        const auto unpack=[](std::uint8_t packed,
+            std::array<std::uint8_t,4>& swizzle) noexcept {
+            for(unsigned i=0;i<4U;++i)
+                swizzle[i]=static_cast<std::uint8_t>((packed>>(i*2U))&3U);
+        };
+        unpack(native.source1_swizzle,ir.swizzle);
+        unpack(native.source2_swizzle,ir.swizzle_b);
+        unpack(native.source3_swizzle,ir.swizzle_c);
+        ir.negate_a=native.source1_negate;
+        ir.negate_b=native.source2_negate;
+        switch(native.vector_opcode){
+        case 0: ir.opcode=Op::Add;break;
+        case 1: ir.opcode=Op::Mul;break;
+        case 2: ir.opcode=Op::Max;break;
+        case 3: ir.opcode=Op::Min;break;
+        case 4: ir.opcode=Op::CompareEqual;break;
+        case 5: ir.opcode=Op::CompareGreater;break;
+        case 6: ir.opcode=Op::CompareGreaterEqual;break;
+        case 7: ir.opcode=Op::CompareEqual;ir.negate_a=true;break;
+        case 8: ir.opcode=Op::Fraction;break;
+        case 9: ir.opcode=Op::Truncate;break;
+        case 10: ir.opcode=Op::Floor;break;
+        case 11:
+            if(!native.source3_temporary||native.source3>=128U)return false;
+            ir.opcode=Op::Mad;break;
+        case 12:
+            if(!native.source3_temporary||native.source3>=128U)return false;
+            ir.opcode=Op::ConditionalEqual;break;
+        case 13:
+            if(!native.source3_temporary||native.source3>=128U)return false;
+            ir.opcode=Op::ConditionalMove;break;
+        case 14:
+            if(!native.source3_temporary||native.source3>=128U)return false;
+            ir.opcode=Op::ConditionalGreater;break;
+        case 15: ir.opcode=Op::Dot4;break;
+        case 16: ir.opcode=Op::Dot3;break;
+        case 17:
+            if(!native.source3_temporary||native.source3>=128U)return false;
+            ir.opcode=Op::Dot2Add;break;
+        default:return false;
+        }
+        output=ir;
+        return true;
     }
 
     [[nodiscard]] static bool decode_texture(
