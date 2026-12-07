@@ -279,7 +279,7 @@ public:
                     return false;
                 XenosShaderProgram::FlowInstruction branch{};
                 branch.opcode = instruction.condition
-                    ? Flow::BranchBoolTrue : Flow::BranchBoolFalse;
+                    ? Flow::BranchBoolFalse : Flow::BranchBoolTrue;
                 branch.predicate_bool_index =
                     static_cast<std::uint8_t>(instruction.bool_address);
                 branch_index = translated.size();
@@ -322,7 +322,7 @@ public:
            native.bool_address>=256U)
             return false;
         XenosShaderProgram::FlowInstruction branch{};
-        branch.opcode=native.condition?Flow::BranchBoolTrue:Flow::BranchBoolFalse;
+        branch.opcode=native.condition?Flow::BranchBoolFalse:Flow::BranchBoolTrue;
         branch.predicate_bool_index=static_cast<std::uint8_t>(native.bool_address);
         branch.target=resolved_skip_target;
         output=branch;
