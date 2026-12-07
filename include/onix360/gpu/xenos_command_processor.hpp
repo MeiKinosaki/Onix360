@@ -345,42 +345,72 @@ public:
         return configure_vertex_layout(decoded);
     }
     [[nodiscard]] bool render_last_draw() noexcept {
-        if (!blend_state_supported_) return false;
-        if (!vertex_layout_valid_ || physical_read_ == nullptr ||
-            !last_draw_.triangles_available ||
-            last_draw_.triangle_indices.empty())
-            return false;
-        for (std::size_t i = 0; i + 2U < last_draw_.triangle_indices.size(); i += 3U) {
-            GuestVertex guest[3]{};
-            std::array<ClipVertex,3> clip{};
-            for (std::size_t v = 0; v < 3U; ++v) {
-                if (!XenosVertexPipeline::fetch(vertex_layout_,
-                        last_draw_.triangle_indices[i + v], physical_read_,
-                        physical_read_context_, guest[v]) ||
-                    !XenosVertexPipeline::transform(vertex_layout_, guest[v], clip[v]))
-                    return false;
-            }
-            std::array<ClipVertex,9> clipped{};
-            std::size_t clipped_count=0U;
-            if(!XenosVertexPipeline::clip_triangle(clip,clipped,clipped_count))
-                return false;
-            if(clipped_count<3U)continue;
-            for(std::size_t v=1U;v+1U<clipped_count;++v){
-                std::array<float,3> screen[3]{};
-                const ClipVertex triangle[3]{
-                    clipped[0],clipped[v],clipped[v+1U]};
-                for(std::size_t k=0;k<3U;++k)
-                    if(!XenosVertexPipeline::to_screen(
-                        vertex_layout_,triangle[k],screen[k]))
+        if (!blend_state_supported_ || !vertex_layout_valid_ ||
+            physical_read_ == nullptr) return false;
+        const auto fetch_vertex=[&](std::uint32_t index,
+                                    GuestVertex& guest,
+                                    ClipVertex& clip) noexcept {
+            return XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
+                physical_read_context_,guest) &&
+                XenosVertexPipeline::transform(vertex_layout_,guest,clip);
+        };
+        if (last_draw_.triangles_available) {
+            for (std::size_t i=0;i+2U<last_draw_.triangle_indices.size();i+=3U) {
+                GuestVertex guest[3]{};
+                std::array<ClipVertex,3> clip{};
+                for(std::size_t v=0;v<3U;++v)
+                    if(!fetch_vertex(last_draw_.triangle_indices[i+v],guest[v],clip[v]))
                         return false;
-                if(!framebuffer_.draw_triangle_interpolated(
-                    screen[0],screen[1],screen[2],
-                    triangle[0].color,triangle[1].color,triangle[2].color,
-                    1.0F/triangle[0].w,1.0F/triangle[1].w,1.0F/triangle[2].w))
+                std::array<ClipVertex,9> clipped{};
+                std::size_t clipped_count=0U;
+                if(!XenosVertexPipeline::clip_triangle(clip,clipped,clipped_count))
                     return false;
+                for(std::size_t v=1U;v+1U<clipped_count;++v){
+                    const ClipVertex tri[3]{clipped[0],clipped[v],clipped[v+1U]};
+                    std::array<float,3> screen[3]{};
+                    for(std::size_t k=0;k<3U;++k)
+                        if(!XenosVertexPipeline::to_screen(vertex_layout_,tri[k],screen[k]))
+                            return false;
+                    if(!framebuffer_.draw_triangle_interpolated(
+                        screen[0],screen[1],screen[2],tri[0].color,tri[1].color,
+                        tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w))
+                        return false;
+                }
             }
+            return true;
         }
-        return true;
+        if (last_draw_.lines_available) {
+            if ((last_draw_.line_indices.size()&1U)!=0U) return false;
+            for(std::size_t i=0;i+1U<last_draw_.line_indices.size();i+=2U){
+                GuestVertex ga{},gb{}; ClipVertex a{},b{};
+                if(!fetch_vertex(last_draw_.line_indices[i],ga,a) ||
+                   !fetch_vertex(last_draw_.line_indices[i+1U],gb,b)) return false;
+                // Reject segments crossing the eye plane until homogeneous
+                // line clipping is implemented; never feed invalid reciprocal-w.
+                if(a.w<=1.0e-6F||b.w<=1.0e-6F) continue;
+                std::array<float,3> sa{},sb{};
+                if(!XenosVertexPipeline::to_screen(vertex_layout_,a,sa) ||
+                   !XenosVertexPipeline::to_screen(vertex_layout_,b,sb)) return false;
+                if(!framebuffer_.draw_line_interpolated(sa,sb,a.color,b.color,
+                    1.0F/a.w,1.0F/b.w)) return false;
+            }
+            return true;
+        }
+        if (last_draw_.points_available) {
+            for(const auto index:last_draw_.point_indices){
+                GuestVertex guest{}; ClipVertex clip{};
+                if(!fetch_vertex(index,guest,clip)) return false;
+                if(clip.w<=1.0e-6F || clip.x < -clip.w || clip.x > clip.w ||
+                   clip.y < -clip.w || clip.y > clip.w ||
+                   clip.z < 0.0F || clip.z > clip.w) continue;
+                std::array<float,3> screen{};
+                if(!XenosVertexPipeline::to_screen(vertex_layout_,clip,screen) ||
+                   !framebuffer_.draw_point_interpolated(
+                       screen,clip.color)) return false;
+            }
+            return true;
+        }
+        return false;
     }
     [[nodiscard]] std::uint64_t draw_count() const noexcept { return draw_count_; }
 
@@ -851,7 +881,9 @@ public:
         // Once a title-specific fetch layout is decoded and installed, every
         // native draw submission now flows through the same vertex-fetch and
         // raster path instead of requiring a separate frontend call.
-        if (vertex_layout_valid_ && last_draw_.triangles_available)
+        if (vertex_layout_valid_ &&
+            (last_draw_.triangles_available || last_draw_.lines_available ||
+             last_draw_.points_available))
             return render_last_draw();
         return true;
     }
