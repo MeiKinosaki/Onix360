@@ -157,10 +157,12 @@ public:
         XenosVertexPipeline::Layout vertex_layout{};
         bool vertex_layout_valid{false};
         std::uint64_t draw_count{0};
+        bool blend_state_supported{true};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
-                        last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_};
+                        last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
+                        blend_state_supported_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
@@ -191,6 +193,7 @@ public:
         vertex_layout_ = snapshot.vertex_layout;
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
+        blend_state_supported_ = snapshot.blend_state_supported;
         return true;
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
@@ -986,7 +989,7 @@ public:
         if (index == 0x2201U) {
             constexpr std::uint32_t kBlendControlDisabled = 0x00010001U;
             constexpr std::uint32_t kSourceAlphaOver =
-                0x05040504U; // src-alpha / inv-src-alpha, ADD, RGB + alpha.
+                0x07060706U; // src-alpha / inv-src-alpha, ADD, RGB + alpha.
             if (value == kBlendControlDisabled) {
                 framebuffer_.set_alpha_blending(false);
                 blend_state_supported_ = true;
