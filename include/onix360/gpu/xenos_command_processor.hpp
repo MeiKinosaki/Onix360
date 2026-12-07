@@ -58,6 +58,7 @@ public:
     static constexpr std::uint8_t native_pm4_wait_for_idle_opcode = 0x26U;
     static constexpr std::uint8_t native_pm4_indirect_buffer_pfd_opcode = 0x37U;
     static constexpr std::uint8_t native_pm4_indirect_buffer_opcode = 0x3FU;
+    static constexpr std::uint8_t native_pm4_event_write_shd_opcode = 0x58U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -93,6 +94,8 @@ public:
             return execute_set_constant(packet, true);
         if (packet.opcode == native_pm4_mem_write_opcode)
             return execute_mem_write(packet);
+        if (packet.opcode == native_pm4_event_write_shd_opcode)
+            return execute_event_write_shd(packet);
         if (packet.opcode == native_pm4_reg_rmw_opcode)
             return execute_reg_rmw(packet);
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
@@ -424,6 +427,23 @@ public:
             address += 4U;
         }
         return true;
+    }
+
+    // PM4_EVENT_WRITE_SHD reports shader completion by writing a guest
+    // DWORD. The timestamp/counter variant and endian-swizzled destinations
+    // remain unsupported until the counter and Xenos endian paths are modeled.
+    [[nodiscard]] bool execute_event_write_shd(
+        const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U || !physical_writeback_)
+            return false;
+        const auto initiator = packet.payload[0];
+        const auto encoded_address = packet.payload[1];
+        if ((initiator & 0x80000000U) != 0U ||
+            (encoded_address & 3U) != 0U)
+            return false;
+        return physical_writeback_(physical_writeback_context_,
+                                   encoded_address, packet.payload[2]);
     }
 
     [[nodiscard]] bool execute_reg_rmw(const Pm4PacketView& packet) noexcept {
