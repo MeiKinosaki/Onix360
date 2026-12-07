@@ -297,7 +297,7 @@ public:
             return WaitResult::InvalidObject;
         }
         if (result == WaitResult::Blocked && current)
-            (void)threads_.set_saved_return(*current, 0U);
+            (void)threads_.set_saved_return(*current, 0x00000102U);
         return result;
     }
 
@@ -313,7 +313,7 @@ public:
             return WaitResult::InvalidObject;
         }
         if (result == WaitResult::Blocked && current)
-            (void)threads_.set_saved_return(*current, 0U);
+            (void)threads_.set_saved_return(*current, 0x00000102U);
         return result;
     }
 
@@ -982,7 +982,8 @@ private:
             state.gpr[3] = 0U; // STATUS_SUCCESS
             return;
         case WaitResult::Blocked:
-            state.gpr[3] = 0U; // resumed caller observes successful wait
+            // The scheduler has switched the live CPU context. The waiting
+            // thread's saved GPR3 already contains its eventual return status.
             return;
         case WaitResult::InvalidObject:
         default:
