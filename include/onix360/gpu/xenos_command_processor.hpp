@@ -90,6 +90,38 @@ public:
         fragment_program_enabled_=false;
         fragment_state_=XenosShaderProgram::State{};
     }
+    // Installs a translated software-IR vertex program. Register mapping
+    // is explicit: guest attributes are loaded into the selected input
+    // registers and the selected output registers are copied back before
+    // the fixed-function transform/clip/raster stages.
+    [[nodiscard]] bool set_vertex_program(
+        std::span<const XenosShaderProgram::Instruction> program,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(program.empty()||program.size()>4096U||
+           position_input>=128U||color_input>=128U||texcoord_input>=128U||
+           position_output>=128U||color_output>=128U||texcoord_output>=128U)
+            return false;
+        try { vertex_program_.assign(program.begin(),program.end()); }
+        catch (...) { return false; }
+        vertex_state_=initial_state;
+        vertex_state_.instruction_budget=4096U;
+        vertex_position_input_=position_input;
+        vertex_color_input_=color_input;
+        vertex_texcoord_input_=texcoord_input;
+        vertex_position_output_=position_output;
+        vertex_color_output_=color_output;
+        vertex_texcoord_output_=texcoord_output;
+        vertex_program_enabled_=true;
+        return true;
+    }
+    void clear_vertex_program() noexcept {
+        vertex_program_.clear();
+        vertex_program_enabled_=false;
+        vertex_state_=XenosShaderProgram::State{};
+    }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
         // Predicated PM4 execution depends on GPU predicate state. Until that
         // state is modeled, fail closed instead of executing commands whose
@@ -539,9 +571,26 @@ public:
         const auto fetch_vertex=[&](std::uint32_t index,
                                     GuestVertex& guest,
                                     ClipVertex& clip) noexcept {
-            return XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
-                physical_read_context_,guest) &&
-                XenosVertexPipeline::transform(vertex_layout_,guest,clip);
+            if(!XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
+                    physical_read_context_,guest)) return false;
+            if(vertex_program_enabled_){
+                auto state=vertex_state_;
+                state.registers[vertex_position_input_]=guest.position;
+                state.registers[vertex_color_input_]=guest.color;
+                state.registers[vertex_texcoord_input_]=guest.texcoord;
+                state.instruction_pointer=0U;
+                state.instruction_budget=static_cast<std::uint32_t>(
+                    (std::min<std::size_t>)(4096U,vertex_program_.size()));
+                if(!XenosShaderProgram::execute(vertex_program_,state,0U,
+                    static_cast<std::uint32_t>(vertex_program_.size()))) return false;
+                guest.position=state.registers[vertex_position_output_];
+                guest.color=state.registers[vertex_color_output_];
+                guest.texcoord=state.registers[vertex_texcoord_output_];
+                guest.has_position=true;
+                guest.has_color=true;
+                guest.has_texcoord=true;
+            }
+            return XenosVertexPipeline::transform(vertex_layout_,guest,clip);
         };
         if (last_draw_.triangles_available) {
             for (std::size_t i=0;i+2U<last_draw_.triangle_indices.size();i+=3U) {
@@ -1409,6 +1458,12 @@ private:
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
     XenosShaderProgram::State fragment_state_{};
     bool fragment_program_enabled_{false};
+    std::vector<XenosShaderProgram::Instruction> vertex_program_{};
+    XenosShaderProgram::State vertex_state_{};
+    std::uint8_t vertex_position_input_{0U},vertex_color_input_{1U},
+        vertex_texcoord_input_{2U},vertex_position_output_{0U},
+        vertex_color_output_{1U},vertex_texcoord_output_{2U};
+    bool vertex_program_enabled_{false};
     std::array<XenosTexture,16> texture_bindings_{};
     std::array<XenosTexture::ReadDword,16> texture_readers_{};
     std::array<void*,16> texture_contexts_{};
