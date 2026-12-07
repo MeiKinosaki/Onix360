@@ -2,6 +2,22 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
+> **Versão em desenvolvimento:** v1.0.33b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+
+## Marco v1.0.33b — ponte de constantes BOOL para a RAM física da sessão
+
+- Progresso global registrado: **93%** (de 92% para 93%); índice de andamento do projeto, não percentual de compatibilidade.
+- Adicionada `GameSession::load_shader_bool_constants_from_guest_ram`, que lê a janela de constantes BOOL diretamente da RAM física ativa da sessão.
+- A rotina exige sessão em execução, valida o intervalo do banco BOOL, alinhamento e overflow de endereço, e usa `PhysicalMemory::read` com permissão de leitura antes de atualizar o estado do shader.
+- A leitura passa pela API transacional já existente, que valida os valores little-endian como 0 ou 1 e não aplica atualização parcial.
+- A função recebe um **endereço físico** (offset da RAM), não um endereço virtual guest. A resolução de mapeamentos virtuais e a descoberta automática da base BOOL a partir do microcódigo Xenos ainda não estão implementadas.
+- Commits de código: `778d7e3f3f6c5c729333a249aa075f05fd40b405` (ponte inicial) e `39403153f35bcf8436b2859446ed021d37524eaa` (correção/robustez dos limites).
+- **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados.
+- **Limite:** integração direta à RAM física disponível por API, ainda sem ligação automática ao caminho de execução dos shaders/command processor. Nenhum jogo comercial foi comprovado em boot ou gameplay.
+
+
+**Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
+
 > **Versão em desenvolvimento:** v1.0.32b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
