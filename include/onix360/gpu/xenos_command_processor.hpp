@@ -306,6 +306,76 @@ public:
             return static_cast<std::uint64_t>(size_words) * 4U;
         }
     };
+    struct TextureFetchConstant {
+        std::uint32_t type{},format{},endian{},pitch_blocks{},base_address{};
+        std::uint32_t width{},height{},depth{},dimension{},mip_address{};
+        std::uint32_t mip_min{},mip_max{},swizzle{},sign_bits{},clamp_bits{};
+        bool tiled{},stacked{},packed_mips{},normalized{};
+        [[nodiscard]] bool valid_2d() const noexcept {
+            return type==2U&&dimension==1U&&width!=0U&&height!=0U&&
+                width<=8192U&&height<=8192U;
+        }
+        [[nodiscard]] std::uint64_t byte_address() const noexcept {
+            return static_cast<std::uint64_t>(base_address)<<12U;
+        }
+    };
+    [[nodiscard]] bool read_texture_fetch_constant(std::uint32_t index,
+        TextureFetchConstant& output) const noexcept {
+        if(index>=32U)return false;
+        std::array<std::uint32_t,6> w{};
+        const auto first=static_cast<std::uint16_t>(0x4800U+index*6U);
+        if(!read_register_range(first,w))return false;
+        TextureFetchConstant d{};
+        d.type=w[0]&3U;
+        d.sign_bits=(w[0]>>2U)&0xFFU;
+        d.clamp_bits=(w[0]>>10U)&0x1FFU;
+        d.pitch_blocks=(w[0]>>22U)&0x1FFU;
+        d.tiled=(w[0]>>31U)!=0U;
+        d.format=w[1]&0x3FU;
+        d.endian=(w[1]>>6U)&3U;
+        d.stacked=((w[1]>>10U)&1U)!=0U;
+        d.base_address=(w[1]>>12U)&0xFFFFFU;
+        d.width=(w[2]&0x1FFFU)+1U;
+        d.height=((w[2]>>13U)&0x1FFFU)+1U;
+        d.depth=(w[2]>>26U)&0x3FU;
+        d.normalized=(w[3]&1U)==0U;
+        d.swizzle=(w[3]>>1U)&0xFFFU;
+        d.mip_min=(w[4]>>2U)&0xFU;
+        d.mip_max=(w[4]>>6U)&0xFU;
+        d.mip_address=w[5]>>12U;
+        d.dimension=(w[5]>>9U)&3U;
+        d.packed_mips=((w[5]>>11U)&1U)!=0U;
+        d.mip_address&=0xFFFFFU;
+        if(d.type!=2U||d.width>8192U||d.height>8192U||
+           d.mip_max>15U||d.mip_min>d.mip_max)return false;
+        output=d;return true;
+    }
+    [[nodiscard]] bool bind_texture_fetch_constant(std::uint32_t fetch_index,
+        std::uint8_t shader_slot,XenosTexture::ReadDword reader,
+        void* memory_context,const XenosTexture::Sampler& sampler) noexcept {
+        if(shader_slot>=16U||reader==nullptr)return false;
+        TextureFetchConstant descriptor{};
+        if(!read_texture_fetch_constant(fetch_index,descriptor)||
+           !descriptor.valid_2d())return false;
+        XenosTexture::Format format{};
+        switch(descriptor.format){
+        case 6U: format=XenosTexture::Format::RGBA8;break;
+        case 8U: case 9U: case 2U: format=XenosTexture::Format::R8;break;
+        case 10U: format=XenosTexture::Format::RG8;break;
+        default:return false;
+        }
+        const std::uint32_t pitch=descriptor.tiled
+            ? descriptor.width*XenosTexture::bytes_per_pixel(format)
+            : (std::max)(descriptor.width*XenosTexture::bytes_per_pixel(format),
+                         descriptor.pitch_blocks*32U);
+        if(!configure_texture_binding(shader_slot,sampler,reader,memory_context))
+            return false;
+        if(!configure_texture_level(shader_slot,format,
+            static_cast<std::uint32_t>(descriptor.byte_address()),
+            descriptor.width,descriptor.height,pitch,1U))return false;
+        return true;
+    }
+
     [[nodiscard]] bool read_vertex_fetch_constant(std::uint32_t index,
         VertexFetchConstant& output) const noexcept {
         if (index >= 96U) return false;
