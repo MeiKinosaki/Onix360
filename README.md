@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.27b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.28b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.28b — destino de saída dos loops no fluxo de shader Xenos
+
+- Progresso registrado: **88%** (de 87% para 88%).
+- O estado de execução de fluxo agora mantém o endereço de saída de cada nível de loop, além do início e do contador de iterações.
+- `LOOP_END` retorna ao início enquanto houver iterações; ao concluir, salta para o destino definido em `LOOP_BEGIN.target`, em vez de assumir que a próxima instrução após `LOOP_END` é sempre a saída.
+- A mudança corrige a semântica de loops aninhados e blocos cujo destino de saída contém instruções após o marcador de fim.
+- Commit de código: `2e49a969e587d27ba3abad190fe3c373232f666d`.
+- **Validação pendente:** não foram executados testes nem build nesta rodada; CI e pacote portátil não estão confirmados.
+- **Limite:** continua sendo execução de fluxo IR previamente traduzido. Não implementa ainda a decodificação bruta de EXEC/COND_EXEC/LOOP nativos do microcódigo Xenos e não comprova boot de jogos comerciais.
 
 ## Marco v1.0.27b — controle de fluxo conectado ao vertex shader Xenos
 
