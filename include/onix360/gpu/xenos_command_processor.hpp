@@ -328,6 +328,18 @@ public:
         vertex_layout_valid_ = true;
         return true;
     }
+    [[nodiscard]] bool configure_vertex_layout_from_shader_fetches(
+        std::span<const std::array<std::uint32_t,3>> shader_fetches,
+        std::uint32_t vertex_count,
+        std::uint32_t position_destination_register,
+        std::uint32_t color_destination_register) noexcept {
+        XenosVertexPipeline::Layout decoded{};
+        if (!build_vertex_layout_from_fetch(shader_fetches, vertex_count,
+                position_destination_register, color_destination_register,
+                decoded))
+            return false;
+        return configure_vertex_layout(decoded);
+    }
     [[nodiscard]] bool render_last_draw() noexcept {
         if (!vertex_layout_valid_ || physical_read_ == nullptr ||
             !last_draw_.triangles_available ||
