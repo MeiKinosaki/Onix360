@@ -154,6 +154,73 @@ public:
         return true;
     }
 
+    [[nodiscard]] static bool clip_triangle(
+        const std::array<ClipVertex,3>& input,
+        std::array<ClipVertex,9>& output,
+        std::size_t& output_count) noexcept {
+        // Homogeneous clipping against the six D3D-style clip planes. The
+        // Xenos guest depth interval is [0,w]; x and y remain [-w,+w].
+        std::array<ClipVertex,12> a{}, b{};
+        std::size_t count = 3U;
+        for (std::size_t i=0;i<3U;++i) {
+            const auto& v=input[i];
+            if(!std::isfinite(v.x)||!std::isfinite(v.y)||
+               !std::isfinite(v.z)||!std::isfinite(v.w)) return false;
+            a[i]=v;
+        }
+        const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
+            switch(plane){
+                case 0:return v.x+v.w;
+                case 1:return v.w-v.x;
+                case 2:return v.y+v.w;
+                case 3:return v.w-v.y;
+                case 4:return v.z;
+                default:return v.w-v.z;
+            }
+        };
+        for(std::size_t plane=0;plane<6U;++plane){
+            if(count==0U){output_count=0U;return true;}
+            std::size_t next_count=0U;
+            ClipVertex previous=a[count-1U];
+            float previous_distance=distance(previous,plane);
+            bool previous_inside=previous_distance>=0.0F;
+            for(std::size_t i=0;i<count;++i){
+                const ClipVertex current=a[i];
+                const float current_distance=distance(current,plane);
+                const bool current_inside=current_distance>=0.0F;
+                if(current_inside!=previous_inside){
+                    const float denominator=previous_distance-current_distance;
+                    if(!std::isfinite(denominator)||std::fabs(denominator)<1.0e-20F)
+                        return false;
+                    const float t=previous_distance/denominator;
+                    if(next_count>=b.size())return false;
+                    ClipVertex intersection{};
+                    intersection.x=previous.x+(current.x-previous.x)*t;
+                    intersection.y=previous.y+(current.y-previous.y)*t;
+                    intersection.z=previous.z+(current.z-previous.z)*t;
+                    intersection.w=previous.w+(current.w-previous.w)*t;
+                    for(std::size_t k=0;k<4U;++k)
+                        intersection.color[k]=previous.color[k]+
+                            (current.color[k]-previous.color[k])*t;
+                    b[next_count++]=intersection;
+                }
+                if(current_inside){
+                    if(next_count>=b.size())return false;
+                    b[next_count++]=current;
+                }
+                previous=current;
+                previous_distance=current_distance;
+                previous_inside=current_inside;
+            }
+            count=next_count;
+            a=b;
+        }
+        if(count>output.size())return false;
+        for(std::size_t i=0;i<count;++i)output[i]=a[i];
+        output_count=count;
+        return true;
+    }
+
     [[nodiscard]] static bool to_screen(const Layout& layout,
                                         const ClipVertex& input,
                                         std::array<float, 3>& output) noexcept {
