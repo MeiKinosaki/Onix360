@@ -220,6 +220,37 @@ public:
         return true;
     }
 
+    [[nodiscard]] static bool decode_native_vertex_element(
+        std::uint32_t format, bool is_signed, bool is_normalized,
+        std::uint16_t stream, std::uint16_t offset,
+        VertexElement& element) noexcept {
+        VertexElementFormat decoded{};
+        switch (format) {
+            case 6U:
+                decoded = is_signed ? VertexElementFormat::SNorm8x4
+                                    : VertexElementFormat::UNorm8x4;
+                break;
+            case 25U:
+                decoded = is_signed ? VertexElementFormat::SNorm16x2
+                                    : VertexElementFormat::UNorm16x2;
+                break;
+            case 31U: decoded = VertexElementFormat::Float16x2; break;
+            case 32U: decoded = VertexElementFormat::Float16x4; break;
+            case 36U: decoded = VertexElementFormat::Float32x1; break;
+            case 37U: decoded = VertexElementFormat::Float32x2; break;
+            case 38U: decoded = VertexElementFormat::Float32x4; break;
+            case 57U: decoded = VertexElementFormat::Float32x3; break;
+            default: return false;
+        }
+        // Integer vertex formats are normalized by the shader instruction's
+        // NUM_FORMAT bit; raw integer conversion is intentionally not treated
+        // as normalized data.
+        if (!is_normalized && (format == 6U || format == 25U))
+            return false;
+        element = VertexElement{stream, offset, decoded};
+        return true;
+    }
+
     [[nodiscard]] static bool native_fetch_address(
         std::uint32_t fetch_base, std::uint32_t fetch_size_bytes,
         const NativeVertexFetchInstruction& instruction,
