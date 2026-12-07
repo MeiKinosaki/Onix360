@@ -2,9 +2,20 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.30b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.31b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.31b — carregamento validado da constante BOOL guest
+
+- Progresso registrado: **91%** (de 90% para 91%).
+- Adicionada `XenosShaderProgram::load_bool_constants` para carregar uma janela de constantes BOOL guest no estado do shader, usada pelos desvios condicionais implementados no marco anterior.
+- O carregamento valida o intervalo completo e aceita apenas valores booleanos canônicos (0 ou 1).
+- A atualização é transacional: prepara uma cópia do banco e só substitui o estado após validar todos os valores, evitando atualização parcial em entrada inválida.
+- O chamador ainda precisa resolver a base/endereço da constante BOOL nativa antes de invocar a rotina.
+- Commit: `ec9ae2364e7c67df6f0106980f530a98e4219d60`.
+- **Validação pendente:** nenhum teste ou build executado nesta rodada; CI e pacote portátil não confirmados.
+- **Limite:** isso conecta uma API segura de carga ao banco BOOL do shader, mas não implementa leitura do banco BOOL a partir da memória guest nem montagem automática dos blocos condicionais nativos. Nenhum jogo comercial foi comprovado em execução.
 
 ## Marco v1.0.30b — predicação BOOL nativa no executor de shaders
 
