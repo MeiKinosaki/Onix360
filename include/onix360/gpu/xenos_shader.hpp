@@ -168,6 +168,9 @@ public:
            input.reciprocal_w<=0.0F)return false;
         state.registers[color_register]=input.color;
         state.registers[texcoord_register]=input.texcoord;
+        state.has_color_export=false;
+        state.fragment_killed=false;
+        state.exported_color={};
         if(!execute(code,state,0U,static_cast<std::uint32_t>(code.size())))
             return false;
         FragmentOutput result{};
