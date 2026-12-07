@@ -2,9 +2,19 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.19b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.20b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.20b — expiração de timers do scheduler com rollback seguro
+
+- Progresso registrado: **80%** (de 79% para 80%).
+- A expiração de esperas temporizadas agora reserva previamente a capacidade da lista de notificações antes de alterar estados de threads.
+- Se a reserva falhar, os timers vencidos e as threads bloqueadas permanecem intactos para uma tentativa posterior; se a fila de threads prontas não aceitar uma thread, o timer correspondente não é removido nem a thread marcada como pronta.
+- Isso evita a transição parcial em que uma thread poderia ficar pronta sem notificação correspondente ao runtime. A mudança melhora a segurança de alocação do scheduler, não implementa preempção real nem relógio de hardware.
+- Commits: `2860808cc02ca88c29b5d1a337869bede16d0a67` e `56f78640fd7bcbe096ed116f138c1ba09a32feb4`.
+- **Validação pendente:** a CI destes commits ainda não foi confirmada. Não declarar build, testes ou pacote portátil aprovados até a execução correspondente terminar.
+- **Limite:** nenhuma execução de jogo comercial foi comprovada; o objetivo seguinte continua sendo avançar o primeiro boot real e a execução contínua.
 
 ## Marco v1.0.19b — registro de espera temporizada na sessão XEX
 
