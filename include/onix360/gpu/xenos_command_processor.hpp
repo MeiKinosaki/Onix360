@@ -7,6 +7,7 @@
 #include <bit>
 #include <utility>
 #include "onix360/gpu/xenos_framebuffer.hpp"
+#include "onix360/gpu/xenos_vertex_pipeline.hpp"
 
 namespace onix360::gpu {
 
@@ -182,6 +183,37 @@ public:
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
         return last_draw_;
+    }
+    [[nodiscard]] bool configure_vertex_layout(
+        const XenosVertexPipeline::Layout& layout) noexcept {
+        if (!XenosVertexPipeline::valid(layout)) return false;
+        vertex_layout_ = layout;
+        vertex_layout_valid_ = true;
+        return true;
+    }
+    [[nodiscard]] bool render_last_draw() noexcept {
+        if (!vertex_layout_valid_ || physical_read_ == nullptr ||
+            !last_draw_.triangles_available ||
+            last_draw_.triangle_indices.empty())
+            return false;
+        for (std::size_t i = 0; i + 2U < last_draw_.triangle_indices.size(); i += 3U) {
+            GuestVertex guest[3]{};
+            ClipVertex clip[3]{};
+            std::array<float,3> screen[3]{};
+            for (std::size_t v = 0; v < 3U; ++v) {
+                if (!XenosVertexPipeline::fetch(vertex_layout_,
+                        last_draw_.triangle_indices[i + v], physical_read_,
+                        physical_read_context_, guest[v]) ||
+                    !XenosVertexPipeline::transform(vertex_layout_, guest[v], clip[v]) ||
+                    !XenosVertexPipeline::to_screen(vertex_layout_, clip[v], screen[v]))
+                    return false;
+            }
+            if (!framebuffer_.draw_triangle_interpolated(
+                    screen[0], screen[1], screen[2],
+                    clip[0].color, clip[1].color, clip[2].color))
+                return false;
+        }
+        return true;
     }
     [[nodiscard]] std::uint64_t draw_count() const noexcept { return draw_count_; }
 
@@ -924,6 +956,8 @@ private:
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
     DrawSubmission last_draw_{};
+    XenosVertexPipeline::Layout vertex_layout_{};
+    bool vertex_layout_valid_{false};
     std::uint64_t draw_count_{0};
     std::vector<std::uint32_t> ring_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
