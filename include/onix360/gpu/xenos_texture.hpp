@@ -48,6 +48,31 @@ public:
         return true;
     }
 
+    // Configure directly from a guest base address. Mip dimensions use
+    // floor-halving; levels remain linear and explicitly pitched.
+    [[nodiscard]] bool configure_linear(Format format,std::uint32_t base_address,
+        std::uint32_t width,std::uint32_t height,std::uint32_t pitch,
+        std::uint32_t mip_count,ReadDword reader,void* context) noexcept {
+        if(mip_count==0U||mip_count>16U||width==0U||height==0U)return false;
+        std::array<Level,16> levels{};
+        std::uint64_t address=base_address;
+        std::uint32_t w=width,h=height,p=pitch;
+        const auto bpp=bytes_per_pixel(format);
+        if(bpp==0U)return false;
+        for(std::uint32_t i=0;i<mip_count;++i){
+            if(w==0U||h==0U||p<static_cast<std::uint64_t>(w)*bpp||
+               address>UINT32_MAX||
+               address+static_cast<std::uint64_t>(p)*h>0x100000000ULL)
+                return false;
+            levels[i]=Level{static_cast<std::uint32_t>(address),w,h,p};
+            address+=static_cast<std::uint64_t>(p)*h;
+            w=(std::max)(1U,w/2U);h=(std::max)(1U,h/2U);
+            p=(std::max)(bpp,w*bpp);
+        }
+        return configure(format,std::span<const Level>(levels.data(),mip_count),
+                         reader,context);
+    }
+
     [[nodiscard]] bool sample(float u,float v,float lod,const Sampler& sampler,
                               std::array<float,4>& output) const noexcept {
         if(!configured_||!std::isfinite(u)||!std::isfinite(v)||!std::isfinite(lod)||
