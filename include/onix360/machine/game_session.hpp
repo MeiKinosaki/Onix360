@@ -439,6 +439,9 @@ private:
         constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
         constexpr std::uint32_t xconfig_stub_physical = 0x00007000U;
         constexpr std::uint32_t event_stub_physical = 0x0000D000U;
+        // KeDelayExecutionThread receives its own executable trampoline page;
+        // it must be mapped before the XEX import resolver can patch callers.
+        constexpr std::uint32_t delay_execution_stub_physical = 0x0000E000U;
         constexpr std::uint32_t exit_thunk_guest = 0x6FFF0000U;
         try {
             kernel_heap_ = std::make_unique<kernel::KernelHeap>(
@@ -461,35 +464,37 @@ private:
         } else if (!kernel_runtime_.register_kernel_heap_tagged_export(
                        *kernel_heap_, 0x0064U, 0x00006000U, *ram_)) {
             result.failure_stage = 4U;
-        } else if (!kernel_runtime_.register_kernel_thread_exports(
-                       *kernel_heap_, 0x0060U, 0x0061U, create_thread_stub_physical,
-                       exit_thunk_guest, *ram_, core_.address_space)) {
-            result.failure_stage = 5U;
-        } else if (core_.address_space.map_page(event_stub_physical, event_stub_physical, 7U) != memory::MemoryResult::Ok) {
+        } else if (core_.address_space.map_page(
+                       delay_execution_stub_physical, delay_execution_stub_physical, 7U) != memory::MemoryResult::Ok) {
             result.failure_stage = 6U;
-        } else if (!kernel_runtime_.register_guest_event_exports(0x0069U, event_stub_physical, *ram_)) {
+        } else if (!kernel_runtime_.register_guest_delay_execution_thread_export(
+                       0x0068U, delay_execution_stub_physical, *ram_)) {
             result.failure_stage = 7U;
-        } else if (!kernel_runtime_.register_guest_semaphore_exports(0x006DU, event_stub_physical + 0x40U, *ram_)) {
+        } else if (core_.address_space.map_page(event_stub_physical, event_stub_physical, 7U) != memory::MemoryResult::Ok) {
             result.failure_stage = 8U;
-        } else if (!kernel_runtime_.register_xconfig_export(0x0065U, xconfig_stub_physical, *ram_)) {
+        } else if (!kernel_runtime_.register_guest_event_exports(0x0069U, event_stub_physical, *ram_)) {
             result.failure_stage = 9U;
+        } else if (!kernel_runtime_.register_guest_semaphore_exports(0x006DU, event_stub_physical + 0x40U, *ram_)) {
+            result.failure_stage = 10U;
+        } else if (!kernel_runtime_.register_xconfig_export(0x0065U, xconfig_stub_physical, *ram_)) {
+            result.failure_stage = 11U;
         } else if (!kernel_runtime_.register_nt_allocate_virtual_memory_export(
                        0x0066U, 0x00008000U, *kernel_heap_, *ram_, core_.address_space)) {
-            result.failure_stage = 10U;
-        } else if (!kernel_runtime_.register_ke_get_current_process_type_export(0x0067U, 0x00009000U, *ram_)) {
-            result.failure_stage = 11U;
-        } else if (!kernel_runtime_.register_critical_section_exports(0x0070U, 0x0000A000U, *ram_)) {
             result.failure_stage = 12U;
-        } else if (core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) != memory::MemoryResult::Ok) {
+        } else if (!kernel_runtime_.register_ke_get_current_process_type_export(0x0067U, 0x00009000U, *ram_)) {
             result.failure_stage = 13U;
-        } else if (!kernel_runtime_.register_guest_file_exports(0x0075U, 0x0000C000U, *ram_)) {
+        } else if (!kernel_runtime_.register_critical_section_exports(0x0070U, 0x0000A000U, *ram_)) {
             result.failure_stage = 14U;
-        } else if (!core_.register_guest_xam_input_get_state(0x0000B000U, *ram_)) {
+        } else if (core_.address_space.map_page(0x0000C000U, 0x0000C000U, 7U) != memory::MemoryResult::Ok) {
             result.failure_stage = 15U;
-        } else if (!core_.register_guest_xam_input_get_capabilities(0x0000B100U, *ram_)) {
+        } else if (!kernel_runtime_.register_guest_file_exports(0x0075U, 0x0000C000U, *ram_)) {
             result.failure_stage = 16U;
-        } else if (!core_.register_guest_xam_input_set_state(0x0000B200U, *ram_)) {
+        } else if (!core_.register_guest_xam_input_get_state(0x0000B000U, *ram_)) {
             result.failure_stage = 17U;
+        } else if (!core_.register_guest_xam_input_get_capabilities(0x0000B100U, *ram_)) {
+            result.failure_stage = 18U;
+        } else if (!core_.register_guest_xam_input_set_state(0x0000B200U, *ram_)) {
+            result.failure_stage = 19U;
         }
         if (result.failure_stage != 0U) {
             kernel_runtime_ = kernel::KernelRuntime{};
@@ -500,7 +505,7 @@ private:
             return result;
         }
 
-        result.failure_stage = 18U;
+        result.failure_stage = 20U;
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
@@ -518,7 +523,7 @@ private:
         // payload size. Reject any collision with the kernel heap before
         // allowing guest code or kernel allocations to run.
         if (image_mappings_overlap_kernel_heap(validated->page_mappings())) {
-            result.failure_stage = 19U;
+            result.failure_stage = 21U;
             stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
@@ -528,7 +533,7 @@ private:
         // XEX DefaultStackSize configures the default stack requested by
         // subsequent ExCreateThread calls (r4 == 0). Keep the runtime's
         // conservative 64 KiB fallback when the optional header is absent.
-        result.failure_stage = 20U;
+        result.failure_stage = 22U;
         if (validated->has_default_stack_size() &&
             !kernel_runtime_.set_default_guest_stack_size(
                 validated->default_stack_size())) {
@@ -541,7 +546,7 @@ private:
         // Import-bearing images commit their staged address-space mappings
         // inside load_validated(); images without imports need the explicit
         // validated mapping step here.
-        result.failure_stage = 21U;
+        result.failure_stage = 23U;
         if (image.header.has_import_libraries) {
             // The loader committed import patches and the page table together.
             core_.mmu_enabled = true;
@@ -552,7 +557,7 @@ private:
             return result;
         }
 
-        result.failure_stage = 22U;
+        result.failure_stage = 24U;
         result.launch_result = core_.start_xex(*validated, *ram_);
         if (result.launch_result != LaunchResult::Started) {
             ram_.reset();
