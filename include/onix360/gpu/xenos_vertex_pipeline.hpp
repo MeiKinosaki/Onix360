@@ -301,7 +301,7 @@ private:
             case VertexElementFormat::Float16x4: return 8U;
             case VertexElementFormat::UNorm8x4: return 4U;
             case VertexElementFormat::SNorm16x2:
-            case VertexElementFormat::UNorm16x2:
+            case VertexElementFormat::UNorm16x2: return 4U;
             case VertexElementFormat::UNorm16x4:
             case VertexElementFormat::SNorm16x4: return 8U;
             case VertexElementFormat::Float32x1: return 4U;
