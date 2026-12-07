@@ -2,9 +2,20 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.26b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.27b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.27b — controle de fluxo conectado ao vertex shader Xenos
+
+- Progresso registrado: **87%** (de 86% para 87%).
+- O processador de comandos agora aceita um programa de controle de fluxo IR para o estágio de vértices e executa suas instruções ALU associadas por vértice.
+- O executor conectado suporta os nós IR existentes: ALU, desvios condicionais, salto, chamada/retorno, início/fim de loop e término, com pilhas limitadas e orçamento de instruções.
+- Adicionada uma ponte para carregar ALU vetorial nativa de 96 bits, traduzi-la para o IR já suportado e associá-la a um cronograma de fluxo previamente traduzido.
+- Cada vértice inicia com PC, pilha de chamadas e pilha de loops novos; constantes e bindings de textura do estado inicial são preservados.
+- Commits: `4f92edc0ef0bba29b27ebb0f67eea9bc206652b6` (integração do executor de fluxo), `82dd086845fe72c1c7e5ba2ee42be821f435dc76` (ponte de ALU nativa), `80180c8301a128d499d0058911289e0d24518580` (versão do executável).
+- **Validação pendente:** nenhum teste ou build foi executado nesta rodada; CI e pacote portátil não estão confirmados.
+- **Limites:** o cronograma de fluxo ainda precisa ser traduzido a partir das instruções nativas Xenos; a ponte atual recebe o cronograma IR já traduzido. Semântica detalhada de EXEC/COND_EXEC, predicação, BOOL constants, ALU escalar, alocação de temporários e export nativo ainda não está completa. Nenhum jogo comercial foi comprovado em boot ou gameplay.
 
 ## Marco v1.0.26b — execução contínua por quadro e vertex shader IR conectado
 
