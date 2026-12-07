@@ -1,4 +1,15 @@
 # Onix360
+## Marco v1.0.37b — tradução estrutural de loops nativos Xenos
+
+- Progresso global registrado: **97%** (índice de andamento do projeto, não compatibilidade).
+- Adicionada `translate_control_flow_with_loops`, que pareia `LOOP_START/LOOP_END` por identificador e aninhamento lexical.
+- Constrói `LoopBegin/LoopEnd` no IR, valida profundidade máxima de 16, identificadores, contagens não nulas e limite total de instruções.
+- As contagens de repetição são fornecidas explicitamente pelo chamador; o tradutor não presume que o bit `repeat` ou outros campos codifiquem diretamente o número de iterações.
+- Mantém `COND_EXEC`, chamadas, retornos e saltos condicionais rejeitados nesta rota, evitando achatamento incorreto.
+- Commit de código: `96fa96e319dab6e35d0a56977e76f417ffe2280a`.
+- **Limites:** ainda não há resolução automática da tabela nativa de constantes de loop, nem integração automática com os pacotes PM4/draw. A interpretação dos endereços/counts EXEC continua parcial.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.36b — tradução nativa inicial de EXEC/COND_EXEC para vertex shader
 
 - Progresso global registrado: **96%** (de 95% para 96%); índice de andamento do projeto, não percentual de compatibilidade.
