@@ -19,10 +19,11 @@ public:
         std::vector<std::uint32_t> pixels, front_buffer;
         std::vector<float> depth_buffer;
         std::uint64_t present_count{0}, generation{0};
+        bool alpha_blend_enabled{false};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{width_, height_, pixels_, front_buffer_, depth_buffer_,
-                        present_count_, generation_};
+                        present_count_, generation_, alpha_blend_enabled_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.width > 1920U || snapshot.height > 1080U ||
@@ -45,6 +46,7 @@ public:
             depth_buffer_.assign(static_cast<std::size_t>(expected), 1.0F);
         present_count_ = snapshot.present_count;
         generation_ = snapshot.generation;
+        alpha_blend_enabled_ = snapshot.alpha_blend_enabled;
         return true;
     }
     [[nodiscard]] bool resize(std::uint32_t width,std::uint32_t height) {
