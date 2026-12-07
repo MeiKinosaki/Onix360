@@ -19,7 +19,7 @@ struct ExportMetadata {
     ExportMetadataKind kind;
 };
 
-inline constexpr std::array<ExportMetadata, 35> kKnownExportMetadata{{
+inline constexpr std::array<ExportMetadata, 36> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0001, "DbgBreakPoint", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0002, "DbgBreakPointWithStatus", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0003, "DbgPrint", ExportMetadataKind::Function},
@@ -29,6 +29,7 @@ inline constexpr std::array<ExportMetadata, 35> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x000C, "ExConsoleGameRegion", ExportMetadataKind::Variable},
     {"xboxkrnl.exe", 0x000D, "ExCreateThread", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x000F, "ExFreePool", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x005A, "KeDelayExecutionThread", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0010, "ExGetXConfigSetting", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0066, "KeGetCurrentProcessType", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00CC, "NtAllocateVirtualMemory", ExportMetadataKind::Function},
