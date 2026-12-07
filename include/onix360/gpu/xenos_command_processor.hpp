@@ -56,6 +56,8 @@ public:
     static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
     static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
     static constexpr std::uint8_t native_pm4_wait_for_idle_opcode = 0x26U;
+    static constexpr std::uint8_t native_pm4_indirect_buffer_pfd_opcode = 0x37U;
+    static constexpr std::uint8_t native_pm4_indirect_buffer_opcode = 0x3FU;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -278,6 +280,14 @@ public:
                         return false;
                     return true;
                 }
+                wait_pending_ = false;
+            } else if (ring_packet.type == Pm4PacketType::Type3 &&
+                       (ring_packet.opcode == native_pm4_indirect_buffer_opcode ||
+                        ring_packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                std::size_t indirect_dwords_consumed = 0;
+                if (!execute_indirect_buffer(ring_packet, read_dword, 0U,
+                                             indirect_dwords_consumed))
+                    return false;
                 wait_pending_ = false;
             } else {
                 if (!execute_stream(ring_scratch_)) return false;
@@ -549,6 +559,72 @@ public:
         return Pm4DecodeResult::Ok;
     }
 private:
+    // Xenos indirect buffers are nested command streams in guest physical
+    // memory. Bound both recursion and aggregate traffic so a corrupt title
+    // cannot turn one ring-buffer submission into unbounded host work.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_indirect_buffer(
+        const Pm4PacketView& packet, ReadDword&& read_dword,
+        unsigned depth, std::size_t& total_dwords) noexcept {
+        constexpr unsigned kMaximumIndirectDepth = 8U;
+        constexpr std::size_t kMaximumIndirectDwords = 1U << 20U;
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            (packet.opcode != native_pm4_indirect_buffer_opcode &&
+             packet.opcode != native_pm4_indirect_buffer_pfd_opcode) ||
+            packet.payload.size() != 2U || depth >= kMaximumIndirectDepth)
+            return false;
+
+        const std::uint32_t address = packet.payload[0];
+        const std::uint32_t count = packet.payload[1];
+        if ((address & 3U) != 0U || count == 0U ||
+            (count & ~0x000FFFFFU) != 0U ||
+            count > kMaximumIndirectDwords - total_dwords)
+            return false;
+        const std::uint64_t end_address = static_cast<std::uint64_t>(address) +
+            static_cast<std::uint64_t>(count) * sizeof(std::uint32_t);
+        if (end_address > (std::uint64_t{1} << 32U)) return false;
+        total_dwords += count;
+
+        std::vector<std::uint32_t> stream;
+        try {
+            stream.resize(count);
+        } catch (...) {
+            return false;
+        }
+        for (std::size_t i = 0; i < stream.size(); ++i) {
+            if (!read_dword(static_cast<std::uint64_t>(address) +
+                            i * sizeof(std::uint32_t), stream[i]))
+                return false;
+        }
+
+        std::size_t cursor = 0;
+        while (cursor < stream.size()) {
+            Pm4PacketView nested{};
+            if (decode_one(stream, cursor, nested) != Pm4DecodeResult::Ok)
+                return false;
+            if (nested.type == Pm4PacketType::Type3 &&
+                (nested.opcode == native_pm4_indirect_buffer_opcode ||
+                 nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                if (!execute_indirect_buffer(nested, read_dword, depth + 1U,
+                                             total_dwords))
+                    return false;
+            } else if (nested.type == Pm4PacketType::Type3 &&
+                       nested.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto wait_result =
+                    evaluate_wait_reg_mem(nested, read_dword, matched);
+                // A WAIT inside an indirect buffer cannot be resumed safely
+                // without retaining the nested execution cursor. Fail closed
+                // rather than replaying already-executed commands next tick.
+                if (wait_result != WaitResult::Satisfied || !matched)
+                    return false;
+            } else if (!execute_packet(nested)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Keep the 128 KiB MMIO register file off the host stack. XenonCore embeds
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
