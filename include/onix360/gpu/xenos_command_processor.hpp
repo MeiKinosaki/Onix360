@@ -904,8 +904,12 @@ public:
 
             const auto requested_index_bytes =
                 static_cast<std::uint64_t>(draw.index_count) * index_size_bytes;
-            if (draw.endian_mode == 0U &&
-                requested_index_bytes > byte_length)
+            const auto required_dma_words =
+                (requested_index_bytes + 3U) / 4U;
+            // DMA size is expressed in DWORDs. Validate the complete source
+            // range for every endian mode before the first guest-memory read;
+            // byte swapping changes interpretation, never the accessible span.
+            if (required_dma_words > num_words)
                 return false;
             if (draw.index_count != 0U) {
                 try {
