@@ -938,6 +938,11 @@ private:
    telemetry_window_start_ = telemetry_now;
    telemetry_updated = true;
   }
+  const auto& guest_frame = game_session_.core().gpu.framebuffer();
+  if (guest_frame.present_count() != last_guest_present_count_) {
+   last_guest_present_count_ = guest_frame.present_count();
+   InvalidateRect(owner, nullptr, FALSE);
+  }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.stop_reason == machine::RunResult::ExceptionTaken) {
    // Preserve the exact faulting guest PC/opcode so unsupported retail
@@ -1583,6 +1588,29 @@ private:
    draw_text(dc, 280, 420, L"selecionar uma opcao nao significa que o recurso ja esteja funcional.", RGB(190, 205, 220));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
+  if (game_session_.status() == machine::GameSession::Status::Running) {
+   const auto& guest_frame = game_session_.core().gpu.framebuffer();
+   const auto& pixels = guest_frame.front_buffer();
+   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
+    bitmap.bmiHeader.biHeight = -static_cast<LONG>(guest_frame.height());
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    SetViewportOrgEx(dc, 0, 0, nullptr);
+    const int target_width = (std::min)(static_cast<int>(guest_frame.width()),
+                                        (std::max)(1, r.right - 250));
+    const int target_height = static_cast<int>(
+        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
+        guest_frame.width());
+    StretchDIBits(dc, 230, 125, target_width, target_height,
+        0, 0, static_cast<int>(guest_frame.width()),
+        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
+        DIB_RGB_COLORS, SRCCOPY);
+   }
+  }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
    SetViewportOrgEx(dc, 0, 0, nullptr);
@@ -1622,6 +1650,7 @@ private:
  }
 
  machine::GameSession game_session_{};
+ std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
  input::XInputBackend::ActionStates previous_controller_actions_{};
