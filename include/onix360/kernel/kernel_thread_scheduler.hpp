@@ -244,18 +244,28 @@ public:
         std::uint64_t now_100ns) noexcept {
         std::vector<std::uint32_t> expired;
         auto end = timed_waiters_.upper_bound(now_100ns);
+        // Reserve the notification list before mutating scheduler state. If
+        // allocation fails, leave every due timer and blocked thread intact
+        // so the next scheduler pass can retry without a half-woken thread.
+        const auto due_count = static_cast<std::size_t>(
+            std::distance(timed_waiters_.begin(), end));
+        try {
+            expired.reserve(due_count);
+        } catch (...) {
+            return expired;
+        }
         for (auto it = timed_waiters_.begin(); it != end; ) {
             const auto id = it->second;
             const auto thread = threads_.find(id);
             if (thread != threads_.end() && thread->second.status == ThreadStatus::Blocked) {
                 try {
                     ready_.push_back(id);
-                    thread->second.status = ThreadStatus::Ready;
-                    thread->second.context.gpr[3] = 0x00000102U; // STATUS_TIMEOUT
-                    expired.push_back(id);
                 } catch (...) {
                     break;
                 }
+                thread->second.status = ThreadStatus::Ready;
+                thread->second.context.gpr[3] = 0x00000102U; // STATUS_TIMEOUT
+                expired.push_back(id); // Capacity was reserved above.
             }
             it = timed_waiters_.erase(it);
         }
