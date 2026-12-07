@@ -202,11 +202,37 @@ public:
                 return static_cast<std::uint32_t>(
                     (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
             };
-            pixels_[offset]=0xFF000000U|(channel(0)<<16U)|
-                            (channel(1)<<8U)|channel(2);
+            const std::uint32_t src_alpha=channel(3);
+            const std::uint32_t src_red=channel(0);
+            const std::uint32_t src_green=channel(1);
+            const std::uint32_t src_blue=channel(2);
+            if (alpha_blend_enabled_ && src_alpha < 255U) {
+                const std::uint32_t dst=pixels_[offset];
+                const std::uint32_t inverse_alpha=255U-src_alpha;
+                const auto blend=[&](std::uint32_t source,
+                                     std::uint32_t destination) noexcept {
+                    return (source*src_alpha+destination*inverse_alpha+127U)/255U;
+                };
+                const auto red=blend(src_red,(dst>>16U)&0xFFU);
+                const auto green=blend(src_green,(dst>>8U)&0xFFU);
+                const auto blue=blend(src_blue,dst&0xFFU);
+                const auto alpha=src_alpha+(((dst>>24U)&0xFFU)*inverse_alpha+127U)/255U;
+                pixels_[offset]=(alpha<<24U)|(red<<16U)|(green<<8U)|blue;
+            } else {
+                pixels_[offset]=(src_alpha<<24U)|(src_red<<16U)|
+                                (src_green<<8U)|src_blue;
+            }
             depth_buffer_[offset]=depth;
         }
         return true;
+    }
+    // Standard source-over blending for the software framebuffer path.
+    // Native Xenos blend-control register decoding remains a separate task.
+    void set_alpha_blending(bool enabled) noexcept {
+        alpha_blend_enabled_ = enabled;
+    }
+    [[nodiscard]] bool alpha_blending_enabled() const noexcept {
+        return alpha_blend_enabled_;
     }
     void clear_depth(float depth = 1.0F) noexcept {
         if (!std::isfinite(depth)) return;
@@ -296,5 +322,6 @@ private:
     std::vector<std::uint32_t> pixels_,front_buffer_;
     std::vector<float> depth_buffer_;
     std::uint64_t present_count_{},generation_{};
+    bool alpha_blend_enabled_{false};
 };
 } // namespace onix360::gpu
