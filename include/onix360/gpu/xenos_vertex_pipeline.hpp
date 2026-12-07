@@ -57,11 +57,14 @@ struct GuestVertex {
     std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
     bool has_position{false};
     bool has_color{false};
+    std::array<float,4> texcoord{};
+    bool has_texcoord{false};
 };
 
 struct ClipVertex {
     float x{}, y{}, z{}, w{1.0F};
     std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+    std::array<float,4> texcoord{};
 };
 
 class XenosVertexPipeline {
@@ -74,6 +77,7 @@ public:
         std::uint8_t element_count{0};
         std::uint8_t position_element{0xFFU};
         std::uint8_t color_element{0xFFU};
+        std::uint8_t texcoord_element{0xFFU};
         std::array<float, 16> position_matrix{
             1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
         std::uint32_t viewport_x{0}, viewport_y{0};
@@ -124,6 +128,10 @@ public:
                 vertex.color = values;
                 vertex.has_color = true;
             }
+            if (i == layout.texcoord_element) {
+                vertex.texcoord = values;
+                vertex.has_texcoord = true;
+            }
         }
         if (!vertex.has_position) return false;
         output = vertex;
@@ -146,6 +154,8 @@ public:
                    layout.position_matrix[14]*p[2] + layout.position_matrix[15]*p[3];
         result.color = input.has_color ? input.color :
             std::array<float,4>{1.0F,1.0F,1.0F,1.0F};
+        result.texcoord = input.has_texcoord ? input.texcoord :
+            std::array<float,4>{0.0F,0.0F,0.0F,1.0F};
         if (!std::isfinite(result.x) || !std::isfinite(result.y) ||
             !std::isfinite(result.z) || !std::isfinite(result.w) ||
             std::fabs(result.w) < 1.0e-8F)
@@ -199,9 +209,12 @@ public:
                     intersection.y=previous.y+(current.y-previous.y)*t;
                     intersection.z=previous.z+(current.z-previous.z)*t;
                     intersection.w=previous.w+(current.w-previous.w)*t;
-                    for(std::size_t k=0;k<4U;++k)
+                    for(std::size_t k=0;k<4U;++k){
                         intersection.color[k]=previous.color[k]+
                             (current.color[k]-previous.color[k])*t;
+                        intersection.texcoord[k]=previous.texcoord[k]+
+                            (current.texcoord[k]-previous.texcoord[k])*t;
+                    }
                     b[next_count++]=intersection;
                 }
                 if(current_inside){
