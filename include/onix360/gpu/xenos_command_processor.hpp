@@ -153,11 +153,13 @@ public:
         bool wait_pending{false};
         XenosFramebuffer::Snapshot framebuffer;
         DrawSubmission last_draw;
+        XenosVertexPipeline::Layout vertex_layout{};
+        bool vertex_layout_valid{false};
         std::uint64_t draw_count{0};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
-                        last_draw_, draw_count_};
+                        last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
@@ -177,12 +179,40 @@ public:
             return false;
         registers_ = snapshot.registers;
         wait_pending_ = snapshot.wait_pending;
+        if (snapshot.vertex_layout_valid &&
+            !XenosVertexPipeline::valid(snapshot.vertex_layout))
+            return false;
         last_draw_ = snapshot.last_draw;
+        vertex_layout_ = snapshot.vertex_layout;
+        vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
         return framebuffer_.restore_snapshot(snapshot.framebuffer);
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
         return last_draw_;
+    }
+    // Expose the hardware register banks without copying them. Fetch constants
+    // occupy 0x4800..0x48BF (96 entries, six DWORDs each); shader ALU
+    // constants occupy 0x4000 onward.
+    [[nodiscard]] bool read_register_range(std::uint16_t first,
+        std::span<std::uint32_t> output) const noexcept {
+        if (output.empty() || first >= registers_.size() ||
+            output.size() > registers_.size() - first) return false;
+        for (std::size_t i=0;i<output.size();++i)
+            output[i]=registers_[static_cast<std::size_t>(first)+i];
+        return true;
+    }
+    [[nodiscard]] bool read_vertex_fetch_constant(std::uint32_t index,
+        std::array<std::uint32_t,6>& output) const noexcept {
+        if (index >= 96U) return false;
+        const auto first=static_cast<std::uint16_t>(0x4800U+index*6U);
+        return read_register_range(first, output);
+    }
+    [[nodiscard]] bool read_alu_constant(std::uint32_t index,
+        std::array<std::uint32_t,4>& output) const noexcept {
+        if (index >= 512U) return false;
+        return read_register_range(static_cast<std::uint16_t>(0x4000U+index*4U),
+                                   output);
     }
     [[nodiscard]] bool configure_vertex_layout(
         const XenosVertexPipeline::Layout& layout) noexcept {
@@ -681,6 +711,11 @@ public:
         }
         last_draw_ = std::move(draw);
         ++draw_count_;
+        // Once a title-specific fetch layout is decoded and installed, every
+        // native draw submission now flows through the same vertex-fetch and
+        // raster path instead of requiring a separate frontend call.
+        if (vertex_layout_valid_ && last_draw_.triangles_available)
+            return render_last_draw();
         return true;
     }
 
