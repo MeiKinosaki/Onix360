@@ -467,6 +467,8 @@ private:
                 memory::MemoryResult::Ok ||
             !kernel_runtime_.register_guest_event_exports(
                 0x0069U, event_stub_physical, *ram_) ||
+            !kernel_runtime_.register_guest_semaphore_exports(
+                0x006DU, event_stub_physical + 0x40U, *ram_) ||
             !kernel_runtime_.register_xconfig_export(
                 0x0065U, xconfig_stub_physical, *ram_) ||
             !kernel_runtime_.register_nt_allocate_virtual_memory_export(
