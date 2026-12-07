@@ -36,8 +36,137 @@ struct XenosDecodedFetch {
     XenosTextureFetchInstruction texture{};
 };
 
+enum class XenosControlFlowOpcode : std::uint8_t {
+    Nop=0, Exec=1, ExecEnd=2, CondExec=3, CondExecEnd=4,
+    CondExecPred=5, CondExecPredEnd=6, LoopStart=7, LoopEnd=8,
+    CondCall=9, Return=10, CondJump=11, Alloc=12
+};
+struct XenosNativeControlFlow {
+    XenosControlFlowOpcode opcode{XenosControlFlowOpcode::Nop};
+    std::uint32_t address{}, count{}, sequence{}, loop_id{}, bool_address{};
+    bool yield{}, predicate_clean{}, condition{}, unconditional{}, predicated{};
+    bool direction{}, repeat{};
+    std::uint8_t addressing_mode{}, alloc_type{}, alloc_size{};
+};
+struct XenosNativeAlu {
+    std::uint8_t vector_opcode{}, scalar_opcode{};
+    std::uint8_t vector_destination{}, scalar_destination{};
+    std::uint8_t source1{}, source2{}, source3{};
+    std::uint8_t source1_swizzle{}, source2_swizzle{}, source3_swizzle{};
+    std::uint8_t vector_write_mask{}, scalar_write_mask{};
+    bool vector_destination_relative{}, scalar_destination_relative{};
+    bool export_data{}, vector_clamp{}, scalar_clamp{};
+    bool source1_temporary{}, source2_temporary{}, source3_temporary{};
+    bool source1_negate{}, source2_negate{}, source3_negate{};
+    bool predicated{}, predicate_condition{}, absolute_constants{};
+};
+
 class XenosMicrocodeFetchDecoder {
 public:
+    // Native ALU slots are three DWORDs (96 bits). Keep both vector and
+    // scalar halves and all source selectors; translation can then reject
+    // unsupported operand classes instead of silently misexecuting them.
+    [[nodiscard]] static bool decode_alu(
+        const std::array<std::uint32_t,3>& w,XenosNativeAlu& output) noexcept {
+        XenosNativeAlu d{};
+        d.vector_destination=static_cast<std::uint8_t>(w[0]&0x3FU);
+        d.vector_destination_relative=((w[0]>>6U)&1U)!=0U;
+        d.absolute_constants=((w[0]>>7U)&1U)!=0U;
+        d.scalar_destination=static_cast<std::uint8_t>((w[0]>>8U)&0x3FU);
+        d.scalar_destination_relative=((w[0]>>14U)&1U)!=0U;
+        d.export_data=((w[0]>>15U)&1U)!=0U;
+        d.vector_write_mask=static_cast<std::uint8_t>((w[0]>>16U)&0xFU);
+        d.scalar_write_mask=static_cast<std::uint8_t>((w[0]>>20U)&0xFU);
+        d.vector_clamp=((w[0]>>24U)&1U)!=0U;
+        d.scalar_clamp=((w[0]>>25U)&1U)!=0U;
+        d.scalar_opcode=static_cast<std::uint8_t>((w[0]>>26U)&0x3FU);
+        d.source3_swizzle=static_cast<std::uint8_t>(w[1]&0xFFU);
+        d.source2_swizzle=static_cast<std::uint8_t>((w[1]>>8U)&0xFFU);
+        d.source1_swizzle=static_cast<std::uint8_t>((w[1]>>16U)&0xFFU);
+        d.source3_negate=((w[1]>>24U)&1U)!=0U;
+        d.source2_negate=((w[1]>>25U)&1U)!=0U;
+        d.source1_negate=((w[1]>>26U)&1U)!=0U;
+        d.predicate_condition=((w[1]>>27U)&1U)!=0U;
+        d.predicated=((w[1]>>28U)&1U)!=0U;
+        d.source3=static_cast<std::uint8_t>(w[2]&0xFFU);
+        d.source2=static_cast<std::uint8_t>((w[2]>>8U)&0xFFU);
+        d.source1=static_cast<std::uint8_t>((w[2]>>16U)&0xFFU);
+        d.vector_opcode=static_cast<std::uint8_t>((w[2]>>24U)&0x1FU);
+        d.source3_temporary=((w[2]>>29U)&1U)!=0U;
+        d.source2_temporary=((w[2]>>30U)&1U)!=0U;
+        d.source1_temporary=((w[2]>>31U)&1U)!=0U;
+        output=d;return true;
+    }
+
+    // Control-flow instructions are packed as two 64-bit records in three
+    // DWORDs. This unpacks the hardware stream in execution order.
+    [[nodiscard]] static bool decode_control_flow_stream(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosNativeControlFlow>& output) {
+        if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>32768U)
+            return false;
+        std::vector<XenosNativeControlFlow> decoded;
+        decoded.reserve((dwords.size()/3U)*2U);
+        for(std::size_t i=0;i<dwords.size();i+=3U){
+            const std::array<std::array<std::uint32_t,2>,2> pair{{
+                {{dwords[i],dwords[i+1U]&0xFFFFU}},
+                {{(dwords[i+1U]>>16U)|(dwords[i+2U]<<16U),dwords[i+2U]>>16U}}
+            }};
+            for(const auto& words:pair){
+                const auto opcode=static_cast<std::uint8_t>((words[1]>>12U)&0xFU);
+                if(opcode>static_cast<std::uint8_t>(XenosControlFlowOpcode::Alloc))
+                    return false;
+                XenosNativeControlFlow d{};
+                d.opcode=static_cast<XenosControlFlowOpcode>(opcode);
+                d.addressing_mode=static_cast<std::uint8_t>((words[1]>>11U)&1U);
+                switch(d.opcode){
+                case XenosControlFlowOpcode::Exec:
+                case XenosControlFlowOpcode::ExecEnd:
+                case XenosControlFlowOpcode::CondExec:
+                case XenosControlFlowOpcode::CondExecEnd:
+                case XenosControlFlowOpcode::CondExecPred:
+                case XenosControlFlowOpcode::CondExecPredEnd:
+                    d.address=words[0]&0xFFFU;
+                    d.count=(words[0]>>12U)&7U;
+                    d.yield=((words[0]>>15U)&1U)!=0U;
+                    d.sequence=(words[0]>>16U)&0xFFFU;
+                    d.loop_id=((words[0]>>28U)&0xFU)|((words[1]&3U)<<4U);
+                    d.bool_address=(words[1]>>2U)&0xFFU;
+                    d.predicate_clean=((words[1]>>10U)&1U)!=0U;
+                    d.condition=((words[1]>>11U)&1U)!=0U;
+                    break;
+                case XenosControlFlowOpcode::LoopStart:
+                    d.address=words[0]&0x1FFFU;
+                    d.repeat=((words[0]>>13U)&1U)!=0U;
+                    d.loop_id=(words[0]>>16U)&0x1FU;break;
+                case XenosControlFlowOpcode::LoopEnd:
+                    d.address=words[0]&0x1FFFU;
+                    d.loop_id=(words[0]>>16U)&0x1FU;
+                    d.condition=((words[1]>>10U)&1U)!=0U;break;
+                case XenosControlFlowOpcode::CondCall:
+                    d.address=words[0]&0x1FFFU;
+                    d.unconditional=((words[0]>>13U)&1U)!=0U;
+                    d.predicated=((words[0]>>14U)&1U)!=0U;
+                    d.bool_address=(words[1]>>2U)&0xFFU;
+                    d.condition=((words[1]>>10U)&1U);break;
+                case XenosControlFlowOpcode::CondJump:
+                    d.address=words[0]&0x1FFFU;
+                    d.unconditional=((words[0]>>13U)&1U)!=0U;
+                    d.predicated=((words[0]>>14U)&1U)!=0U;
+                    d.direction=((words[1]>>10U)&1U)!=0U;
+                    d.bool_address=(words[1]>>2U)&0xFFU;
+                    d.condition=((words[1]>>10U)&1U);break;
+                case XenosControlFlowOpcode::Alloc:
+                    d.alloc_size=static_cast<std::uint8_t>(words[0]&7U);
+                    d.alloc_type=static_cast<std::uint8_t>((words[1]>>8U)&3U);break;
+                default:break;
+                }
+                decoded.push_back(d);
+            }
+        }
+        output=std::move(decoded);return true;
+    }
+
     [[nodiscard]] static bool decode_texture(
         const std::array<std::uint32_t,3>& w,
         XenosTextureFetchInstruction& out) noexcept {
