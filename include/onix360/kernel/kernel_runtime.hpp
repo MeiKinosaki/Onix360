@@ -181,11 +181,13 @@ public:
         KernelThreadScheduler::Snapshot threads;
         KernelSynchronization::Snapshot synchronization;
         std::map<std::uint32_t, std::uint32_t> guest_event_objects;
+        std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
-                        synchronization_.capture_snapshot(), guest_event_objects_};
+                        synchronization_.capture_snapshot(), guest_event_objects_,
+                        guest_semaphore_objects_};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -226,9 +228,14 @@ public:
             if (guest_address == 0 || (guest_address & 3U) != 0U ||
                 !restored_synchronization.has_event(event_id)) return false;
         }
+        for (const auto& [guest_address, semaphore_id] : snapshot.guest_semaphore_objects) {
+            if (guest_address == 0 || (guest_address & 3U) != 0U ||
+                !restored_synchronization.has_semaphore(semaphore_id)) return false;
+        }
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
         guest_event_objects_ = snapshot.guest_event_objects;
+        guest_semaphore_objects_ = snapshot.guest_semaphore_objects;
         return true;
     }
 
