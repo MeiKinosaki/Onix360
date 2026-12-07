@@ -948,7 +948,6 @@ private:
         cpu::XenonThreadState& state, void* opaque) noexcept {
         auto& self = *static_cast<KernelRuntime*>(opaque);
         constexpr std::uint32_t status_success = 0x00000000U;
-        constexpr std::uint32_t status_user_apc = 0x000000C0U;
         constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
         constexpr std::uint32_t status_access_violation = 0xC0000005U;
         const auto processor_mode = static_cast<std::uint32_t>(state.gpr[3]);
@@ -990,14 +989,13 @@ private:
             return;
         }
         state.gpr[3] = status_success;
-        if (!self.threads_.block_current_until(state, *deadline)) {
+        if (!self.threads_.block_current_until(state, *deadline, status_success)) {
             self.alertable_apc_waiters_.erase(*current);
             state.gpr[3] = status_invalid_parameter;
             return;
         }
-        // The saved thread context already carries STATUS_SUCCESS. A queued
-        // APC can replace it with STATUS_USER_APC through the common wake path.
-        (void)status_user_apc;
+        // The saved thread context carries STATUS_SUCCESS on timeout; the
+        // common APC wake path replaces it with STATUS_USER_APC when required.
     }
 
     static void guest_initialize_event_service(
