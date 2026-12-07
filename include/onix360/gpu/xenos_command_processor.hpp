@@ -243,6 +243,67 @@ public:
         return read_register_range(static_cast<std::uint16_t>(0x4000U+index*4U),
                                    output);
     }
+    [[nodiscard]] bool build_vertex_layout_from_fetch(
+        std::span<const std::array<std::uint32_t,3>> shader_fetches,
+        std::uint32_t vertex_count,
+        std::uint32_t position_destination_register,
+        std::uint32_t color_destination_register,
+        XenosVertexPipeline::Layout& output) const noexcept {
+        if (shader_fetches.empty() || shader_fetches.size() > 16U ||
+            vertex_count == 0U || position_destination_register >= 64U ||
+            color_destination_register >= 64U) return false;
+        XenosVertexPipeline::Layout layout{};
+        std::uint16_t position_element = 0xFFFFU;
+        std::uint16_t color_element = 0xFFFFU;
+        std::uint32_t stream_index = 0U;
+        for (const auto& words : shader_fetches) {
+            XenosVertexPipeline::NativeVertexFetchInstruction instruction{};
+            if (!XenosVertexPipeline::decode_native_vfetch(words, instruction))
+                return false;
+            VertexFetchConstant fetch{};
+            if (!read_vertex_fetch_constant(instruction.fetch_constant_index, fetch) ||
+                !fetch.is_vertex_buffer() || fetch.byte_address() > UINT32_MAX ||
+                fetch.byte_size() == 0U)
+                return false;
+            const auto stride = static_cast<std::uint32_t>(instruction.stride_dwords) * 4U;
+            if (stride == 0U || stride > UINT16_MAX ||
+                static_cast<std::uint64_t>(stride) * vertex_count > fetch.byte_size())
+                return false;
+            std::uint32_t element_offset = 0U;
+            if (instruction.offset_dwords < 0) return false;
+            const auto offset64=static_cast<std::uint64_t>(instruction.offset_dwords)*4U;
+            if(offset64>UINT16_MAX)return false;
+            element_offset=static_cast<std::uint32_t>(offset64);
+            VertexElement element{};
+            if (!XenosVertexPipeline::decode_native_vertex_element(
+                    instruction.format, instruction.component_signed != 0U,
+                    instruction.number_format == 0U,
+                    static_cast<std::uint16_t>(stream_index),
+                    static_cast<std::uint16_t>(element_offset), element))
+                return false;
+            // Each VFETCH names its own base and stride. A stream is bound
+            // independently; the shader destination register identifies the
+            // semantic consumed by the vertex shader.
+            layout.streams[stream_index] = VertexStream{
+                static_cast<std::uint32_t>(fetch.byte_address()), stride,
+                vertex_count, fetch.endian};
+            if (instruction.destination_register == position_destination_register)
+                position_element = static_cast<std::uint16_t>(layout.element_count);
+            if (instruction.destination_register == color_destination_register)
+                color_element = static_cast<std::uint16_t>(layout.element_count);
+            if (layout.element_count >= layout.elements.size()) return false;
+            layout.elements[layout.element_count++] = element;
+            ++stream_index;
+        }
+        if (position_element == 0xFFFFU) return false;
+        layout.position_element = static_cast<std::uint8_t>(position_element);
+        if (color_element != 0xFFFFU)
+            layout.color_element = static_cast<std::uint8_t>(color_element);
+        if (!XenosVertexPipeline::valid(layout)) return false;
+        output = layout;
+        return true;
+    }
+
     [[nodiscard]] bool bind_vertex_fetch_constant(
         std::uint32_t fetch_index, std::uint32_t stream_index,
         std::uint32_t stride, std::uint32_t vertex_count,
