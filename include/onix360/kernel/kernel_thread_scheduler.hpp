@@ -220,6 +220,54 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool block_current_until(
+        cpu::XenonThreadState& live_context, std::uint64_t deadline_100ns) noexcept {
+        if (deadline_100ns == 0 || !current_) return false;
+        const auto id = *current_;
+        auto it = threads_.find(id);
+        if (it == threads_.end() || it->second.status != ThreadStatus::Running)
+            return false;
+        it->second.context = live_context;
+        it->second.status = ThreadStatus::Blocked;
+        current_.reset();
+        try {
+            timed_waiters_.emplace(deadline_100ns, id);
+        } catch (...) {
+            it->second.status = ThreadStatus::Running;
+            current_ = id;
+            return false;
+        }
+        (void)schedule(live_context);
+        return true;
+    }
+
+    [[nodiscard]] std::vector<std::uint32_t> expire_timers(
+        std::uint64_t now_100ns) noexcept {
+        std::vector<std::uint32_t> expired;
+        auto end = timed_waiters_.upper_bound(now_100ns);
+        for (auto it = timed_waiters_.begin(); it != end; ) {
+            const auto id = it->second;
+            const auto thread = threads_.find(id);
+            if (thread != threads_.end() && thread->second.status == ThreadStatus::Blocked) {
+                try {
+                    ready_.push_back(id);
+                    thread->second.status = ThreadStatus::Ready;
+                    thread->second.context.gpr[3] = 0x00000102U; // STATUS_TIMEOUT
+                    expired.push_back(id);
+                } catch (...) {
+                    break;
+                }
+            }
+            it = timed_waiters_.erase(it);
+        }
+        return expired;
+    }
+
+    [[nodiscard]] std::optional<std::uint64_t> next_timer_deadline() const noexcept {
+        if (timed_waiters_.empty()) return std::nullopt;
+        return timed_waiters_.begin()->first;
+    }
+
     // Suspend a runnable thread without destroying its architectural context.
     // Suspending the current thread performs an immediate cooperative handoff.
     [[nodiscard]] bool suspend(std::uint32_t id,
@@ -304,6 +352,15 @@ public:
         it->second.context.gpr[3] = value;
         return true;
     }
+    [[nodiscard]] bool cancel_timer(std::uint32_t id) noexcept {
+        for (auto it = timed_waiters_.begin(); it != timed_waiters_.end(); ++it) {
+            if (it->second == id) {
+                timed_waiters_.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
     [[nodiscard]] std::optional<std::uint32_t> current_id() const noexcept {
         return current_;
     }
@@ -315,6 +372,7 @@ private:
     std::uint32_t next_id_{1};
     std::map<std::uint32_t, KernelThread> threads_;
     std::deque<std::uint32_t> ready_;
+    std::multimap<std::uint64_t, std::uint32_t> timed_waiters_;
     std::optional<std::uint32_t> current_;
 };
 
