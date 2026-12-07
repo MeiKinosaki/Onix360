@@ -140,6 +140,48 @@ public:
             color_input,texcoord_input,position_output,color_output,
             texcoord_output);
     }
+    // Installs a control-flow IR program for the vertex stage. The ALU
+    // stream is shared by EXEC nodes; each vertex starts with a fresh PC,
+    // call stack and loop stack while retaining the supplied constant/texture
+    // bindings and register initialization.
+    [[nodiscard]] bool set_vertex_control_flow_program(
+        std::span<const XenosShaderProgram::FlowInstruction> flow,
+        std::span<const XenosShaderProgram::Instruction> alu,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(flow.empty()||flow.size()>32768U||alu.empty()||alu.size()>65536U||
+           position_input>=128U||color_input>=128U||texcoord_input>=128U||
+           position_output>=128U||color_output>=128U||texcoord_output>=128U)
+            return false;
+        try {
+            vertex_flow_program_.assign(flow.begin(),flow.end());
+            vertex_alu_program_.assign(alu.begin(),alu.end());
+        } catch (...) {
+            vertex_flow_program_.clear();
+            vertex_alu_program_.clear();
+            return false;
+        }
+        vertex_state_=initial_state;
+        vertex_state_.instruction_budget=65536U;
+        vertex_position_input_=position_input;
+        vertex_color_input_=color_input;
+        vertex_texcoord_input_=texcoord_input;
+        vertex_position_output_=position_output;
+        vertex_color_output_=color_output;
+        vertex_texcoord_output_=texcoord_output;
+        vertex_program_enabled_=false;
+        vertex_control_flow_enabled_=true;
+        vertex_program_.clear();
+        return true;
+    }
+    void clear_vertex_control_flow_program() noexcept {
+        vertex_flow_program_.clear();
+        vertex_alu_program_.clear();
+        vertex_control_flow_enabled_=false;
+        vertex_state_=XenosShaderProgram::State{};
+    }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
         // Predicated PM4 execution depends on GPU predicate state. Until that
         // state is modeled, fail closed instead of executing commands whose
@@ -591,16 +633,26 @@ public:
                                     ClipVertex& clip) noexcept {
             if(!XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
                     physical_read_context_,guest)) return false;
-            if(vertex_program_enabled_){
+            if(vertex_program_enabled_||vertex_control_flow_enabled_){
                 auto state=vertex_state_;
                 state.registers[vertex_position_input_]=guest.position;
                 state.registers[vertex_color_input_]=guest.color;
                 state.registers[vertex_texcoord_input_]=guest.texcoord;
                 state.instruction_pointer=0U;
-                state.instruction_budget=static_cast<std::uint32_t>(
-                    (std::min<std::size_t>)(4096U,vertex_program_.size()));
-                if(!XenosShaderProgram::execute(vertex_program_,state,0U,
-                    static_cast<std::uint32_t>(vertex_program_.size()))) return false;
+                bool shader_ok=false;
+                if(vertex_control_flow_enabled_){
+                    XenosShaderProgram::FlowState flow_state{};
+                    flow_state.budget=65536U;
+                    shader_ok=XenosShaderProgram::execute_control_flow(
+                        vertex_flow_program_,vertex_alu_program_,state,
+                        flow_state,65536U)&&flow_state.ended;
+                }else{
+                    state.instruction_budget=static_cast<std::uint32_t>(
+                        (std::min<std::size_t>)(4096U,vertex_program_.size()));
+                    shader_ok=XenosShaderProgram::execute(vertex_program_,state,0U,
+                        static_cast<std::uint32_t>(vertex_program_.size()));
+                }
+                if(!shader_ok)return false;
                 guest.position=state.registers[vertex_position_output_];
                 guest.color=state.registers[vertex_color_output_];
                 guest.texcoord=state.registers[vertex_texcoord_output_];
@@ -1482,6 +1534,9 @@ private:
         vertex_texcoord_input_{2U},vertex_position_output_{0U},
         vertex_color_output_{1U},vertex_texcoord_output_{2U};
     bool vertex_program_enabled_{false};
+    std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_program_{};
+    std::vector<XenosShaderProgram::Instruction> vertex_alu_program_{};
+    bool vertex_control_flow_enabled_{false};
     std::array<XenosTexture,16> texture_bindings_{};
     std::array<XenosTexture::ReadDword,16> texture_readers_{};
     std::array<void*,16> texture_contexts_{};
