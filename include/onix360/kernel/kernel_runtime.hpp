@@ -943,13 +943,16 @@ private:
             state.gpr[3] = 0xC0000005U;
             return;
         }
-        if (!self.release_guest_semaphore(found->second, adjustment)) {
-            state.gpr[3] = 0xC000000DU;
+        if (state.gpr[5] != 0U &&
+            !self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]),
+                previous + adjustment)) {
+            state.gpr[3] = 0xC0000005U;
             return;
         }
-        if (state.gpr[5] != 0U &&
-            !self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous)) {
-            state.gpr[3] = 0xC0000005U;
+        if (!self.release_guest_semaphore(found->second, adjustment)) {
+            if (state.gpr[5] != 0U)
+                (void)self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous);
+            state.gpr[3] = 0xC000000DU;
             return;
         }
         state.gpr[3] = previous;
