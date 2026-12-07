@@ -86,6 +86,41 @@ public:
         return true;
     }
 
+    // Read canonical 32-bit BOOL constants from a guest-memory snapshot.
+    // guest_base_address is the guest address represented by guest_memory[0].
+    // The snapshot is read-only and all range/alignment checks happen before
+    // the shader state is modified.
+    [[nodiscard]] static bool load_bool_constants_from_guest_memory(
+        State& state,std::span<const std::uint8_t> guest_memory,
+        std::uint32_t guest_base_address,std::uint32_t guest_address,
+        std::uint32_t first_constant,std::uint32_t count) noexcept {
+        if(count==0U||first_constant>=state.bool_constants.size()||
+           count>state.bool_constants.size()-first_constant||
+           (guest_address&3U)!=0U||(guest_base_address&3U)!=0U||
+           guest_address<guest_base_address)
+            return false;
+        const std::uint64_t offset=
+            static_cast<std::uint64_t>(guest_address)-guest_base_address;
+        const std::uint64_t byte_count=static_cast<std::uint64_t>(count)*4U;
+        if(offset>guest_memory.size()||
+           byte_count>guest_memory.size()-offset)
+            return false;
+        std::array<bool,256> updated=state.bool_constants;
+        for(std::uint32_t i=0;i<count;++i){
+            const auto at=static_cast<std::size_t>(offset+
+                static_cast<std::uint64_t>(i)*4U);
+            const std::uint32_t value=
+                static_cast<std::uint32_t>(guest_memory[at])|
+                (static_cast<std::uint32_t>(guest_memory[at+1U])<<8U)|
+                (static_cast<std::uint32_t>(guest_memory[at+2U])<<16U)|
+                (static_cast<std::uint32_t>(guest_memory[at+3U])<<24U);
+            if(value>1U)return false;
+            updated[first_constant+i]=value!=0U;
+        }
+        state.bool_constants=updated;
+        return true;
+    }
+
     // Executes translated control-flow blocks while sharing the same
     // vector register file, constants, texture bindings and instruction budget.
     // The translator must preserve native EXEC/loop/call ordering when building
