@@ -1,4 +1,14 @@
 # Onix360
+## Marco v1.0.40b — saltos nativos incondicionais Xenos
+
+- Progresso global registrado: **99%** (índice de andamento; não representa compatibilidade nem conclusão medida).
+- Adicionada `translate_control_flow_with_resolved_transfers`, que aceita `COND_JUMP` e `COND_CALL` apenas quando incondicionais e não predicados, com destino IR resolvido externamente; mantém `RETURN` e blocos `EXEC/EXEC_END`.
+- Adicionada `GameSession::install_native_vertex_control_flow_with_resolved_transfers_from_guest_memory`, integrando o fluxo, ALU vetorial suportada, constantes BOOL guest e instalação no estágio vertex.
+- Alvos são verificados contra o tamanho do IR. A rotina falha em saltos/chamadas condicionais ou predicadas e em instruções ainda não suportadas.
+- Commits: `21a238a325443f748a2095d32021c1a559f4cd15` (tradutor) e `b5029f0aa8f46d0093528f6245ecc7dca74432b6` (integração).
+- **Limites:** conversão dos endereços nativos para PCs IR continua externa; não há resolução automática de sequência/fetch allocation, nem semântica completa de direção/condição de `COND_JUMP`, chamadas predicadas ou integração automática dos pacotes PM4. A versão não amplia a compatibilidade comercial comprovada.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.39b — subrotinas nativas Xenos com destino resolvido
 
 - Progresso global registrado: **99%** (índice de andamento, não compatibilidade).
