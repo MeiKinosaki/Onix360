@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <span>
 #include <vector>
+#include <utility>
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
 
 namespace onix360::gpu {
