@@ -168,6 +168,60 @@ public:
         output=std::move(decoded);return true;
     }
 
+    [[nodiscard]] static bool translate_texture_fetch(
+        const XenosTextureFetchInstruction& native,
+        XenosShaderProgram::Instruction& output) noexcept {
+        if(native.opcode!=XenosFetchOpcode::TextureFetch||
+           native.dimension!=1U||native.source_relative||
+           native.destination_relative||native.predicated||
+           native.source_register>=128U||native.destination_register>=128U||
+           native.fetch_constant_index>=16U)return false;
+        XenosShaderProgram::Instruction ir{};
+        ir.opcode=XenosShaderProgram::Opcode::TextureSample;
+        ir.destination=native.destination_register;
+        ir.source_a=native.source_register;
+        ir.source_b=native.source_register;
+        ir.texture_slot=native.fetch_constant_index;
+        for(unsigned i=0;i<4U;++i){
+            ir.swizzle[i]=static_cast<std::uint8_t>((native.source_swizzle>>(i*2U))&3U);
+            ir.swizzle_b[i]=ir.swizzle[i];
+        }
+        output=ir;return true;
+    }
+
+    [[nodiscard]] static bool translate_vector_alu_stream(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosShaderProgram::Instruction>& output) {
+        if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>65536U)
+            return false;
+        std::vector<XenosShaderProgram::Instruction> translated;
+        translated.reserve(dwords.size()/3U);
+        for(std::size_t i=0;i<dwords.size();i+=3U){
+            XenosNativeAlu native{};
+            XenosShaderProgram::Instruction instruction{};
+            if(!decode_alu({dwords[i],dwords[i+1U],dwords[i+2U]},native)||
+               !translate_vector_alu(native,instruction))return false;
+            translated.push_back(instruction);
+        }
+        output=std::move(translated);return true;
+    }
+
+    [[nodiscard]] static bool translate_fetch_stream(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosShaderProgram::Instruction>& output) {
+        std::vector<XenosDecodedFetch> decoded;
+        if(!decode_fetch_stream(dwords,decoded))return false;
+        std::vector<XenosShaderProgram::Instruction> translated;
+        translated.reserve(decoded.size());
+        for(const auto& fetch:decoded){
+            if(fetch.kind!=XenosDecodedFetch::Kind::Texture)continue;
+            XenosShaderProgram::Instruction instruction{};
+            if(!translate_texture_fetch(fetch.texture,instruction))return false;
+            translated.push_back(instruction);
+        }
+        output=std::move(translated);return true;
+    }
+
     // Translate the well-defined vector ALU subset to the software IR.
     // Scalar side effects, constant-bank addressing, relative addressing and
     // predication are rejected rather than silently approximated.
