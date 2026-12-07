@@ -1,4 +1,14 @@
 # Onix360
+## Marco v1.0.41b — predicação inicial de saltos e chamadas Xenos
+
+- Progresso global registrado: **99%** (índice de andamento, não conclusão medida nem compatibilidade).
+- Adicionada `translate_control_flow_with_predicated_transfers` para traduzir `COND_JUMP` e `COND_CALL` com predicado BOOL para desvios IR seguidos de `Jump/Call`; `RETURN` e blocos `EXEC/EXEC_END` suportados permanecem disponíveis.
+- Adicionada `GameSession::install_native_vertex_control_flow_with_predicated_transfers_from_guest_memory`, que conecta a tradução à ALU vetorial suportada, carrega BOOL pela memória virtual guest e instala o programa vertex.
+- O chamador ainda precisa fornecer destinos resolvidos para cada registro nativo. A conversão entre endereços/sequence nativos e PCs IR, especialmente após inserção dos desvios BOOL, não é automática; esta rota é um tradutor parcial, não decodificação integral do fluxo Xenos.
+- Commits: `e25f018216a5c3568bcc02619ec36e51259f9b3c` (tradutor) e `823f1b686c286ad83a1d5b24b46484eafe9365d3` (integração à sessão).
+- **Limites:** sem descoberta automática de destinos, sem semântica completa de direção/condição de hardware, sem tradução combinada com loops e ALLOC funcional, e sem acionamento automático a partir dos draws PM4.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.40b — saltos nativos incondicionais Xenos
 
 - Progresso global registrado: **99%** (índice de andamento; não representa compatibilidade nem conclusão medida).
