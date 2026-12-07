@@ -577,14 +577,17 @@ public:
                 GuestVertex ga{},gb{}; ClipVertex a{},b{};
                 if(!fetch_vertex(last_draw_.line_indices[i],ga,a) ||
                    !fetch_vertex(last_draw_.line_indices[i+1U],gb,b)) return false;
-                // Reject segments crossing the eye plane until homogeneous
-                // line clipping is implemented; never feed invalid reciprocal-w.
-                if(a.w<=1.0e-6F||b.w<=1.0e-6F) continue;
+                ClipVertex clipped_a{},clipped_b{};
+                bool visible=false;
+                if(!XenosVertexPipeline::clip_line(a,b,clipped_a,clipped_b,visible))
+                    return false;
+                if(!visible) continue;
                 std::array<float,3> sa{},sb{};
-                if(!XenosVertexPipeline::to_screen(vertex_layout_,a,sa) ||
-                   !XenosVertexPipeline::to_screen(vertex_layout_,b,sb)) return false;
-                if(!framebuffer_.draw_line_interpolated(sa,sb,a.color,b.color,
-                    1.0F/a.w,1.0F/b.w)) return false;
+                if(!XenosVertexPipeline::to_screen(vertex_layout_,clipped_a,sa) ||
+                   !XenosVertexPipeline::to_screen(vertex_layout_,clipped_b,sb)) return false;
+                if(!framebuffer_.draw_line_interpolated(sa,sb,
+                    clipped_a.color,clipped_b.color,
+                    1.0F/clipped_a.w,1.0F/clipped_b.w)) return false;
             }
             return true;
         }
