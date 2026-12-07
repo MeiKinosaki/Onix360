@@ -754,7 +754,7 @@ public:
                     return false;
                 wait_pending_ = false;
             } else {
-                if (!execute_stream(ring_scratch_, read_dword)) return false;
+                if (!execute_stream_with_memory(ring_scratch_, read_dword)) return false;
                 wait_pending_ = false;
             }
 
@@ -778,6 +778,24 @@ public:
             Pm4PacketView packet{};
             const auto decoded = decode_one(stream, cursor, packet);
             if (decoded != Pm4DecodeResult::Ok || !execute_packet(packet)) return false;
+        }
+        return true;
+    }
+
+    // Ring-buffer execution has guest-memory access and must route native
+    // DRAW_INDX packets through the DMA index decoder. The memory-aware path
+    // is also used for streams fetched from guest command buffers; retaining
+    // the memory-less overload above keeps synthetic host-owned streams useful.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_stream_with_memory(
+        std::span<const std::uint32_t> stream, ReadDword&& read_dword) noexcept {
+        std::size_t cursor = 0;
+        while (cursor < stream.size()) {
+            Pm4PacketView packet{};
+            const auto decoded = decode_one(stream, cursor, packet);
+            if (decoded != Pm4DecodeResult::Ok ||
+                !execute_packet_with_memory(packet, read_dword))
+                return false;
         }
         return true;
     }
