@@ -66,7 +66,8 @@ public:
     // stacks, so normal thread termination releases it through the same path.
     [[nodiscard]] bool adopt_current_guest_thread_with_stack(
         const cpu::XenonThreadState& live, std::uint32_t stack_size,
-        std::uint32_t virtual_base, std::uint8_t priority = 16) {
+        std::uint32_t virtual_base, std::uint32_t return_address = 0,
+        std::uint8_t priority = 16) {
         if (!thread_heap_ || !thread_ram_ || !thread_address_space_ ||
             !thread_heap_->valid() || threads_.current_id() ||
             stack_size < 16U * 1024U ||
@@ -102,6 +103,10 @@ public:
         auto initial = live;
         initial.gpr[1] = (static_cast<std::uint64_t>(virtual_base) +
             stack_size - 16U) & ~std::uint64_t{15U};
+        // A retail XEX entry is the start routine of the boot thread. If it
+        // returns, control must reach the same guest-side thread-exit thunk
+        // used by ExCreateThread rather than branching to address zero.
+        initial.lr = return_address;
         const auto thread_id = threads_.adopt_current(initial, priority);
         if (!thread_id) {
             (void)thread_heap_->release_mapped_pages(
