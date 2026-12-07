@@ -235,7 +235,7 @@ public:
         output = {
             static_cast<float>(layout.viewport_x) + (nx * 0.5F + 0.5F) * layout.viewport_width,
             static_cast<float>(layout.viewport_y) + (1.0F - (ny * 0.5F + 0.5F)) * layout.viewport_height,
-            layout.depth_min + (nz * 0.5F + 0.5F) *
+            layout.depth_min + nz *
                 (layout.depth_max - layout.depth_min)};
         return true;
     }
