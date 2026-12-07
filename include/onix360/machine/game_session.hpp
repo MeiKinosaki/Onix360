@@ -851,6 +851,43 @@ public:
             texcoord_input, position_output, color_output, texcoord_output);
     }
 
+    // Decode the supported native vector-ALU and EXEC/COND_EXEC streams,
+    // load the referenced BOOL window from guest virtual memory, and install
+    // the resulting IR in the live Xenos vertex stage.
+    [[nodiscard]] bool install_native_vertex_control_flow_from_guest_memory(
+        std::span<const std::uint32_t> native_control_dwords,
+        std::span<const std::uint32_t> native_alu_dwords,
+        const gpu::XenosShaderProgram::State& initial_state,
+        std::uint64_t bool_guest_virtual_address,
+        std::uint32_t first_bool_constant,
+        std::uint32_t bool_constant_count,
+        std::uint8_t position_input = 0U,
+        std::uint8_t color_input = 1U,
+        std::uint8_t texcoord_input = 2U,
+        std::uint8_t position_output = 0U,
+        std::uint8_t color_output = 1U,
+        std::uint8_t texcoord_output = 2U) {
+        if (status_ != Status::Running || native_alu_dwords.empty() ||
+            native_alu_dwords.size() % 3U != 0U ||
+            native_alu_dwords.size() / 3U > 65536U)
+            return false;
+        std::vector<gpu::XenosShaderProgram::FlowInstruction> flow;
+        std::vector<gpu::XenosShaderProgram::Instruction> alu;
+        if (!gpu::XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+                native_control_dwords, native_alu_dwords.size() / 3U, flow) ||
+            !gpu::XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
+                native_alu_dwords, alu))
+            return false;
+        auto shader_state = initial_state;
+        if (!load_shader_bool_constants_from_guest_address(
+                shader_state, bool_guest_virtual_address,
+                first_bool_constant, bool_constant_count))
+            return false;
+        return core_.gpu.set_vertex_control_flow_program(
+            flow, alu, shader_state, position_input, color_input,
+            texcoord_input, position_output, color_output, texcoord_output);
+    }
+
     [[nodiscard]] bool save_state(const std::filesystem::path& path,
                                   std::string* error = nullptr) const {
         if (status_ != Status::Running || !ram_) {
