@@ -437,6 +437,111 @@ public:
         return matched ? WaitResult::Satisfied : WaitResult::Pending;
     }
 
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_packet_with_memory(
+        const Pm4PacketView& packet, ReadDword&& read_dword) noexcept {
+        if (packet.type == Pm4PacketType::Type3 &&
+            (packet.opcode == native_pm4_draw_indx_opcode ||
+             packet.opcode == native_pm4_draw_indx_2_opcode))
+            return execute_draw_packet(packet, read_dword);
+        return execute_packet(packet);
+    }
+
+    // Decode native Xenos indexed draws. DMA index data is fetched from guest
+    // physical memory and retained with the primitive topology. Vertex fetch,
+    // shader execution, clipping and rasterization are subsequent GPU stages.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_draw_packet(
+        const Pm4PacketView& packet, ReadDword&& read_dword) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate)
+            return false;
+        const bool has_viz_token = packet.opcode == native_pm4_draw_indx_opcode;
+        const std::size_t first = has_viz_token ? 1U : 0U;
+        if (packet.payload.size() < first + 1U) return false;
+
+        const auto initiator = packet.payload[first];
+        DrawSubmission draw{};
+        draw.primitive_type = initiator & 0x3FU;
+        draw.source_select = (initiator >> 6U) & 0x3U;
+        draw.major_mode = (initiator >> 8U) & 0x3U;
+        draw.index_format = (initiator >> 11U) & 0x1U;
+        draw.index_count = (initiator >> 16U) & 0xFFFFU;
+        const auto remaining = packet.payload.size() - first - 1U;
+
+        if (draw.source_select == 0U) {
+            if (remaining < 2U) return false;
+            draw.indexed = true;
+            draw.index_address = packet.payload[first + 1U];
+            const auto dma_size = packet.payload[first + 2U];
+            const std::uint32_t index_size_bytes =
+                draw.index_format == 0U ? 2U : 4U;
+            draw.index_address &= ~(index_size_bytes - 1U);
+            const auto num_words = dma_size & 0x00FFFFFFU;
+            draw.endian_mode = dma_size >> 30U;
+            const std::uint64_t byte_length =
+                static_cast<std::uint64_t>(num_words) * index_size_bytes;
+            if (byte_length > UINT32_MAX) return false;
+            draw.index_byte_length = static_cast<std::uint32_t>(byte_length);
+
+            if (draw.endian_mode == 0U && draw.index_count != 0U &&
+                static_cast<std::uint64_t>(draw.index_count) * index_size_bytes <=
+                    byte_length) {
+                try {
+                    draw.indices.reserve(draw.index_count);
+                } catch (...) {
+                    return false;
+                }
+                if (draw.index_format == 1U) {
+                    for (std::uint32_t i = 0; i < draw.index_count; ++i) {
+                        std::uint32_t value = 0;
+                        const auto address =
+                            static_cast<std::uint64_t>(draw.index_address) +
+                            static_cast<std::uint64_t>(i) * 4U;
+                        if (!read_dword(address, value)) return false;
+                        draw.indices.push_back(value & 0x00FFFFFFU);
+                    }
+                } else {
+                    std::uint32_t cached_word = 0;
+                    std::uint64_t cached_address = 0;
+                    bool cache_valid = false;
+                    for (std::uint32_t i = 0; i < draw.index_count; ++i) {
+                        const auto address =
+                            static_cast<std::uint64_t>(draw.index_address) +
+                            static_cast<std::uint64_t>(i / 2U) * 4U;
+                        if (!cache_valid || address != cached_address) {
+                            if (!read_dword(address, cached_word)) return false;
+                            cached_address = address;
+                            cache_valid = true;
+                        }
+                        draw.indices.push_back((i & 1U) == 0U
+                            ? (cached_word >> 16U) & 0xFFFFU
+                            : cached_word & 0xFFFFU);
+                    }
+                }
+                draw.indices_available = true;
+            }
+        } else if (draw.source_select == 2U) {
+            draw.indices_available = true;
+            try {
+                draw.indices.reserve(draw.index_count);
+                for (std::uint32_t i = 0; i < draw.index_count; ++i)
+                    draw.indices.push_back(i);
+            } catch (...) {
+                return false;
+            }
+        } else if (draw.source_select == 1U) {
+            // Immediate-mode payload requires a distinct vertex-data decoder.
+            // Preserve the submission metadata without treating it as DMA.
+            draw.indices_available = false;
+        } else {
+            return false;
+        }
+
+        last_draw_ = std::move(draw);
+        ++draw_count_;
+        return true;
+    }
+
     // Type-0 packets write consecutive MMIO registers. The register file is
     // intentionally a bounded software model; device-specific side effects
     // are added only when their Xenos register semantics are implemented.
