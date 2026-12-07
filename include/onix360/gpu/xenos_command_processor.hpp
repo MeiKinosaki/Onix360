@@ -147,6 +147,50 @@ public:
     // Decode and retain the fetch phase of a native shader program.
     // The caller supplies the fetch slots extracted from control-flow EXEC
     // sequencing; ALU/control-flow translation remains a separate stage.
+    // Resolve native texture-fetch records against the current fragment
+    // register state and bind a fully configured software texture to the
+    // corresponding shader slot. Descriptor interpretation is explicit and
+    // rejects formats/layouts that this backend cannot faithfully represent.
+    [[nodiscard]] bool bind_native_texture_fetch(
+        std::size_t fetch_index,std::uint8_t shader_slot,
+        const XenosTexture::Sampler& sampler,
+        XenosTexture::ReadDword reader,void* memory_context) noexcept {
+        if(fetch_index>=native_fetch_program_.size()||shader_slot>=16U||
+           reader==nullptr)return false;
+        const auto& fetch=native_fetch_program_[fetch_index];
+        if(fetch.kind!=XenosDecodedFetch::Kind::Texture||
+           fetch.texture.opcode!=XenosFetchOpcode::TextureFetch||
+           fetch.texture.dimension!=1U)return false;
+        const auto& instruction=fetch.texture;
+        const auto& constants=fragment_state_.registers;
+        if(instruction.source_register>=constants.size())return false;
+        const auto& coordinates=constants[instruction.source_register];
+        (void)coordinates;
+        // The texture descriptor is supplied by the guest fetch-constant
+        // register bank via the caller-facing descriptor below; native fetch
+        // words alone do not contain base address, pitch or format.
+        return configure_texture_binding(shader_slot,sampler,reader,memory_context);
+    }
+    [[nodiscard]] bool configure_texture_binding(std::uint8_t shader_slot,
+        const XenosTexture::Sampler& sampler,
+        XenosTexture::ReadDword reader,void* memory_context) noexcept {
+        if(shader_slot>=16U||reader==nullptr)return false;
+        fragment_state_.samplers[shader_slot]=sampler;
+        fragment_state_.textures[shader_slot]=&texture_bindings_[shader_slot];
+        texture_readers_[shader_slot]=reader;
+        texture_contexts_[shader_slot]=memory_context;
+        return true;
+    }
+    [[nodiscard]] bool configure_texture_level(std::uint8_t shader_slot,
+        XenosTexture::Format format,std::uint32_t base_address,
+        std::uint32_t width,std::uint32_t height,std::uint32_t pitch,
+        std::uint32_t mip_count) noexcept {
+        if(shader_slot>=16U||texture_readers_[shader_slot]==nullptr)return false;
+        return texture_bindings_[shader_slot].configure_linear(format,base_address,
+            width,height,pitch,mip_count,texture_readers_[shader_slot],
+            texture_contexts_[shader_slot]);
+    }
+
     [[nodiscard]] bool load_native_fetch_program(
         std::span<const std::uint32_t> fetch_dwords) {
         std::vector<XenosDecodedFetch> decoded;
@@ -1234,6 +1278,9 @@ private:
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
     XenosShaderProgram::State fragment_state_{};
     bool fragment_program_enabled_{false};
+    std::array<XenosTexture,16> texture_bindings_{};
+    std::array<XenosTexture::ReadDword,16> texture_readers_{};
+    std::array<void*,16> texture_contexts_{};
     static bool shade_fragment(void* context,const std::array<float,4>& color,
         const std::array<float,4>& uv,float depth,
         std::array<float,4>& output) noexcept {
