@@ -22,6 +22,9 @@ enum class VertexElementFormat : std::uint8_t {
     Float16x4,
     UNorm8x4,
     SNorm16x2,
+    UNorm16x2,
+    Float32x1,
+    SNorm8x4,
 };
 
 struct VertexElement {
@@ -171,6 +174,92 @@ public:
                (channel(color[1]) << 8U) | channel(color[2]);
     }
 
+    struct NativeVertexFetchInstruction {
+        std::uint32_t opcode{0}, source_register{0}, destination_register{0};
+        std::uint32_t fetch_constant_index{0}, prefetch_count{0};
+        std::uint32_t destination_swizzle{0}, format{0};
+        std::uint32_t component_signed{0}, number_format{0}, signed_fraction_mode{0};
+        std::int32_t exponent_adjust{0}, stride_dwords{0}, offset_dwords{0};
+        bool source_relative{false}, destination_relative{false};
+        bool index_rounded{false}, mini_fetch{false}, predicated{false};
+        bool predicate_condition{false};
+    };
+
+    // Decode the three-DWORD VFETCH instruction layout used by Xenos shaders.
+    [[nodiscard]] static bool decode_native_vfetch(
+        const std::array<std::uint32_t,3>& words,
+        NativeVertexFetchInstruction& output) noexcept {
+        NativeVertexFetchInstruction v{};
+        v.opcode = words[0] & 0x1FU;
+        v.source_register = (words[0] >> 5U) & 0x3FU;
+        v.source_relative = ((words[0] >> 11U) & 1U) != 0U;
+        v.destination_register = (words[0] >> 12U) & 0x3FU;
+        v.destination_relative = ((words[0] >> 18U) & 1U) != 0U;
+        if (((words[0] >> 19U) & 1U) == 0U) return false;
+        v.fetch_constant_index = (((words[0] >> 20U) & 0x1FU) * 3U) +
+                                 ((words[0] >> 25U) & 0x3U);
+        v.prefetch_count = ((words[0] >> 27U) & 0x7U) + 1U;
+        v.destination_swizzle = words[1] & 0xFFFU;
+        v.component_signed = (words[1] >> 12U) & 1U;
+        v.number_format = (words[1] >> 13U) & 1U;
+        v.signed_fraction_mode = (words[1] >> 14U) & 1U;
+        v.index_rounded = ((words[1] >> 15U) & 1U) != 0U;
+        v.format = (words[1] >> 16U) & 0x3FU;
+        v.exponent_adjust = static_cast<std::int32_t>(words[1] >> 24U);
+        if ((v.exponent_adjust & 0x20) != 0) v.exponent_adjust -= 0x40;
+        v.mini_fetch = ((words[1] >> 30U) & 1U) != 0U;
+        v.predicated = ((words[1] >> 31U) & 1U) != 0U;
+        v.stride_dwords = static_cast<std::int32_t>(words[2] & 0xFFU);
+        v.offset_dwords = static_cast<std::int32_t>((words[2] >> 8U) & 0x7FFFFFU);
+        if ((v.offset_dwords & 0x400000) != 0) v.offset_dwords -= 0x800000;
+        v.predicate_condition = (words[2] >> 31U) != 0U;
+        if (v.fetch_constant_index >= 96U || v.format == 0U ||
+            v.stride_dwords < 0 || (v.predicated && v.predicate_condition))
+            return false;
+        output = v;
+        return true;
+    }
+
+    [[nodiscard]] static bool native_fetch_address(
+        std::uint32_t fetch_base, std::uint32_t fetch_size_bytes,
+        const NativeVertexFetchInstruction& instruction,
+        std::uint32_t vertex_index, std::uint32_t& address) noexcept {
+        if (instruction.mini_fetch || instruction.stride_dwords <= 0 ||
+            fetch_size_bytes == 0U) return false;
+        const std::int64_t relative =
+            static_cast<std::int64_t>(instruction.stride_dwords) * 4 *
+                vertex_index +
+            static_cast<std::int64_t>(instruction.offset_dwords) * 4;
+        const std::int64_t start = static_cast<std::int64_t>(fetch_base) + relative;
+        const std::int64_t end = static_cast<std::int64_t>(fetch_base) +
+                                 fetch_size_bytes;
+        if (start < fetch_base || start + 4 > end || start > UINT32_MAX)
+            return false;
+        address = static_cast<std::uint32_t>(start);
+        return true;
+    }
+
+    [[nodiscard]] static bool native_format_element(
+        const NativeVertexFetchInstruction& v, std::uint16_t stream,
+        std::uint16_t offset, VertexElement& element) noexcept {
+        VertexElementFormat format{};
+        switch (v.format) {
+            case 6U: format = v.component_signed ? VertexElementFormat::SNorm8x4
+                                                 : VertexElementFormat::UNorm8x4; break;
+            case 25U: format = v.component_signed ? VertexElementFormat::SNorm16x2
+                                                  : VertexElementFormat::UNorm16x2; break;
+            case 31U: format = VertexElementFormat::Float16x2; break;
+            case 32U: format = VertexElementFormat::Float16x4; break;
+            case 36U: format = VertexElementFormat::Float32x1; break;
+            case 37U: format = VertexElementFormat::Float32x2; break;
+            case 38U: format = VertexElementFormat::Float32x4; break;
+            case 57U: format = VertexElementFormat::Float32x3; break;
+            default: return false;
+        }
+        element = VertexElement{stream, offset, format};
+        return true;
+    }
+
 private:
     [[nodiscard]] static constexpr std::uint32_t element_size(
         VertexElementFormat format) noexcept {
@@ -181,7 +270,10 @@ private:
             case VertexElementFormat::Float16x2: return 4U;
             case VertexElementFormat::Float16x4: return 8U;
             case VertexElementFormat::UNorm8x4: return 4U;
-            case VertexElementFormat::SNorm16x2: return 4U;
+            case VertexElementFormat::SNorm16x2:
+            case VertexElementFormat::UNorm16x2: return 4U;
+            case VertexElementFormat::Float32x1: return 4U;
+            case VertexElementFormat::SNorm8x4: return 4U;
         }
         return 0U;
     }
@@ -280,13 +372,32 @@ private:
                 for (std::size_t i=0;i<4U;++i) out[i] = bytes[i] / 255.0F;
                 return true;
             case VertexElementFormat::SNorm16x2:
+            case VertexElementFormat::UNorm16x2:
                 for (std::size_t i=0;i<2U;++i) {
                     const auto raw = static_cast<std::uint16_t>(
                         (static_cast<std::uint16_t>(bytes[i*2]) << 8U) |
                         bytes[i*2+1]);
-                    const auto signed_value = std::bit_cast<std::int16_t>(raw);
-                    out[i] = signed_value == (std::numeric_limits<std::int16_t>::min)()
-                        ? -1.0F : static_cast<float>(signed_value) / 32767.0F;
+                    if (format == VertexElementFormat::UNorm16x2)
+                        out[i] = static_cast<float>(raw) / 65535.0F;
+                    else {
+                        const auto signed_value = std::bit_cast<std::int16_t>(raw);
+                        out[i] = signed_value == (std::numeric_limits<std::int16_t>::min)()
+                            ? -1.0F : static_cast<float>(signed_value) / 32767.0F;
+                    }
+                }
+                return true;
+            case VertexElementFormat::Float32x1: {
+                const std::uint32_t bits =
+                    (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) | bytes[3];
+                out[0] = std::bit_cast<float>(bits);
+                return std::isfinite(out[0]);
+            }
+            case VertexElementFormat::SNorm8x4:
+                for (std::size_t i=0;i<4U;++i) {
+                    const auto v = std::bit_cast<std::int8_t>(bytes[i]);
+                    out[i] = v == -128 ? -1.0F : static_cast<float>(v) / 127.0F;
                 }
                 return true;
         }
