@@ -310,6 +310,85 @@ public:
         return true;
     }
 
+    // Translate EXEC blocks and lexically nested native loops. Loop counts
+    // are supplied by the caller after resolving the guest loop-constant bank;
+    // the translator never guesses a hardware loop count from LOOP_START bits.
+    // Conditional execution, calls and jumps remain rejected in this subset.
+    [[nodiscard]] static bool translate_control_flow_with_loops(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::span<const std::uint16_t> resolved_loop_counts,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        if (!decode_control_flow_stream(control_dwords, native) ||
+            native.empty() || alu_slot_count == 0U || alu_slot_count > 65536U ||
+            resolved_loop_counts.empty())
+            return false;
+        using Flow = XenosShaderProgram::FlowOpcode;
+        struct OpenLoop { std::size_t begin_index; std::uint32_t id; };
+        std::vector<OpenLoop> loops;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        translated.reserve(native.size() * 8U + 1U);
+        bool terminated = false;
+        for (const auto& instruction : native) {
+            if (terminated) {
+                if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                    instruction.opcode == XenosControlFlowOpcode::Alloc)
+                    continue;
+                return false;
+            }
+            if (instruction.opcode == XenosControlFlowOpcode::Nop ||
+                instruction.opcode == XenosControlFlowOpcode::Alloc)
+                continue;
+            if (instruction.opcode == XenosControlFlowOpcode::Exec ||
+                instruction.opcode == XenosControlFlowOpcode::ExecEnd) {
+                if (instruction.address > alu_slot_count ||
+                    static_cast<std::uint64_t>(instruction.count) + 1U >
+                        alu_slot_count - instruction.address)
+                    return false;
+                for (std::uint32_t n = 0; n <= instruction.count; ++n) {
+                    XenosShaderProgram::FlowInstruction op{};
+                    op.opcode = Flow::Alu;
+                    op.alu_index = instruction.address + n;
+                    translated.push_back(op);
+                }
+                if (instruction.opcode == XenosControlFlowOpcode::ExecEnd) {
+                    if (!loops.empty()) return false;
+                    XenosShaderProgram::FlowInstruction end{};
+                    end.opcode = Flow::End;
+                    translated.push_back(end);
+                    terminated = true;
+                }
+            } else if (instruction.opcode == XenosControlFlowOpcode::LoopStart) {
+                if (instruction.loop_id >= resolved_loop_counts.size() ||
+                    resolved_loop_counts[instruction.loop_id] == 0U ||
+                    loops.size() >= 16U)
+                    return false;
+                XenosShaderProgram::FlowInstruction begin{};
+                begin.opcode = Flow::LoopBegin;
+                begin.loop_count = resolved_loop_counts[instruction.loop_id];
+                const auto index = translated.size();
+                translated.push_back(begin);
+                loops.push_back({index, instruction.loop_id});
+            } else if (instruction.opcode == XenosControlFlowOpcode::LoopEnd) {
+                if (loops.empty() || loops.back().id != instruction.loop_id)
+                    return false;
+                XenosShaderProgram::FlowInstruction end{};
+                end.opcode = Flow::LoopEnd;
+                translated.push_back(end);
+                translated[loops.back().begin_index].target =
+                    static_cast<std::uint32_t>(translated.size());
+                loops.pop_back();
+            } else {
+                return false;
+            }
+            if (translated.size() > 65536U) return false;
+        }
+        if (!terminated || !loops.empty() || translated.empty()) return false;
+        output = std::move(translated);
+        return true;
+    }
+
     [[nodiscard]] static bool translate_conditional_predicate(
         const XenosNativeControlFlow& native,
         std::uint32_t resolved_skip_target,
