@@ -2,9 +2,18 @@
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.23b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.24b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
+
+## Marco v1.0.24b — validação do intervalo físico completo dos vertex streams
+
+- Progresso registrado: **84%** (de 83% para 84%).
+- `XenosVertexPipeline::valid` agora rejeita streams com zero vértices, stride inválido ou intervalo físico que ultrapasse o espaço de endereçamento de 32 bits.
+- O cálculo do fim do buffer usa aritmética de 64 bits antes de qualquer fetch, prevenindo overflow de endereço no acesso aos atributos.
+- Commit: `526802e35d9b9d03c2970c7bdf7155db02fdb0d0`.
+- **Validação pendente:** CI deste commit ainda não confirmada; não há novo pacote portátil aprovado.
+- **Limite:** validação de intervalos do vertex stream não significa suporte geral aos shaders Xenos nem comprova execução de jogos comerciais.
 
 ## Marco v1.0.23b — validação do intervalo real de vertex fetch
 
