@@ -33,8 +33,8 @@ public:
         std::uint8_t write_mask{0x0F};
     };
     enum class FlowOpcode : std::uint8_t {
-        Alu, BranchZero, BranchNonZero, Jump, Call, Return,
-        LoopBegin, LoopEnd, End
+        Alu, BranchZero, BranchNonZero, BranchBoolFalse, BranchBoolTrue,
+        Jump, Call, Return, LoopBegin, LoopEnd, End
     };
     struct FlowInstruction {
         FlowOpcode opcode{FlowOpcode::End};
@@ -43,6 +43,7 @@ public:
         std::uint8_t predicate_register{};
         std::uint8_t predicate_component{};
         std::uint16_t loop_count{};
+        std::uint8_t predicate_bool_index{};
     };
     struct FlowState {
         std::uint32_t pc{};
@@ -58,6 +59,7 @@ public:
     struct State {
         std::array<Vec4,128> registers{};
         std::array<Vec4,256> constants{};
+        std::array<bool,256> bool_constants{};
         std::array<const XenosTexture*,16> textures{};
         std::array<XenosTexture::Sampler,16> samplers{};
         std::uint32_t instruction_pointer{0};
@@ -97,6 +99,15 @@ public:
                 if(!std::isfinite(value))return false;
                 const bool zero=value==0.0F;
                 const bool take=op.opcode==FlowOpcode::BranchZero?zero:!zero;
+                flow_state.pc=take?op.target:current+1U;
+                break;
+            }
+            case FlowOpcode::BranchBoolFalse:
+            case FlowOpcode::BranchBoolTrue: {
+                if(op.predicate_bool_index>=state.bool_constants.size()||
+                   op.target>=flow.size())return false;
+                const bool value=state.bool_constants[op.predicate_bool_index];
+                const bool take=op.opcode==FlowOpcode::BranchBoolTrue?value:!value;
                 flow_state.pc=take?op.target:current+1U;
                 break;
             }
