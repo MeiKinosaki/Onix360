@@ -169,6 +169,66 @@ int main() {
     check(!texture_gpu.execute_packet(texture_packet),
           "rejects texture packet with inconsistent pixel payload");
 
+    // Retail PM4_DRAW_INDX_2: DMA source, 16-bit big-endian guest indices.
+    XenosCommandProcessor indexed_gpu;
+    const std::array<std::uint32_t, 2> index_memory{
+        0x00010002U, 0x00030000U};
+    const auto read_index_memory = [&index_memory](std::uint64_t address,
+                                                   std::uint32_t& value) noexcept {
+        if ((address & 3U) != 0U || address / 4U >= index_memory.size())
+            return false;
+        value = index_memory[static_cast<std::size_t>(address / 4U)];
+        return true;
+    };
+    const std::uint32_t indexed_initiator =
+        (3U << 16U) | (1U << 11U) | (0U << 6U) | 4U;
+    const std::array<std::uint32_t, 4> draw_indx_2{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_initiator, 0U, 3U};
+    check(indexed_gpu.execute_stream(draw_indx_2, read_index_memory),
+          "decodes native DRAW_INDX_2 DMA submission");
+    check(indexed_gpu.draw_count() == 1U &&
+          indexed_gpu.last_draw().indexed &&
+          indexed_gpu.last_draw().indices_available &&
+          indexed_gpu.last_draw().primitive_type == 4U &&
+          indexed_gpu.last_draw().index_count == 3U &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "fetches 16-bit indices from guest physical memory");
+
+    // DRAW_INDX has a leading visualization-query token before the initiator.
+    const std::array<std::uint32_t, 5> draw_indx{
+        (3U << 30U) | (3U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_opcode << 8U),
+        0U, indexed_initiator, 0U, 3U};
+    check(indexed_gpu.execute_stream(draw_indx, read_index_memory) &&
+          indexed_gpu.draw_count() == 2U &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "decodes DRAW_INDX visualization token and indexed payload");
+
+    auto indexed_snapshot = indexed_gpu.capture_snapshot();
+    XenosCommandProcessor indexed_restored;
+    check(indexed_restored.restore_snapshot(indexed_snapshot) &&
+          indexed_restored.draw_count() == 2U &&
+          indexed_restored.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "preserves decoded indexed draw state in GPU snapshots");
+    indexed_snapshot.last_draw.indices.push_back(4U);
+    check(!indexed_restored.restore_snapshot(indexed_snapshot),
+          "rejects inconsistent indexed draw snapshot data");
+
+    const std::array<std::uint32_t, 4> malformed_index_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_initiator, 0U, 2U};
+    const auto draw_count_before_bad_packet = indexed_gpu.draw_count();
+    check(!indexed_gpu.execute_stream(malformed_index_draw,
+                                      read_index_memory) &&
+          indexed_gpu.draw_count() == draw_count_before_bad_packet,
+          "rejects indexed draw whose DMA range cannot hold requested indices");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
