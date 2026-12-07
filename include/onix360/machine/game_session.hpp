@@ -561,10 +561,36 @@ private:
             boot_stack_size = validated->has_default_stack_size()
                 ? validated->default_stack_size() : fallback_guest_stack_size;
         boot_stack_size = (boot_stack_size + 0xFFFU) & ~0xFFFU;
+        // Reserve a free high virtual range for the boot stack. Do not assume
+        // 0x70000000 is unused: retail XEX images may install additional
+        // mappings/BAT windows there. Probe the complete stack span before
+        // asking KernelRuntime to allocate physical backing.
+        constexpr std::uint32_t stack_search_begin = 0x70000000U;
+        constexpr std::uint32_t stack_search_end = 0x7F000000U;
+        constexpr std::uint32_t stack_search_step = 0x10000U;
+        std::optional<std::uint32_t> boot_stack_virtual_base;
+        for (std::uint32_t candidate = stack_search_begin;
+             candidate <= stack_search_end - boot_stack_size;
+             candidate += stack_search_step) {
+            bool available = true;
+            for (std::uint32_t offset = 0; offset < boot_stack_size;
+                 offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)) {
+                if (core_.address_space.has_page_mapping(
+                        static_cast<std::uint64_t>(candidate) + offset)) {
+                    available = false;
+                    break;
+                }
+            }
+            if (available) {
+                boot_stack_virtual_base = candidate;
+                break;
+            }
+        }
         // Register the XEX entry context as the initial guest thread with a
         // real mapped stack and a 16-byte aligned r1 before scheduling starts.
-        if (!kernel_runtime_.adopt_current_guest_thread_with_stack(
-                core_.state, boot_stack_size, 0x70000000U,
+        if (!boot_stack_virtual_base ||
+            !kernel_runtime_.adopt_current_guest_thread_with_stack(
+                core_.state, boot_stack_size, *boot_stack_virtual_base,
                 exit_thunk_guest)) {
             stop();
             status_ = Status::LaunchFailed;
