@@ -49,6 +49,7 @@ public:
         std::uint32_t budget{65536};
         std::array<std::uint32_t,32> call_stack{};
         std::array<std::uint32_t,16> loop_start{};
+        std::array<std::uint32_t,16> loop_end{};
         std::array<std::uint32_t,16> loop_remaining{};
         std::uint8_t call_depth{};
         std::uint8_t loop_depth{};
@@ -117,16 +118,24 @@ public:
                 if(op.loop_count==0U||op.target<=current||
                    op.target>flow.size()||
                    flow_state.loop_depth>=flow_state.loop_start.size())return false;
+                // target is the first instruction after the loop. Preserve it
+                // per nesting level so LOOP_END exits the correct lexical block.
                 flow_state.loop_start[flow_state.loop_depth]=current+1U;
+                flow_state.loop_end[flow_state.loop_depth]=op.target;
                 flow_state.loop_remaining[flow_state.loop_depth]=op.loop_count;
                 ++flow_state.loop_depth;
                 ++flow_state.pc;
                 break;
             case FlowOpcode::LoopEnd:
                 if(flow_state.loop_depth==0U)return false;
+                if(flow_state.loop_remaining[flow_state.loop_depth-1U]==0U ||
+                   flow_state.loop_end[flow_state.loop_depth-1U]>flow.size())return false;
                 if(--flow_state.loop_remaining[flow_state.loop_depth-1U]!=0U)
                     flow_state.pc=flow_state.loop_start[flow_state.loop_depth-1U];
-                else {--flow_state.loop_depth;++flow_state.pc;}
+                else {
+                    flow_state.pc=flow_state.loop_end[flow_state.loop_depth-1U];
+                    --flow_state.loop_depth;
+                }
                 break;
             case FlowOpcode::End:
                 flow_state.ended=true;
