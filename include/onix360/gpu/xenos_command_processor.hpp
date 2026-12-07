@@ -347,20 +347,32 @@ public:
             return false;
         for (std::size_t i = 0; i + 2U < last_draw_.triangle_indices.size(); i += 3U) {
             GuestVertex guest[3]{};
-            ClipVertex clip[3]{};
-            std::array<float,3> screen[3]{};
+            std::array<ClipVertex,3> clip{};
             for (std::size_t v = 0; v < 3U; ++v) {
                 if (!XenosVertexPipeline::fetch(vertex_layout_,
                         last_draw_.triangle_indices[i + v], physical_read_,
                         physical_read_context_, guest[v]) ||
-                    !XenosVertexPipeline::transform(vertex_layout_, guest[v], clip[v]) ||
-                    !XenosVertexPipeline::to_screen(vertex_layout_, clip[v], screen[v]))
+                    !XenosVertexPipeline::transform(vertex_layout_, guest[v], clip[v]))
                     return false;
             }
-            if (!framebuffer_.draw_triangle_interpolated(
-                    screen[0], screen[1], screen[2],
-                    clip[0].color, clip[1].color, clip[2].color))
+            std::array<ClipVertex,9> clipped{};
+            std::size_t clipped_count=0U;
+            if(!XenosVertexPipeline::clip_triangle(clip,clipped,clipped_count))
                 return false;
+            if(clipped_count<3U)continue;
+            for(std::size_t v=1U;v+1U<clipped_count;++v){
+                std::array<float,3> screen[3]{};
+                const ClipVertex triangle[3]{
+                    clipped[0],clipped[v],clipped[v+1U]};
+                for(std::size_t k=0;k<3U;++k)
+                    if(!XenosVertexPipeline::to_screen(
+                        vertex_layout_,triangle[k],screen[k]))
+                        return false;
+                if(!framebuffer_.draw_triangle_interpolated(
+                    screen[0],screen[1],screen[2],
+                    triangle[0].color,triangle[1].color,triangle[2].color))
+                    return false;
+            }
         }
         return true;
     }
