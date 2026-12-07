@@ -29,6 +29,28 @@ public:
         bool negate_a{false}, negate_b{false}, saturate{false};
         std::uint8_t write_mask{0x0F};
     };
+    enum class FlowOpcode : std::uint8_t {
+        Alu, BranchZero, BranchNonZero, Jump, Call, Return,
+        LoopBegin, LoopEnd, End
+    };
+    struct FlowInstruction {
+        FlowOpcode opcode{FlowOpcode::End};
+        std::uint32_t target{};
+        std::uint32_t alu_index{};
+        std::uint8_t predicate_register{};
+        std::uint8_t predicate_component{};
+        std::uint16_t loop_count{};
+    };
+    struct FlowState {
+        std::uint32_t pc{};
+        std::uint32_t budget{65536};
+        std::array<std::uint32_t,32> call_stack{};
+        std::array<std::uint32_t,16> loop_start{};
+        std::array<std::uint32_t,16> loop_remaining{};
+        std::uint8_t call_depth{};
+        std::uint8_t loop_depth{};
+        bool ended{false};
+    };
     struct State {
         std::array<Vec4,128> registers{};
         std::array<Vec4,256> constants{};
@@ -37,6 +59,81 @@ public:
         std::uint32_t instruction_pointer{0};
         std::uint32_t instruction_budget{4096};
     };
+    // Executes translated control-flow blocks while sharing the same
+    // vector register file, constants, texture bindings and instruction budget.
+    // The translator must preserve native EXEC/loop/call ordering when building
+    // this stream; this is the runtime, not a raw 96-bit microcode decoder.
+    [[nodiscard]] static bool execute_control_flow(
+        std::span<const FlowInstruction> flow,
+        std::span<const Instruction> alu, State& state,
+        FlowState& flow_state, std::uint32_t maximum_steps=65536U) noexcept {
+        if(flow.empty()||maximum_steps==0U||maximum_steps>1048576U||
+           flow_state.pc>=flow.size()||flow_state.ended)return false;
+        const auto budget=(std::min)(maximum_steps,flow_state.budget);
+        if(budget==0U)return false;
+        for(std::uint32_t step=0;step<budget;++step){
+            if(flow_state.pc>=flow.size())return false;
+            const auto current=flow_state.pc;
+            const auto& op=flow[current];
+            switch(op.opcode){
+            case FlowOpcode::Alu:
+                if(op.alu_index>=alu.size() ||
+                   !execute(alu,state,op.alu_index,1U))return false;
+                ++flow_state.pc;
+                break;
+            case FlowOpcode::BranchZero:
+            case FlowOpcode::BranchNonZero: {
+                if(op.predicate_register>=state.registers.size()||
+                   op.predicate_component>=4U||op.target>=flow.size())return false;
+                const float value=state.registers[op.predicate_register]
+                    [op.predicate_component];
+                if(!std::isfinite(value))return false;
+                const bool zero=value==0.0F;
+                const bool take=op.opcode==FlowOpcode::BranchZero?zero:!zero;
+                flow_state.pc=take?op.target:current+1U;
+                break;
+            }
+            case FlowOpcode::Jump:
+                if(op.target>=flow.size())return false;
+                flow_state.pc=op.target;
+                break;
+            case FlowOpcode::Call:
+                if(op.target>=flow.size()||
+                   flow_state.call_depth>=flow_state.call_stack.size())return false;
+                flow_state.call_stack[flow_state.call_depth++]=current+1U;
+                flow_state.pc=op.target;
+                break;
+            case FlowOpcode::Return:
+                if(flow_state.call_depth==0U)return false;
+                flow_state.pc=flow_state.call_stack[--flow_state.call_depth];
+                break;
+            case FlowOpcode::LoopBegin:
+                if(op.loop_count==0U||op.target<=current||
+                   op.target>flow.size()||
+                   flow_state.loop_depth>=flow_state.loop_start.size())return false;
+                flow_state.loop_start[flow_state.loop_depth]=current+1U;
+                flow_state.loop_remaining[flow_state.loop_depth]=op.loop_count;
+                ++flow_state.loop_depth;
+                ++flow_state.pc;
+                break;
+            case FlowOpcode::LoopEnd:
+                if(flow_state.loop_depth==0U)return false;
+                if(--flow_state.loop_remaining[flow_state.loop_depth-1U]!=0U)
+                    flow_state.pc=flow_state.loop_start[flow_state.loop_depth-1U];
+                else {--flow_state.loop_depth;++flow_state.pc;}
+                break;
+            case FlowOpcode::End:
+                flow_state.ended=true;
+                flow_state.budget-=step+1U;
+                return true;
+            default:return false;
+            }
+            if(flow_state.pc>=flow.size())return false;
+        }
+        flow_state.budget-=budget;
+        return false;
+    }
+
     [[nodiscard]] static bool execute(std::span<const Instruction> code,
         State& state,std::uint32_t entry,std::uint32_t count) noexcept {
         if(code.empty()||entry>=code.size()||count==0U||
