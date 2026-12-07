@@ -240,6 +240,17 @@ public:
         std::uint32_t initial_count, std::uint32_t maximum_count) {
         return synchronization_.create_semaphore(initial_count, maximum_count);
     }
+    [[nodiscard]] WaitResult wait_guest_semaphore_object(
+        std::uint32_t semaphore_id, cpu::XenonThreadState& live) {
+        const auto current = threads_.current_id();
+        if (!current) return WaitResult::InvalidObject;
+        const auto result = synchronization_.wait_semaphore(semaphore_id, *current);
+        if (result == WaitResult::Blocked && !threads_.block_current(live)) {
+            synchronization_.cancel_thread(*current);
+            return WaitResult::InvalidObject;
+        }
+        return result;
+    }
     [[nodiscard]] WaitResult wait_guest_event(
         std::uint32_t event_id, cpu::XenonThreadState& live) {
         const auto current = threads_.current_id();
@@ -338,6 +349,36 @@ public:
         if (!released) return false;
         for (const auto id : *released)
             if (!threads_.unblock(id)) return false; // preflight makes this unreachable
+        return true;
+    }
+
+    // Guest semaphore object ABI. The guest object stores only an opaque
+    // emulator-owned ID; it never contains a host pointer or host handle.
+    [[nodiscard]] bool register_guest_semaphore_exports(
+        std::uint16_t first_service, std::uint32_t first_thunk,
+        memory::PhysicalMemory& ram) {
+        if (first_service > 0x7FFDU || first_thunk == 0 ||
+            (first_thunk & 3U) != 0 || thread_ram_ != &ram ||
+            !thread_address_space_) return false;
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,2> exports{{
+            {0x0074U, first_service}, {0x0088U,
+                static_cast<std::uint16_t>(first_service + 1U)}}};
+        for (const auto& item : exports)
+            if (services_.contains(item.second) || context_services_.contains(item.second) ||
+                imports_.has_export("xboxkrnl.exe", item.first)) return false;
+        if (!register_context_function_export("xboxkrnl.exe", 0x0074U,
+                exports[0].second, first_thunk,
+                &KernelRuntime::guest_initialize_semaphore_service, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x0088U,
+                exports[1].second, first_thunk + 0x10U,
+                &KernelRuntime::guest_release_semaphore_service, this, ram)) {
+            for (const auto& item : exports) {
+                context_services_.erase(item.second);
+                services_.erase(item.second);
+                export_services_.erase(make_export_key("xboxkrnl.exe", item.first));
+            }
+            return false;
+        }
         return true;
     }
 
@@ -845,6 +886,61 @@ private:
             state.gpr[3] = 0xC0000008U; // STATUS_INVALID_HANDLE
             return;
         }
+    }
+
+    static void guest_initialize_semaphore_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto address = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto initial = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto maximum = static_cast<std::uint32_t>(state.gpr[5]);
+        if (address == 0U || (address & 3U) != 0U ||
+            maximum == 0U || initial > maximum ||
+            !self.thread_ram_ || !self.thread_address_space_ ||
+            self.thread_address_space_->translate_range(address, 8U,
+                memory::Access::Write, *self.thread_ram_).result != memory::MemoryResult::Ok ||
+            self.guest_semaphore_objects_.contains(address)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        const auto semaphore = self.create_guest_semaphore(initial, maximum);
+        if (!semaphore) { state.gpr[3] = 0xC0000017U; return; }
+        if (!self.write_guest_u32(address, *semaphore) ||
+            !self.write_guest_u32(address + 4U, maximum)) {
+            (void)self.close_guest_semaphore(*semaphore);
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        self.guest_semaphore_objects_.emplace(address, *semaphore);
+        state.gpr[3] = 0U;
+    }
+
+    static void guest_release_semaphore_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto address = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto adjustment = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto found = self.guest_semaphore_objects_.find(address);
+        if (found == self.guest_semaphore_objects_.end() || adjustment == 0U) {
+            state.gpr[3] = 0xC0000008U;
+            return;
+        }
+        std::uint32_t previous = 0;
+        if (state.gpr[5] != 0U &&
+            !self.read_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous)) {
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        if (!self.release_guest_semaphore(found->second, adjustment)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        if (state.gpr[5] != 0U &&
+            !self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous)) {
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        state.gpr[3] = previous;
     }
 
     [[nodiscard]] static std::optional<std::uint32_t>
@@ -1682,6 +1778,7 @@ private:
     std::optional<std::uint16_t> guest_thread_create_service_{};
     std::map<std::uint32_t, GuestThreadStack> guest_thread_stacks_;
     std::map<std::uint32_t, std::uint32_t> guest_event_objects_;
+    std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects_;
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
     storage::GuestFileSystem guest_files_{};
