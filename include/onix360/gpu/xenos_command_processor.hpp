@@ -136,6 +136,36 @@ public:
         return framebuffer_.restore_snapshot(snapshot.framebuffer);
     }
 
+    // Execute a guest-provided primary/secondary command stream with
+    // access to physical memory for indirect buffers and WAIT_REG_MEM.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream,
+                                      ReadDword&& read_dword) noexcept {
+        std::size_t cursor = 0;
+        std::size_t total_indirect_dwords = 0;
+        while (cursor < stream.size()) {
+            Pm4PacketView packet{};
+            if (decode_one(stream, cursor, packet) != Pm4DecodeResult::Ok)
+                return false;
+            if (packet.type == Pm4PacketType::Type3 &&
+                (packet.opcode == native_pm4_indirect_buffer_opcode ||
+                 packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                if (!execute_indirect_buffer(packet, read_dword, 0U,
+                                             total_indirect_dwords))
+                    return false;
+            } else if (packet.type == Pm4PacketType::Type3 &&
+                       packet.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto result =
+                    evaluate_wait_reg_mem(packet, read_dword, matched);
+                if (result != WaitResult::Satisfied || !matched) return false;
+            } else if (!execute_packet(packet)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
     // Register values are stored as host integers; guest accesses are big-endian.
     static constexpr std::uint32_t mmio_base = 0x7FC80000U;
