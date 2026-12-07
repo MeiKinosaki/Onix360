@@ -1,4 +1,14 @@
 # Onix360
+## Marco v1.0.35b — instalação de vertex control-flow com BOOL constants da memória guest
+
+- Progresso global registrado: **95%** (de 94% para 95%); índice de andamento do projeto, não percentual de compatibilidade.
+- Adicionada `GameSession::install_vertex_control_flow_from_guest_memory`, uma operação de sessão que copia o estado inicial do shader, carrega as constantes BOOL pelo endereço virtual guest (usando a tradução e leitura implementadas anteriormente) e instala o fluxo/ALU IR no `core_.gpu`.
+- O banco BOOL carregado passa a fazer parte do estado inicial copiado para o vertex shader que será executado nos draws seguintes pelo Xenos command processor.
+- A operação falha sem instalar o programa se a sessão não estiver ativa ou se a leitura/tradução da memória falhar; o setter do processador mantém a validação dos limites de fluxo/ALU e dos registradores de entrada/saída.
+- Commit de código: `fbf86ee74e4460103f3844a41f858516ec480063`.
+- **Limite técnico:** `flow` e `alu` ainda precisam ser fornecidos como IR previamente traduzido. A rotina não decodifica o microcódigo nativo de controle Xenos, não descobre automaticamente a base BOOL e não é invocada automaticamente por pacotes PM4 de jogos.
+- **Validação:** nenhum teste ou build executado nesta rodada; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+
 ## Marco v1.0.34b — resolução de endereço virtual para constantes BOOL Xenos
 
 - Progresso global registrado: **94%** (de 93% para 94%); índice de andamento do projeto, não percentual de compatibilidade.
