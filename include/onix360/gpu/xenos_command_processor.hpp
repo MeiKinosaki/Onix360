@@ -136,6 +136,10 @@ public:
         bool indexed{false};
         bool indices_available{false};
         std::vector<std::uint32_t> indices;
+        // Primitive assembly output consumed by the vertex/shader pipeline.
+        // Each triangle is stored as three indices in submission order.
+        bool triangles_available{false};
+        std::vector<std::uint32_t> triangle_indices;
     };
     struct Snapshot {
         std::vector<std::uint32_t> registers;
@@ -151,9 +155,12 @@ public:
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
             snapshot.last_draw.indices.size() > 65535U ||
+            snapshot.last_draw.triangle_indices.size() > 196605U ||
             snapshot.last_draw.index_count > 65535U ||
             (snapshot.last_draw.indices_available &&
-             snapshot.last_draw.indices.size() != snapshot.last_draw.index_count))
+             snapshot.last_draw.indices.size() != snapshot.last_draw.index_count) ||
+            (snapshot.last_draw.triangles_available &&
+             (snapshot.last_draw.triangle_indices.size() % 3U) != 0U))
             return false;
         XenosFramebuffer validated_framebuffer;
         if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
@@ -540,6 +547,46 @@ public:
             return false;
         }
 
+        // Assemble the common native triangle topologies once the DMA or
+        // auto-index stream has been decoded. This preserves winding and
+        // strip parity for the downstream vertex-fetch/raster stages.
+        if (draw.indices_available) {
+            const auto& indices = draw.indices;
+            try {
+                if (draw.primitive_type == 0x04U) { // TRIANGLE_LIST
+                    if ((indices.size() % 3U) != 0U) return false;
+                    draw.triangle_indices = indices;
+                    draw.triangles_available = true;
+                } else if (draw.primitive_type == 0x05U) { // TRIANGLE_FAN
+                    if (indices.size() >= 3U) {
+                        draw.triangle_indices.reserve((indices.size() - 2U) * 3U);
+                        for (std::size_t i = 1; i + 1U < indices.size(); ++i) {
+                            draw.triangle_indices.push_back(indices[0]);
+                            draw.triangle_indices.push_back(indices[i]);
+                            draw.triangle_indices.push_back(indices[i + 1U]);
+                        }
+                    }
+                    draw.triangles_available = true;
+                } else if (draw.primitive_type == 0x06U) { // TRIANGLE_STRIP
+                    if (indices.size() >= 3U) {
+                        draw.triangle_indices.reserve((indices.size() - 2U) * 3U);
+                        for (std::size_t i = 0; i + 2U < indices.size(); ++i) {
+                            if ((i & 1U) == 0U) {
+                                draw.triangle_indices.push_back(indices[i]);
+                                draw.triangle_indices.push_back(indices[i + 1U]);
+                            } else {
+                                draw.triangle_indices.push_back(indices[i + 1U]);
+                                draw.triangle_indices.push_back(indices[i]);
+                            }
+                            draw.triangle_indices.push_back(indices[i + 2U]);
+                        }
+                    }
+                    draw.triangles_available = true;
+                }
+            } catch (...) {
+                return false;
+            }
+        }
         last_draw_ = std::move(draw);
         ++draw_count_;
         return true;
