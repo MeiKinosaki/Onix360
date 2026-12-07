@@ -727,6 +727,47 @@ public:
         return result;
     }
 
+    // Runs several bounded Xenon quanta as one frontend frame. Each quantum
+    // passes through run_batch(), so guest thread scheduling, virtual timers,
+    // Xenos ring consumption and fault propagation remain active between
+    // slices. The hard batch cap prevents a frontend call from monopolizing
+    // the host thread if a title never yields or reaches a wait.
+    [[nodiscard]] XenonCore::RunBatchResult run_frame(
+        std::size_t max_batches = 4U,
+        std::size_t instruction_budget_per_batch = kDefaultInstructionBudget) noexcept {
+        XenonCore::RunBatchResult frame{};
+        if(status_!=Status::Running||!ram_||max_batches==0U||
+           max_batches>256U||instruction_budget_per_batch==0U){
+            frame.stop_reason=RunResult::Paused;
+            return frame;
+        }
+        bool completed_all_batches=true;
+        for(std::size_t batch_index=0;batch_index<max_batches;++batch_index){
+            const auto batch=run_batch(instruction_budget_per_batch);
+            frame.instructions_executed+=batch.instructions_executed;
+            frame.stop_reason=batch.stop_reason;
+            frame.instruction_limit_reached=batch.instruction_limit_reached;
+            frame.guest_pc=batch.guest_pc;
+            frame.instruction_pc=batch.instruction_pc;
+            frame.fault_address=batch.fault_address;
+            frame.instruction_word=batch.instruction_word;
+            frame.exception_vector=batch.exception_vector;
+            frame.gpu_command_fault=frame.gpu_command_fault||batch.gpu_command_fault;
+            if(batch.gpu_command_fault||batch.stop_reason!=RunResult::Executed||
+               batch.instructions_executed==0U){
+                completed_all_batches=false;
+                break;
+            }
+        }
+        // Reaching the frame's batch cap is a normal bounded continuation,
+        // not a guest halt. The frontend can request the next frame immediately.
+        if(completed_all_batches){
+            frame.stop_reason=RunResult::Executed;
+            frame.instruction_limit_reached=true;
+        }
+        return frame;
+    }
+
     [[nodiscard]] bool save_state(const std::filesystem::path& path,
                                   std::string* error = nullptr) const {
         if (status_ != Status::Running || !ram_) {
