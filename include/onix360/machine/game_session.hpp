@@ -464,6 +464,10 @@ private:
         } else if (!kernel_runtime_.register_kernel_heap_tagged_export(
                        *kernel_heap_, 0x0064U, 0x00006000U, *ram_)) {
             result.failure_stage = 4U;
+        } else if (!kernel_runtime_.register_kernel_thread_exports(
+                       *kernel_heap_, 0x0060U, 0x0061U, create_thread_stub_physical,
+                       exit_thunk_guest, *ram_, core_.address_space)) {
+            result.failure_stage = 5U;
         } else if (core_.address_space.map_page(
                        delay_execution_stub_physical, delay_execution_stub_physical, 7U) != memory::MemoryResult::Ok) {
             result.failure_stage = 6U;
