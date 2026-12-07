@@ -342,6 +342,7 @@ public:
         return configure_vertex_layout(decoded);
     }
     [[nodiscard]] bool render_last_draw() noexcept {
+        if (!blend_state_supported_) return false;
         if (!vertex_layout_valid_ || physical_read_ == nullptr ||
             !last_draw_.triangles_available ||
             last_draw_.triangle_indices.empty())
@@ -979,6 +980,24 @@ public:
                                       std::uint32_t value) noexcept {
         if (index >= registers_.size()) return false;
         registers_[index] = value;
+        // RB_BLENDCONTROL0 (Xenos register 0x2201). Decode the common
+        // straight-alpha source-over mode; unsupported equations are retained
+        // in the register bank but never silently approximated as this mode.
+        if (index == 0x2201U) {
+            constexpr std::uint32_t kBlendControlDisabled = 0x00010001U;
+            constexpr std::uint32_t kSourceAlphaOver =
+                0x05040504U; // src-alpha / inv-src-alpha, ADD, RGB + alpha.
+            if (value == kBlendControlDisabled) {
+                framebuffer_.set_alpha_blending(false);
+                blend_state_supported_ = true;
+            } else if (value == kSourceAlphaOver) {
+                framebuffer_.set_alpha_blending(true);
+                blend_state_supported_ = true;
+            } else {
+                framebuffer_.set_alpha_blending(false);
+                blend_state_supported_ = false;
+            }
+        }
         if (index < 0x0578U || index > 0x057FU) return true;
         const auto scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
         const auto mask = registers_[0x01DCU];
@@ -1133,6 +1152,7 @@ private:
     PhysicalRead physical_read_{nullptr};
     void* physical_read_context_{nullptr};
     bool wait_pending_{false};
+    bool blend_state_supported_{true};
     XenosFramebuffer framebuffer_{};
 };
 
