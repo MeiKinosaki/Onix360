@@ -202,11 +202,36 @@ public:
             output[i]=registers_[static_cast<std::size_t>(first)+i];
         return true;
     }
+    struct VertexFetchConstant {
+        std::uint32_t type{0};
+        std::uint32_t address_dwords{0};
+        std::uint32_t endian{0};
+        std::uint32_t size_words{0};
+        [[nodiscard]] bool is_vertex_buffer() const noexcept { return type == 3U; }
+        [[nodiscard]] std::uint64_t byte_address() const noexcept {
+            return static_cast<std::uint64_t>(address_dwords) * 4U;
+        }
+        [[nodiscard]] std::uint64_t byte_size() const noexcept {
+            return static_cast<std::uint64_t>(size_words) * 4U;
+        }
+    };
     [[nodiscard]] bool read_vertex_fetch_constant(std::uint32_t index,
-        std::array<std::uint32_t,6>& output) const noexcept {
+        VertexFetchConstant& output) const noexcept {
         if (index >= 96U) return false;
-        const auto first=static_cast<std::uint16_t>(0x4800U+index*6U);
-        return read_register_range(first, output);
+        // Xenos vertex fetch constants are exactly two DWORDs, not six.
+        // DWORD0: type[1:0], physical address in DWORDs[31:2].
+        // DWORD1: endian[1:0], size in DWORDs[25:2].
+        std::array<std::uint32_t,2> words{};
+        const auto first=static_cast<std::uint16_t>(0x4800U+index*2U);
+        if (!read_register_range(first, words)) return false;
+        VertexFetchConstant decoded{};
+        decoded.type = words[0] & 0x3U;
+        decoded.address_dwords = words[0] >> 2U;
+        decoded.endian = words[1] & 0x3U;
+        decoded.size_words = (words[1] >> 2U) & 0x00FFFFFFU;
+        if (decoded.type == 3U && decoded.size_words == 0U) return false;
+        output = decoded;
+        return true;
     }
     [[nodiscard]] bool read_alu_constant(std::uint32_t index,
         std::array<std::uint32_t,4>& output) const noexcept {
