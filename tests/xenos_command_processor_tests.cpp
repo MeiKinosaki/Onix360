@@ -201,7 +201,7 @@ int main() {
     // A 32-bit index stream still reports the complete DWORD range, not
     // merely the number of index elements multiplied by a guessed stride.
     const std::uint32_t indexed_32_initiator =
-        (2U << 16U) | (1U << 11U) | 4U;
+        (2U << 16U) | (1U << 11U) | 1U;
     const std::array<std::uint32_t, 4> draw_indx_32{
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
