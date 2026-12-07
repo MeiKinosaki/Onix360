@@ -8,6 +8,7 @@
 #include <utility>
 #include "onix360/gpu/xenos_framebuffer.hpp"
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
+#include "onix360/gpu/xenos_microcode.hpp"
 
 namespace onix360::gpu {
 
@@ -123,6 +124,25 @@ public:
             std::bit_cast<float>(p[0]), std::bit_cast<float>(p[1]),
             std::bit_cast<float>(p[2]), std::bit_cast<float>(p[3]),
             std::bit_cast<float>(p[4]), std::bit_cast<float>(p[5]), p[6]);
+    }
+    // Decode and retain the fetch phase of a native shader program.
+    // The caller supplies the fetch slots extracted from control-flow EXEC
+    // sequencing; ALU/control-flow translation remains a separate stage.
+    [[nodiscard]] bool load_native_fetch_program(
+        std::span<const std::uint32_t> fetch_dwords) {
+        std::vector<XenosDecodedFetch> decoded;
+        if(!XenosMicrocodeFetchDecoder::decode_fetch_stream(fetch_dwords,decoded))
+            return false;
+        native_fetch_program_=std::move(decoded);
+        return true;
+    }
+    [[nodiscard]] std::span<const XenosDecodedFetch>
+    native_fetch_program() const noexcept { return native_fetch_program_; }
+    [[nodiscard]] std::size_t native_texture_fetch_count() const noexcept {
+        std::size_t count=0U;
+        for(const auto& instruction:native_fetch_program_)
+            if(instruction.kind==XenosDecodedFetch::Kind::Texture)++count;
+        return count;
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
     [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
@@ -1188,6 +1208,7 @@ private:
     void* physical_read_context_{nullptr};
     bool wait_pending_{false};
     bool blend_state_supported_{true};
+    std::vector<XenosDecodedFetch> native_fetch_program_{};
     XenosFramebuffer framebuffer_{};
 };
 
