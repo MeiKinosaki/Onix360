@@ -29,7 +29,7 @@ struct Snapshot {
 };
 class StateFile {
 public:
- static constexpr std::uint32_t kVersion=7;
+ static constexpr std::uint32_t kVersion=8;
  static constexpr std::uint32_t kMaxAddressMappings=1U<<20U;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
@@ -80,11 +80,14 @@ public:
    const auto& k=*snapshot.kernel;
    kernel::KernelRuntime kernel_validator;if(!kernel_validator.restore_snapshot(k))return fail(error,"invalid kernel runtime snapshot");
    const auto& sch=k.threads;
-   if(sch.capacity>65536U||sch.threads.size()>sch.capacity||sch.ready_order.size()>sch.threads.size()||k.synchronization.events.size()>65536U||k.synchronization.semaphores.size()>65536U)return fail(error,"kernel snapshot exceeds safety limits");
+   if(sch.capacity>65536U||sch.threads.size()>sch.capacity||sch.ready_order.size()>sch.threads.size()||sch.timed_waiters.size()>sch.threads.size()||k.synchronization.events.size()>65536U||k.synchronization.semaphores.size()>65536U)return fail(error,"kernel snapshot exceeds safety limits");
    put64(payload,sch.capacity);put32(payload,sch.next_id);put32(payload,static_cast<std::uint32_t>(sch.threads.size()));
    for(const auto& t:sch.threads){put32(payload,t.id);put8(payload,t.priority);put8(payload,static_cast<std::uint8_t>(t.status));put_thread_state(payload,t.context);}
    put32(payload,static_cast<std::uint32_t>(sch.ready_order.size()));for(auto id:sch.ready_order)put32(payload,id);
    put8(payload,sch.current.has_value());if(sch.current)put32(payload,*sch.current);
+    put32(payload,static_cast<std::uint32_t>(sch.timed_waiters.size()));
+    for(const auto& [deadline,id]:sch.timed_waiters){put64(payload,deadline);put32(payload,id);}
+    put64(payload,sch.virtual_time_100ns);put64(payload,sch.cycle_remainder);
    const auto& sync=k.synchronization;put32(payload,sync.next_id);
    put32(payload,static_cast<std::uint32_t>(sync.events.size()));
    for(const auto& e:sync.events){if(e.waiters.size()+e.granted_waiters.size()>sch.threads.size())return fail(error,"too many event waiters");put32(payload,e.id);put8(payload,e.manual_reset);put8(payload,e.signaled);put32(payload,static_cast<std::uint32_t>(e.waiters.size()));for(auto id:e.waiters)put32(payload,id);put32(payload,static_cast<std::uint32_t>(e.granted_waiters.size()));for(auto id:e.granted_waiters)put32(payload,id);}
@@ -186,6 +189,7 @@ public:
     sch.threads.reserve(count);for(std::uint32_t i=0;i<count;++i){if(p+6U>payload.size())return fail(error,"truncated scheduler thread");kernel::KernelThread t;t.id=get32(payload,p);t.priority=get8(payload,p);t.status=static_cast<kernel::ThreadStatus>(get8(payload,p));if(!get_thread_state(payload,p,t.context,version>=6U))return fail(error,"truncated guest thread context");sch.threads.push_back(std::move(t));}
     if(p+4U>payload.size())return fail(error,"truncated ready queue");const auto ready=get32(payload,p);if(ready>count||static_cast<std::uint64_t>(ready)*4ULL>payload.size()-p)return fail(error,"invalid ready queue size");for(std::uint32_t i=0;i<ready;++i)sch.ready_order.push_back(get32(payload,p));
     if(p>=payload.size())return fail(error,"truncated current thread flag");if(get8(payload,p)){if(p+4U>payload.size())return fail(error,"truncated current thread");sch.current=get32(payload,p);}
+     if(version>=8U){if(p+4U>payload.size())return fail(error,"truncated timed-wait count");const auto timers=get32(payload,p);if(timers>count||static_cast<std::uint64_t>(timers)*12ULL>payload.size()-p)return fail(error,"invalid timed-wait count");for(std::uint32_t i=0;i<timers;++i){const auto deadline=get64(payload,p);const auto id=get32(payload,p);sch.timed_waiters.emplace_back(deadline,id);}if(p+16U>payload.size())return fail(error,"truncated virtual clock");sch.virtual_time_100ns=get64(payload,p);sch.cycle_remainder=get64(payload,p);}
     if(p+8U>payload.size())return fail(error,"truncated synchronization snapshot");auto& sync=k.synchronization;sync.next_id=get32(payload,p);
     const auto events=get32(payload,p);if(events>65536U)return fail(error,"too many kernel events");
     for(std::uint32_t i=0;i<events;++i){if(p+10U>payload.size())return fail(error,"truncated event");kernel::KernelSynchronization::EventSnapshot e;e.id=get32(payload,p);e.manual_reset=get8(payload,p)!=0;e.signaled=get8(payload,p)!=0;const auto waiters=get32(payload,p);if(waiters>count||static_cast<std::uint64_t>(waiters)*4ULL>payload.size()-p)return fail(error,"invalid event waiter count");for(std::uint32_t n=0;n<waiters;++n)e.waiters.push_back(get32(payload,p));if(version>=7U){if(p+4U>payload.size())return fail(error,"truncated event granted-waiter count");const auto granted=get32(payload,p);if(granted>count-waiters||static_cast<std::uint64_t>(granted)*4ULL>payload.size()-p)return fail(error,"invalid event granted-waiter count");for(std::uint32_t n=0;n<granted;++n)e.granted_waiters.push_back(get32(payload,p));}sync.events.push_back(std::move(e));}
