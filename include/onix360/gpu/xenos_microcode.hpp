@@ -168,6 +168,67 @@ public:
         output=std::move(decoded);return true;
     }
 
+    // Translate the native control-flow records only when their execution
+    // order is unambiguous in the currently supported straight-line subset.
+    // EXEC/EXEC_END address the decoded vector-ALU slot stream. Conditional
+    // execution, calls, loops and allocation remain rejected until their
+    // predicate/stack and fetch-allocation semantics are represented.
+    [[nodiscard]] static bool translate_control_flow_stream(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        if(!decode_control_flow_stream(control_dwords,native)||
+           native.empty()||alu_slot_count==0U||alu_slot_count>65536U)
+            return false;
+        using Flow=XenosShaderProgram::FlowOpcode;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        translated.reserve(native.size()*2U+1U);
+        bool terminated=false;
+        for(const auto& instruction:native){
+            if(terminated){
+                if(instruction.opcode==XenosControlFlowOpcode::Nop)continue;
+                return false;
+            }
+            switch(instruction.opcode){
+            case XenosControlFlowOpcode::Nop:
+            case XenosControlFlowOpcode::Alloc:
+                // ALLOC metadata does not alter the currently modeled IR
+                // register allocation. It is accepted only as metadata.
+                break;
+            case XenosControlFlowOpcode::Exec:
+            case XenosControlFlowOpcode::ExecEnd: {
+                const std::uint64_t first=instruction.address;
+                const std::uint64_t count=
+                    static_cast<std::uint64_t>(instruction.count)+1U;
+                if(first>alu_slot_count||count>alu_slot_count-first)
+                    return false;
+                for(std::uint64_t slot=first;slot<first+count;++slot){
+                    XenosShaderProgram::FlowInstruction op{};
+                    op.opcode=Flow::Alu;
+                    op.alu_index=static_cast<std::uint32_t>(slot);
+                    translated.push_back(op);
+                }
+                if(instruction.opcode==XenosControlFlowOpcode::ExecEnd){
+                    XenosShaderProgram::FlowInstruction end{};
+                    end.opcode=Flow::End;
+                    translated.push_back(end);
+                    terminated=true;
+                }
+                break;
+            }
+            default:
+                // Never flatten conditional/call/loop instructions into a
+                // linear stream: doing so would execute the wrong guest path.
+                return false;
+            }
+            if(translated.size()>65536U)return false;
+        }
+        if(!terminated)return false;
+        output=std::move(translated);
+        return true;
+    }
+
     [[nodiscard]] static bool translate_texture_fetch(
         const XenosTextureFetchInstruction& native,
         XenosShaderProgram::Instruction& output) noexcept {
