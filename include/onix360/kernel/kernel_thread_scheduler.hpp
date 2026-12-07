@@ -282,6 +282,69 @@ public:
         return timed_waiters_.begin()->first;
     }
 
+    // One Xenon guest instruction advances the deterministic virtual clock by
+    // one cycle-equivalent. At 3.2 GHz, 320 such ticks equal one 100 ns unit.
+    [[nodiscard]] std::vector<std::uint32_t> advance_guest_instructions(
+        std::uint64_t instructions) noexcept {
+        constexpr std::uint64_t ticks_per_100ns = 320U;
+        if (instructions > std::numeric_limits<std::uint64_t>::max() - cycle_remainder_)
+            instructions = std::numeric_limits<std::uint64_t>::max() - cycle_remainder_;
+        const auto accumulated = cycle_remainder_ + instructions;
+        const auto elapsed = accumulated / ticks_per_100ns;
+        cycle_remainder_ = accumulated % ticks_per_100ns;
+        if (elapsed > std::numeric_limits<std::uint64_t>::max() - virtual_time_100ns_)
+            virtual_time_100ns_ = std::numeric_limits<std::uint64_t>::max();
+        else
+            virtual_time_100ns_ += elapsed;
+        return expire_timers(virtual_time_100ns_);
+    }
+
+    [[nodiscard]] std::uint64_t virtual_time_100ns() const noexcept {
+        return virtual_time_100ns_;
+    }
+
+    [[nodiscard]] std::optional<std::uint64_t> relative_deadline(
+        std::int64_t relative_100ns) const noexcept {
+        if (relative_100ns >= 0) return std::nullopt;
+        const auto duration = static_cast<std::uint64_t>(-(relative_100ns + 1)) + 1U;
+        if (duration > std::numeric_limits<std::uint64_t>::max() - virtual_time_100ns_)
+            return std::nullopt;
+        return virtual_time_100ns_ + duration;
+    }
+
+    [[nodiscard]] bool wake_timed_or_blocked(std::uint32_t id,
+                                              std::uint64_t status) noexcept {
+        const auto thread = threads_.find(id);
+        if (thread == threads_.end() || thread->second.status != ThreadStatus::Blocked)
+            return false;
+        (void)cancel_timer(id);
+        thread->second.context.gpr[3] = status;
+        return unblock(id);
+    }
+
+    [[nodiscard]] bool block_current_until(
+        cpu::XenonThreadState& live_context, std::uint64_t deadline_100ns,
+        std::uint64_t timeout_status = 0x00000102U) noexcept {
+        if (deadline_100ns == 0 || !current_) return false;
+        const auto id = *current_;
+        auto it = threads_.find(id);
+        if (it == threads_.end() || it->second.status != ThreadStatus::Running)
+            return false;
+        it->second.context = live_context;
+        it->second.context.gpr[3] = timeout_status;
+        it->second.status = ThreadStatus::Blocked;
+        current_.reset();
+        try {
+            timed_waiters_.emplace(deadline_100ns, id);
+        } catch (...) {
+            it->second.status = ThreadStatus::Running;
+            current_ = id;
+            return false;
+        }
+        (void)schedule(live_context);
+        return true;
+    }
+
     // Suspend a runnable thread without destroying its architectural context.
     // Suspending the current thread performs an immediate cooperative handoff.
     [[nodiscard]] bool suspend(std::uint32_t id,
@@ -387,6 +450,8 @@ private:
     std::map<std::uint32_t, KernelThread> threads_;
     std::deque<std::uint32_t> ready_;
     std::multimap<std::uint64_t, std::uint32_t> timed_waiters_;
+    std::uint64_t virtual_time_100ns_{};
+    std::uint64_t cycle_remainder_{};
     std::optional<std::uint32_t> current_;
 };
 
