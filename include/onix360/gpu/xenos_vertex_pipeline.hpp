@@ -98,8 +98,14 @@ public:
             if (e.stream >= layout.streams.size()) return false;
             const auto& s = layout.streams[e.stream];
             const auto bytes = element_size(e.format);
-            if (s.stride == 0U || bytes == 0U || s.endian > 3U ||
-                static_cast<std::uint32_t>(e.offset) + bytes > s.stride)
+            const auto stream_span =
+                static_cast<std::uint64_t>(s.stride) * s.vertex_count;
+            const auto stream_end =
+                static_cast<std::uint64_t>(s.guest_address) + stream_span;
+            if (s.stride == 0U || s.vertex_count == 0U || bytes == 0U ||
+                s.endian > 3U ||
+                static_cast<std::uint32_t>(e.offset) + bytes > s.stride ||
+                stream_span == 0U || stream_end > (std::uint64_t{1} << 32U))
                 return false;
         }
         if (layout.position_element >= layout.element_count) return false;
