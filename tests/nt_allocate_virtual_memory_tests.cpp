@@ -202,8 +202,8 @@ int main() {
     query_executable.gpr[0] = 30; query_executable.gpr[3] = base + 0x1000U;
     query_executable.gpr[4] = 0x21020U;
     check(runtime.dispatch(query_executable) && query_executable.gpr[3] == 0U &&
-          get_be32(ram, 0x8028U) == 0x20U && get_be32(ram, 0x8034U) == 0x20U,
-          "NtQueryVirtualMemory reports PAGE_EXECUTE_READ for allocation and page protection");
+          get_be32(ram, 0x8028U) == 0x04U && get_be32(ram, 0x8034U) == 0x40U,
+          "NtQueryVirtualMemory preserves original allocation protection and reports current PAGE_EXECUTE_READWRITE protection");
     put_be32(ram, 0x8000, base + 0x1000U);
     put_be32(ram, 0x8004, 0x1000U);
     cpu::XenonThreadState protect_restore{};
