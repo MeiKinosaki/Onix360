@@ -26,6 +26,44 @@ int main() {
           "core fetches and executes instruction from guest RAM");
     check(core.state.gpr[3] == 42 && core.state.pc == 0x104,
           "core updates GPR and PC after instruction execution");
+    // Virtual page execute permissions must reach the same fetch callback
+    // used by XenonCore, not merely pass an AddressSpace translation check.
+    memory::PhysicalMemory execute_ram(0x8000);
+    memory::AddressSpace execute_space;
+    cpu::XenonThreadState execute_state{};
+    execute_state.reset(0x1000U);
+    check(execute_space.map_page(0x1000U, 0x2000U,
+              static_cast<std::uint8_t>(memory::Access::Read) |
+              static_cast<std::uint8_t>(memory::Access::Execute)) ==
+              memory::MemoryResult::Ok,
+          "map guest code page with read and execute permissions");
+    const std::array<std::uint8_t,4> execute_addi{0x38,0x60,0x00,0x2A};
+    check(execute_ram.write(0x2000U, execute_addi) == memory::MemoryResult::Ok,
+          "write instruction bytes to executable physical backing");
+    cpu::AddressSpaceMemoryBus execute_bus{
+        &execute_space, &execute_ram, &execute_state, nullptr};
+    auto execute_callbacks = execute_bus.callbacks();
+    std::array<std::uint8_t,4> fetched_instruction{};
+    check(execute_callbacks.fetch(execute_callbacks.context, 0x1000U,
+              fetched_instruction) && fetched_instruction == execute_addi,
+          "Xenon instruction fetch callback reads an executable virtual page");
+    std::uint8_t previous_permissions = 0U;
+    check(execute_space.protect_range(0x1000U, memory::PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(memory::Access::Read), previous_permissions) &&
+          previous_permissions == 5U &&
+          !execute_callbacks.fetch(execute_callbacks.context, 0x1000U,
+              fetched_instruction),
+          "removing virtual execute permission blocks Xenon instruction fetch");
+    check(execute_space.protect_range(0x1000U, memory::PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(memory::Access::Execute), previous_permissions) &&
+          previous_permissions == 1U &&
+          execute_callbacks.fetch(execute_callbacks.context, 0x1000U,
+              fetched_instruction),
+          "execute-only virtual page permits fetch while denying data read");
+    check(!execute_callbacks.read(execute_callbacks.context, 0x1000U,
+              std::span<std::uint8_t>(fetched_instruction.data(), 1U)),
+          "execute-only virtual page rejects ordinary data reads");
+
     memory::PhysicalMemory privilege_ram(0x4000);
     const std::uint32_t mfmsr_r3 = (31U << 26U) | (3U << 21U) | (83U << 1U);
     const std::array<std::uint8_t,4> mfmsr_bytes{
