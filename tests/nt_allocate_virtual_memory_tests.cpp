@@ -128,6 +128,26 @@ int main() {
           address_space.translate_range(base, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
           "NtProtectVirtualMemory makes only the requested page read-only and reports old protection");
+    // Invalid output aliases and unaligned pointers must be rejected
+    // before any page permission is changed.
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState aliased_protect{};
+    aliased_protect.gpr[0] = 29; aliased_protect.gpr[3] = 0x21000U;
+    aliased_protect.gpr[4] = 0x21000U; aliased_protect.gpr[5] = 0x02U;
+    aliased_protect.gpr[6] = 0x21008U;
+    check(runtime.dispatch(aliased_protect) && aliased_protect.gpr[3] == 0xC000000DU &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::Ok,
+          "NtProtectVirtualMemory rejects aliased in/out pointers without changing permissions");
+    cpu::XenonThreadState unaligned_protect{};
+    unaligned_protect.gpr[0] = 29; unaligned_protect.gpr[3] = 0x21001U;
+    unaligned_protect.gpr[4] = 0x21004U; unaligned_protect.gpr[5] = 0x02U;
+    unaligned_protect.gpr[6] = 0x21008U;
+    check(runtime.dispatch(unaligned_protect) && unaligned_protect.gpr[3] == 0xC000000DU &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::Ok,
+          "NtProtectVirtualMemory rejects unaligned output pointers before mutation");
     // NtQueryVirtualMemory reports the page-level protection run after the
     // preceding read-only transition, using the retail 7-ULONG structure.
     check(runtime.register_nt_query_virtual_memory_export(
