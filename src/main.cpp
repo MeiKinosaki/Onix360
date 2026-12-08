@@ -68,7 +68,7 @@ int run_application(std::filesystem::path executable) {
 }
 
 #if defined(_WIN32)
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     std::wstring module_path(32768, L' ');
     const DWORD module_length = GetModuleFileNameW(
         GetModuleHandleW(nullptr), module_path.data(),
