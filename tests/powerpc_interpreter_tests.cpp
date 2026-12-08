@@ -2798,6 +2798,61 @@ int main() {
           s.gpr[3] == UINT64_MAX && (s.xer & test_xer_ca) == 0U,
           "SUBFZE without carry-in produces negative one and clears CA");
 
+    // OE forms must set OV on signed overflow, keep SO sticky, and clear
+    // OV without clearing an already-set SO when the next operation fits.
+    constexpr std::uint64_t test_xer_ov = std::uint64_t{1} << 30U;
+    constexpr std::uint64_t test_xer_so = std::uint64_t{1} << 31U;
+    s.reset(0x6570U);
+    s.gpr[4] = 0x7FFFFFFFFFFFFFFFULL;
+    s.gpr[5] = 0U;
+    check(execute(s, x_form(3, 4, 5, 650)) == StepResult::Executed &&
+          s.gpr[3] == 0x7FFFFFFFFFFFFFFFULL &&
+          (s.xer & (test_xer_ov | test_xer_so)) == 0U,
+          "ADDEO clears OV and preserves clear SO when no signed overflow occurs");
+    s.reset(0x6580U);
+    s.gpr[4] = 0x7FFFFFFFFFFFFFFFULL;
+    s.gpr[5] = 0U;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 5, 650)) == StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000000ULL &&
+          (s.xer & (test_xer_ov | test_xer_so)) == (test_xer_ov | test_xer_so),
+          "ADDEO detects signed overflow caused by carry-in");
+    s.reset(0x6590U);
+    s.gpr[4] = 7U;
+    s.gpr[5] = 8U;
+    s.xer = test_xer_so | test_xer_ov;
+    check(execute(s, x_form(3, 4, 5, 650)) == StepResult::Executed &&
+          s.gpr[3] == 15U && (s.xer & test_xer_ov) == 0U &&
+          (s.xer & test_xer_so) != 0U,
+          "ADDEO clears OV after a fitting result but preserves sticky SO");
+    s.reset(0x65A0U);
+    s.gpr[4] = 0x8000000000000000ULL;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 0, 714)) == StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000001ULL &&
+          (s.xer & test_xer_ov) == 0U,
+          "ADDZEO does not report overflow for a negative operand plus one");
+    s.reset(0x65B0U);
+    s.gpr[4] = 0x7FFFFFFFFFFFFFFFULL;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 0, 714)) == StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000000ULL &&
+          (s.xer & (test_xer_ov | test_xer_so)) == (test_xer_ov | test_xer_so),
+          "ADDZEO reports signed overflow at the positive boundary");
+    s.reset(0x65C0U);
+    s.gpr[4] = 0x8000000000000000ULL;
+    s.xer = 0U;
+    check(execute(s, x_form(3, 4, 0, 712)) == StepResult::Executed &&
+          s.gpr[3] == 0x7FFFFFFFFFFFFFFFULL &&
+          (s.xer & (test_xer_ov | test_xer_so)) == (test_xer_ov | test_xer_so),
+          "SUBFZEO reports signed overflow for INT64_MIN complement minus one");
+    s.reset(0x65D0U);
+    s.gpr[4] = 0x7FFFFFFFFFFFFFFFULL;
+    s.xer = 0U;
+    check(execute(s, x_form(3, 4, 0, 712)) == StepResult::Executed &&
+          s.gpr[3] == 0x8000000000000000ULL &&
+          (s.xer & test_xer_ov) == 0U,
+          "SUBFZEO avoids signed overflow when complemented operand crosses to INT64_MIN");
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
