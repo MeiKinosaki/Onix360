@@ -2189,6 +2189,47 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             break;
         }
+        case 10: case 522: { // addc: RT = RA + RB; XER[CA] receives the unsigned carry-out.
+            const std::uint64_t lhs = state.gpr[d.ra];
+            const std::uint64_t rhs = state.gpr[d.rb];
+            result = lhs + rhs;
+            constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
+            constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+            constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+            const bool carry = result < lhs;
+            state.xer = carry ? (state.xer | xer_ca) : (state.xer & ~xer_ca);
+            if (d.xo == 522U) {
+                const bool overflow = ((~(lhs ^ rhs) & (lhs ^ result)) >> 63U) != 0;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
+        case 8: case 520: { // subfc: RT = RB - RA; XER[CA] is set when no borrow occurs.
+            const std::uint64_t minuend = state.gpr[d.rb];
+            const std::uint64_t subtrahend = state.gpr[d.ra];
+            const std::uint64_t complemented = ~subtrahend;
+            const std::uint64_t partial = complemented + minuend;
+            const bool carry1 = partial < complemented;
+            result = partial + 1U;
+            const bool carry2 = result < partial;
+            constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
+            constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+            constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+            state.xer = (carry1 || carry2)
+                ? (state.xer | xer_ca) : (state.xer & ~xer_ca);
+            if (d.xo == 520U) {
+                const bool overflow =
+                    (((minuend ^ subtrahend) & (minuend ^ result)) >> 63U) != 0;
+                state.xer = overflow ? (state.xer | xer_ov | xer_so)
+                                     : (state.xer & ~xer_ov);
+            }
+            destination = d.rt;
+            writes_result = true;
+            break;
+        }
         case 138: case 650: { // adde: RA + RB + XER[CA], optional OE.
             const std::uint64_t lhs = state.gpr[d.ra];
             const std::uint64_t rhs = state.gpr[d.rb];
