@@ -61,7 +61,26 @@ if(WIN32)
   target_link_libraries(onix360_cpu INTERFACE xinput9_1_0 winmm d3d11 d3d12 dxgi)
 endif()
 
-add_executable(onix360 src/main.cpp)
+if(WIN32)
+  # Build a GUI-subsystem executable so Windows does not open a console.
+  # Generate and embed a native application icon in the executable.
+  find_program(ONIX360_POWERSHELL NAMES pwsh powershell REQUIRED)
+  execute_process(
+    COMMAND "${ONIX360_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_onix360_icon.ps1"
+            -OutputPath "${CMAKE_CURRENT_BINARY_DIR}/onix360.ico"
+    RESULT_VARIABLE ONIX360_ICON_RESULT
+  )
+  if(NOT ONIX360_ICON_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to generate the Onix360 application icon.")
+  endif()
+  configure_file(resources/onix360.rc.in
+                 "${CMAKE_CURRENT_BINARY_DIR}/onix360.rc" @ONLY)
+  add_executable(onix360 WIN32 src/main.cpp
+                 "${CMAKE_CURRENT_BINARY_DIR}/onix360.rc")
+else()
+  add_executable(onix360 src/main.cpp)
+endif()
 set_target_properties(onix360 PROPERTIES OUTPUT_NAME "Onix360")
 target_link_libraries(onix360 PRIVATE onix360_cpu)
 
