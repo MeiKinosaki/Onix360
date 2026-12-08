@@ -281,6 +281,9 @@ int main() {
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
               memory::MemoryResult::Unmapped,
           "rejects repeated MEM_DECOMMIT without changing reservation ownership");
+    // MEM_RELEASE requires the reservation base, not the last
+    // decommitted subrange returned through BaseAddress.
+    put_be32(ram, 0x8000, base);
     put_be32(ram, 0x8004, 0U);
     cpu::XenonThreadState release{};
     release.gpr[0] = 28; release.gpr[3] = 0x21000U;
