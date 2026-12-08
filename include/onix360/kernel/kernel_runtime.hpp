@@ -805,6 +805,24 @@ public:
         return true;
     }
 
+    // NtProtectVirtualMemory changes access on committed guest pages. The
+    // page-table update is atomic and execute permissions remain unavailable.
+    [[nodiscard]] bool register_nt_protect_virtual_memory_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram, memory::AddressSpace& address_space) {
+        if (!virtual_memory_heap_ || !virtual_memory_service_ ||
+            thread_ram_ != &ram || thread_address_space_ != &address_space ||
+            service_id > 0x7FFFU || services_.contains(service_id) ||
+            context_services_.contains(service_id) ||
+            imports_.has_export("xboxkrnl.exe", 0x00E1U))
+            return false;
+        if (!register_context_function_export("xboxkrnl.exe", 0x00E1U,
+                service_id, guest_thunk,
+                &KernelRuntime::guest_nt_protect_virtual_memory_service, this, ram))
+            return false;
+        return true;
+    }
+
     // Retail titles query the current process type during startup.
     // X_PROCTYPE_USER is the normal executable process context (value 1).
     [[nodiscard]] bool register_ke_get_current_process_type_export(
@@ -2063,6 +2081,85 @@ private:
             fail(status_access_denied); return;
         }
         fail(status_success);
+    }
+
+    static void guest_nt_protect_virtual_memory_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        constexpr std::uint32_t status_success = 0x00000000U;
+        constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
+        constexpr std::uint32_t status_access_denied = 0xC0000022U;
+        constexpr std::uint32_t page_noaccess = 0x01U;
+        constexpr std::uint32_t page_readonly = 0x02U;
+        constexpr std::uint32_t page_readwrite = 0x04U;
+        constexpr std::uint32_t page_execute_mask = 0xF0U;
+        if (!self.thread_ram_ || !self.thread_address_space_ ||
+            state.gpr[7] != 0U || state.gpr[3] == 0U || state.gpr[4] == 0U) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        std::uint32_t requested_base = 0U, requested_size = 0U;
+        if (!self.read_guest_u32(state.gpr[3], requested_base) ||
+            !self.read_guest_u32(state.gpr[4], requested_size) || requested_size == 0U) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto protection = static_cast<std::uint32_t>(state.gpr[5]);
+        if ((protection & page_execute_mask) != 0U) {
+            state.gpr[3] = status_access_denied; return;
+        }
+        std::uint8_t permissions = 0U;
+        if (protection == page_noaccess) permissions = 0U;
+        else if (protection == page_readonly) permissions = 1U;
+        else if (protection == page_readwrite) permissions = 3U;
+        else { state.gpr[3] = status_access_denied; return; }
+
+        constexpr std::uint32_t page = static_cast<std::uint32_t>(memory::AddressSpace::page_size);
+        const auto base = requested_base & ~(page - 1U);
+        const auto offset = requested_base - base;
+        const auto span64 = static_cast<std::uint64_t>(offset) + requested_size;
+        if (span64 > std::numeric_limits<std::uint32_t>::max()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto rounded64 = (span64 + page - 1U) & ~(static_cast<std::uint64_t>(page) - 1U);
+        if (rounded64 == 0U || rounded64 > std::numeric_limits<std::uint32_t>::max() ||
+            static_cast<std::uint64_t>(base) + rounded64 > 0x100000000ULL) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto rounded = static_cast<std::uint32_t>(rounded64);
+        const auto allocation = self.virtual_allocations_.upper_bound(base);
+        if (allocation == self.virtual_allocations_.begin()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto owner = std::prev(allocation);
+        const auto allocation_end = static_cast<std::uint64_t>(owner->first) + owner->second.size;
+        if (base < owner->first || static_cast<std::uint64_t>(base) + rounded > allocation_end) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+
+        const auto overlaps = [base, rounded](std::uint64_t address) {
+            return address < static_cast<std::uint64_t>(base) + rounded &&
+                   address + 4U > base;
+        };
+        const auto old_ptr = static_cast<std::uint32_t>(state.gpr[6]);
+        if (overlaps(state.gpr[3]) || overlaps(state.gpr[4]) ||
+            (old_ptr != 0U && overlaps(old_ptr)) ||
+            !can_write_guest_bytes(state.gpr[3], 4U, *self.thread_address_space_, *self.thread_ram_) ||
+            !can_write_guest_bytes(state.gpr[4], 4U, *self.thread_address_space_, *self.thread_ram_) ||
+            (old_ptr != 0U && !can_write_guest_bytes(
+                old_ptr, 4U, *self.thread_address_space_, *self.thread_ram_))) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        std::uint8_t old_permissions = 0U;
+        if (!self.thread_address_space_->protect_range(base, rounded, permissions, old_permissions)) {
+            state.gpr[3] = status_access_denied; return;
+        }
+        const auto old_protection = old_permissions == 0U ? page_noaccess :
+            old_permissions == 1U ? page_readonly : page_readwrite;
+        if (!self.write_guest_u32(state.gpr[3], base) ||
+            !self.write_guest_u32(state.gpr[4], rounded) ||
+            (old_ptr != 0U && !self.write_guest_u32(old_ptr, old_protection))) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        state.gpr[3] = status_success;
     }
 
     static void guest_nt_free_virtual_memory_service(
