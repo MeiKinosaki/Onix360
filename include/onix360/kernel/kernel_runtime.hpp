@@ -2180,6 +2180,7 @@ private:
         constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
         constexpr std::uint32_t status_access_violation = 0xC0000005U;
         constexpr std::uint32_t mem_commit = 0x00001000U;
+        constexpr std::uint32_t mem_reserve = 0x00002000U;
         constexpr std::uint32_t mem_private = 0x00020000U;
         constexpr std::uint32_t page_noaccess = 0x01U;
         constexpr std::uint32_t page_readonly = 0x02U;
@@ -2188,11 +2189,15 @@ private:
         constexpr std::uint32_t page_execute_read = 0x20U;
         constexpr std::uint32_t page_execute_readwrite = 0x40U;
         constexpr std::uint32_t page_size = static_cast<std::uint32_t>(memory::AddressSpace::page_size);
+        if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
+            !self.thread_address_space_ ||
+            state.gpr[3] > std::numeric_limits<std::uint32_t>::max() ||
+            state.gpr[4] > std::numeric_limits<std::uint32_t>::max()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
         const auto query_address = static_cast<std::uint32_t>(state.gpr[3]);
         const auto output_address = static_cast<std::uint32_t>(state.gpr[4]);
-        if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
-            !self.thread_address_space_ || query_address == 0U || output_address == 0U ||
-            (output_address & 3U) != 0U) {
+        if (query_address == 0U || output_address == 0U || (output_address & 3U) != 0U) {
             state.gpr[3] = status_invalid_parameter; return;
         }
         const auto allocation_it = self.virtual_allocations_.upper_bound(query_address);
@@ -2206,19 +2211,42 @@ private:
             state.gpr[3] = status_invalid_parameter; return;
         }
         const auto page_base = query_address & ~(page_size - 1U);
-        const auto mapping = self.thread_address_space_->query_page_mapping(page_base);
-        if (!mapping) { state.gpr[3] = status_invalid_parameter; return; }
-        const auto permissions = mapping->permissions;
+        const auto page_state = [&self](std::uint64_t address, bool& committed,
+                                         std::uint8_t& permissions) noexcept {
+            const auto mapping = self.thread_address_space_->query_page_mapping(address);
+            if (mapping) {
+                committed = true;
+                permissions = mapping->permissions;
+                return true;
+            }
+            // A BAT mapping may hide the software page-table entry. It is not
+            // safe to report such a page as merely reserved.
+            if (self.thread_address_space_->has_page_mapping(address)) return false;
+            committed = false;
+            permissions = 0U;
+            return true;
+        };
+        bool committed = false;
+        std::uint8_t permissions = 0U;
+        if (!page_state(page_base, committed, permissions)) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
         std::uint64_t region_base = page_base;
         std::uint64_t region_end = static_cast<std::uint64_t>(page_base) + page_size;
         while (region_base > allocation_base) {
-            const auto previous = self.thread_address_space_->query_page_mapping(region_base - page_size);
-            if (!previous || previous->permissions != permissions) break;
+            bool previous_committed = false;
+            std::uint8_t previous_permissions = 0U;
+            if (!page_state(region_base - page_size, previous_committed, previous_permissions) ||
+                previous_committed != committed ||
+                (committed && previous_permissions != permissions)) break;
             region_base -= page_size;
         }
         while (region_end < allocation_end) {
-            const auto next = self.thread_address_space_->query_page_mapping(region_end);
-            if (!next || next->permissions != permissions) break;
+            bool next_committed = false;
+            std::uint8_t next_permissions = 0U;
+            if (!page_state(region_end, next_committed, next_permissions) ||
+                next_committed != committed ||
+                (committed && next_permissions != permissions)) break;
             region_end += page_size;
         }
         const auto to_protection = [](std::uint8_t access) noexcept -> std::uint32_t {
@@ -2235,11 +2263,15 @@ private:
             state.gpr[3] = status_access_violation; return;
         }
         // X_MEMORY_BASIC_INFORMATION is seven big-endian ULONG fields.
+        // A decommitted page remains part of its allocation: report RESERVE,
+        // with no current protection, rather than misreporting it as invalid.
         const std::array<std::uint32_t,7> fields{{
             static_cast<std::uint32_t>(region_base), allocation_base,
             to_protection(owner->second.permissions),
-            static_cast<std::uint32_t>(region_end - region_base), mem_commit,
-            to_protection(permissions), mem_private}};
+            static_cast<std::uint32_t>(region_end - region_base),
+            committed ? mem_commit : mem_reserve,
+            committed ? to_protection(permissions) : 0U,
+            mem_private}};
         std::array<std::uint8_t,28> bytes{};
         for (std::size_t i = 0; i < fields.size(); ++i) {
             bytes[i * 4U] = static_cast<std::uint8_t>(fields[i] >> 24U);
