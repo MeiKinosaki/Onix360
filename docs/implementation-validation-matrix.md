@@ -154,3 +154,60 @@ A partir desta auditoria, o relatório separa: (1) código revisado, (2) build p
 ## Política de promoção
 
 Manter a versão atual até existir um incremento funcional identificado, implementado, coberto por testes e validado pela CI. O progresso global só deve subir quando a evidência justificar o avanço. O PR #1 já foi integrado em 08/12/2026. Não declarar compatibilidade comercial sem evidência por título.
+
+
+## Protocolo reforçado de aceitação (obrigatório para os 67 critérios)
+
+Esta seção prevalece sobre qualquer formulação mais permissiva acima. O rigor adicional não altera retroativamente o estado: nenhum critério passa a aceito sem nova evidência.
+
+### Estados permitidos — não confundir
+- **Não iniciado:** não há implementação identificável.
+- **Parcial:** existe código, mas falta parte da semântica ou do escopo.
+- **Implementado, não validado:** código revisado existe, mas não passou por todas as portas abaixo.
+- **Build validado:** compilou no ambiente declarado; isso não prova comportamento correto.
+- **Teste validado:** testes específicos passaram; isso não prova equivalência completa nem compatibilidade comercial.
+- **Aceito:** todas as portas obrigatórias do critério foram satisfeitas e as evidências estão anexadas.
+- **Bloqueado:** depende de subsistema, ferramenta, hardware ou referência ainda indisponível.
+
+É proibido converter um estado em outro por estimativa, número de linhas, commits, quantidade de testes ou sucesso de CI não relacionado.
+
+### Portas cumulativas para qualquer critério
+1. **Escopo fechado:** descrever comportamento incluído, exclusões, pré-condições, entradas, saídas e erros esperados. Critério amplo deve ser decomposto em subitens verificáveis; não pode ser marcado inteiro com implementação parcial.
+2. **Rastreabilidade:** ligar requisito a arquivos, funções, commit exato e testes nomeados. Cada alegação deve apontar para evidência específica.
+3. **Revisão técnica:** revisão do código para limites, overflow, alinhamento, endianness, estados inválidos, concorrência, recursos, erros e segurança. Registrar problemas encontrados e resolução.
+4. **Build reproduzível:** build limpo a partir do commit exato, sem artefatos locais preexistentes, nas plataformas declaradas. Registrar compilador, versão, flags, dependências e logs. Build de uma plataforma não valida outra.
+5. **Testes positivos e negativos:** cobrir casos normais, limites, entradas malformadas, falhas e regressões. Testes devem verificar resultados e efeitos colaterais, não apenas ausência de crash.
+6. **Oráculo independente:** comparar resultados com especificação primária, hardware/documentação confiável, vetor independente ou implementação de referência. Um teste que repete a lógica do próprio código não é oráculo independente.
+7. **Robustez:** executar fuzzing/property-based quando aplicável, testes de stress, sanitizadores ou verificações equivalentes; documentar duração, corpus, seed e falhas. Quando não aplicável, justificar tecnicamente.
+8. **Reprodutibilidade da evidência:** publicar commit, comandos, ambiente, logs integrais ou artefatos, hashes de entradas e resultados. Captura de tela isolada ou texto sem identificação não basta.
+9. **Regressão:** executar a suíte relevante completa e comparar resultados com baseline; qualquer teste ignorado, instável ou falho deve ser explicitado e impede aceitar a área afetada.
+10. **Escopo de plataforma:** validar cada plataforma/backend declarado. Não generalizar Windows para Linux, D3D para Vulkan, ou máquina de desenvolvimento para Intel UHD/4 GB.
+
+### Portas adicionais por tipo de requisito
+- **CPU/ISA:** validar cada opcode e variante implementada, decodificação, registradores de entrada/saída, flags, exceções, efeitos de memória e casos de overflow/underflow. Exigir vetores independentes e teste diferencial. Uma instrução implementada não autoriza aceitar o grupo ISA inteiro.
+- **XEX/formatos:** corpus versionado e autorizado com hashes; arquivos válidos, inválidos, truncados e adversariais; comparação de metadados, seções, imports e mapeamento com pelo menos uma ferramenta independente. Parser aprovado não significa executável inicializado.
+- **Kernel/APIs:** cada export precisa de ABI, ordinal/nome, parâmetros, retorno, efeitos colaterais, estado de erro e teste de integração. Stub, retorno constante, export catalogado ou fallback silencioso não conta como implementação funcional.
+- **GPU:** validar pacote, estado, shader, formato e operação com referência visual numérica; tolerância e métrica devem ser declaradas antes do teste. Captura de tela sem comparação não aprova conformidade.
+- **Áudio/entrada:** validar conteúdo, temporização, latência, sincronização, interrupções e comportamento durante sessão real; dispositivo enumerado não significa integração guest.
+- **Save state:** salvar, fechar completamente o processo, reiniciar e restaurar; comparar estado observável de CPU, RAM, GPU, áudio, kernel, threads e dispositivos; repetir em ciclos e rejeitar snapshots incompatíveis/corrompidos. Salvar somente RAM não é save state completo.
+- **UI:** cada ação precisa executar o backend real, persistir corretamente e apresentar erro recuperável. Botão, menu ou configuração visual sem efeito funcional não conta.
+- **Desempenho:** medir em máquina física identificada, incluindo Celeron/Intel UHD/4 GB quando esse for o alvo; publicar working set/RSS, picos, FPS/frametime quando aplicável, temperatura/limites e duração. Não usar estimativas ou máquinas mais fortes como substituto.
+- **Compatibilidade de jogo:** cada título deve ter identificação, região/edição, hash do executável e mídia, configuração, hardware, commit, logs e resultado observado. Distinguir: reconhecido, carregado, entry point alcançado, menu, gameplay, jogável e concluído. Só declarar “jogável” com sessão interativa estável e critérios objetivos publicados. Um título nunca prova compatibilidade de outro.
+
+### Critérios para rejeitar uma aprovação
+Reprovar ou devolver para estado parcial se ocorrer qualquer um destes casos:
+- teste ausente, não reproduzível, ignorado ou sem assertivas relevantes;
+- comparação apenas contra a própria implementação;
+- stub, placeholder, caminho não conectado ou opção visual sem efeito;
+- sucesso obtido somente com fixture simplificada que não cobre o requisito declarado;
+- erro conhecido, crash, corrupção silenciosa, race condition ou regressão no escopo;
+- dependência de artefato local não versionado;
+- resultado extrapolado de uma arquitetura, backend, plataforma ou jogo para outro;
+- ausência de hash/commit/ambiente que permita repetir a validação.
+
+### Regra de aprovação e auditoria
+Um critério só recebe [x] quando todas as portas gerais e específicas aplicáveis estiverem satisfeitas. Caso contrário permanece [ ] e recebe estado descritivo (parcial, implementado não validado, build validado, teste validado ou bloqueado) no relatório de evidências. Não usar “quase aceito”, não arredondar frações e não somar estados diferentes como aceitação.
+
+Toda alteração de status deve registrar: ID do critério, evidência, commit, workflow/run e jobs, comandos, ambiente, hashes, resultados, limitações e responsável pela revisão. Evidência expirada ou invalidada por regressão reabre o critério. A auditoria deve ser refeita após mudanças que afetem o comportamento.
+
+**Contagem atual preservada:** 0/67 critérios aceitos. O código global continua sem percentual mensurado; jogos comerciais comprovados continuam em 0. Este protocolo aumenta a exigência de prova e não representa implementação adicional.
