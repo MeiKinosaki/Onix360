@@ -2149,8 +2149,7 @@ int main() {
           s.gpr[6] == 5U,
           "DIVWU performs unsigned word division");
     // OE variants report signed overflow in XER[OV,SO]; SO remains sticky.
-    constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
-    constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+    // Reuse the architectural masks declared with the MCRXR regression above.
     s.reset(0x6040);
     s.gpr[3] = 0x7FFFFFFFU;
     s.gpr[5] = 2U;
