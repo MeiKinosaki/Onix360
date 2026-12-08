@@ -106,7 +106,8 @@ private:
   CmdScale50 = 41160, CmdScale75, CmdScale100, CmdScale125, CmdScale150,
   CmdToggleVsync = 41170, CmdToggleLogging,
   CmdControllerNextAction = 41180, CmdControllerPreviousBinding, CmdControllerNextBinding,
-  CmdToggleOsd = 41190, CmdOpenGodFolder = 41007
+  CmdToggleOsd = 41190, CmdOpenGodFolder = 41007,
+  CmdClearSearch = 41191, CmdShowAllGames = 41192
  };
 
  static HMENU build_menu_bar() {
@@ -130,6 +131,10 @@ private:
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU emulation_menu = CreatePopupMenu();
+  AppendMenuW(emulation_menu, MF_STRING, CmdBoot, L"Iniciar jogo selecionado\\tEnter");
+  AppendMenuW(emulation_menu, MF_STRING, CmdPause, L"Pausar / continuar");
+  AppendMenuW(emulation_menu, MF_STRING, CmdStop, L"Encerrar emulacao\\tF6");
+  AppendMenuW(emulation_menu, MF_SEPARATOR, 0, nullptr);
   HMENU save_state = CreatePopupMenu();
   AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
   AppendMenuW(save_state, MF_STRING, CmdLoadState, L"Carregar estado do slot selecionado");
@@ -210,6 +215,8 @@ private:
   AppendMenuW(library, MF_STRING, CmdFavoritesOnly, L"Mostrar / ocultar somente favoritos");
   AppendMenuW(library, MF_STRING, CmdImportCover, L"Importar capa do jogo selecionado...");
   AppendMenuW(library, MF_STRING, CmdToggleFavorite, L"Adicionar / remover jogo selecionado dos favoritos");
+  AppendMenuW(library, MF_STRING, CmdClearSearch, L"Limpar busca");
+  AppendMenuW(library, MF_STRING, CmdShowAllGames, L"Mostrar todos os jogos");
   AppendMenuW(library, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(library, MF_STRING, CmdLibraryPaths, L"Selecionar pasta de jogos...");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"Biblioteca de jogos");
@@ -221,6 +228,13 @@ private:
 
   HMENU help = CreatePopupMenu();
   AppendMenuW(help, MF_STRING, CmdAbout, L"Sobre o Onix360");
+  AppendMenuW(help, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(help, MF_STRING, CmdOpenIso, L"Abrir ISO - Ctrl+O");
+  AppendMenuW(help, MF_STRING, CmdOpenXex, L"Abrir XEX - Ctrl+Shift+O");
+  AppendMenuW(help, MF_STRING, CmdRefresh, L"Atualizar biblioteca - F5");
+  AppendMenuW(help, MF_STRING, CmdStop, L"Encerrar sessao - F6");
+  AppendMenuW(help, MF_STRING, CmdSaveState, L"Salvar estado - F7");
+  AppendMenuW(help, MF_STRING, CmdLoadState, L"Carregar estado - F8");
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(help), L"Ajuda");
   return bar;
  }
@@ -333,6 +347,8 @@ private:
     break;
    case CmdControllerPreviousBinding: cycle_controller_binding(-1); save_settings(); break;
    case CmdControllerNextBinding: cycle_controller_binding(1); save_settings(); break;
+   case CmdClearSearch: library_filter_.clear(); library_page_ = 0; selected_nav_ = 1; xex_message_ = L"Busca da biblioteca limpa."; break;
+   case CmdShowAllGames: library_filter_.clear(); library_format_filter_ = 0; favorites_only_ = false; library_page_ = 0; selected_nav_ = 1; xex_message_ = L"Todos os jogos da biblioteca estao visiveis."; break;
    case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
    case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
    case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
