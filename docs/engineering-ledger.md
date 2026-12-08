@@ -1,0 +1,80 @@
+# Onix360 — Livro de engenharia e prevenção de retrabalho
+
+Última auditoria: 08/12/2026  
+Branch: `main`  
+Versão formal: `v1.0.41b` (não promovida nesta auditoria)
+
+Este documento é o ponto de controle obrigatório antes de qualquer nova implementação. A matriz de 67 critérios continua sendo a referência de aceitação formal. Este livro registra o que já existe, o que foi verificado, o que falhou e o que ainda não pode ser declarado concluído.
+
+## Regras obrigatórias para todo o projeto
+
+1. **Pesquisar antes de codificar.** Verificar árvore do repositório, símbolos, implementações, testes, histórico de commits e issues/PRs pertinentes. Pesquisar nomes alternativos, opcodes, exports e nomes de serviço.
+2. **Não reimplementar funcionalidade existente.** Se já existir, ampliar a cobertura, corrigir uma falha demonstrada ou integrar o componente existente. Não criar uma segunda função/classe com a mesma responsabilidade.
+3. **Verificar cobertura real dos testes.** Procurar casos positivos, negativos, limites, falhas e efeitos colaterais. Um teste com nome parecido não prova cobertura do comportamento exato.
+4. **Especificar antes de alterar.** Identificar contrato, ABI, formato, endianness, alinhamento, estado, exceções, compatibilidade e referência independente.
+5. **Uma alteração por vez, com escopo delimitado.** Evitar commits sobrepostos e alterações concorrentes no mesmo arquivo. Buscar SHA atual imediatamente antes de atualizar.
+6. **Executar a CI e ler os logs.** Build verde não equivale a testes verdes; testes sintéticos não equivalem a boot de jogo. Se falhar, corrigir a causa, não mascarar o teste.
+7. **Registrar o resultado.** Commit, arquivos, testes, workflow/run, jobs, ambiente, evidências, limitações e estado. Nunca afirmar que um trabalho foi validado sem resultado verificável.
+8. **Não inflar versão ou porcentagem.** Manter versão até existir incremento funcional novo, validado e documentado. Não calcular progresso global pela quantidade de commits/arquivos/testes.
+9. **Não apagar nem duplicar trabalho anterior.** Antes de reverter, identificar o commit-base e comparar os arquivos afetados. Reversão deve ser limitada e registrada.
+10. **Aplicar este processo a todos os subsistemas**, não apenas CPU/GPU: loader XEX, kernel, memória, mídia, áudio, entrada, save states, UI, desempenho, integração e distribuição.
+
+## Auditoria de deduplicação — snapshot verificado
+
+A auditoria abaixo é uma verificação de símbolos, arquivos, testes e histórico recente. Não representa revisão linha a linha de todo o repositório nem aceitação formal de subsistema.
+
+| Área | Implementação existente identificada | Testes/artefatos existentes | Diretriz para o próximo trabalho |
+|---|---|---|---|
+| CPU Xenon / PowerPC | Interpretador em `include/onix360/cpu/powerpc_interpreter.hpp`; estado em `xenon_state.hpp`; VMX em `vmx.hpp` | `powerpc_interpreter_tests.cpp`, `powerpc_exception_delivery_tests.cpp`, `vmx_tests.cpp` | Consultar tabela de opcodes e casos já testados antes de implementar instrução. Não reapresentar LFS/LFD/STFS/STFD como novos. |
+| FPU | Os grupos D-form de memória e operações FPU já estão presentes no interpretador; testes existentes incluem LFS, LFD e STFD | Testes de memória FPU e entrega de exceção | Não duplicar. Completar semântica que faltar (FPSCR, arredondamento, exceções IEEE etc.) apenas após localizar exatamente os casos existentes e comparar com referência independente. |
+| XEX | Loader, header, mapper PE, imports, normal blocks, security/import handling e descompressão LZX existem | Testes específicos de header, loader, mapper, imports, LZX, synthetic boot e security imports | Não criar outro parser/mapper. Procurar lacunas no caminho real de inicialização, dependências e ABI dos imports. |
+| Kernel / memória virtual | Runtime, heap, AddressSpace e exports existem; MEM_COMMIT, MEM_DECOMMIT, NtProtectVirtualMemory e NtQueryVirtualMemory têm código e testes | `nt_allocate_virtual_memory_tests.cpp`, `address_space_tests.cpp`, `kernel_runtime_tests.cpp` e metadados de exports | Não repetir essas APIs. Conferir os contratos e estados já cobertos antes de adicionar outro export. |
+| GPU Xenos | Decoder ALU de 96 bits, tradutor ALU vetorial, fetch decoder, control flow, shader IR, command processor e framebuffer existem | `xenos_command_processor_tests.cpp`, `xenos_framebuffer_tests.cpp` e testes associados no repositório | O tradutor vetorial explicitamente rejeita efeitos escalares e scalar write mask. ALU escalar é uma lacuna candidata; antes de codificar, validar codificação/opcodes e semântica com fonte independente. |
+| Discos / content | ISO, SVOD/GDF, STFS, filesystem guest e bibliotecas de conteúdo existem | Testes ISO, SVOD/GDF, STFS, guest filesystem e content library | Não duplicar leitores de formato. Auditar fragmentação, casos corrompidos, leitura sob demanda e integração guest. |
+| Áudio / entrada | Audio engine, Windows PCM, XInput, controller state/mapping e XAM input service existem | Testes de áudio, PCM, controller state/mapping e XAM | Não confundir backend de host com integração funcional no guest. |
+| Save states | State file e slots existem | `state_file_tests.cpp`, `state_slots_tests.cpp`, testes de save state Xenon | Não declarar save state completo sem serializar todos os subsistemas e testar fechar/reabrir processo. |
+| UI / biblioteca | Aurora window, settings, favorites, game profiles, cover library/downloader e game library existem | Testes de UI state, settings, favorites, profiles, covers e game library | Não criar telas duplicadas. Verificar se cada ação está conectada ao backend e persistida. |
+| Desempenho / backends | Performance controller e backends D3D11/D3D12/OpenGL/Vulkan existem | Testes por backend e performance controller | Existência de backend/opção não comprova integração ou desempenho no Intel UHD/4 GB. Medir antes/depois. |
+
+## Registro de correção — tentativa duplicada de FPU (08/12/2026)
+
+A tentativa recente de adicionar LFS/LFD/STFS/STFD foi redundante: a revisão do commit anterior mostrou que a implementação e testes FPU já existiam antes dessa tentativa. A CI dos commits da tentativa falhou em `powerpc_interpreter_tests`, com falhas nos casos LFD e no caso de store com atualização.
+
+Para não manter código duplicado ou testes defeituosos:
+- `include/onix360/cpu/powerpc_interpreter.hpp` foi restaurado para o conteúdo existente no commit `13ef2f6886aeac41c9f1064a4655fb0230e44611`.
+- `tests/powerpc_interpreter_tests.cpp` foi restaurado para o mesmo commit-base.
+- Reversões publicadas: `73e6770024af6185a9357cd1f06c39e6e6930f36` e `44c63c687e09d1c4212de56272a0b7152fa39514`.
+- A CI das reversões foi disparada; os resultados precisam ser consultados antes de declarar a árvore estável.
+- A funcionalidade FPU anterior foi preservada. Nenhuma nova capacidade FPU é reivindicada por esta tentativa.
+
+## Estado de validação das alterações recentes
+
+| Alteração | Evidência | Resultado verificado |
+|---|---|---|
+| Relatar páginas reservadas em `NtQueryVirtualMemory` | Commit `ceb6114e57e17b404bda8d8b85ac05f5f3d812f5`; workflow [48144441142](https://github.com/MeiKinosaki/Onix360/actions/runs/48144441142) | CI concluída com sucesso |
+| Teste para página descomprometida/reservada | Commit `13ef2f6886aeac41c9f1064a4655fb0230e44611`; workflow [48144478494](https://github.com/MeiKinosaki/Onix360/actions/runs/48144478494) | CI concluída com sucesso |
+| Tentativa duplicada FPU | Commits `e3425c6`, `58ad011`, `d91dfdb`, `e0a2d6d`; workflows [48144980644](https://github.com/MeiKinosaki/Onix360/actions/runs/48144980644), [48145430763](https://github.com/MeiKinosaki/Onix360/actions/runs/48145430763), [48145592669](https://github.com/MeiKinosaki/Onix360/actions/runs/48145592669), [48152269927](https://github.com/MeiKinosaki/Onix360/actions/runs/48152269927) | CI falhou nos testes PowerPC; código e testes redundantes foram revertidos |
+| Reversão da tentativa FPU | Commits `73e6770024af6185a9357cd1f06c39e6e6930f36` e `44c63c687e09d1c4212de56272a0b7152fa39514`; workflows [48152794557](https://github.com/MeiKinosaki/Onix360/actions/runs/48152794557) e [48152847802](https://github.com/MeiKinosaki/Onix360/actions/runs/48152847802) | Pendente no momento desta edição; consultar resultado antes de prosseguir com alteração na mesma área |
+
+## Próxima lacuna candidata — ALU escalar Xenos
+
+O decoder `XenosMicrocodeFetchDecoder::decode_alu` já extrai `scalar_opcode`, `scalar_destination`, `scalar_write_mask` e `scalar_clamp`. O tradutor `translate_vector_alu` rejeita explicitamente `scalar_write_mask != 0`. Portanto, a próxima frente candidata é semântica escalar, não reimplementar decoder, ALU vetorial ou fluxo de controle.
+
+Antes de implementar:
+- conferir a definição dos campos de ALU e cada opcode escalar em documentação/referência independente;
+- conferir a representação de registradores escalares e vetoriais no shader IR/runtime;
+- identificar exatamente os opcodes já aceitos ou executados por outro caminho;
+- escolher um subconjunto fechado, com operandos temporários/constantes, máscaras e efeitos colaterais definidos;
+- adicionar testes de decode, tradução, execução, rejeição de operandos não suportados e comparação com vetores de referência;
+- não conectar ao renderer como funcional até provar o caminho completo.
+
+Nenhum opcode escalar é declarado implementado neste registro.
+
+## Métricas formais preservadas
+
+- Critérios formais aceitos: **0/67**, até que os gates da matriz sejam satisfeitos.
+- Percentual global de código: **não mensurado**.
+- Jogos comerciais com boot/gameplay comprovado: **0**.
+- Versão: **v1.0.41b**.
+
+A contagem formal não apaga código parcial existente. Da mesma forma, código parcial, build e testes unitários não são promovidos artificialmente a compatibilidade comercial.
