@@ -168,6 +168,36 @@ int main() {
           "NtProtectVirtualMemory installs PAGE_EXECUTE_READ and enforces all access modes");
     put_be32(ram, 0x8000, base + 0x1000U);
     put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState protect_execute_only{};
+    protect_execute_only.gpr[0] = 29; protect_execute_only.gpr[3] = 0x21000U;
+    protect_execute_only.gpr[4] = 0x21004U; protect_execute_only.gpr[5] = 0x10U;
+    protect_execute_only.gpr[6] = 0x21008U; protect_execute_only.gpr[7] = 0U;
+    check(runtime.dispatch(protect_execute_only) && protect_execute_only.gpr[3] == 0U &&
+          get_be32(ram, 0x8008) == 0x20U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Execute, ram).result ==
+              memory::MemoryResult::Ok &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::PermissionDenied &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::PermissionDenied,
+          "NtProtectVirtualMemory supports execute-only pages without read or write access");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState protect_execute_readwrite{};
+    protect_execute_readwrite.gpr[0] = 29; protect_execute_readwrite.gpr[3] = 0x21000U;
+    protect_execute_readwrite.gpr[4] = 0x21004U; protect_execute_readwrite.gpr[5] = 0x40U;
+    protect_execute_readwrite.gpr[6] = 0x21008U; protect_execute_readwrite.gpr[7] = 0U;
+    check(runtime.dispatch(protect_execute_readwrite) && protect_execute_readwrite.gpr[3] == 0U &&
+          get_be32(ram, 0x8008) == 0x10U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Execute, ram).result ==
+              memory::MemoryResult::Ok &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Ok &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::Ok,
+          "NtProtectVirtualMemory supports PAGE_EXECUTE_READWRITE and reports execute-only previous mode");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
     cpu::XenonThreadState query_executable{};
     query_executable.gpr[0] = 30; query_executable.gpr[3] = base + 0x1000U;
     query_executable.gpr[4] = 0x21020U;
