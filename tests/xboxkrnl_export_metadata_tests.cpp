@@ -27,6 +27,10 @@ int main() {
     }
     check(find_export_metadata("XBOXKRNL.EXE", 0x00B0) != nullptr,
           "matches kernel library names case-insensitively");
+    const auto* free_virtual = find_export_metadata("xboxkrnl.exe", 0x00DC);
+    check(free_virtual && free_virtual->name == "NtFreeVirtualMemory" &&
+          free_virtual->kind == ExportMetadataKind::Function,
+          "resolves NtFreeVirtualMemory source-listed export metadata");
     check(find_export_metadata("xboxkrnl.exe", 0x00B1) == nullptr,
           "does not infer adjacent unlisted ordinals");
 
