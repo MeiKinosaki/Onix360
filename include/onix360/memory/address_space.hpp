@@ -54,7 +54,7 @@ public:
             const auto& page = snapshot.pages[i];
             if ((page.virtual_address & (page_size - 1U)) != 0U ||
                 (page.physical_address & (page_size - 1U)) != 0U ||
-                (page.permissions & 7U) == 0U || (page.permissions & ~7U) != 0U)
+                (page.permissions & ~7U) != 0U)
                 return false;
             for (std::size_t j = 0; j < i; ++j)
                 if (snapshot.pages[j].virtual_address == page.virtual_address)
@@ -84,7 +84,7 @@ public:
     [[nodiscard]] MemoryResult map_page(std::uint64_t va, std::uint64_t pa,
                                         std::uint8_t permissions) noexcept {
         if ((va & (page_size - 1U)) || (pa & (page_size - 1U))) return MemoryResult::AlignmentFault;
-        if ((permissions & 7U) == 0 || (permissions & ~7U) != 0) return MemoryResult::PermissionDenied;
+        if ((permissions & ~7U) != 0) return MemoryResult::PermissionDenied;
         const auto vpn = va / page_size;
         for (auto& e : entries_) if (e.vpn == vpn) {
             e = {vpn, pa / page_size, permissions}; return MemoryResult::Ok;
@@ -92,6 +92,41 @@ public:
         try { entries_.push_back({vpn, pa / page_size, permissions}); }
         catch (...) { return MemoryResult::OutOfRange; }
         return MemoryResult::Ok;
+    }
+
+    // Change permissions for a fully mapped page range as one transaction.
+    // A zero permission mask represents a valid PAGE_NOACCESS mapping. BAT
+    // windows are rejected because they cannot be split by this page operation.
+    [[nodiscard]] bool protect_range(std::uint64_t virtual_base, std::size_t length,
+                                     std::uint8_t permissions,
+                                     std::uint8_t& old_permissions) noexcept {
+        if (length == 0 || (virtual_base & (page_size - 1U)) != 0U ||
+            (length & (page_size - 1U)) != 0U || (permissions & ~7U) != 0U ||
+            length - 1U > std::numeric_limits<std::uint64_t>::max() - virtual_base)
+            return false;
+        const auto end = virtual_base + length;
+        for (const auto& bat : bats_) {
+            if (bat.valid && virtual_base < bat.virtual_base + bat.size &&
+                end > bat.virtual_base) return false;
+        }
+        const auto first_vpn = virtual_base / page_size;
+        const auto page_count = length / page_size;
+        if (page_count == 0U) return false;
+        std::vector<Entry*> targets;
+        try { targets.reserve(page_count); }
+        catch (...) { return false; }
+        for (std::size_t i = 0; i < page_count; ++i) {
+            const auto vpn = first_vpn + i;
+            Entry* found = nullptr;
+            for (auto& entry : entries_) {
+                if (entry.vpn == vpn) { found = &entry; break; }
+            }
+            if (!found) return false;
+            targets.push_back(found);
+        }
+        old_permissions = targets.front()->permissions;
+        for (auto* entry : targets) entry->permissions = permissions;
+        return true;
     }
 
     [[nodiscard]] bool has_page_mapping(std::uint64_t va) const noexcept {
@@ -164,7 +199,7 @@ public:
             if ((mapping.virtual_address & (page_size - 1U)) ||
                 (mapping.physical_address & (page_size - 1U)))
                 return MemoryResult::AlignmentFault;
-            if ((mapping.permissions & 7U) == 0 || (mapping.permissions & ~7U) != 0)
+            if ((mapping.permissions & ~7U) != 0)
                 return MemoryResult::PermissionDenied;
         }
         try { entries_.reserve(entries_.size() + mappings.size()); }
@@ -185,7 +220,7 @@ public:
             (size & (size - 1U)) != 0U || (va & (size - 1U)) != 0U ||
             (pa & (size - 1U)) != 0U)
             return MemoryResult::AlignmentFault;
-        if ((permissions & 7U) == 0 || (permissions & ~7U) != 0)
+        if ((permissions & ~7U) != 0)
             return MemoryResult::PermissionDenied;
         bats_[index] = {va, pa, size, permissions, true};
         return MemoryResult::Ok;
