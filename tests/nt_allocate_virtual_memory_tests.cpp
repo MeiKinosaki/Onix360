@@ -138,7 +138,7 @@ int main() {
     aliased_protect.gpr[6] = 0x21008U;
     check(runtime.dispatch(aliased_protect) && aliased_protect.gpr[3] == 0xC000000DU &&
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
-              memory::MemoryResult::Ok,
+              memory::MemoryResult::PermissionDenied,
           "NtProtectVirtualMemory rejects aliased in/out pointers without changing permissions");
     cpu::XenonThreadState unaligned_protect{};
     unaligned_protect.gpr[0] = 29; unaligned_protect.gpr[3] = 0x21001U;
@@ -146,7 +146,7 @@ int main() {
     unaligned_protect.gpr[6] = 0x21008U;
     check(runtime.dispatch(unaligned_protect) && unaligned_protect.gpr[3] == 0xC000000DU &&
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
-              memory::MemoryResult::Ok,
+              memory::MemoryResult::PermissionDenied,
           "NtProtectVirtualMemory rejects unaligned output pointers before mutation");
     // NtQueryVirtualMemory reports the page-level protection run after the
     // preceding read-only transition, using the retail 7-ULONG structure.
