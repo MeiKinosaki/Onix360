@@ -2749,6 +2749,55 @@ int main() {
           (s.xer & (std::uint64_t{1} << 30U)) == 0U,
           "DIVDO performs signed division and clears OV on success");
 
+    // Carry-chain integer instructions: verify both the arithmetic result
+    // and XER[CA] for carry-in and no-borrow semantics.
+    constexpr std::uint64_t test_xer_ca = std::uint64_t{1} << 29U;
+    s.reset(0x6500U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 0U;
+    check(execute(s, x_form(3, 4, 5, 138)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX && (s.xer & test_xer_ca) == 0U,
+          "ADDE with carry-in clear preserves maximum operand without carry-out");
+    s.reset(0x6510U);
+    s.gpr[4] = UINT64_MAX;
+    s.gpr[5] = 0U;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 5, 138)) == StepResult::Executed &&
+          s.gpr[3] == 0U && (s.xer & test_xer_ca) != 0U,
+          "ADDE consumes carry-in and reports carry-out");
+    s.reset(0x6520U);
+    s.gpr[4] = 5U;
+    s.gpr[5] = 5U;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 5, 136)) == StepResult::Executed &&
+          s.gpr[3] == 0U && (s.xer & test_xer_ca) != 0U,
+          "SUBFE with carry-in set computes RB minus RA without borrow");
+    s.reset(0x6530U);
+    s.gpr[4] = 5U;
+    s.gpr[5] = 5U;
+    s.xer = 0U;
+    check(execute(s, x_form(3, 4, 5, 136)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX && (s.xer & test_xer_ca) == 0U,
+          "SUBFE with carry-in clear subtracts the borrow and clears CA");
+    s.reset(0x6540U);
+    s.gpr[4] = UINT64_MAX;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 0, 202)) == StepResult::Executed &&
+          s.gpr[3] == 0U && (s.xer & test_xer_ca) != 0U,
+          "ADDZE propagates carry-in through the zero-extended operand");
+    s.reset(0x6550U);
+    s.gpr[4] = 0U;
+    s.xer = test_xer_ca;
+    check(execute(s, x_form(3, 4, 0, 200)) == StepResult::Executed &&
+          s.gpr[3] == 0U && (s.xer & test_xer_ca) != 0U,
+          "SUBFZE propagates carry-in through the complemented operand");
+    s.reset(0x6560U);
+    s.gpr[4] = 0U;
+    s.xer = 0U;
+    check(execute(s, x_form(3, 4, 0, 200)) == StepResult::Executed &&
+          s.gpr[3] == UINT64_MAX && (s.xer & test_xer_ca) == 0U,
+          "SUBFZE without carry-in produces negative one and clears CA");
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
