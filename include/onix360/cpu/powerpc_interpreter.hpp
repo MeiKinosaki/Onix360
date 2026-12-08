@@ -21,6 +21,7 @@ enum class StepResult {
     MemoryFault,
     AlignmentFault,
     ProgramException,
+    FloatingPointUnavailable,
     InterruptDelivered,
 };
 
@@ -747,6 +748,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         break;
     }
     case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55: { // lfs/lfd/stfs/stfd D-form.
+        constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
+        if ((state.msr & msr_fp) == 0U) return StepResult::FloatingPointUnavailable;
         const bool single = d.primary_opcode == 48 || d.primary_opcode == 49 ||
                             d.primary_opcode == 52 || d.primary_opcode == 53;
         const bool load = d.primary_opcode <= 51;
@@ -790,6 +793,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         break;
     }
     case 59: { // Single-precision FPU arithmetic (A-form).
+        constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
+        if ((state.msr & msr_fp) == 0U) return StepResult::FloatingPointUnavailable;
         const double a64 = std::bit_cast<double>(state.fpr[d.ra]);
         const double b64 = std::bit_cast<double>(state.fpr[d.rb]);
         const float a = static_cast<float>(a64);
@@ -829,6 +834,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         break;
     }
     case 63: { // Floating-point arithmetic, compare, and conversion subset.
+        constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
+        if ((state.msr & msr_fp) == 0U) return StepResult::FloatingPointUnavailable;
         const double a = std::bit_cast<double>(state.fpr[d.ra]);
         const double b = std::bit_cast<double>(state.fpr[d.rb]);
         const unsigned fp_xo = (instruction >> 1U) & 0x1FU;
@@ -2581,6 +2588,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         state.raise_exception(0x600U, *fault);
     else if (result == StepResult::ProgramException)
         state.raise_exception(0x700U);
+    else if (result == StepResult::FloatingPointUnavailable)
+        state.raise_exception(0x800U);
     return result;
 }
 
