@@ -26,6 +26,17 @@ Não converter testes sintéticos em alegações de boot comercial. Não declara
 - O README registra **99% como índice interno de andamento**, não como percentual medido de compatibilidade ou conclusão. A matriz abaixo continua registrando os subsistemas pendentes e os critérios de aceitação.
 - Esta atualização sincroniza a identificação do aplicativo e do CMake com **v1.0.41b**; não representa, por si só, um novo marco funcional.
 
+## Atualização de progresso — auditoria de 08/12/2026 (commit 6b8d58c)
+
+- **Aceitação formal:** 0/67 critérios aceitos (0%). Nenhum item foi promovido sem evidência de aceitação completa.
+- **Implementação de código:** percentual global ainda **não mensurado**. A matriz não contém inventário linha a linha do código suficiente para produzir um número confiável; não usar 0% nem 99% como substituto.
+- **Build/testes Ubuntu:** aprovados na execução #48002058765.
+- **Build/testes Windows:** ainda em execução na última consulta; a etapa Build estava em andamento. Testes Windows e empacotamento portátil ainda não concluídos nessa execução.
+- **Boot/gameplay comercial:** 0 títulos comprovados nesta matriz; não há evidência anexada de execução de jogo comercial.
+- **Observação:** existem implementações e testes no repositório (por exemplo, interpretador PowerPC, loader XEX, testes de VMX/XEX/Xenos/kernel e formatos de disco). A presença desses arquivos não equivale à conclusão dos critérios completos de cada subsistema.
+
+A partir desta auditoria, o relatório separa quatro métricas: (1) implementação de código revisada, (2) build por plataforma, (3) testes específicos aprovados e (4) execução/compatibilidade real. Só a métrica de aceitação formal pode ser calculada diretamente como 0/67 neste momento; as demais exigem inventário e evidências por critério.
+
 ## Matriz de trabalho
 
 ### 1. CPU Xenon / PowerPC
