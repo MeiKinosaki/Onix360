@@ -2277,7 +2277,10 @@ private:
         constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
         constexpr std::uint32_t status_access_violation = 0xC0000005U;
         constexpr std::uint32_t status_memory_not_allocated = 0xC00000A0U;
+        constexpr std::uint32_t status_no_memory = 0xC0000017U;
+        constexpr std::uint32_t mem_decommit = 0x00004000U;
         constexpr std::uint32_t mem_release = 0x00008000U;
+        constexpr std::uint32_t page = static_cast<std::uint32_t>(memory::AddressSpace::page_size);
         // ABI: BaseAddress*, RegionSize*, FreeType, DebugMemory.
         if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
             !self.thread_address_space_ || state.gpr[6] != 0U ||
@@ -2285,39 +2288,105 @@ private:
             state.gpr[3] == state.gpr[4]) {
             state.gpr[3] = status_invalid_parameter; return;
         }
-        std::uint32_t base = 0U, requested_size = 0U;
-        if (!self.read_guest_u32(state.gpr[3], base) ||
+        std::uint32_t requested_base = 0U, requested_size = 0U;
+        if (!self.read_guest_u32(state.gpr[3], requested_base) ||
             !self.read_guest_u32(state.gpr[4], requested_size)) {
             state.gpr[3] = status_access_violation; return;
         }
-        if (base == 0U) {
+        if (requested_base == 0U) {
             state.gpr[3] = status_memory_not_allocated; return;
         }
-        if (state.gpr[5] != mem_release || requested_size != 0U) {
+        const auto free_type = static_cast<std::uint32_t>(state.gpr[5]);
+        if (free_type != mem_decommit && free_type != mem_release) {
             state.gpr[3] = status_invalid_parameter; return;
         }
-        const auto allocation = self.virtual_allocations_.find(base);
-        if (allocation == self.virtual_allocations_.end()) {
+        if (free_type == mem_release && requested_size != 0U) {
             state.gpr[3] = status_invalid_parameter; return;
         }
-        const auto size = allocation->second.size;
-        const auto overlaps_allocation = [base, size](std::uint64_t address) {
-            return address < static_cast<std::uint64_t>(base) + size &&
-                   address + 4U > base;
+        auto allocation = self.virtual_allocations_.upper_bound(requested_base);
+        if (allocation == self.virtual_allocations_.begin()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        --allocation;
+        const auto allocation_base = allocation->first;
+        const auto allocation_size = allocation->second.size;
+        const auto allocation_end = static_cast<std::uint64_t>(allocation_base) + allocation_size;
+        const auto overlaps_allocation = [](std::uint64_t address,
+                                             std::uint64_t base_address,
+                                             std::uint64_t size) {
+            return address < base_address + size && address + 4U > base_address;
         };
-        if (overlaps_allocation(state.gpr[3]) || overlaps_allocation(state.gpr[4]) ||
+        if (overlaps_allocation(state.gpr[3], allocation_base, allocation_size) ||
+            overlaps_allocation(state.gpr[4], allocation_base, allocation_size) ||
             !can_write_guest_bytes(state.gpr[3], 4U, *self.thread_address_space_, *self.thread_ram_) ||
             !can_write_guest_bytes(state.gpr[4], 4U, *self.thread_address_space_, *self.thread_ram_)) {
             state.gpr[3] = status_access_violation; return;
         }
-        const auto physical = allocation->second.physical_base;
-        if (!self.virtual_memory_heap_->release_mapped_pages(
-                *self.thread_address_space_, base, physical, size)) {
-            state.gpr[3] = 0xC0000001U; return; // STATUS_UNSUCCESSFUL
+
+        std::uint32_t result_base = allocation_base;
+        std::uint32_t result_size = allocation_size;
+        if (free_type == mem_decommit) {
+            if (requested_size == 0U || requested_base >= allocation_end) {
+                state.gpr[3] = status_invalid_parameter; return;
+            }
+            const auto page_base = requested_base & ~(page - 1U);
+            const auto offset = static_cast<std::uint64_t>(requested_base) - page_base;
+            const auto span = offset + requested_size;
+            if (span > std::numeric_limits<std::uint32_t>::max()) {
+                state.gpr[3] = status_invalid_parameter; return;
+            }
+            const auto rounded64 = (span + page - 1U) & ~(static_cast<std::uint64_t>(page) - 1U);
+            if (rounded64 == 0U || static_cast<std::uint64_t>(page_base) + rounded64 > allocation_end ||
+                page_base < allocation_base) {
+                state.gpr[3] = status_invalid_parameter; return;
+            }
+            const auto rounded = static_cast<std::uint32_t>(rounded64);
+            std::vector<memory::AddressSpace::PageMapping> mappings;
+            try {
+                mappings.reserve(rounded / page);
+                for (std::uint32_t offset_in_range = 0; offset_in_range < rounded;
+                     offset_in_range += page) {
+                    const auto va = static_cast<std::uint64_t>(page_base) + offset_in_range;
+                    const auto mapping = self.thread_address_space_->query_page_mapping(va);
+                    const auto expected_pa = static_cast<std::uint64_t>(allocation->second.physical_base) +
+                        (va - allocation_base);
+                    if (!mapping || mapping->physical_address != expected_pa) {
+                        state.gpr[3] = status_invalid_parameter; return;
+                    }
+                    mappings.push_back(*mapping);
+                }
+            } catch (...) {
+                state.gpr[3] = status_no_memory; return;
+            }
+            // Discard committed contents before revoking guest access. Physical
+            // pages remain owned by the reservation until MEM_RELEASE.
+            std::array<std::uint8_t, memory::PhysicalMemory::page_size> zeroes{};
+            for (std::uint32_t offset_in_range = 0; offset_in_range < rounded;
+                 offset_in_range += page) {
+                const auto pa = static_cast<std::uint64_t>(allocation->second.physical_base) +
+                    (static_cast<std::uint64_t>(page_base) - allocation_base) + offset_in_range;
+                if (self.thread_ram_->write(pa, zeroes) != memory::MemoryResult::Ok) {
+                    state.gpr[3] = status_access_violation; return;
+                }
+            }
+            if (!self.thread_address_space_->unmap_pages_exact(mappings)) {
+                state.gpr[3] = 0xC0000001U; return;
+            }
+            result_base = page_base;
+            result_size = rounded;
+        } else {
+            if (requested_base != allocation_base) {
+                state.gpr[3] = status_invalid_parameter; return;
+            }
+            if (!self.virtual_memory_heap_->release_mapped_pages(
+                    *self.thread_address_space_, allocation_base,
+                    allocation->second.physical_base, allocation_size)) {
+                state.gpr[3] = 0xC0000001U; return;
+            }
+            self.virtual_allocations_.erase(allocation);
         }
-        self.virtual_allocations_.erase(allocation);
-        if (!self.write_guest_u32(state.gpr[3], base) ||
-            !self.write_guest_u32(state.gpr[4], size)) {
+        if (!self.write_guest_u32(state.gpr[3], result_base) ||
+            !self.write_guest_u32(state.gpr[4], result_size)) {
             state.gpr[3] = status_access_violation; return;
         }
         state.gpr[3] = status_success;
