@@ -2841,11 +2841,11 @@ int main() {
           "ADDZEO reports signed overflow at the positive boundary");
     s.reset(0x65C0U);
     s.gpr[4] = 0x8000000000000000ULL;
-    s.xer = 0U;
+    s.xer = test_xer_ca;
     check(execute(s, x_form(3, 4, 0, 712)) == StepResult::Executed &&
-          s.gpr[3] == 0x7FFFFFFFFFFFFFFFULL &&
+          s.gpr[3] == 0x8000000000000000ULL &&
           (s.xer & (test_xer_ov | test_xer_so)) == (test_xer_ov | test_xer_so),
-          "SUBFZEO reports signed overflow for INT64_MIN complement minus one");
+          "SUBFZEO reports signed overflow when carry-in crosses the positive boundary");
     s.reset(0x65D0U);
     s.gpr[4] = 0x7FFFFFFFFFFFFFFFULL;
     s.xer = 0U;
