@@ -239,6 +239,22 @@ private:
   return bar;
  }
 
+ void update_menu_checks(HWND h) {
+  HMENU menu = GetMenu(h);
+  if (!menu) return;
+  CheckMenuRadioItem(menu, CmdCompatSafe, CmdCompatCustom, CmdCompatSafe + static_cast<UINT>(compatibility_profile_), MF_BYCOMMAND);
+  CheckMenuRadioItem(menu, CmdPerfEco, CmdPerfUnlimited, CmdPerfEco + static_cast<UINT>(performance_preset_), MF_BYCOMMAND);
+  CheckMenuRadioItem(menu, CmdRendererAuto, CmdRendererSoftware, CmdRendererAuto + static_cast<UINT>(renderer_), MF_BYCOMMAND);
+  CheckMenuRadioItem(menu, CmdCpuInterpreter, CmdCpuExperimental, CmdCpuInterpreter + static_cast<UINT>(cpu_mode_), MF_BYCOMMAND);
+  CheckMenuRadioItem(menu, CmdDeadzone0, CmdDeadzone40, CmdDeadzone0 + static_cast<UINT>(controller_deadzone_), MF_BYCOMMAND);
+  CheckMenuRadioItem(menu, CmdAudioVeryLow, CmdAudioHigh, CmdAudioVeryLow + static_cast<UINT>(audio_latency_), MF_BYCOMMAND);
+  CheckMenuRadioItem(menu, CmdScale50, CmdScale150, CmdScale50 + static_cast<UINT>(resolution_scale_), MF_BYCOMMAND);
+  CheckMenuItem(menu, CmdToggleVsync, MF_BYCOMMAND | (vsync_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(menu, CmdToggleLogging, MF_BYCOMMAND | (logging_enabled_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(menu, CmdToggleOsd, MF_BYCOMMAND | (osd_enabled_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(menu, CmdFavoritesOnly, MF_BYCOMMAND | (favorites_only_ ? MF_CHECKED : MF_UNCHECKED));
+ }
+
  void handle_menu_command(HWND h, UINT command) {
   switch (command) {
    case CmdOpenIso: open_iso_dialog(h); break;
@@ -404,6 +420,9 @@ private:
      return 0;
     }
     break;
+   case WM_INITMENUPOPUP:
+    self->update_menu_checks(h);
+    return 0;
    case WM_COMMAND: self->handle_menu_command(h, LOWORD(w)); return 0;
    case WM_MOUSEWHEEL:
     if (self->selected_nav_ == 1) {
@@ -1621,12 +1640,13 @@ private:
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Todas as configuracoes ficam agora nos menus superiores.", RGB(174, 197, 215));
-   draw_text(dc, 280, 250, L"Use Configuracoes para compatibilidade, desempenho, graficos,", RGB(190, 205, 220));
-   draw_text(dc, 280, 280, L"emulacao, video, audio, controles, biblioteca e opcoes avancadas.", RGB(190, 205, 220));
-   draw_text(dc, 280, 345, L"As escolhas sao salvas automaticamente em settings.ini.", RGB(105, 225, 245));
-   draw_text(dc, 280, 390, L"Algumas opcoes ainda aguardam integracao com os backends reais;", RGB(190, 205, 220));
-   draw_text(dc, 280, 420, L"selecionar uma opcao nao significa que o recurso ja esteja funcional.", RGB(190, 205, 220));
+   draw_text(dc, 280, 205, L"CONFIGURACAO SELECIONADA", RGB(105, 225, 245));
+   draw_text(dc, 280, 250, setting_description().c_str(), RGB(220, 232, 245));
+   draw_text(dc, 280, 300, (L"Valor atual: " + setting_value()).c_str(), RGB(120, 220, 190));
+   draw_text(dc, 280, 355, (L"Pagina " + std::to_wstring(selected_settings_page_ + 1) + L" de " + std::to_wstring(kSettingsPageCount)).c_str(), RGB(174, 197, 215));
+   draw_text(dc, 280, 400, L"Setas esquerda/direita: trocar categoria | + / - / espaco: alterar valor", RGB(190, 205, 220));
+   draw_text(dc, 280, 445, L"As escolhas suportadas sao gravadas automaticamente em configs/settings.ini.", RGB(105, 225, 245));
+   draw_text(dc, 280, 490, L"Opcoes de menu nao substituem backends: renderer, CPU e audio dependem da implementacao real.", RGB(245, 190, 125));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (game_session_.status() == machine::GameSession::Status::Running) {
