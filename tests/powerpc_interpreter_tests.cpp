@@ -161,6 +161,9 @@ int main() {
     std::array<std::uint8_t,32> fp_memory{};
     fp_memory[0] = 0x3FU; fp_memory[1] = 0xC0U;
     fp_memory[2] = 0x00U; fp_memory[3] = 0x00U; // IEEE-754 float 1.5
+    const std::uint64_t one_point_five = std::bit_cast<std::uint64_t>(1.5);
+    for (std::size_t n = 0; n < 8U; ++n)
+        fp_memory[8U + n] = static_cast<std::uint8_t>(one_point_five >> ((7U - n) * 8U));
     const auto fp_d_form = [](unsigned opcode, unsigned frt, unsigned ra,
                               unsigned displacement) {
         return (opcode << 26U) | (frt << 21U) | (ra << 16U) |
@@ -175,7 +178,7 @@ int main() {
           "LFS loads a big-endian single and widens it to the FPR double representation");
     s.reset(0x1114U);
     s.msr = msr_fp_enabled;
-    s.gpr[4] = 8U;
+    s.gpr[4] = 16U;
     check(execute(s, fp_d_form(50U, 3U, 4U, 0xFFF8U), fp_memory) ==
               StepResult::Executed &&
           s.fpr[3] == std::bit_cast<std::uint64_t>(1.5),
@@ -220,11 +223,11 @@ int main() {
           "LFD reports an alignment fault for an unaligned doubleword address");
     s.reset(0x112CU);
     s.msr = msr_fp_enabled;
-    s.gpr[4] = 30U;
+    s.gpr[4] = 24U;
     s.fpr[3] = std::bit_cast<std::uint64_t>(4.0);
-    check(execute(s, fp_d_form(54U, 3U, 4U, 0U), fp_memory) ==
-              StepResult::MemoryFault && s.gpr[4] == 30U,
-          "STFD memory fault leaves update/base state unchanged");
+    check(execute(s, fp_d_form(55U, 3U, 4U, 8U), fp_memory) ==
+              StepResult::MemoryFault && s.gpr[4] == 24U,
+          "STFDU memory fault leaves update/base state unchanged");
 
     // Memory and instruction-stream ordering barriers must decode and retire.
     s.reset(0x10F0U);
