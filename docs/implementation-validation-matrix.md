@@ -14,14 +14,17 @@ Cada item deve ser acompanhado separadamente como:
 
 Não converter testes sintéticos em alegações de boot comercial. Não declarar porcentagem ou versão maior sem marco funcional novo e evidência. Nenhum teste deve depender de ROM/jogo comercial distribuído pelo repositório.
 
-## Estado inicial auditado nesta revisão
+## Estado auditado em 08/12/2026
 
-- Branch de trabalho: `feature/xex-game-session`.
-- PR #1 permanece aberto e não integrado.
-- Ponto de partida: commit `d6f60c20db0d3acd07b7391a8d6c648bebf159c6`.
-- CI desse commit: execuções push #47031797998 e pull_request #47031803448 concluíram com sucesso em Windows e Ubuntu. Build e CTest passaram; Windows também executou o diagnóstico Xenon e gerou/enviou o ZIP portátil.
-- A CI não comprova execução de jogo comercial. A validação anterior documentada é de fixtures/testes sintéticos.
-- Versão permanece **v1.0.15b** e progresso registrado permanece **75%** até novo marco funcional auditado.
+- Branch principal: `main`.
+- PR #1 foi integrada; commit de merge: `0a73104f8e311c9ee80de253d71fa59b98c6e7e4`.
+- CI do commit de merge: execução push #47991537263 concluída com sucesso em Windows e Ubuntu.
+- Windows: build, testes, empacotamento e upload do ZIP portátil concluídos com sucesso.
+- Ubuntu: build e testes automatizados concluídos com sucesso.
+- Artefato Windows: `Onix360-Windows-x64-Portable`, ID `16137860365`.
+- A CI comprova apenas as etapas automatizadas acima; não comprova boot ou gameplay de jogos comerciais.
+- O README registra **99% como índice interno de andamento**, não como percentual medido de compatibilidade ou conclusão. A matriz abaixo continua registrando os subsistemas pendentes e os critérios de aceitação.
+- Esta atualização sincroniza a identificação do aplicativo e do CMake com **v1.0.41b**; não representa, por si só, um novo marco funcional.
 
 ## Matriz de trabalho
 
@@ -146,4 +149,4 @@ Não converter testes sintéticos em alegações de boot comercial. Não declara
 
 ## Política de promoção
 
-Manter a versão atual até existir um incremento funcional identificado, implementado, coberto por testes e validado pela CI. O progresso global só deve subir quando a evidência justificar o avanço. O PR #1 permanece aberto; não integrar automaticamente.
+Manter a versão atual até existir um incremento funcional identificado, implementado, coberto por testes e validado pela CI. O progresso global só deve subir quando a evidência justificar o avanço. O PR #1 já foi integrado em 08/12/2026. Não declarar compatibilidade comercial sem evidência por título.
