@@ -46,6 +46,20 @@ int main() {
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
 
+    // mcrxr transfers XER[SO,OV,CA] into the selected CR field and clears
+    // the three source bits without disturbing unrelated XER state.
+    s.reset(0x2000U);
+    constexpr std::uint32_t mcrxr_cr2 =
+        (31U << 26U) | (2U << 23U) | (512U << 1U);
+    constexpr std::uint64_t xer_so = std::uint64_t{1} << 31U;
+    constexpr std::uint64_t xer_ov = std::uint64_t{1} << 30U;
+    s.xer = xer_so | xer_ov | xer_ca | 0x1234U;
+    check(execute(s, mcrxr_cr2) == StepResult::Executed &&
+          s.condition_field(2) == 0xEU &&
+          (s.xer & (xer_so | xer_ov | xer_ca)) == 0U &&
+          (s.xer & 0x1234U) == 0x1234U,
+          "MCRXR transfers XER[SO,OV,CA] to CR and clears only those XER bits");
+
     // Immediate compare instructions (CMPLI/CMPI) update the selected CR field.
     s.reset(0x1010U);
     const auto immediate_compare = [](unsigned opcode, unsigned bf, bool is64,
