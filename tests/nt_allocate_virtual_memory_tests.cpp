@@ -128,6 +128,29 @@ int main() {
           address_space.translate_range(base, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
           "NtProtectVirtualMemory makes only the requested page read-only and reports old protection");
+    // NtQueryVirtualMemory reports the page-level protection run after the
+    // preceding read-only transition, using the retail 7-ULONG structure.
+    check(runtime.register_nt_query_virtual_memory_export(
+              30, 0xB000U, ram, address_space),
+          "registers source-verified NtQueryVirtualMemory export");
+    cpu::XenonThreadState query_readonly{};
+    query_readonly.gpr[0] = 30; query_readonly.gpr[3] = base + 0x1000U;
+    query_readonly.gpr[4] = 0x21020U;
+    check(runtime.dispatch(query_readonly) && query_readonly.gpr[3] == 0U &&
+          get_be32(ram, 0x8020U) == base + 0x1000U &&
+          get_be32(ram, 0x8024U) == base &&
+          get_be32(ram, 0x8028U) == 0x04U &&
+          get_be32(ram, 0x802CU) == 0x1000U &&
+          get_be32(ram, 0x8030U) == 0x1000U &&
+          get_be32(ram, 0x8034U) == 0x02U &&
+          get_be32(ram, 0x8038U) == 0x00020000U,
+          "reports the queried read-only page and original allocation protection");
+    cpu::XenonThreadState query_invalid{};
+    query_invalid.gpr[0] = 30; query_invalid.gpr[3] = 0x12345000U;
+    query_invalid.gpr[4] = 0x21020U;
+    check(runtime.dispatch(query_invalid) && query_invalid.gpr[3] == 0xC000000DU,
+          "rejects query addresses outside tracked guest allocations");
+
     put_be32(ram, 0x8000, base + 0x1000U);
     put_be32(ram, 0x8004, 0x1000U);
     cpu::XenonThreadState protect_execute{};
@@ -202,28 +225,6 @@ int main() {
           get_be32(ram, 0x8000) == 0x70000000U &&
           get_be32(ram, 0x8004) == 0x10000U,
           "accepts 64 KiB X_MEM_LARGE_PAGES allocation and preserves page alignment");
-    // NtQueryVirtualMemory reports the page-level protection run after the
-    // preceding read-only transition, using the retail 7-ULONG structure.
-    check(runtime.register_nt_query_virtual_memory_export(
-              30, 0xB000U, ram, address_space),
-          "registers source-verified NtQueryVirtualMemory export");
-    cpu::XenonThreadState query_readonly{};
-    query_readonly.gpr[0] = 30; query_readonly.gpr[3] = base + 0x1000U;
-    query_readonly.gpr[4] = 0x21020U;
-    check(runtime.dispatch(query_readonly) && query_readonly.gpr[3] == 0U &&
-          get_be32(ram, 0x8020U) == base + 0x1000U &&
-          get_be32(ram, 0x8024U) == base &&
-          get_be32(ram, 0x8028U) == 0x04U &&
-          get_be32(ram, 0x802CU) == 0x1000U &&
-          get_be32(ram, 0x8030U) == 0x1000U &&
-          get_be32(ram, 0x8034U) == 0x02U &&
-          get_be32(ram, 0x8038U) == 0x00020000U,
-          "reports the queried read-only page and original allocation protection");
-    cpu::XenonThreadState query_invalid{};
-    query_invalid.gpr[0] = 30; query_invalid.gpr[3] = 0x12345000U;
-    query_invalid.gpr[4] = 0x21020U;
-    check(runtime.dispatch(query_invalid) && query_invalid.gpr[3] == 0xC000000DU,
-          "rejects query addresses outside tracked guest allocations");
     check(heap.validate(), "preserves kernel heap partition integrity");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
