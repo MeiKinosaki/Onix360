@@ -190,28 +190,33 @@ public:
             virtual_base > std::numeric_limits<std::uint64_t>::max() - (bytes - 1U) ||
             !allocated_.contains(physical_base) || allocated_.at(physical_base) != bytes)
             return false;
-        std::vector<memory::AddressSpace::PageMapping> mappings;
+        std::vector<memory::AddressSpace::PageMapping> mapped_pages;
         try {
-            mappings.reserve(bytes / memory::PhysicalMemory::page_size);
+            mapped_pages.reserve(bytes / memory::PhysicalMemory::page_size);
             for (std::uint32_t offset = 0; offset < bytes;
                  offset += static_cast<std::uint32_t>(memory::PhysicalMemory::page_size)) {
-                // Zero permissions requests an ownership-only check;
-                // the original access flags may be read-only or execute-only.
-                mappings.push_back({virtual_base + offset,
-                    static_cast<std::uint64_t>(physical_base) + offset, 0U});
+                const auto va = virtual_base + offset;
+                const auto mapping = address_space.query_page_mapping(va);
+                if (mapping) {
+                    if (mapping->physical_address !=
+                        static_cast<std::uint64_t>(physical_base) + offset)
+                        return false;
+                    mapped_pages.push_back(*mapping);
+                } else if (address_space.has_page_mapping(va)) {
+                    // A BAT mapping shadows the allocation's software page.
+                    return false;
+                }
+                // Missing software pages are valid here: NtFreeVirtualMemory
+                // may release a reservation after one or more MEM_DECOMMITs.
             }
         } catch (...) {
             return false;
         }
-        if (!address_space.has_exact_page_mappings(mappings)) return false;
 
-        // Remove the guest-visible aliases before returning their physical
-        // backing to the allocator. Releasing first creates a dangerous window:
-        // another guest allocation could reuse the pages while stale VAs still
-        // translate to them. If host allocation pressure makes release fail,
-        // the pages remain reserved but safely unmapped and can be released by
-        // their owner later.
-        if (!address_space.unmap_pages_exact(mappings)) return false;
+        // Remove all still-committed aliases before returning the complete
+        // physical reservation to the allocator. Previously decommitted pages
+        // are already unmapped and remain part of the same owned allocation.
+        if (!address_space.unmap_pages_exact(mapped_pages)) return false;
         return release(physical_base);
     }
 
