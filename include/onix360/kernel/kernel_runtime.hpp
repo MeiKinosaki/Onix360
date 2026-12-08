@@ -783,6 +783,28 @@ public:
         return true;
     }
 
+    // NtFreeVirtualMemory is paired with the tracked allocation registry populated
+    // by NtAllocateVirtualMemory. Only whole-region MEM_RELEASE is supported;
+    // partial decommit is rejected until per-page reserve/commit state exists.
+    [[nodiscard]] bool register_nt_free_virtual_memory_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram, memory::AddressSpace& address_space) {
+        if (!virtual_memory_heap_ || !virtual_memory_service_ ||
+            thread_ram_ != &ram || thread_address_space_ != &address_space ||
+            service_id > 0x7FFFU || services_.contains(service_id) ||
+            context_services_.contains(service_id) ||
+            imports_.has_export("xboxkrnl.exe", 0x00DCU))
+            return false;
+        virtual_memory_free_service_ = service_id;
+        if (!register_context_function_export("xboxkrnl.exe", 0x00DCU,
+                service_id, guest_thunk,
+                &KernelRuntime::guest_nt_free_virtual_memory_service, this, ram)) {
+            virtual_memory_free_service_.reset();
+            return false;
+        }
+        return true;
+    }
+
     // Retail titles query the current process type during startup.
     // X_PROCTYPE_USER is the normal executable process context (value 1).
     [[nodiscard]] bool register_ke_get_current_process_type_export(
@@ -937,6 +959,11 @@ private:
         std::uint32_t physical_base{};
         std::uint32_t virtual_base{};
         std::uint32_t size{};
+    };
+    struct GuestVirtualAllocation {
+        std::uint32_t physical_base{};
+        std::uint32_t size{};
+        std::uint8_t permissions{};
     };
 
     [[nodiscard]] std::optional<std::uint32_t> guest_event_id(
@@ -2016,13 +2043,79 @@ private:
                 fail(status_no_memory); return;
             }
         }
+        try {
+            if (!self.virtual_allocations_.emplace(
+                    base, GuestVirtualAllocation{*physical, rounded, permissions}).second) {
+                (void)self.virtual_memory_heap_->release_mapped_pages(
+                    *self.thread_address_space_, base, *physical, rounded);
+                fail(status_no_memory); return;
+            }
+        } catch (...) {
+            (void)self.virtual_memory_heap_->release_mapped_pages(
+                *self.thread_address_space_, base, *physical, rounded);
+            fail(status_no_memory); return;
+        }
         if (!self.write_guest_u32(state.gpr[3], base) ||
             !self.write_guest_u32(state.gpr[4], rounded)) {
+            self.virtual_allocations_.erase(base);
             (void)self.virtual_memory_heap_->release_mapped_pages(
                 *self.thread_address_space_, base, *physical, rounded);
             fail(status_access_denied); return;
         }
         fail(status_success);
+    }
+
+    static void guest_nt_free_virtual_memory_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        constexpr std::uint32_t status_success = 0x00000000U;
+        constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
+        constexpr std::uint32_t status_access_violation = 0xC0000005U;
+        constexpr std::uint32_t status_memory_not_allocated = 0xC00000A0U;
+        constexpr std::uint32_t mem_release = 0x00008000U;
+        // ABI: BaseAddress*, RegionSize*, FreeType, DebugMemory.
+        if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
+            !self.thread_address_space_ || state.gpr[6] != 0U ||
+            state.gpr[3] == 0U || state.gpr[4] == 0U ||
+            state.gpr[3] == state.gpr[4]) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        std::uint32_t base = 0U, requested_size = 0U;
+        if (!self.read_guest_u32(state.gpr[3], base) ||
+            !self.read_guest_u32(state.gpr[4], requested_size)) {
+            state.gpr[3] = status_access_violation; return;
+        }
+        if (base == 0U) {
+            state.gpr[3] = status_memory_not_allocated; return;
+        }
+        if (state.gpr[5] != mem_release || requested_size != 0U) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto allocation = self.virtual_allocations_.find(base);
+        if (allocation == self.virtual_allocations_.end()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto size = allocation->second.size;
+        const auto overlaps_allocation = [base, size](std::uint64_t address) {
+            return address < static_cast<std::uint64_t>(base) + size &&
+                   address + 4U > base;
+        };
+        if (overlaps_allocation(state.gpr[3]) || overlaps_allocation(state.gpr[4]) ||
+            !can_write_guest_bytes(state.gpr[3], 4U, *self.thread_address_space_, *self.thread_ram_) ||
+            !can_write_guest_bytes(state.gpr[4], 4U, *self.thread_address_space_, *self.thread_ram_)) {
+            state.gpr[3] = status_access_violation; return;
+        }
+        const auto physical = allocation->second.physical_base;
+        if (!self.virtual_memory_heap_->release_mapped_pages(
+                *self.thread_address_space_, base, physical, size)) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        self.virtual_allocations_.erase(allocation);
+        if (!self.write_guest_u32(state.gpr[3], base) ||
+            !self.write_guest_u32(state.gpr[4], size)) {
+            state.gpr[3] = status_access_violation; return;
+        }
+        state.gpr[3] = status_success;
     }
 
     [[nodiscard]] bool read_guest_critical_section(
@@ -2137,6 +2230,8 @@ private:
     std::optional<std::uint16_t> tagged_allocate_pool_service_{};
     KernelHeap* virtual_memory_heap_{};
     std::optional<std::uint16_t> virtual_memory_service_{};
+    std::optional<std::uint16_t> virtual_memory_free_service_{};
+    std::map<std::uint32_t, GuestVirtualAllocation> virtual_allocations_;
     // address -> (allocation size, caller-supplied pool tag)
     mutable std::map<std::uint32_t,std::pair<std::uint32_t,std::uint32_t>> tagged_allocations_;
     std::map<std::uint32_t,std::uint32_t> pool_allocations_;
