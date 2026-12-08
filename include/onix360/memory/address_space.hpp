@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -127,6 +128,20 @@ public:
         old_permissions = targets.front()->permissions;
         for (auto* entry : targets) entry->permissions = permissions;
         return true;
+    }
+
+    // Return the active software page-table entry for a guest virtual address.
+    // BAT windows are deliberately excluded: callers using this query need
+    // page-granular ownership and permissions, not a synthetic block mapping.
+    [[nodiscard]] std::optional<PageMapping> query_page_mapping(
+        std::uint64_t va) const noexcept {
+        if ((va & (page_size - 1U)) != 0U) return std::nullopt;
+        const auto vpn = va / page_size;
+        for (const auto& entry : entries_) {
+            if (entry.vpn == vpn)
+                return PageMapping{va, entry.ppn * page_size, entry.permissions};
+        }
+        return std::nullopt;
     }
 
     [[nodiscard]] bool has_page_mapping(std::uint64_t va) const noexcept {
