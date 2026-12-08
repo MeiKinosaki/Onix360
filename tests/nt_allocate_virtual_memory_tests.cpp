@@ -156,11 +156,24 @@ int main() {
     cpu::XenonThreadState protect_execute{};
     protect_execute.gpr[0] = 29; protect_execute.gpr[3] = 0x21000U;
     protect_execute.gpr[4] = 0x21004U; protect_execute.gpr[5] = 0x20U;
-    protect_execute.gpr[6] = 0U; protect_execute.gpr[7] = 0U;
-    check(runtime.dispatch(protect_execute) && protect_execute.gpr[3] == 0xC0000022U &&
+    protect_execute.gpr[6] = 0x21008U; protect_execute.gpr[7] = 0U;
+    check(runtime.dispatch(protect_execute) && protect_execute.gpr[3] == 0U &&
+          get_be32(ram, 0x8008) == 0x02U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Execute, ram).result ==
+              memory::MemoryResult::Ok &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Ok &&
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::PermissionDenied,
-          "NtProtectVirtualMemory refuses executable protection without changing the page");
+          "NtProtectVirtualMemory installs PAGE_EXECUTE_READ and enforces all access modes");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState query_executable{};
+    query_executable.gpr[0] = 30; query_executable.gpr[3] = base + 0x1000U;
+    query_executable.gpr[4] = 0x21020U;
+    check(runtime.dispatch(query_executable) && query_executable.gpr[3] == 0U &&
+          get_be32(ram, 0x8028U) == 0x20U && get_be32(ram, 0x8034U) == 0x20U,
+          "NtQueryVirtualMemory reports PAGE_EXECUTE_READ for allocation and page protection");
     put_be32(ram, 0x8000, base + 0x1000U);
     put_be32(ram, 0x8004, 0x1000U);
     cpu::XenonThreadState protect_restore{};
@@ -168,10 +181,10 @@ int main() {
     protect_restore.gpr[4] = 0x21004U; protect_restore.gpr[5] = 0x04U;
     protect_restore.gpr[6] = 0x21008U; protect_restore.gpr[7] = 0U;
     check(runtime.dispatch(protect_restore) && protect_restore.gpr[3] == 0U &&
-          get_be32(ram, 0x8008) == 0x02U &&
+          get_be32(ram, 0x8008) == 0x20U &&
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
-          "NtProtectVirtualMemory restores read-write access and returns prior protection");
+          "NtProtectVirtualMemory restores read-write access and returns prior executable protection");
     put_be32(ram, 0x8000, base);
     put_be32(ram, 0x8004, 0x3000U);
     const auto allocation_count = heap.allocation_count();
