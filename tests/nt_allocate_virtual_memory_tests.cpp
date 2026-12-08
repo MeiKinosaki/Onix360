@@ -48,6 +48,9 @@ int main() {
     check(runtime.register_nt_free_virtual_memory_export(
               28, 0x7000, ram, address_space),
           "registers source-verified NtFreeVirtualMemory export");
+    check(runtime.register_nt_protect_virtual_memory_export(
+              29, 0x9000, ram, address_space),
+          "registers source-verified NtProtectVirtualMemory export");
     check(runtime.register_ke_get_current_process_type_export(
               23, 0x6000, ram),
           "registers source-verified KeGetCurrentProcessType export");
@@ -108,6 +111,46 @@ int main() {
           ram.read(translated.physical_address, zeroes) == memory::MemoryResult::Ok &&
           zeroes == std::array<std::uint8_t,4>{0,0,0,0},
           "new committed allocation is zero initialized");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    put_be32(ram, 0x8008, 0U);
+    cpu::XenonThreadState protect_readonly{};
+    protect_readonly.gpr[0] = 29; protect_readonly.gpr[3] = 0x21000U;
+    protect_readonly.gpr[4] = 0x21004U; protect_readonly.gpr[5] = 0x02U;
+    protect_readonly.gpr[6] = 0x21008U; protect_readonly.gpr[7] = 0U;
+    check(runtime.dispatch(protect_readonly) && protect_readonly.gpr[3] == 0U &&
+          get_be32(ram, 0x8000) == base + 0x1000U &&
+          get_be32(ram, 0x8004) == 0x1000U && get_be32(ram, 0x8008) == 0x04U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Ok &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::PermissionDenied &&
+          address_space.translate_range(base, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::Ok,
+          "NtProtectVirtualMemory makes only the requested page read-only and reports old protection");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState protect_execute{};
+    protect_execute.gpr[0] = 29; protect_execute.gpr[3] = 0x21000U;
+    protect_execute.gpr[4] = 0x21004U; protect_execute.gpr[5] = 0x20U;
+    protect_execute.gpr[6] = 0U; protect_execute.gpr[7] = 0U;
+    check(runtime.dispatch(protect_execute) && protect_execute.gpr[3] == 0xC0000022U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::PermissionDenied,
+          "NtProtectVirtualMemory refuses executable protection without changing the page");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState protect_restore{};
+    protect_restore.gpr[0] = 29; protect_restore.gpr[3] = 0x21000U;
+    protect_restore.gpr[4] = 0x21004U; protect_restore.gpr[5] = 0x04U;
+    protect_restore.gpr[6] = 0x21008U; protect_restore.gpr[7] = 0U;
+    check(runtime.dispatch(protect_restore) && protect_restore.gpr[3] == 0U &&
+          get_be32(ram, 0x8008) == 0x02U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::Ok,
+          "NtProtectVirtualMemory restores read-write access and returns prior protection");
+    put_be32(ram, 0x8000, base);
+    put_be32(ram, 0x8004, 0x3000U);
     const auto allocation_count = heap.allocation_count();
     cpu::XenonThreadState invalid{};
     invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
