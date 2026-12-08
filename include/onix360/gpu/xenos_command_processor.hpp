@@ -1118,7 +1118,7 @@ public:
                             static_cast<std::uint64_t>(i) * 4U;
                         if (!read_dword(address, value)) return false;
                         value = apply_endian(value, draw.endian_mode);
-                        draw.indices.push_back(value & 0x00FFFFFFU);
+                        draw.indices.push_back(value);
                     }
                 } else {
                     std::uint32_t cached_word = 0;
