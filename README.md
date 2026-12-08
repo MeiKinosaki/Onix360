@@ -7,7 +7,7 @@
 - O chamador ainda precisa fornecer destinos resolvidos para cada registro nativo. A conversão entre endereços/sequence nativos e PCs IR, especialmente após inserção dos desvios BOOL, não é automática; esta rota é um tradutor parcial, não decodificação integral do fluxo Xenos.
 - Commits: `e25f018216a5c3568bcc02619ec36e51259f9b3c` (tradutor) e `823f1b686c286ad83a1d5b24b46484eafe9365d3` (integração à sessão).
 - **Limites:** sem descoberta automática de destinos, sem semântica completa de direção/condição de hardware, sem tradução combinada com loops e ALLOC funcional, e sem acionamento automático a partir dos draws PM4.
-- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Validação atualizada após a integração na `main`:** GitHub Actions da `main`, commit `89a49446bee226f9844a2c00cbc26a08866babb2`, execução [#47993644123](https://github.com/MeiKinosaki/Onix360/actions/runs/47993644123) concluída com sucesso. Windows: Configure, Build, diagnóstico direto de integração Xenon, Test, geração e upload do pacote portátil passaram. Ubuntu: Configure, Build e Test passaram; etapas exclusivas do Windows foram ignoradas conforme esperado. Artefato `Onix360-Windows-x64-Portable` gerado (987.839 bytes; SHA-256 `665439a8edcbba497d3a76624d187cf8c3f4b3c7f7135a95614c794a2ba53a9e`). Esta CI valida compilação e testes automatizados, não boot ou gameplay de jogos comerciais; nenhum jogo comercial está comprovado em execução.
 
 ## Marco v1.0.40b — saltos nativos incondicionais Xenos
 
