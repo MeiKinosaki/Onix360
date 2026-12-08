@@ -215,27 +215,52 @@ int main() {
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
           "NtProtectVirtualMemory restores read-write access and returns prior PAGE_EXECUTE_READWRITE protection");
-    // Recommit the decommitted page at its original physical backing.
-    put_be32(ram, 0x8000, base + 0x1000U);
-    put_be32(ram, 0x8004, 0x1000U);
+    // Seed committed neighbors, then recommit the entire mixed range. The
+    // already committed pages must keep their contents while the decommitted
+    // middle page is restored and zero-initialized.
+    const std::array<std::uint8_t,4> first_sentinel{0x11,0x22,0x33,0x44};
+    const std::array<std::uint8_t,4> last_sentinel{0xAA,0xBB,0xCC,0xDD};
+    const auto first_mapping = address_space.translate_range(
+        base, first_sentinel.size(), memory::Access::Write, ram);
+    const auto last_mapping = address_space.translate_range(
+        base + 0x2000U, last_sentinel.size(), memory::Access::Write, ram);
+    check(first_mapping.result == memory::MemoryResult::Ok &&
+          last_mapping.result == memory::MemoryResult::Ok &&
+          ram.write(first_mapping.physical_address, first_sentinel) == memory::MemoryResult::Ok &&
+          ram.write(last_mapping.physical_address, last_sentinel) == memory::MemoryResult::Ok,
+          "seeds committed pages around the decommitted range");
+    put_be32(ram, 0x8000, base);
+    put_be32(ram, 0x8004, 0x3000U);
     cpu::XenonThreadState recommit{};
     recommit.gpr[0] = 22; recommit.gpr[3] = 0x21000U;
     recommit.gpr[4] = 0x21004U; recommit.gpr[5] = 0x1000U;
     recommit.gpr[6] = 0x04U; recommit.gpr[7] = 0U;
     check(runtime.dispatch(recommit) && recommit.gpr[3] == 0U &&
-          get_be32(ram, 0x8000) == base + 0x1000U &&
-          get_be32(ram, 0x8004) == 0x1000U &&
+          get_be32(ram, 0x8000) == base &&
+          get_be32(ram, 0x8004) == 0x3000U &&
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
-          "MEM_COMMIT restores a decommitted page in its original reservation");
+          "MEM_COMMIT restores only missing pages inside a mixed committed reservation");
     std::array<std::uint8_t,4> recommitted_zeroes{1,1,1,1};
+    std::array<std::uint8_t,4> preserved_first{};
+    std::array<std::uint8_t,4> preserved_last{};
     const auto recommitted_mapping = address_space.translate_range(
         base + 0x1000U, recommitted_zeroes.size(), memory::Access::Read, ram);
+    const auto first_after = address_space.translate_range(
+        base, preserved_first.size(), memory::Access::Read, ram);
+    const auto last_after = address_space.translate_range(
+        base + 0x2000U, preserved_last.size(), memory::Access::Read, ram);
     check(recommitted_mapping.result == memory::MemoryResult::Ok &&
           ram.read(recommitted_mapping.physical_address, recommitted_zeroes) ==
               memory::MemoryResult::Ok &&
-          recommitted_zeroes == std::array<std::uint8_t,4>{0,0,0,0},
-          "MEM_COMMIT zero-initializes recommitted pages");
+          recommitted_zeroes == std::array<std::uint8_t,4>{0,0,0,0} &&
+          first_after.result == memory::MemoryResult::Ok &&
+          ram.read(first_after.physical_address, preserved_first) == memory::MemoryResult::Ok &&
+          preserved_first == first_sentinel &&
+          last_after.result == memory::MemoryResult::Ok &&
+          ram.read(last_after.physical_address, preserved_last) == memory::MemoryResult::Ok &&
+          preserved_last == last_sentinel,
+          "MEM_COMMIT zeroes recommitted pages without clearing existing committed neighbors");
     put_be32(ram, 0x8000, base);
     put_be32(ram, 0x8004, 0x3000U);
     const auto allocation_count = heap.allocation_count();
