@@ -215,6 +215,27 @@ int main() {
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
           "NtProtectVirtualMemory restores read-write access and returns prior PAGE_EXECUTE_READWRITE protection");
+    // Recommit the decommitted page at its original physical backing.
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState recommit{};
+    recommit.gpr[0] = 22; recommit.gpr[3] = 0x21000U;
+    recommit.gpr[4] = 0x21004U; recommit.gpr[5] = 0x1000U;
+    recommit.gpr[6] = 0x04U; recommit.gpr[7] = 0U;
+    check(runtime.dispatch(recommit) && recommit.gpr[3] == 0U &&
+          get_be32(ram, 0x8000) == base + 0x1000U &&
+          get_be32(ram, 0x8004) == 0x1000U &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
+              memory::MemoryResult::Ok,
+          "MEM_COMMIT restores a decommitted page in its original reservation");
+    std::array<std::uint8_t,4> recommitted_zeroes{1,1,1,1};
+    const auto recommitted_mapping = address_space.translate_range(
+        base + 0x1000U, recommitted_zeroes.size(), memory::Access::Read, ram);
+    check(recommitted_mapping.result == memory::MemoryResult::Ok &&
+          ram.read(recommitted_mapping.physical_address, recommitted_zeroes) ==
+              memory::MemoryResult::Ok &&
+          recommitted_zeroes == std::array<std::uint8_t,4>{0,0,0,0},
+          "MEM_COMMIT zero-initializes recommitted pages");
     put_be32(ram, 0x8000, base);
     put_be32(ram, 0x8004, 0x3000U);
     const auto allocation_count = heap.allocation_count();
