@@ -207,7 +207,9 @@ private:
   AppendMenuW(library, MF_STRING, CmdFavoritesOnly, L"Mostrar / ocultar somente favoritos");
   AppendMenuW(library, MF_STRING, CmdImportCover, L"Importar capa do jogo selecionado...");
   AppendMenuW(library, MF_STRING, CmdToggleFavorite, L"Adicionar / remover jogo selecionado dos favoritos");
-  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"Biblioteca");
+  AppendMenuW(library, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(library, MF_STRING, CmdLibraryPaths, L"Selecionar pasta de jogos...");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"Biblioteca de jogos");
 
   HMENU tools = CreatePopupMenu();
   AppendMenuW(tools, MF_STRING, CmdRefresh, L"Atualizar biblioteca");
@@ -1419,12 +1421,12 @@ private:
   draw_text(dc, 250, 28, L"Onix360", RGB(235, 244, 255));
   SelectObject(dc, normal);
   const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
-  draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
+  draw_text(dc, 250, 62, headings[selected_nav_], RGB(255, 255, 255));
   SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
-  draw_text(dc, 252, 78, L"PCSX2 Desktop Interface | Onix360", RGB(130, 205, 225));
+
   panel(dc, 250, 82, r.right - 280, 92, RGB(48, 48, 48));
 
   if (selected_nav_ == 6) {
@@ -1470,19 +1472,11 @@ private:
    } else {
     draw_text(dc, 900, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
    }
-   const auto filter_label = std::wstring(L"BUSCA: ") + std::wstring(library_filter_.begin(), library_filter_.end());
-   draw_text(dc, 280, 205, L"Use o menu Biblioteca para ordenar, filtrar, favoritos e capas. Digite para pesquisar.", RGB(174, 197, 215));
-   draw_text(dc, 280, 239, filter_label.c_str(), RGB(105, 225, 245));
-   const auto sort_label = library_sort_ == 0 ? L"A-Z" : library_sort_ == 1 ? L"Z-A" : L"FORMATO";
-   const wchar_t* format_label = library_format_filter_ == 0 ? L"TODOS" : library_format_filter_ == 1 ? L"XEX" : L"ISO";
-   draw_text(dc, 510, 239, (std::wstring(L"ORDEM: ") + sort_label).c_str(), RGB(174, 197, 215));
-   draw_text(dc, 680, 239, (std::wstring(L"TIPO: ") + format_label).c_str(), RGB(174, 197, 215));
-   draw_text(dc, 810, 239, favorites_only_ ? L"FILTRO: FAVORITOS" : L"FILTRO: TODOS", RGB(174, 197, 215));
    if (games_.empty()) {
     draw_text(dc, 252, 325, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
    } else {
     const auto filtered_games = visible_games();
-    draw_text(dc, 252, 278, L"BIBLIOTECA VISUAL — selecione uma capa para ver os detalhes.", RGB(174, 197, 215));
+
     const std::size_t page_count = std::max<std::size_t>(1, (filtered_games.size() + 9U) / 10U);
 
     if (library_page_ >= page_count) library_page_ = page_count - 1U;
