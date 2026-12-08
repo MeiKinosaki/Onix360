@@ -381,6 +381,16 @@ int main() {
     check(s.condition_field(3) == 0xEU && s.xer == 0x1234U,
           "MCRXR preserves unrelated XER bits and clears SO/OV/CA");
     s.reset(0x1000);
+    // MSR[FP]=0 must trap before touching FPR/FPSCR; enabling FP permits execution.
+    constexpr std::uint64_t test_msr_fp = std::uint64_t{1} << 13U;
+    s.fpr[3] = std::bit_cast<std::uint64_t>(99.0);
+    const std::uint32_t fpu_gate_probe = (63U << 26U) | (3U << 21U) | (1U << 16U) | (2U << 11U) | (21U << 1U);
+    check(execute(s, fpu_gate_probe) == StepResult::FloatingPointUnavailable && std::bit_cast<double>(s.fpr[3]) == 99.0,
+          "FPU arithmetic traps with MSR[FP] clear without changing destination");
+    check(execute_with_exception_delivery(s, fpu_gate_probe) == StepResult::FloatingPointUnavailable && s.exception_pending && s.exception_vector == 0x800U && s.srr0 == 0x1000U,
+          "FPU unavailable exception is delivered through vector 0x800");
+    s.reset(0x1000);
+    s.msr |= test_msr_fp;
     // Initial double-precision FPU arithmetic coverage.
     s.fpr[1] = std::bit_cast<std::uint64_t>(1.5);
     s.fpr[2] = std::bit_cast<std::uint64_t>(2.25);
