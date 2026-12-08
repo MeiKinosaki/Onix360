@@ -653,6 +653,7 @@ public:
         if (!heap.valid() || allocate_service == free_service || heap_ ||
             allocate_service > 0x7FFFU || free_service > 0x7FFFU ||
             services_.contains(allocate_service) || services_.contains(free_service) ||
+            context_services_.contains(allocate_service) || context_services_.contains(free_service) ||
             imports_.has_export("xboxkrnl.exe", 0x0009) ||
             imports_.has_export("xboxkrnl.exe", 0x000F) ||
             ram.check_access(allocate_thunk, 12, memory::Access::Write) != memory::MemoryResult::Ok ||
@@ -661,11 +662,12 @@ public:
         heap_ = &heap;
         allocate_pool_service_ = allocate_service;
         free_pool_service_ = free_service;
-        const auto noop = +[](cpu::XenonThreadState&) noexcept {};
-        if (!register_known_function_export("xboxkrnl.exe", 0x0009,
-                allocate_service, allocate_thunk, noop, ram) ||
-            !register_known_function_export("xboxkrnl.exe", 0x000F,
-                free_service, free_thunk, noop, ram)) {
+        if (!register_context_function_export("xboxkrnl.exe", 0x0009,
+                allocate_service, allocate_thunk,
+                &KernelRuntime::guest_ex_allocate_pool_service, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x000F,
+                free_service, free_thunk,
+                &KernelRuntime::guest_ex_free_pool_service, this, ram)) {
             heap_ = nullptr;
             services_.erase(allocate_service);
             services_.erase(free_service);
@@ -688,9 +690,9 @@ public:
             ram.check_access(guest_thunk, 12, memory::Access::Write) != memory::MemoryResult::Ok)
             return false;
         tagged_allocate_pool_service_ = service_id;
-        if (!register_known_function_export("xboxkrnl.exe", 0x000A,
+        if (!register_context_function_export("xboxkrnl.exe", 0x000A,
                 service_id, guest_thunk,
-                +[](cpu::XenonThreadState&) noexcept {}, ram)) {
+                &KernelRuntime::guest_ex_allocate_pool_with_tag_service, this, ram)) {
             tagged_allocate_pool_service_.reset();
             return false;
         }
@@ -1463,6 +1465,76 @@ private:
         return false;
     }
 
+    // ExAllocatePool / ExAllocatePoolWithTag use the Xenon PPC ABI:
+    // r3=PoolType, r4=NumberOfBytes, r5=Tag (tagged variant).
+    // Only pool classes with matching allocator guarantees are accepted.
+    static std::optional<std::uint32_t> allocate_guest_pool(
+        KernelRuntime& self, std::uint32_t pool_type, std::uint32_t bytes,
+        std::optional<std::uint32_t> tag) noexcept {
+        if (!self.heap_ || !self.heap_->valid() || bytes == 0U)
+            return std::nullopt;
+        std::uint32_t alignment = 16U;
+        if (pool_type == 4U) alignment = 128U; // cache-aligned pool
+        else if (pool_type != 0U && pool_type != 1U)
+            return std::nullopt; // contiguous/reserved classes are not emulated
+        const auto address = self.heap_->allocate(bytes, alignment);
+        if (!address) return std::nullopt;
+        try {
+            if (!self.pool_allocations_.emplace(*address, bytes).second) {
+                (void)self.heap_->release(*address);
+                return std::nullopt;
+            }
+            if (tag && !self.tagged_allocations_.emplace(
+                    *address, std::pair<std::uint32_t,std::uint32_t>{bytes, *tag}).second) {
+                self.pool_allocations_.erase(*address);
+                (void)self.heap_->release(*address);
+                return std::nullopt;
+            }
+        } catch (...) {
+            self.pool_allocations_.erase(*address);
+            self.tagged_allocations_.erase(*address);
+            (void)self.heap_->release(*address);
+            return std::nullopt;
+        }
+        return address;
+    }
+
+    static void guest_ex_allocate_pool_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto pool_type = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto bytes = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto address = allocate_guest_pool(self, pool_type, bytes, std::nullopt);
+        state.gpr[3] = address ? *address : 0U;
+    }
+
+    static void guest_ex_allocate_pool_with_tag_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto pool_type = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto bytes = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto tag = static_cast<std::uint32_t>(state.gpr[5]);
+        const auto address = allocate_guest_pool(self, pool_type, bytes, tag);
+        state.gpr[3] = address ? *address : 0U;
+    }
+
+    static void guest_ex_free_pool_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        const auto address = static_cast<std::uint32_t>(state.gpr[3]);
+        if (!self.heap_ || address == 0U) return;
+        const auto allocation = self.pool_allocations_.find(address);
+        if (allocation == self.pool_allocations_.end()) return;
+        if (self.heap_->release(address)) {
+            self.pool_allocations_.erase(allocation);
+            self.tagged_allocations_.erase(address);
+        }
+    }
+
+    [[nodiscard]] std::size_t pool_allocation_count() const noexcept {
+        return pool_allocations_.size();
+    }
+
     static void guest_xconfig_service(
         cpu::XenonThreadState& state, void* opaque) noexcept {
         auto& runtime = *static_cast<KernelRuntime*>(opaque);
@@ -2067,6 +2139,7 @@ private:
     std::optional<std::uint16_t> virtual_memory_service_{};
     // address -> (allocation size, caller-supplied pool tag)
     mutable std::map<std::uint32_t,std::pair<std::uint32_t,std::uint32_t>> tagged_allocations_;
+    std::map<std::uint32_t,std::uint32_t> pool_allocations_;
     std::map<std::uint16_t,Handler> services_;
     std::map<std::uint16_t,ContextService> context_services_;
     std::map<std::string,std::uint16_t> export_services_;
