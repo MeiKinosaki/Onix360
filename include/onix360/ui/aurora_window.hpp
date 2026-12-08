@@ -246,7 +246,24 @@ private:
       xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
         L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
      } else {
-      xex_message_ = L"Formato selecionado ainda nao pode ser iniciado diretamente.";
+      // Route installed packages, XBLA/STFS, GOD folders and extensionless
+      // STFS containers through GameSession's signature-based content loader.
+      // This keeps the frontend from rejecting formats the backend can boot.
+      const auto result = game_session_.start_content(selected_game_path_);
+      if (result) {
+       active_game_path_ = selected_game_path_;
+       select_game_state_directory(active_game_path_);
+       xex_message_ = L"Sessao Xenon iniciada pelo pacote selecionado.";
+      } else {
+       std::wostringstream diagnostic;
+       diagnostic << L"Falha ao iniciar pacote (etapa "
+                  << static_cast<unsigned>(result.failure_stage)
+                  << L", erro XEX "
+                  << static_cast<unsigned>(result.load_error)
+                  << L", erro Content "
+                  << static_cast<unsigned>(result.package_error) << L").";
+       xex_message_ = diagnostic.str();
+      }
      }
     }
     break;
