@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <array>
+#include <fstream>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -68,14 +70,28 @@ public:
                 } else if (folder == "000B0000") {
                     add_directory(path, ContentKind::TitleUpdate, "Title Update");
                 }
-            } else if (it->is_regular_file(type_error) && !type_error) {
+            } else {
+                // Do not follow file symlinks while scanning user-controlled media.
+                const auto status = it->symlink_status(type_error);
+                if (type_error || !std::filesystem::is_regular_file(status)) {
+                    it.increment(ec);
+                    continue;
+                }
+
                 auto extension = path.extension().string();
                 std::transform(extension.begin(), extension.end(), extension.begin(),
                     [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                if (extension == ".con" || extension == ".live" || extension == ".pirs") {
-                    ContentEntry entry{path, ContentKind::StfsPackage, "STFS Package"};
+                const bool named_stfs = extension == ".con" || extension == ".live" || extension == ".pirs";
+                const bool in_xbla_content_folder = path.parent_path().filename() == "000D0000";
+                const bool extensionless_xbla = in_xbla_content_folder && extension.empty();
+                if (named_stfs || extensionless_xbla) {
+                    // Extensionless candidates are considered only in the canonical
+                    // XBLA content directory and only retained after STFS validation.
                     const auto parsed = StfsPackageParser::parse(path);
                     if (parsed) {
+                        ContentEntry entry{path,
+                            extensionless_xbla ? ContentKind::XboxLiveArcade : ContentKind::StfsPackage,
+                            extensionless_xbla ? "XBLA STFS Package" : "STFS Package"};
                         entry.stfs_header_valid = true;
                         entry.title_id = parsed.header.title_id;
                         entry.content_type = parsed.header.content_type;
@@ -93,8 +109,8 @@ public:
                                 }
                             }
                         }
+                        entries.push_back(std::move(entry));
                     }
-                    entries.push_back(std::move(entry));
                 }
             }
             it.increment(ec);

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -347,6 +348,106 @@ public:
             }
         }
         return output;
+    }
+
+    // Read a bounded range from an STFS file without materializing the
+    // complete file. Block-chain traversal is performed from the file's
+    // starting block, then only intersecting 4 KiB data blocks are read.
+    [[nodiscard]] static bool read_file_range(
+        const std::filesystem::path& path, const StfsPackageHeader& header,
+        const StfsFileEntry& entry, std::uint64_t offset,
+        std::span<std::uint8_t> output, StfsParseError& error) {
+        error = StfsParseError::None;
+        if (entry.directory || offset > entry.file_size ||
+            output.size() > static_cast<std::uint64_t>(entry.file_size) - offset) {
+            error = StfsParseError::InvalidDirectoryEntry;
+            return false;
+        }
+        if (output.empty()) return true;
+        if (entry.allocated_blocks == 0 ||
+            entry.allocated_blocks > header.allocated_block_count ||
+            entry.starting_block >= header.allocated_block_count) {
+            error = StfsParseError::InvalidDirectoryEntry;
+            return false;
+        }
+        std::ifstream file(path, std::ios::binary);
+        if (!file) { error = StfsParseError::CannotOpen; return false; }
+        file.seekg(0, std::ios::end);
+        const auto end = file.tellg();
+        if (end < 0) { error = StfsParseError::TruncatedHeader; return false; }
+        const auto package_size = static_cast<std::uint64_t>(end);
+        const std::uint64_t data_base =
+            (static_cast<std::uint64_t>(header.header_size) + 0xFFFu) & ~std::uint64_t(0xFFFu);
+        const auto physical_block = [](std::uint32_t index) -> std::uint64_t {
+            std::uint64_t block = index;
+            std::uint64_t base = 170;
+            for (unsigned level = 0; level < 3; ++level) {
+                block += (static_cast<std::uint64_t>(index) + base) / base;
+                if (index < base) break;
+                base *= 170;
+            }
+            return block;
+        };
+        const auto hash_block = [](std::uint32_t index) -> std::uint64_t {
+            constexpr std::uint64_t l0 = 170, l1 = 28900;
+            const std::uint64_t value = (index / l0) * 171u + (index / l1 + 1u);
+            return index < l0 ? 0 : (index < l1 ? value : value + 1u);
+        };
+        const std::uint64_t first_data_block = offset / 0x1000u;
+        const std::uint64_t final_data_block =
+            (offset + output.size() - 1U) / 0x1000u;
+        if (final_data_block >= entry.allocated_blocks) {
+            error = StfsParseError::InvalidDirectoryEntry;
+            return false;
+        }
+
+        std::uint32_t current = entry.starting_block;
+        for (std::uint64_t block_index = 0; block_index <= final_data_block; ++block_index) {
+            if (current >= header.allocated_block_count) {
+                error = StfsParseError::InvalidFileTableChain;
+                return false;
+            }
+            if (block_index >= first_data_block) {
+                const std::uint64_t block_offset =
+                    data_base + (physical_block(current) << 12U);
+                if (block_offset > package_size || package_size - block_offset < 0x1000u) {
+                    error = StfsParseError::TruncatedHeader;
+                    return false;
+                }
+                const auto file_begin = static_cast<std::uint64_t>(block_index) * 0x1000u;
+                const auto range_begin = (std::max)(offset, file_begin);
+                const auto range_end = (std::min)(offset + output.size(), file_begin + 0x1000u);
+                const auto amount = static_cast<std::size_t>(range_end - range_begin);
+                const auto destination_offset = static_cast<std::size_t>(range_begin - offset);
+                const auto source_offset = static_cast<std::streamoff>(
+                    block_offset + (range_begin - file_begin));
+                file.seekg(source_offset, std::ios::beg);
+                file.read(reinterpret_cast<char*>(output.data() + destination_offset),
+                          static_cast<std::streamsize>(amount));
+                if (!file) { error = StfsParseError::TruncatedHeader; return false; }
+            }
+            if (block_index == final_data_block) break;
+            if (entry.contiguous) {
+                ++current;
+            } else {
+                const auto hash_offset = data_base + (hash_block(current) << 12U) +
+                    (static_cast<std::uint64_t>(current % 170u) * 0x18u) + 0x14u;
+                if (hash_offset > package_size || package_size - hash_offset < 4u) {
+                    error = StfsParseError::TruncatedHeader;
+                    return false;
+                }
+                std::array<std::uint8_t,4> link{};
+                file.seekg(static_cast<std::streamoff>(hash_offset), std::ios::beg);
+                file.read(reinterpret_cast<char*>(link.data()), 4);
+                if (!file) { error = StfsParseError::TruncatedHeader; return false; }
+                current = le32(link.data()) & 0x00FFFFFFu;
+                if (current == 0x00FFFFFFu) {
+                    error = StfsParseError::InvalidFileTableChain;
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     [[nodiscard]] static bool extract_file(

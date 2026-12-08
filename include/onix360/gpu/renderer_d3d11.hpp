@@ -23,6 +23,8 @@ public:
         device_.Reset();
         context_.Reset();
         texture_.Reset();
+        width_ = height_ = 0;
+        present_count_ = 0;
         UINT flags = 0;
 #if defined(_DEBUG)
         flags |= D3D11_CREATE_DEVICE_DEBUG;

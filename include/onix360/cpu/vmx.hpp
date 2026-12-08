@@ -118,6 +118,12 @@ using Vector = XenonThreadState::VectorRegister;
  Vector r{}; for(unsigned i=0;i<4;++i) r.lane[i]=a.lane[i]<b.lane[i]?a.lane[i]:b.lane[i];
  return r;
 }
+[[nodiscard]] inline Vector max_u32(const Vector& a,const Vector& b) noexcept {
+ Vector r{};
+ for(unsigned i=0;i<4;++i)
+  r.lane[i]=a.lane[i]>b.lane[i]?a.lane[i]:b.lane[i];
+ return r;
+}
 [[nodiscard]] inline Vector max_s32(const Vector& a,const Vector& b) noexcept {
  Vector r{}; for(unsigned i=0;i<4;++i) {
   const auto x=static_cast<std::int32_t>(a.lane[i]), y=static_cast<std::int32_t>(b.lane[i]);
@@ -146,6 +152,51 @@ using Vector = XenonThreadState::VectorRegister;
  Vector r{}; for(unsigned i=0;i<4;++i) {
   const float x=std::bit_cast<float>(a.lane[i]), y=std::bit_cast<float>(b.lane[i]);
   r.lane[i]=std::bit_cast<std::uint32_t>(std::fmax(x,y));
+ } return r;
+}
+
+[[nodiscard]] inline Vector add_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= ((x+y)&0xFFFFU)<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector sub_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= ((x-y)&0xFFFFU)<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector min_s16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=static_cast<std::int16_t>((a.lane[i]>>shift)&0xFFFFU);
+  const auto y=static_cast<std::int16_t>((b.lane[i]>>shift)&0xFFFFU);
+  r.lane[i] |= static_cast<std::uint32_t>(static_cast<std::uint16_t>(x<y?x:y))<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector max_s16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=static_cast<std::int16_t>((a.lane[i]>>shift)&0xFFFFU);
+  const auto y=static_cast<std::int16_t>((b.lane[i]>>shift)&0xFFFFU);
+  r.lane[i] |= static_cast<std::uint32_t>(static_cast<std::uint16_t>(x>y?x:y))<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector min_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= (x<y?x:y)<<shift;
+ } return r;
+}
+[[nodiscard]] inline Vector max_u16(const Vector& a,const Vector& b) noexcept {
+ Vector r{}; for(unsigned i=0;i<4;++i) for(unsigned half=0;half<2;++half) {
+  const unsigned shift=half*16U;
+  const auto x=(a.lane[i]>>shift)&0xFFFFU, y=(b.lane[i]>>shift)&0xFFFFU;
+  r.lane[i] |= (x>y?x:y)<<shift;
  } return r;
 }
 } // namespace onix360::cpu::vmx

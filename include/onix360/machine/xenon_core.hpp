@@ -47,8 +47,15 @@ struct GuestControllerInput {
 
 struct XenonCore {
     cpu::XenonThreadState state{};
+    // Last guest instruction/fault telemetry for retail-title boot diagnosis.
+    std::uint64_t last_instruction_pc{0};
+    std::uint64_t last_fault_address{0};
+    std::uint32_t last_instruction_word{0};
+    RunResult last_stop_reason{RunResult::Executed};
     kernel::KernelRuntime* kernel_runtime{nullptr};
     gpu::XenosCommandProcessor gpu{};
+    // Reusable guest PM4 staging buffer; transient and excluded from save states.
+    std::vector<std::uint32_t> gpu_command_scratch{};
     input::ControllerState controller{};
     input::XInputBackend xinput{};
 
@@ -62,6 +69,20 @@ struct XenonCore {
     struct GuestInputContext { XenonCore* core{}; memory::PhysicalMemory* ram{}; };
     GuestInputContext guest_input_context{};
     std::uint32_t guest_input_packet_number{0};
+    bool guest_input_override_enabled{false};
+    unsigned guest_input_override_user{0};
+
+    // Supplies a deterministic controller snapshot for frontend adapters,
+    // replay and tests. Normal operation continues to poll the host XInput
+    // backend unless this explicit override is enabled.
+    void set_guest_controller_snapshot(const GuestControllerInput& snapshot,
+                                       std::uint32_t packet_number,
+                                       unsigned user_index = 0) noexcept {
+        guest_controller_input = snapshot;
+        guest_input_packet_number = packet_number;
+        guest_input_override_user = user_index;
+        guest_input_override_enabled = true;
+    }
 
     [[nodiscard]] bool poll_controller(unsigned user_index = 0) noexcept {
         const bool connected = xinput.poll(controller, user_index);
@@ -73,6 +94,11 @@ struct XenonCore {
     // for the machine/input layer. This is not yet an emulated XInput kernel API.
     [[nodiscard]] bool poll_guest_controller(int deadzone_preset = 2,
                                               unsigned user_index = 0) noexcept {
+        if (guest_input_override_enabled) {
+            if (user_index != guest_input_override_user ||
+                !guest_controller_input.connected) return false;
+            return true;
+        }
         input::XInputBackend::ActionStates actions{};
         input::ControllerState raw{};
         std::uint32_t packet_number = 0;
@@ -115,6 +141,84 @@ struct XenonCore {
         return true;
     }
 
+    // XAM ordinal 0x0193: forward guest motor speeds to the host XInput device.
+    [[nodiscard]] bool register_guest_xam_input_set_state(
+        std::uint32_t host_trampoline_address, memory::PhysicalMemory& ram,
+        std::uint16_t service_id = 0x0193U) {
+        if (!kernel_runtime || !guest_input_context.core) return false;
+        return kernel_runtime->register_context_function_export(
+            "xam.xex", 0x0193U, service_id, host_trampoline_address,
+            &XenonCore::xam_input_set_state_service, &guest_input_context, ram);
+    }
+
+    static void xam_input_set_state_service(
+        cpu::XenonThreadState& guest, void* opaque) noexcept {
+        auto& context = *static_cast<GuestInputContext*>(opaque);
+        if (!context.core || !context.ram || guest.gpr[3] >= 4U ||
+            guest.gpr[4] == 0U || guest.gpr[4] > UINT32_MAX) {
+            guest.gpr[3] = 87U; // ERROR_INVALID_PARAMETER
+            return;
+        }
+        std::array<std::uint8_t, 4> bytes{};
+        if (context.core->read_guest(*context.ram, guest.gpr[4], bytes) !=
+            memory::MemoryResult::Ok) {
+            guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
+            return;
+        }
+        const auto left = static_cast<std::uint16_t>(
+            (static_cast<std::uint16_t>(bytes[0]) << 8U) | bytes[1]);
+        const auto right = static_cast<std::uint16_t>(
+            (static_cast<std::uint16_t>(bytes[2]) << 8U) | bytes[3]);
+        if (!context.core->xinput.set_vibration(
+                static_cast<unsigned>(guest.gpr[3]), left, right)) {
+            guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED / backend unavailable
+            return;
+        }
+        guest.gpr[3] = 0U; // ERROR_SUCCESS
+    }
+
+    // XAM ordinal 0x0192: report a connected host controller through the
+    // retail XINPUT_CAPABILITIES guest ABI (20 bytes, big-endian fields).
+    [[nodiscard]] bool register_guest_xam_input_get_capabilities(
+        std::uint32_t host_trampoline_address, memory::PhysicalMemory& ram,
+        std::uint16_t service_id = 0x0192U) {
+        if (!kernel_runtime || !guest_input_context.core) return false;
+        return kernel_runtime->register_context_function_export(
+            "xam.xex", 0x0192U, service_id, host_trampoline_address,
+            &XenonCore::xam_input_get_capabilities_service, &guest_input_context, ram);
+    }
+
+    static void xam_input_get_capabilities_service(
+        cpu::XenonThreadState& guest, void* opaque) noexcept {
+        auto& context = *static_cast<GuestInputContext*>(opaque);
+        if (!context.core || !context.ram || guest.gpr[3] >= 4U ||
+            guest.gpr[4] > 1U || guest.gpr[5] == 0U || guest.gpr[5] > 0xFFFFFFFFULL) {
+            guest.gpr[3] = 87U; // ERROR_INVALID_PARAMETER
+            return;
+        }
+        auto& core = *context.core;
+        if (!core.poll_guest_controller(2, static_cast<unsigned>(guest.gpr[3]))) {
+            guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED
+            return;
+        }
+        // XINPUT_CAPABILITIES: type/subtype/flags, XINPUT_GAMEPAD and vibration.
+        // Report the standard gamepad controls exposed by the XInput backend.
+        const std::array<std::uint8_t, 20> capabilities{
+            0x01U, 0x01U, 0x00U, 0x00U, // gamepad type, subtype, flags
+            0xF3U, 0xFFU,             // supported buttons
+            0xFFU, 0xFFU,             // trigger range
+            0x7FU, 0xFFU, 0x80U, 0x00U, // left stick range
+            0x7FU, 0xFFU, 0x80U, 0x00U, // right stick range
+            0xFFU, 0xFFU, 0xFFU, 0xFFU  // vibration motor range
+        };
+        if (core.write_guest(*context.ram, guest.gpr[5], capabilities) !=
+            memory::MemoryResult::Ok) {
+            guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
+            return;
+        }
+        guest.gpr[3] = 0U; // ERROR_SUCCESS
+    }
+
     [[nodiscard]] static std::array<std::uint8_t, 16> encode_xam_input_state(
         const GuestControllerInput& input, std::uint32_t packet_number) noexcept {
         const auto be16 = [](std::uint16_t value, std::size_t offset,
@@ -142,6 +246,13 @@ struct XenonCore {
         return bytes;
     }
 
+    [[nodiscard]] memory::MemoryResult write_xam_input_state(
+        memory::PhysicalMemory& ram, std::uint64_t guest_address,
+        const GuestControllerInput& input, std::uint32_t packet_number) const noexcept {
+        const auto snapshot = encode_xam_input_state(input, packet_number);
+        return write_guest(ram, guest_address, snapshot);
+    }
+
     static void xam_input_get_state_service(
         cpu::XenonThreadState& guest, void* opaque) noexcept {
         auto& context = *static_cast<GuestInputContext*>(opaque);
@@ -155,9 +266,8 @@ struct XenonCore {
             guest.gpr[3] = 1167U; // ERROR_DEVICE_NOT_CONNECTED
             return;
         }
-        const auto snapshot = encode_xam_input_state(
-            core.guest_controller_input, core.guest_input_packet_number);
-        if (core.write_guest(*context.ram, guest.gpr[4], snapshot) !=
+        if (core.write_xam_input_state(*context.ram, guest.gpr[4],
+                core.guest_controller_input, core.guest_input_packet_number) !=
             memory::MemoryResult::Ok) {
             guest.gpr[3] = 487U; // ERROR_INVALID_ADDRESS
             return;
@@ -193,6 +303,71 @@ struct XenonCore {
         return kernel_runtime && kernel_runtime->terminate_guest_thread(state);
     }
 
+    void bind_gpu_physical_writeback(memory::PhysicalMemory& ram) noexcept {
+        gpu.set_physical_writeback(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::uint32_t value) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                const std::array<std::uint8_t, 4> bytes{
+                    static_cast<std::uint8_t>(value >> 24U),
+                    static_cast<std::uint8_t>(value >> 16U),
+                    static_cast<std::uint8_t>(value >> 8U),
+                    static_cast<std::uint8_t>(value)};
+                return physical_ram.write(physical_address, bytes) ==
+                    memory::MemoryResult::Ok;
+            }, &ram);
+        gpu.set_physical_read(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::uint32_t& value) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                std::array<std::uint8_t, 4> bytes{};
+                if (physical_ram.read(physical_address, bytes,
+                                      memory::Access::Read) !=
+                    memory::MemoryResult::Ok)
+                    return false;
+                value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                        (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                        (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                        static_cast<std::uint32_t>(bytes[3]);
+                return true;
+            }, &ram);
+    }
+
+    [[nodiscard]] bool process_gpu_ring_buffer(
+        memory::PhysicalMemory& ram) noexcept {
+        bind_gpu_physical_writeback(ram);
+        const auto read_dword = [this, &ram](std::uint64_t address,
+                                             std::uint32_t& value) noexcept {
+            std::array<std::uint8_t, 4> bytes{};
+            const auto physical_address =
+                resolve_untranslated_guest_address(address);
+            if (ram.read(physical_address, bytes, memory::Access::Read) !=
+                memory::MemoryResult::Ok)
+                return false;
+            value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[3]);
+            return true;
+        };
+        const auto write_dword = [this, &ram](std::uint64_t address,
+                                              std::uint32_t value) noexcept {
+            std::array<std::uint8_t, 4> bytes{
+                static_cast<std::uint8_t>(value >> 24U),
+                static_cast<std::uint8_t>(value >> 16U),
+                static_cast<std::uint8_t>(value >> 8U),
+                static_cast<std::uint8_t>(value)};
+            const auto physical_address =
+                resolve_untranslated_guest_address(address);
+            return ram.write(physical_address, bytes) == memory::MemoryResult::Ok;
+        };
+        return gpu.process_ring_buffer(read_dword, write_dword);
+    }
+
     [[nodiscard]] bool execute_gpu_command_buffer(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::size_t dword_count) {
@@ -200,18 +375,37 @@ struct XenonCore {
         if (dword_count == 0 || dword_count > max_command_dwords ||
             guest_address > std::numeric_limits<std::uint64_t>::max() - dword_count * 4U)
             return false;
-        std::vector<std::uint32_t> commands;
-        commands.reserve(dword_count);
+        // Reuse per-machine storage instead of allocating a fresh vector for
+        // every guest submission. This bounds repeated allocation churn on
+        // low-memory hosts; failed reads never submit a partially filled stream.
+        bind_gpu_physical_writeback(ram);
+        try {
+            gpu_command_scratch.resize(dword_count);
+        } catch (...) {
+            return false;
+        }
         std::array<std::uint8_t, 4> bytes{};
         for (std::size_t i = 0; i < dword_count; ++i) {
             if (read_guest(ram, guest_address + i * 4U, bytes) != memory::MemoryResult::Ok)
                 return false;
-            commands.push_back((static_cast<std::uint32_t>(bytes[0]) << 24U) |
+            gpu_command_scratch[i] =
+                (static_cast<std::uint32_t>(bytes[0]) << 24U) |
                 (static_cast<std::uint32_t>(bytes[1]) << 16U) |
                 (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                static_cast<std::uint32_t>(bytes[3]));
+                static_cast<std::uint32_t>(bytes[3]);
         }
-        return gpu.execute_stream(commands);
+        const auto read_dword = [this, &ram](std::uint64_t address,
+                                             std::uint32_t& value) noexcept {
+            std::array<std::uint8_t, 4> word{};
+            if (read_guest(ram, address, word) != memory::MemoryResult::Ok)
+                return false;
+            value = (static_cast<std::uint32_t>(word[0]) << 24U) |
+                    (static_cast<std::uint32_t>(word[1]) << 16U) |
+                    (static_cast<std::uint32_t>(word[2]) << 8U) |
+                    static_cast<std::uint32_t>(word[3]);
+            return true;
+        };
+        return gpu.execute_stream(gpu_command_scratch, read_dword);
     }
 
     [[nodiscard]] bool submit_audio_pcm16(
@@ -232,6 +426,8 @@ struct XenonCore {
     memory::PowerPcHashedPageTable hashed_page_table{};
     bool hashed_mmu_enabled{false};
     bool execution_paused{false};
+    // Only sessions that explicitly adopt a guest thread enforce scheduler gating.
+    bool guest_scheduler_enabled{false};
 
     // First unified machine checkpoint: CPU architectural context, physical
     // RAM/permissions, software address translations and hashed-HTAB config.
@@ -244,6 +440,7 @@ struct XenonCore {
         bool mmu_enabled{false};
         bool hashed_mmu_enabled{false};
         bool execution_paused{false};
+        gpu::XenosCommandProcessor::Snapshot gpu;
         std::optional<kernel::KernelRuntime::Snapshot> kernel;
     };
 
@@ -252,7 +449,8 @@ struct XenonCore {
         Snapshot snapshot{state, ram.capture_snapshot(),
                           address_space.capture_snapshot(),
                           hashed_page_table.capture_snapshot(),
-                          mmu_enabled, hashed_mmu_enabled, execution_paused};
+                          mmu_enabled, hashed_mmu_enabled, execution_paused,
+                          gpu.capture_snapshot()};
         if (kernel_runtime) snapshot.kernel = kernel_runtime->capture_snapshot();
         return snapshot;
     }
@@ -271,6 +469,9 @@ struct XenonCore {
         if (!validated_hashed_table.restore_snapshot(
                 snapshot.hashed_page_table, validated_ram))
             return false;
+        gpu::XenosCommandProcessor validated_gpu;
+        if (!validated_gpu.restore_snapshot(snapshot.gpu))
+            return false;
         if (snapshot.kernel) {
             if (!kernel_runtime) return false;
             kernel::KernelRuntime validated_kernel;
@@ -282,6 +483,7 @@ struct XenonCore {
             return false;
         if (snapshot.kernel && !kernel_runtime->restore_snapshot(*snapshot.kernel))
             return false;
+        if (!gpu.restore_snapshot(snapshot.gpu)) return false;
         address_space = std::move(validated_address_space);
         hashed_page_table = validated_hashed_table;
         state = snapshot.cpu;
@@ -324,12 +526,59 @@ struct XenonCore {
         return guest_address;
     }
 
+    [[nodiscard]] static bool xenos_mmio_access(
+        XenonCore& core, std::uint64_t guest_address,
+        std::span<std::uint8_t> output) noexcept {
+        if (guest_address > 0xFFFFFFFFULL || output.empty() ||
+            guest_address < gpu::XenosCommandProcessor::mmio_base ||
+            guest_address - gpu::XenosCommandProcessor::mmio_base >=
+                gpu::XenosCommandProcessor::mmio_size ||
+            output.size() > gpu::XenosCommandProcessor::mmio_size -
+                static_cast<std::size_t>(guest_address -
+                    gpu::XenosCommandProcessor::mmio_base))
+            return false;
+        std::size_t offset = 0;
+        while (offset < output.size()) {
+            const auto address = static_cast<std::uint32_t>(guest_address + offset);
+            const auto chunk = (std::min)(output.size() - offset,
+                4U - static_cast<std::size_t>(address & 3U));
+            if (!core.gpu.read_mmio(address, output.subspan(offset, chunk)))
+                return false;
+            offset += chunk;
+        }
+        return true;
+    }
+
+    [[nodiscard]] static bool xenos_mmio_write(
+        XenonCore& core, std::uint64_t guest_address,
+        std::span<const std::uint8_t> input) noexcept {
+        if (guest_address > 0xFFFFFFFFULL || input.empty() ||
+            guest_address < gpu::XenosCommandProcessor::mmio_base ||
+            guest_address - gpu::XenosCommandProcessor::mmio_base >=
+                gpu::XenosCommandProcessor::mmio_size ||
+            input.size() > gpu::XenosCommandProcessor::mmio_size -
+                static_cast<std::size_t>(guest_address -
+                    gpu::XenosCommandProcessor::mmio_base))
+            return false;
+        std::size_t offset = 0;
+        while (offset < input.size()) {
+            const auto address = static_cast<std::uint32_t>(guest_address + offset);
+            const auto chunk = (std::min)(input.size() - offset,
+                4U - static_cast<std::size_t>(address & 3U));
+            if (!core.gpu.write_mmio(address, input.subspan(offset, chunk)))
+                return false;
+            offset += chunk;
+        }
+        return true;
+    }
+
     [[nodiscard]] static bool interpreter_read(
         void* opaque, std::uint64_t guest_address,
         std::span<std::uint8_t> output) noexcept {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        if (xenos_mmio_access(core, guest_address, output)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.read(alias_address, output, memory::Access::Read) ==
@@ -349,6 +598,15 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        if (xenos_mmio_write(core, guest_address, input)) {
+            constexpr std::uint64_t write_pointer_address =
+                static_cast<std::uint64_t>(gpu::XenosCommandProcessor::mmio_base) +
+                static_cast<std::uint64_t>(
+                    gpu::XenosCommandProcessor::cp_rb_wptr_index) * 4U;
+            if (guest_address == write_pointer_address && input.size() == 4U)
+                return core.process_gpu_ring_buffer(ram);
+            return true;
+        }
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.write(alias_address, input) == memory::MemoryResult::Ok;
@@ -366,6 +624,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        if (xenos_mmio_access(core, guest_address, output)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
             return ram.read(alias_address, output, memory::Access::Execute) ==
@@ -474,6 +733,17 @@ struct XenonCore {
 
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
         if (execution_paused) return RunResult::Paused;
+        // A guest WAIT_REG_MEM must be polled while the CPU continues running:
+        // the condition may be changed by ordinary guest stores, not only by
+        // another CP_RB_WPTR write. Never block the host execution thread.
+        if (gpu.wait_pending() && !process_gpu_ring_buffer(ram)) {
+            last_stop_reason = RunResult::DataMemoryFault;
+            return RunResult::DataMemoryFault;
+        }
+        last_instruction_pc = state.pc;
+        last_instruction_word = 0;
+        last_fault_address = 0;
+        last_stop_reason = RunResult::Executed;
         // Interim timing model: one DEC tick per interpreted instruction.
         // Replace with core-cycle accounting when instruction latency is modeled.
         state.advance_decrementer(1U);
@@ -481,6 +751,15 @@ struct XenonCore {
         // Sample pending IRQs at instruction boundaries; masked requests stay latched.
         if (state.take_external_interrupt()) return RunResult::ExceptionTaken;
         if (state.take_decrementer_interrupt()) return RunResult::ExceptionTaken;
+        // APCs are delivered only for threads currently inside an alertable
+        // wait; the runtime saves the wait continuation and restores it when
+        // the APC routine returns through the sentinel.
+        if (kernel_runtime && guest_scheduler_enabled &&
+            kernel_runtime->complete_guest_apc(state))
+            return RunResult::Executed;
+        if (kernel_runtime && guest_scheduler_enabled &&
+            kernel_runtime->dispatch_pending_guest_apc(state))
+            return RunResult::Executed;
         if ((state.pc & 0x3U) != 0) {
             state.raise_exception(0x600U, state.pc);
             return RunResult::ExceptionTaken;
@@ -492,12 +771,23 @@ struct XenonCore {
         std::uint32_t instruction = 0;
         const auto fetched = cpu::fetch_virtual_instruction(state.pc, bus, instruction);
         if (fetched != cpu::StepResult::Executed) {
+            last_fault_address = state.pc;
             state.raise_exception(0x400U, state.pc);
+            last_stop_reason = RunResult::ExceptionTaken;
             return RunResult::ExceptionTaken;
         }
+        last_instruction_word = instruction;
         if (instruction == 0x44000042U) { // sc 2: XEX kernel import thunk
+            const auto call_pc = state.pc;
             if (kernel_runtime && kernel_runtime->dispatch_import_thunk(state.pc, state)) {
-                state.pc += 4U;
+                // A thread service may block or terminate the current guest.
+                // Never continue executing the outgoing context when the
+                // scheduler has no runnable thread; run() will retry dispatch
+                // on the next batch so a later signal can wake a blocked one.
+                if (guest_scheduler_enabled &&
+                    !kernel_runtime->thread_scheduler().current_id())
+                    return RunResult::Paused;
+                if (state.pc == call_pc) state.pc += 4U;
                 return RunResult::Executed;
             }
             state.raise_exception(0xC00U);
@@ -517,15 +807,21 @@ struct XenonCore {
         switch (result) {
         case cpu::StepResult::Executed: return RunResult::Executed;
         case cpu::StepResult::UnsupportedInstruction:
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x700U);
             return RunResult::ExceptionTaken;
         case cpu::StepResult::MemoryFault:
+            last_fault_address = fault_address;
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x300U, fault_address);
             return RunResult::ExceptionTaken;
         case cpu::StepResult::AlignmentFault:
+            last_fault_address = fault_address;
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x600U, fault_address);
             return RunResult::ExceptionTaken;
         case cpu::StepResult::ProgramException:
+            last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x700U);
             return RunResult::ExceptionTaken;
         }
@@ -535,6 +831,13 @@ struct XenonCore {
         std::size_t instructions_executed{0};
         RunResult stop_reason{RunResult::Executed};
         bool instruction_limit_reached{false};
+        std::uint64_t guest_pc{0};
+        std::uint64_t instruction_pc{0};
+        std::uint64_t fault_address{0};
+        std::uint32_t instruction_word{0};
+        std::uint32_t exception_vector{0};
+        // Set by GameSession when a guest-submitted Xenos ring packet cannot be consumed.
+        bool gpu_command_fault{false};
     };
 
     // Bounded guest execution loop. It stops immediately on a fault or
@@ -546,6 +849,14 @@ struct XenonCore {
             batch.stop_reason = RunResult::Paused;
             return batch;
         }
+        // If a guest thread blocked or exited after the previous batch,
+        // resume only by selecting a genuinely runnable guest context.
+        if (kernel_runtime && guest_scheduler_enabled &&
+            !kernel_runtime->thread_scheduler().current_id() &&
+            !kernel_runtime->schedule_guest_thread(state)) {
+            batch.stop_reason = RunResult::Paused;
+            return batch;
+        }
         if (instruction_budget == 0) {
             batch.instruction_limit_reached = true;
             return batch;
@@ -554,11 +865,19 @@ struct XenonCore {
             const RunResult result = step(ram);
             if (result != RunResult::Executed) {
                 batch.stop_reason = result;
-                return batch;
+                last_stop_reason = result;
+                break;
             }
             ++batch.instructions_executed;
         }
-        batch.instruction_limit_reached = true;
+        if (batch.instructions_executed == instruction_budget &&
+            batch.stop_reason == RunResult::Executed)
+            batch.instruction_limit_reached = true;
+        batch.guest_pc = state.pc;
+        batch.instruction_pc = last_instruction_pc;
+        batch.fault_address = last_fault_address;
+        batch.instruction_word = last_instruction_word;
+        batch.exception_vector = state.exception_pending ? state.exception_vector : 0U;
         return batch;
     }
 

@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shlobj.h>
 #include <objidl.h>
 #include <gdiplus.h>
 #include <commdlg.h>
@@ -11,9 +12,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <chrono>
 #include <cwctype>
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <sstream>
+#include <iomanip>
 #include <utility>
 #include <vector>
 #include "onix360/input/xinput_backend.hpp"
@@ -21,18 +26,23 @@
 #include "onix360/storage/game_library.hpp"
 #include "onix360/storage/removable_storage.hpp"
 #include "onix360/storage/content_library.hpp"
+#include "onix360/storage/content_loader.hpp"
+#include "onix360/storage/stfs_package.hpp"
 #include "onix360/state/state_slots.hpp"
 #include "onix360/ui/slot_visual_state.hpp"
+#include "onix360/ui/slot_navigation.hpp"
 #include "onix360/ui/settings_store.hpp"
 #include "onix360/ui/favorites_store.hpp"
 #include "onix360/library/cover_library.hpp"
 #include "onix360/ui/clock_display.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
+#include "onix360/machine/game_session.hpp"
 
 namespace onix360::ui {
-class AuroraWindow {
+class PCSX2Window {
 public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
@@ -44,24 +54,24 @@ public:
   favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
   (void)favorites_store_.load(favorites_);
   refresh_library();
-  content_entries_ = storage::ContentLibrary::scan(rom_root_);
+  content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_);
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
 
   WNDCLASSW wc{};
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = L"Onix360XBasedWindow";
+  wc.lpszClassName = L"Onix360PCSX2Window";
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
   wc.hbrBackground = nullptr;
   RegisterClassW(&wc);
   instance_ = instance;
   std::wstring window_title = L"Onix360 ";
   window_title += version::display;
-  window_title += L" | XBased-style Dashboard";
+  window_title += L" | PCSX2-style Desktop";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
-      nullptr, nullptr, instance, this);
+      nullptr, build_menu_bar(), instance, this);
   if (!window) { if (gdiplus_ready) Gdiplus::GdiplusShutdown(gdiplus_token_); gdiplus_token_ = 0; return 1; }
   ShowWindow(window, show);
   UpdateWindow(window);
@@ -76,15 +86,278 @@ public:
  }
 
 private:
+
+ enum MenuCommand : UINT {
+  CmdOpenIso = 41001, CmdOpenXex, CmdOpenContent, CmdOpenContentFolder, CmdRefresh, CmdExit,
+  CmdBoot = 41010, CmdStop, CmdPause, CmdSaveState, CmdLoadState,
+  CmdHome = 41019, CmdGameList = 41020, CmdContent, CmdStates, CmdFavorites, CmdSettings,
+  CmdCompatibility = 41030, CmdPerformance, CmdGraphics, CmdEmulation,
+  CmdController, CmdAudio, CmdLibraryPaths, CmdAdvanced, CmdAbout,
+  CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
+  CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
+  CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware,
+  CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
+  CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
+  CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
+  CmdScale50 = 41160, CmdScale75, CmdScale100, CmdScale125, CmdScale150,
+  CmdToggleVsync = 41170, CmdToggleLogging,
+  CmdControllerNextAction = 41180, CmdControllerPreviousBinding, CmdControllerNextBinding,
+  CmdToggleOsd = 41190, CmdOpenGodFolder = 41007
+ };
+
+ static HMENU build_menu_bar() {
+  HMENU bar = CreateMenu();
+  HMENU file = CreatePopupMenu();
+  AppendMenuW(file, MF_STRING, CmdOpenIso, L"Abrir imagem ISO...\tCtrl+O");
+  AppendMenuW(file, MF_STRING, CmdOpenXex, L"Abrir executavel XEX...\tCtrl+Shift+O");
+  AppendMenuW(file, MF_STRING, CmdOpenContent, L"Abrir pacote Content (CON / LIVE / PIRS)...");
+  AppendMenuW(file, MF_STRING, CmdOpenContentFolder, L"Selecionar pasta Content instalada...");
+  AppendMenuW(file, MF_STRING, CmdOpenGodFolder, L"Abrir pasta GOD extraida...");
+  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(file, MF_STRING, CmdRefresh, L"Atualizar lista de jogos\tF5");
+  AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(file, MF_STRING, CmdExit, L"Sair\tAlt+F4");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"Arquivo");
+
+  HMENU system = CreatePopupMenu();
+  AppendMenuW(system, MF_STRING, CmdBoot, L"Iniciar jogo selecionado");
+  AppendMenuW(system, MF_STRING, CmdStop, L"Encerrar emulacao\tF6");
+  AppendMenuW(system, MF_STRING, CmdPause, L"Pausar / continuar");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
+
+  HMENU emulation_menu = CreatePopupMenu();
+  HMENU save_state = CreatePopupMenu();
+  AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
+  AppendMenuW(save_state, MF_STRING, CmdLoadState, L"Carregar estado do slot selecionado");
+  AppendMenuW(save_state, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(save_state, MF_STRING, CmdStates, L"Gerenciar estados deste jogo...");
+  AppendMenuW(emulation_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(save_state), L"Estados");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(emulation_menu), L"Emulação");
+
+  HMENU settings = CreatePopupMenu();
+  HMENU compatibility = CreatePopupMenu();
+  AppendMenuW(compatibility, MF_STRING, CmdCompatSafe, L"Seguro");
+  AppendMenuW(compatibility, MF_STRING, CmdCompatDefault, L"Padrao");
+  AppendMenuW(compatibility, MF_STRING, CmdCompatExperimental, L"Experimental");
+  AppendMenuW(compatibility, MF_STRING, CmdCompatCustom, L"Personalizado");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(compatibility), L"Perfil de compatibilidade");
+  HMENU performance = CreatePopupMenu();
+  AppendMenuW(performance, MF_STRING, CmdPerfEco, L"Economia");
+  AppendMenuW(performance, MF_STRING, CmdPerfBalanced, L"Equilibrado");
+  AppendMenuW(performance, MF_STRING, CmdPerfFast, L"Rapido");
+  AppendMenuW(performance, MF_STRING, CmdPerfUnlimited, L"Sem limite");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(performance), L"Perfil de desempenho");
+  HMENU graphics = CreatePopupMenu();
+  HMENU renderers = CreatePopupMenu();
+  AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11");
+  AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
+  AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
+  AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
+  AppendMenuW(graphics, MF_STRING, CmdScale75, L"Escala 75%");
+  AppendMenuW(graphics, MF_STRING, CmdScale100, L"Escala 100%");
+  AppendMenuW(graphics, MF_STRING, CmdScale125, L"Escala 125%");
+  AppendMenuW(graphics, MF_STRING, CmdScale150, L"Escala 150%");
+  AppendMenuW(graphics, MF_STRING, CmdToggleVsync, L"Alternar VSync");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(graphics), L"Graficos e video");
+  HMENU cpu = CreatePopupMenu();
+  AppendMenuW(cpu, MF_STRING, CmdCpuInterpreter, L"Interpretador");
+  AppendMenuW(cpu, MF_STRING, CmdCpuInstrumented, L"Instrumentado");
+  AppendMenuW(cpu, MF_STRING, CmdCpuExperimental, L"Experimental");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(cpu), L"CPU");
+  HMENU audio = CreatePopupMenu();
+  AppendMenuW(audio, MF_STRING, CmdAudioVeryLow, L"Latencia muito baixa");
+  AppendMenuW(audio, MF_STRING, CmdAudioLow, L"Latencia baixa");
+  AppendMenuW(audio, MF_STRING, CmdAudioNormal, L"Latencia normal");
+  AppendMenuW(audio, MF_STRING, CmdAudioHigh, L"Latencia alta");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(audio), L"Audio");
+  HMENU controls = CreatePopupMenu();
+  AppendMenuW(controls, MF_STRING, CmdDeadzone0, L"Zona morta 0%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone10, L"Zona morta 10%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone20, L"Zona morta 20%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone30, L"Zona morta 30%");
+  AppendMenuW(controls, MF_STRING, CmdDeadzone40, L"Zona morta 40%");
+  AppendMenuW(controls, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(controls, MF_STRING, CmdControllerNextAction, L"Selecionar proxima acao");
+  AppendMenuW(controls, MF_STRING, CmdControllerPreviousBinding, L"Mapeamento anterior");
+  AppendMenuW(controls, MF_STRING, CmdControllerNextBinding, L"Proximo mapeamento");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(controls), L"Controles");
+  HMENU advanced = CreatePopupMenu();
+  AppendMenuW(advanced, MF_STRING, CmdToggleLogging, L"Alternar registro detalhado");
+  AppendMenuW(advanced, MF_STRING, CmdAdvanced, L"Painel avancado (informativo)");
+  AppendMenuW(advanced, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(advanced, MF_STRING, CmdToggleOsd, L"Mostrar / ocultar OSD durante o jogo");
+  AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(advanced), L"Avancado");
+  AppendMenuW(settings, MF_STRING, CmdLibraryPaths, L"Biblioteca e pastas...");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"Configuracoes");
+
+  HMENU view = CreatePopupMenu();
+  AppendMenuW(view, MF_STRING, CmdHome, L"Pagina inicial");
+  AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(view, MF_STRING, CmdGameList, L"Biblioteca de jogos");
+  AppendMenuW(view, MF_STRING, CmdContent, L"Conteudo instalado");
+  AppendMenuW(view, MF_STRING, CmdFavorites, L"Favoritos");
+  AppendMenuW(view, MF_STRING, CmdSettings, L"Visao geral das configuracoes");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"Navegacao");
+
+  HMENU library = CreatePopupMenu();
+  AppendMenuW(library, MF_STRING, CmdLibrarySort, L"Alternar ordenacao A-Z / Z-A / formato");
+  AppendMenuW(library, MF_STRING, CmdLibraryFormat, L"Alternar filtro XEX / ISO / todos");
+  AppendMenuW(library, MF_STRING, CmdFavoritesOnly, L"Mostrar / ocultar somente favoritos");
+  AppendMenuW(library, MF_STRING, CmdImportCover, L"Importar capa do jogo selecionado...");
+  AppendMenuW(library, MF_STRING, CmdToggleFavorite, L"Adicionar / remover jogo selecionado dos favoritos");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"Biblioteca");
+
+  HMENU tools = CreatePopupMenu();
+  AppendMenuW(tools, MF_STRING, CmdRefresh, L"Atualizar biblioteca");
+  AppendMenuW(tools, MF_STRING, CmdLibraryPaths, L"Gerenciar caminhos");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(tools), L"Ferramentas");
+
+  HMENU help = CreatePopupMenu();
+  AppendMenuW(help, MF_STRING, CmdAbout, L"Sobre o Onix360");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(help), L"Ajuda");
+  return bar;
+ }
+
+ void handle_menu_command(HWND h, UINT command) {
+  switch (command) {
+   case CmdOpenIso: open_iso_dialog(h); break;
+   case CmdOpenXex: open_xex_dialog(h); break;
+   case CmdOpenContent: open_content_dialog(h); break;
+   case CmdOpenContentFolder: open_content_folder_dialog(h); break;
+   case CmdOpenGodFolder: open_god_folder_dialog(h); break;
+   case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_); break;
+   case CmdExit: DestroyWindow(h); return;
+   case CmdBoot:
+    if (selected_game_path_.empty()) {
+     xex_message_ = L"Selecione primeiro um jogo na biblioteca.";
+    } else {
+     auto extension = selected_game_path_.extension().wstring();
+     std::transform(extension.begin(), extension.end(), extension.begin(),
+         [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+     if (extension == L".xex") {
+      const auto result = game_session_.start_xex(selected_game_path_);
+      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
+      xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
+     } else if (extension == L".iso") {
+      const auto result = game_session_.start_iso(selected_game_path_);
+      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
+      xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
+        L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
+     } else {
+      // Route installed packages, XBLA/STFS, GOD folders and extensionless
+      // STFS containers through GameSession's signature-based content loader.
+      // This keeps the frontend from rejecting formats the backend can boot.
+      const auto result = game_session_.start_content(selected_game_path_);
+      if (result) {
+       active_game_path_ = selected_game_path_;
+       select_game_state_directory(active_game_path_);
+       xex_message_ = L"Sessao Xenon iniciada pelo pacote selecionado.";
+      } else {
+       std::wostringstream diagnostic;
+       diagnostic << L"Falha ao iniciar pacote (etapa "
+                  << static_cast<unsigned>(result.failure_stage)
+                  << L", erro XEX "
+                  << static_cast<unsigned>(result.load_error)
+                  << L", erro Content "
+                  << static_cast<unsigned>(result.package_error) << L").";
+       xex_message_ = diagnostic.str();
+      }
+     }
+    }
+    break;
+   case CmdStop: stop_emulation(); break;
+   case CmdPause:
+    if (game_session_.status() == machine::GameSession::Status::Running) {
+     if (game_session_.is_paused()) { game_session_.resume(); xex_message_ = L"Emulacao retomada."; }
+     else { game_session_.pause(); xex_message_ = L"Emulacao pausada."; }
+    } else xex_message_ = L"Nenhuma sessao ativa para pausar.";
+    break;
+   case CmdSaveState:
+    state_manager_open_ = true; selected_nav_ = 3;
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    save_selected_state(); refresh_slots(); break;
+   case CmdLoadState:
+    state_manager_open_ = true; selected_nav_ = 3;
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    load_selected_state(); refresh_slots(); break;
+   case CmdHome: selected_nav_ = 0; state_manager_open_ = false; break;
+   case CmdGameList: selected_nav_ = 1; state_manager_open_ = false; break;
+   case CmdContent: selected_nav_ = 2; state_manager_open_ = false; break;
+   case CmdStates: selected_nav_ = 3; state_manager_open_ = true; refresh_slots(); break;
+   case CmdFavorites: selected_nav_ = 4; state_manager_open_ = false; break;
+   case CmdSettings: selected_nav_ = 5; state_manager_open_ = false; break;
+   case CmdCompatibility: case CmdPerformance: case CmdGraphics:
+   case CmdEmulation: case CmdController: case CmdAudio: selected_nav_ = 0; break;
+   case CmdLibraryPaths: open_library_path_dialog(h); break;
+   case CmdAdvanced: selected_nav_ = 0; break;
+   case CmdCompatSafe: compatibility_profile_ = 0; save_settings(); break;
+   case CmdCompatDefault: compatibility_profile_ = 1; save_settings(); break;
+   case CmdCompatExperimental: compatibility_profile_ = 2; save_settings(); break;
+   case CmdCompatCustom: compatibility_profile_ = 3; save_settings(); break;
+   case CmdPerfEco: performance_preset_ = 0; save_settings(); break;
+   case CmdPerfBalanced: performance_preset_ = 1; save_settings(); break;
+   case CmdPerfFast: performance_preset_ = 2; save_settings(); break;
+   case CmdPerfUnlimited: performance_preset_ = 3; save_settings(); break;
+   case CmdRendererAuto: renderer_ = 0; save_settings(); break;
+   case CmdRendererD3D11: renderer_ = 1; save_settings(); break;
+   case CmdRendererSoftware: renderer_ = 2; save_settings(); break;
+   case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
+   case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
+   case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
+   case CmdDeadzone0: controller_deadzone_ = 0; save_settings(); break;
+   case CmdDeadzone10: controller_deadzone_ = 1; save_settings(); break;
+   case CmdDeadzone20: controller_deadzone_ = 2; save_settings(); break;
+   case CmdDeadzone30: controller_deadzone_ = 3; save_settings(); break;
+   case CmdDeadzone40: controller_deadzone_ = 4; save_settings(); break;
+   case CmdAudioVeryLow: audio_latency_ = 0; save_settings(); break;
+   case CmdAudioLow: audio_latency_ = 1; save_settings(); break;
+   case CmdAudioNormal: audio_latency_ = 2; save_settings(); break;
+   case CmdAudioHigh: audio_latency_ = 3; save_settings(); break;
+   case CmdScale50: resolution_scale_ = 0; save_settings(); break;
+   case CmdScale75: resolution_scale_ = 1; save_settings(); break;
+   case CmdScale100: resolution_scale_ = 2; save_settings(); break;
+   case CmdScale125: resolution_scale_ = 3; save_settings(); break;
+   case CmdScale150: resolution_scale_ = 4; save_settings(); break;
+   case CmdToggleVsync: vsync_ = !vsync_; save_settings(); break;
+   case CmdToggleLogging: logging_enabled_ = !logging_enabled_; save_settings(); break;
+   case CmdToggleOsd: osd_enabled_ = !osd_enabled_; save_settings(); InvalidateRect(h, nullptr, FALSE); break;
+   case CmdControllerNextAction:
+    selected_controller_action_ = (selected_controller_action_ + 1) % static_cast<int>(input::ControllerMapping::action_count);
+    break;
+   case CmdControllerPreviousBinding: cycle_controller_binding(-1); save_settings(); break;
+   case CmdControllerNextBinding: cycle_controller_binding(1); save_settings(); break;
+   case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdImportCover: selected_nav_ = 1; import_selected_cover(h); break;
+   case CmdToggleFavorite:
+    selected_nav_ = 1;
+    if (!selected_game_path_.empty()) {
+     (void)FavoritesStore::toggle(favorites_, selected_game_path_);
+     (void)favorites_store_.save(favorites_);
+     xex_message_ = L"Lista de favoritos atualizada.";
+    } else xex_message_ = L"Selecione um jogo antes de alterar os favoritos.";
+    break;
+   case CmdAbout:
+    MessageBoxW(h, L"Onix360 - Emulador Xbox 360 para Windows\nInterface desktop inspirada no PCSX2.\nA compatibilidade de jogos ainda esta em desenvolvimento.", L"Sobre o Onix360", MB_OK | MB_ICONINFORMATION);
+    break;
+   default: return;
+  }
+  InvalidateRect(h, nullptr, TRUE);
+ }
+
  static constexpr UINT_PTR kClockTimerId = 0x3601;
  static constexpr UINT_PTR kControllerTimerId = 0x3602;
+ static constexpr UINT_PTR kGameTimerId = 0x3603;
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 10;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-  AuroraWindow* self = reinterpret_cast<AuroraWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  PCSX2Window* self = reinterpret_cast<PCSX2Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
    auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
-   self = static_cast<AuroraWindow*>(cs->lpCreateParams);
+   self = static_cast<PCSX2Window*>(cs->lpCreateParams);
    SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   }
   if (!self) return DefWindowProcW(h, m, w, l);
@@ -93,6 +366,7 @@ private:
     self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
     SetTimer(h, kControllerTimerId, 50, nullptr);
+    SetTimer(h, kGameTimerId, 10, nullptr);
     return 0;
    case WM_DEVICECHANGE:
     if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
@@ -102,10 +376,18 @@ private:
     return 0;
    case WM_TIMER:
     if (w == kControllerTimerId) { self->poll_controller(h); return 0; }
+    if (w == kGameTimerId) { self->run_game_frame(h); return 0; }
     if (w == kClockTimerId) {
      self->update_clock();
      InvalidateRect(h, nullptr, FALSE);
      return 0;
+    }
+    break;
+   case WM_COMMAND: self->handle_menu_command(h, LOWORD(w)); return 0;
+   case WM_MOUSEWHEEL:
+    if (self->selected_nav_ == 1) {
+     self->change_library_page(GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1);
+     InvalidateRect(h, nullptr, FALSE); return 0;
     }
     break;
    case WM_PAINT: self->paint(h); return 0;
@@ -113,17 +395,39 @@ private:
    case WM_DESTROY:
     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
+    KillTimer(h, kGameTimerId);
+    self->game_session_.stop();
     PostQuitMessage(0);
     return 0;
    case WM_CHAR:
     if (self->selected_nav_ == 1 && !self->session_menu_open_) {
-     if (w == 8) { if (!self->library_filter_.empty()) self->library_filter_.pop_back(); }
-     else if (w >= 32 && w < 127 && self->library_filter_.size() < 64) self->library_filter_.push_back(static_cast<char>(w));
+     if (w == 8) { if (!self->library_filter_.empty()) self->library_filter_.pop_back(); self->library_page_ = 0; }
+     else if (w >= 32 && w < 127 && self->library_filter_.size() < 64) { self->library_filter_.push_back(static_cast<char>(w)); self->library_page_ = 0; }
      InvalidateRect(h, nullptr, FALSE); return 0;
     }
     break;
    case WM_KEYDOWN:
-    if (w == VK_ESCAPE) {
+    if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
+             (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
+     const auto direction = w == VK_LEFT ? SlotMove::Left :
+         w == VK_RIGHT ? SlotMove::Right :
+         w == VK_UP ? SlotMove::Up : SlotMove::Down;
+     self->selected_slot_ = move_slot(self->selected_slot_, direction);
+     self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (self->selected_nav_ == 3 && self->state_manager_open_ && (w == 'R' || w == 'r')) {
+     self->recover_selected_state();
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
+     if (self->selected_slot_ < 0) self->selected_slot_ = 0;
+     self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (w == VK_ESCAPE) {
      self->session_menu_open_ = !self->session_menu_open_;
      self->session_menu_index_ = 0;
      InvalidateRect(h, nullptr, FALSE);
@@ -132,6 +436,9 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->session_menu_open_ && w == VK_RETURN) {
      self->activate_session_menu(h);
+    }
+    else if ((GetKeyState(VK_CONTROL) & 0x8000) && (w == 'I' || w == 'i') && self->selected_nav_ == 1) {
+     self->import_selected_cover(h); InvalidateRect(h, nullptr, FALSE);
     }
     else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'O') {
      if (GetKeyState(VK_SHIFT) & 0x8000) self->open_xex_dialog(h);
@@ -149,8 +456,12 @@ private:
     else if (w == VK_F2 && self->selected_nav_ == 1) { self->library_sort_ = (self->library_sort_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F4 && self->selected_nav_ == 1) { self->favorites_only_ = !self->favorites_only_; InvalidateRect(h, nullptr, FALSE); }
-    else if (w == VK_F5) {
-     self->refresh_library();
+    else if (w == VK_PRIOR && self->selected_nav_ == 1) {
+     self->change_library_page(-1); InvalidateRect(h, nullptr, FALSE);
+    } else if (w == VK_NEXT && self->selected_nav_ == 1) {
+     self->change_library_page(1); InvalidateRect(h, nullptr, FALSE);
+    } else if (w == VK_F5) {
+     self->refresh_library(); self->library_page_ = 0;
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
@@ -167,37 +478,23 @@ private:
      self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_DOWN || w == VK_RIGHT) {
-     self->selected_nav_ = (self->selected_nav_ + 1) % kNavCount;
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_UP || w == VK_LEFT) {
-     self->selected_nav_ = (self->selected_nav_ + kNavCount - 1) % kNavCount;
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->selected_slot_ >= 0) {
-     std::string error;
-     if (self->state_slots_.erase(static_cast<unsigned>(self->selected_slot_), &error)) {
-      self->slot_message_ = L"Slot apagado.";
-      self->refresh_slots();
-     } else {
-      self->slot_message_ = std::wstring(error.begin(), error.end());
-     }
+    } else if (w == VK_DELETE && self->selected_nav_ == 3 && self->state_manager_open_) {
+     self->delete_selected_state(h);
      InvalidateRect(h, nullptr, FALSE);
     }
     return 0;
    case WM_LBUTTONDOWN: {
-    const int x = static_cast<short>(LOWORD(l));
+    const int x = static_cast<short>(LOWORD(l)) + 210;
     const int y = static_cast<short>(HIWORD(l));
-    if (y >= 82 && y < 126 && x >= 245 && x < 405) { self->open_iso_dialog(h); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 410 && x < 570) { self->open_xex_dialog(h); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 575 && x < 735) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
-    else if (y >= 82 && y < 126 && x >= 740 && x < 880) { DestroyWindow(h); }
-    else if (self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
+    if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
      const int tile = row * 3 + col;
      static constexpr int destinations[] = {1, 2, 3, 4, 5, 5, 5, 5, 5};
      if (tile >= 0 && tile < 9) {
       self->selected_nav_ = destinations[tile];
+      self->state_manager_open_ = (self->selected_nav_ == 3);
+      if (self->state_manager_open_) self->refresh_slots();
       if (tile == 4) self->selected_settings_page_ = 0;
       else if (tile == 5) self->selected_settings_page_ = 1;
       else if (tile == 6) self->selected_settings_page_ = 2;
@@ -206,41 +503,46 @@ private:
      }
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (x < 210 && y >= 105 && y < 105 + kNavCount * 48) {
+    else if (false && x < 210 && y >= 105 && y < 105 + kNavCount * 48) {
      const int index = (y - 105) / 48;
      if (index >= 0 && index < kNavCount) {
       self->selected_nav_ = index;
+      self->state_manager_open_ = (index == 3);
+      if (index == 3) self->refresh_slots();
       InvalidateRect(h, nullptr, FALSE);
      }
-    } else if (self->selected_nav_ == 5 && y >= 270 && y < 318) {
-     self->selected_settings_page_ = std::clamp((x - 245) / 88, 0, kSettingsPageCount - 1);
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && y >= 335 && y < 385) {
-     self->adjust_setting(1);
-     self->save_settings();
-     InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 1 && y >= 230 && y < 266) {
-     if (x >= 510 && x < 640) self->library_sort_ = (self->library_sort_ + 1) % 3;
-     else if (x >= 645 && x < 775) self->library_format_filter_ = (self->library_format_filter_ + 1) % 3;
-     else if (x >= 780 && x < 900) self->favorites_only_ = !self->favorites_only_;
-     else if (x >= 905 && x < 1055 && !self->selected_game_path_.empty()) {
-      (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
-      (void)self->favorites_store_.save(self->favorites_);
-      self->xex_message_ = L"Lista de favoritos atualizada.";
-     }
-     InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 1) {
-     const int col = (x - 245) / 190;
-     const int row = (y - 275) / 170;
-     if (x >= 245 && col >= 0 && col < 3 && y >= 275 && row >= 0) {
-      const std::size_t index = static_cast<std::size_t>(row * 3 + col);
+     if (x >= 250 && y >= 300) {
+      const int col = (x - 250) / 158;
+      const int row = (y - 300) / 180;
+      const int card_x = 250 + col * 158;
+      const int card_y = 300 + row * 180;
       const auto visible_games = self->visible_games();
-      if (index < visible_games.size()) {
+      const std::size_t index = self->library_page_ * 10U + static_cast<std::size_t>(row * 5 + col);
+      if (col >= 0 && col < 5 && row >= 0 && row < 2 &&
+          x < card_x + 146 && y < card_y + 170 && index < visible_games.size()) {
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
-       if (game.format == "XEX") {
-        self->xex_message_ = xex_diagnostic_message(game.path);
-       } else self->xex_message_ = L"ISO selecionado; montagem e execucao ainda nao conectadas.";
+       self->select_game_state_directory(game.path);
+       if (game.format == "XEX") self->xex_message_ = xex_diagnostic_message(game.path);
+       else self->xex_message_ = L"ISO selecionada; use Sistema > Iniciar jogo selecionado.";
+       InvalidateRect(h, nullptr, FALSE);
+      }
+     }
+    } else if (self->selected_nav_ == 2) {
+     if (y >= 280 && y < 280 + 7 * 34) {
+      const std::size_t index = static_cast<std::size_t>((y - 280) / 34);
+      if (index < self->content_entries_.size()) {
+       const auto& entry = self->content_entries_[index];
+       self->selected_game_path_ = entry.path;
+       self->select_game_state_directory(entry.path);
+       if (entry.kind == storage::ContentKind::StfsPackage ||
+           (entry.kind == storage::ContentKind::XboxLiveArcade && entry.stfs_header_valid)) {
+        self->launch_content_package(entry.path);
+       } else {
+        self->xex_message_ = L"Item " + std::wstring(entry.format.begin(), entry.format.end()) +
+          L" selecionado. Montagem/execucao deste formato ainda nao implementada.";
+       }
        InvalidateRect(h, nullptr, FALSE);
       }
      }
@@ -259,10 +561,11 @@ private:
       if (index >= 0 && index < 10 && static_cast<std::size_t>(index) < self->favorites_.size()) {
        self->selected_favorite_ = index;
        self->selected_game_path_ = self->favorites_[static_cast<std::size_t>(index)];
+       self->select_game_state_directory(self->selected_game_path_);
       }
      }
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 3) {
+    } else if (self->selected_nav_ == 3 && self->state_manager_open_) {
      for (int i = 0; i < 10; ++i) {
       const int col = i % 5, row = i / 5;
       const int sx = 250 + col * 170, sy = 300 + row * 105;
@@ -320,7 +623,7 @@ private:
     selected_controller_action_ = (selected_controller_action_ +
         static_cast<int>(input::ControllerMapping::action_count) - 1) %
         static_cast<int>(input::ControllerMapping::action_count);
-   else selected_nav_ = (selected_nav_ + kNavCount - 1) % kNavCount;
+   else { /* Page navigation is handled by the top menu bar. */ }
    InvalidateRect(h, nullptr, FALSE);
   }
   if (move_down) {
@@ -328,7 +631,7 @@ private:
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ + 1) %
         static_cast<int>(input::ControllerMapping::action_count);
-   else selected_nav_ = (selected_nav_ + 1) % kNavCount;
+   else { /* Page navigation is handled by the top menu bar. */ }
    InvalidateRect(h, nullptr, FALSE);
   }
   if (!session_menu_open_ && selected_nav_ == 5 &&
@@ -356,14 +659,18 @@ private:
     session_menu_open_ = false;
     break;
    case 1:
-    slot_message_ = L"Save State indisponivel: ainda nao existe contexto de jogo ativo para capturar.";
     selected_nav_ = 3;
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    refresh_slots();
+    save_selected_state();
     session_menu_open_ = false;
     break;
    case 2:
     selected_nav_ = 3;
     session_menu_open_ = false;
-    slot_message_ = L"Selecione um slot para inspecionar. Restauracao no contexto Xenon ainda nao conectada.";
+    if (selected_slot_ < 0) selected_slot_ = 0;
+    refresh_slots();
+    load_selected_state();
     break;
    case 3: selected_settings_page_ = 4; selected_nav_ = 5; session_menu_open_ = false; break;
    case 4: selected_settings_page_ = 2; selected_nav_ = 5; session_menu_open_ = false; break;
@@ -382,6 +689,43 @@ private:
   InvalidateRect(h, nullptr, FALSE);
  }
 
+ void open_library_path_dialog(HWND owner) {
+  BROWSEINFOW browse{};
+  browse.hwndOwner = owner;
+  browse.lpszTitle = L"Selecione a pasta que contem seus jogos ISO/XEX";
+  browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+  if (!selected) return;
+  std::array<wchar_t, 32768> folder{};
+  const bool resolved = SHGetPathFromIDListW(selected, folder.data()) != FALSE;
+  CoTaskMemFree(selected);
+  if (!resolved) {
+   xex_message_ = L"Nao foi possivel obter o caminho da biblioteca.";
+   return;
+  }
+  const std::filesystem::path next_root(folder.data());
+  std::error_code ec;
+  if (!std::filesystem::is_directory(next_root, ec) || ec) {
+   xex_message_ = L"A pasta selecionada nao existe ou nao pode ser acessada.";
+   return;
+  }
+  rom_root_ = next_root;
+  cover_library_ = covers::CoverLibrary(rom_root_.parent_path() / "covers");
+  favorites_store_ = FavoritesStore(rom_root_.parent_path() / "configs" / "favorites.txt");
+  favorites_.clear();
+  (void)favorites_store_.load(favorites_);
+  selected_game_path_.clear();
+  selected_slot_ = -1;
+  slot_message_.clear();
+  state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
+  refresh_slots();
+  settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
+  save_settings();
+  refresh_library();
+  selected_nav_ = 1;
+  xex_message_ = L"Biblioteca alterada para: " + rom_root_.wstring();
+ }
+
  void open_iso_dialog(HWND owner) {
   std::array<wchar_t, 32768> filename{};
   OPENFILENAMEW dialog{};
@@ -395,12 +739,37 @@ private:
   if (!GetOpenFileNameW(&dialog)) return;
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
+  select_game_state_directory(selected);
   selected_nav_ = 1;
   disc::IsoImage image;
   if (image.open(selected.string())) {
-   xex_message_ = L"ISO aberta como disco XDVDFS: " + selected.filename().wstring() +
-       L". Setor raiz: " + std::to_wstring(image.root_sector()) +
-       L". Abertura independente de XEX concluida.";
+   disc::XdvdfsFileEntry boot{};
+   bool found = image.find_root_file("default.xex", boot);
+   if (!found) found = image.find_file("default.xex", boot);
+   if (!found) found = image.find_file("Content/default.xex", boot);
+   if (!found || boot.is_directory || boot.size == 0 ||
+       boot.size > xex::XexImageLoader::kMaximumImageSize) {
+    xex_message_ = L"ISO XDVDFS montada, mas default.xex nao foi localizado na raiz nem em Content.";
+   } else {
+    std::vector<std::uint8_t> bytes(boot.size);
+    if (!image.read_file_range(boot, 0, bytes.data(), bytes.size())) {
+     xex_message_ = L"ISO montada, mas nao foi possivel ler o default.xex.";
+    } else {
+     const auto result = game_session_.start_xex_bytes(
+         bytes, selected / std::filesystem::path(boot.name));
+     if (result) {
+      active_game_path_ = selected;
+      select_game_state_directory(active_game_path_);
+      emulation_status_ = L"ISO: default.xex carregado; sessao Xenon iniciada.";
+      xex_message_ = emulation_status_;
+     } else {
+      emulation_status_ = L"ISO localizada, mas falhou a validacao/inicializacao do default.xex.";
+      xex_message_ = emulation_status_ + L" Erro: " +
+          std::to_wstring(static_cast<unsigned>(result.load_error));
+      xex_message_ += import_resolution_description(result.diagnostics);
+     }
+    }
+   }
   } else {
    const auto reason = image.error();
    xex_message_ = L"Falha ao abrir ISO: " + std::wstring(reason.begin(), reason.end());
@@ -419,11 +788,220 @@ private:
   if (!GetOpenFileNameW(&dialog)) return;
   const std::filesystem::path selected(filename.data());
   selected_game_path_ = selected;
+  select_game_state_directory(selected);
   selected_nav_ = 1;
-  xex_message_ = xex_diagnostic_message(selected);
+  const auto result = game_session_.start_xex(selected);
+  if (result) {
+   active_game_path_ = selected;
+   select_game_state_directory(active_game_path_);
+   emulation_status_ = L"Sessao Xenon iniciada; executando lotes limitados.";
+   xex_message_ = emulation_status_;
+  } else {
+   emulation_status_ = L"Falha ao iniciar XEX validado.";
+   xex_message_ = result.load_error == xex::LoadError::None
+       ? emulation_status_ : emulation_status_ + L" " + load_error_description(result.load_error);
+    if (result.load_error == xex::LoadError::PeMappingFailed)
+     xex_message_ += L" Subcausa: " + pe_map_error_description(
+         static_cast<xex::PeMapError>(result.diagnostics.pe_map_error_code));
+    xex_message_ += import_resolution_description(result.diagnostics);
+  }
+ }
+ void import_selected_cover(HWND owner) {
+  if (selected_game_path_.empty()) { xex_message_ = L"Selecione um jogo antes de importar uma capa."; return; }
+  std::array<wchar_t, 32768> filename{};
+  OPENFILENAMEW dialog{}; dialog.lStructSize = sizeof(dialog); dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"Imagens JPEG (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFile = filename.data(); dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+  dialog.lpstrTitle = L"Importar capa do jogo selecionado - Onix360";
+  if (!GetOpenFileNameW(&dialog)) return;
+  const auto id = selected_game_path_.stem().string();
+  if (cover_library_.import_cover(id, std::filesystem::path(filename.data())))
+   xex_message_ = L"Capa JPEG importada para a biblioteca deste jogo.";
+  else if (cover_library_.has_cover(id))
+   xex_message_ = L"Este jogo ja possui uma capa; a importacao nao substitui arquivos existentes.";
+  else xex_message_ = L"Falha ao importar: use JPEG valido de ate 8 MB.";
+ }
+ void open_content_folder_dialog(HWND owner) {
+  BROWSEINFOW browse{};
+  browse.hwndOwner = owner;
+  browse.lpszTitle = L"Selecione a pasta raiz que contem Content\\00007000, 000D0000 e pacotes STFS";
+  browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+  if (!selected) return;
+  std::array<wchar_t, 32768> folder{};
+  const bool resolved = SHGetPathFromIDListW(selected, folder.data()) != FALSE;
+  CoTaskMemFree(selected);
+  if (!resolved) {
+   xex_message_ = L"Nao foi possivel obter o caminho da pasta Content.";
+   return;
+  }
+  content_root_ = std::filesystem::path(folder.data());
+  content_entries_ = storage::ContentLibrary::scan(content_root_);
+  selected_nav_ = 2;
+  xex_message_ = L"Biblioteca Content examinada: " +
+      std::to_wstring(content_entries_.size()) + L" itens identificados em " +
+      content_root_.wstring() +
+      L". GOD/SVOD ainda precisa de montagem e inicializacao proprias.";
+ }
+ void open_god_folder_dialog(HWND owner) {
+  BROWSEINFOW browse{};
+  browse.hwndOwner = owner;
+  browse.lpszTitle = L"Selecione a pasta GOD extraida que contem default.xex";
+  browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+  if (!selected) return;
+  std::array<wchar_t, 32768> folder{};
+  const bool resolved = SHGetPathFromIDListW(selected, folder.data()) != FALSE;
+  CoTaskMemFree(selected);
+  if (!resolved) {
+   xex_message_ = L"Nao foi possivel obter o caminho da pasta GOD.";
+   return;
+  }
+  const std::filesystem::path root(folder.data());
+  const auto result = game_session_.start_god_directory(root);
+  selected_game_path_ = root;
+  selected_nav_ = 1;
+  if (result) {
+   active_game_path_ = root;
+   select_game_state_directory(root);
+   emulation_status_ = L"GOD extraido: default.xex localizado e sessao Xenon iniciada.";
+   xex_message_ = emulation_status_;
+  } else {
+   emulation_status_ = L"Nao foi possivel iniciar a pasta GOD: default.xex ausente ou XEX invalido.";
+   xex_message_ = emulation_status_;
+  }
+ }
+ void open_content_dialog(HWND owner) {
+  std::array<wchar_t, 32768> filename{};
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"Pacotes Xbox 360 Content (*.con;*.live;*.pirs)\0*.con;*.live;*.pirs\0Todos os arquivos (*.*)\0*.*\0";
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+  dialog.lpstrTitle = L"Abrir jogo Content Xbox 360 - Onix360";
+  if (!GetOpenFileNameW(&dialog)) return;
+
+  const std::filesystem::path selected(filename.data());
+  selected_game_path_ = selected;
+  select_game_state_directory(selected);
+  selected_nav_ = 2;
+  launch_content_package(selected);
+ }
+ void launch_content_package(const std::filesystem::path& path) {
+  // GOD/SVOD packages use a descriptor plus ordered Data fragments.
+  const auto svod = storage::SvodContainer::inspect(path);
+  if (svod) {
+   std::error_code ec;
+   auto cache_root = std::filesystem::temp_directory_path(ec);
+   if (ec) {
+    xex_message_ = L"SVOD reconhecido, mas a pasta temporaria nao esta disponivel.";
+    return;
+   }
+   cache_root /= "Onix360";
+   cache_root /= "ContentCache";
+   cache_root /= path.stem();
+   std::filesystem::remove_all(cache_root, ec);
+   ec.clear();
+   storage::StfsParseError extraction_error{};
+   const auto extracted_xex = storage::ContentLoader::extract_god_default_xex(
+       path, cache_root, extraction_error);
+   if (!extracted_xex) {
+    xex_message_ = L"SVOD/GOD detectado, mas a extracao do executavel falhou. Codigo: " +
+        std::to_wstring(static_cast<unsigned>(extraction_error));
+    return;
+   }
+   const auto result = game_session_.start_xex(*extracted_xex);
+   if (result) {
+    active_game_path_ = path;
+    select_game_state_directory(active_game_path_);
+    emulation_status_ = L"GOD/SVOD: default.xex extraido e sessao Xenon iniciada.";
+    xex_message_ = emulation_status_;
+   } else {
+    emulation_status_ = L"GOD/SVOD extraido, mas o XEX falhou na validacao/inicializacao.";
+    xex_message_ = emulation_status_ + L" Erro: " +
+        std::to_wstring(static_cast<unsigned>(result.load_error));
+   }
+   return;
+  }
+
+  const auto result = game_session_.start_stfs_package(path);
+  if (result) {
+   active_game_path_ = path;
+   select_game_state_directory(active_game_path_);
+   emulation_status_ = L"STFS: default.xex passou pelo carregador e a sessao Xenon foi criada.";
+   xex_message_ = emulation_status_;
+  } else {
+   emulation_status_ = L"STFS reconhecido, mas a extracao/carregamento/inicializacao do XEX falhou.";
+   xex_message_ = emulation_status_ + L" Erro XEX: " +
+       std::to_wstring(static_cast<unsigned>(result.load_error)) +
+       L" | erro STFS: " +
+       std::to_wstring(static_cast<unsigned>(result.package_error));
+  }
+ }
+ void run_game_frame(HWND owner) {
+  if (game_session_.status() != machine::GameSession::Status::Running) return;
+  const auto batch = game_session_.run_frame(4U, 20000U);
+  const auto telemetry_now = std::chrono::steady_clock::now();
+  bool telemetry_updated = false;
+  if (telemetry_window_start_.time_since_epoch().count() == 0) telemetry_window_start_ = telemetry_now;
+  telemetry_instruction_count_ += batch.instructions_executed;
+  const auto telemetry_elapsed = std::chrono::duration<double>(telemetry_now - telemetry_window_start_).count();
+  if (telemetry_elapsed >= 1.0) {
+   guest_instructions_per_second_ = static_cast<std::uint64_t>(telemetry_instruction_count_ / telemetry_elapsed);
+   telemetry_instruction_count_ = 0;
+   telemetry_window_start_ = telemetry_now;
+   telemetry_updated = true;
+  }
+  const auto& guest_frame = game_session_.core().gpu.framebuffer();
+  if (guest_frame.present_count() != last_guest_present_count_) {
+   last_guest_present_count_ = guest_frame.present_count();
+   InvalidateRect(owner, nullptr, FALSE);
+  }
+  if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
+  if (batch.gpu_command_fault) {
+   emulation_status_ = L"GPU Xenos interrompida: falha ao ler ou executar comandos PM4 do jogo. A sessao foi parada para evitar imagem antiga.";
+   xex_message_ = emulation_status_;
+   InvalidateRect(owner, nullptr, FALSE);
+   return;
+  }
+  if (batch.stop_reason == machine::RunResult::ExceptionTaken) {
+   // Preserve the exact faulting guest PC/opcode so unsupported retail
+   // instructions and missing kernel paths can be reproduced from reports.
+   std::wostringstream detail;
+   detail << L"Excecao Xenon | vetor=0x" << std::hex << std::uppercase
+          << batch.exception_vector << L" | PC=0x" << batch.guest_pc
+          << L" | instrucao PC=0x" << batch.instruction_pc
+          << L" | opcode=0x" << batch.instruction_word;
+   if (batch.fault_address != 0) detail << L" | endereco=0x" << batch.fault_address;
+   emulation_status_ = detail.str();
+   xex_message_ = emulation_status_;
+   InvalidateRect(owner, nullptr, FALSE);
+  } else if (batch.stop_reason != machine::RunResult::Executed &&
+             batch.stop_reason != machine::RunResult::Paused) {
+   std::wostringstream detail;
+   detail << L"Execucao convidada interrompida | codigo="
+          << static_cast<unsigned>(batch.stop_reason)
+          << L" | PC=0x" << std::hex << std::uppercase << batch.guest_pc
+          << L" | instrucao PC=0x" << batch.instruction_pc
+          << L" | opcode=0x" << batch.instruction_word;
+   if (batch.fault_address != 0) detail << L" | endereco=0x" << batch.fault_address;
+   emulation_status_ = detail.str();
+   xex_message_ = emulation_status_;
+   InvalidateRect(owner, nullptr, FALSE);
+  }
  }
  void stop_emulation() {
-  emulation_status_ = L"Nenhuma sessao de jogo esta em execucao.";
+  // Stop the guest first so no further timer tick can execute against its RAM.
+  game_session_.stop();
+  active_game_path_.clear();
+  last_guest_present_count_ = 0;
+  telemetry_instruction_count_ = 0;
+  guest_instructions_per_second_ = 0;
+  telemetry_window_start_ = {};
+  emulation_status_ = L"Emulacao encerrada. A memoria e os recursos da sessao foram liberados.";
   xex_message_ = emulation_status_;
  }
 
@@ -440,6 +1018,7 @@ private:
    resolution_scale_ = saved.resolution_scale;
    vsync_ = saved.vsync;
    logging_enabled_ = saved.logging_enabled;
+   osd_enabled_ = saved.osd_enabled;
    controller_mapping_ = saved.controller_mapping;
   }
  }
@@ -454,6 +1033,7 @@ private:
   saved.resolution_scale = resolution_scale_;
   saved.vsync = vsync_;
   saved.logging_enabled = logging_enabled_;
+  saved.osd_enabled = osd_enabled_;
   saved.controller_mapping = controller_mapping_;
   (void)SettingsStore::save(settings_path_, saved);
  }
@@ -542,6 +1122,12 @@ private:
                                 choices[static_cast<std::size_t>(choice)]);
   previous_controller_actions_.fill(false);
  }
+ void change_library_page(int direction) {
+  const auto count = visible_games().size();
+  const std::size_t pages = std::max<std::size_t>(1, (count + 9U) / 10U);
+  if (direction < 0) { if (library_page_ > 0) --library_page_; }
+  else if (library_page_ + 1U < pages) ++library_page_;
+ }
  std::vector<storage::GameFile> visible_games() const {
   auto result = games_;
   const auto lower = [](std::string value) {
@@ -618,6 +1204,21 @@ private:
   }
   return message;
  }
+ static std::wstring import_resolution_description(const xex::LoadDiagnostics& details) {
+  if (details.stage != xex::LoadStage::ImportResolve &&
+      details.error != xex::LoadError::ImportResolutionFailed) return {};
+  std::wstring message = L" | import ausente/incompativel: ";
+  if (!details.failed_import_library.empty()) {
+   message += std::wstring(details.failed_import_library.begin(),
+                           details.failed_import_library.end());
+   message += L" ordinal=0x" + hex_value(details.failed_import_ordinal);
+  } else {
+   message += L"falha de resolucao sem ordinal identificado";
+  }
+  message += L" | codigo=" +
+      std::to_wstring(static_cast<unsigned>(details.import_error));
+  return message;
+ }
  static std::wstring load_error_description(xex::LoadError error) {
   switch (error) {
    case xex::LoadError::None: return L"OK";
@@ -634,6 +1235,23 @@ private:
   }
   return L"Erro XEX desconhecido.";
  }
+ static std::wstring pe_map_error_description(xex::PeMapError error) {
+  switch (error) {
+   case xex::PeMapError::None: return L"sem suberro reportado pelo mapeador.";
+   case xex::PeMapError::TooSmall: return L"imagem PE pequena demais.";
+   case xex::PeMapError::BadDosSignature: return L"assinatura DOS MZ ausente ou invalida.";
+   case xex::PeMapError::BadPeSignature: return L"assinatura PE invalida ou truncada.";
+   case xex::PeMapError::WrongMachine: return L"arquitetura PE diferente de PowerPC big-endian esperado pelo loader.";
+   case xex::PeMapError::InvalidOptionalHeader: return L"cabecalho opcional PE32 ou subsistema Xbox invalido.";
+   case xex::PeMapError::InvalidSectionTable: return L"tabela ou intervalo de secoes PE invalido.";
+   case xex::PeMapError::InvalidImageRange: return L"intervalo, tamanho ou entry point da imagem invalido.";
+   case xex::PeMapError::InvalidRelocations: return L"diretorio ou bloco de relocacoes invalido.";
+   case xex::PeMapError::UnsupportedRelocation: return L"tipo de relocacao ainda nao suportado.";
+   case xex::PeMapError::MemoryFailure: return L"falha ao reservar, escrever ou proteger memoria convidada.";
+   case xex::PeMapError::MissingRelocations: return L"imagem deslocada sem diretorio de relocacoes.";
+  }
+  return L"subcausa PE desconhecida.";
+ }
  static std::wstring hex_value(std::uint32_t value) {
   static constexpr wchar_t digits[] = L"0123456789ABCDEF";
   std::wstring result(8, L'0');
@@ -644,18 +1262,85 @@ private:
   return result;
  }
 
+ bool state_manager_open_ = false;
+
  std::filesystem::path cover_library_directory() const {
   return rom_root_.parent_path() / "covers";
  }
 
+ bool same_game_path(const std::filesystem::path& left, const std::filesystem::path& right) const {
+  std::error_code ec;
+  const bool equivalent = std::filesystem::equivalent(left, right, ec);
+  if (!ec) return equivalent;
+  return left.lexically_normal() == right.lexically_normal();
+ }
+
+ void select_game_state_directory(const std::filesystem::path& game_path) {
+  if (game_path.empty()) return;
+  state_slots_ = state::StateSlots::for_game(
+      rom_root_.parent_path() / "saves" / "states", game_path);
+  selected_slot_ = -1;
+  slot_message_.clear();
+  refresh_slots();
+ }
+
  void refresh_slots() {
+  if (selected_game_path_.empty()) { slot_labels_.fill(L"SEM JOGO"); return; }
   for (unsigned i = 0; i < state::StateSlots::kSlotCount; ++i) {
    const auto status = slot_visual_state(state_slots_, i);
    slot_labels_[i] = status == SlotVisualState::Empty ? L"VAZIO" :
-       status == SlotVisualState::Valid ? L"VALIDO" : L"INVALIDO";
+       status == SlotVisualState::Valid ? L"VALIDO" :
+       status == SlotVisualState::Recoverable ? L"RECUPERAVEL" : L"INVALIDO";
   }
  }
 
+ void recover_selected_state() {
+  if (selected_game_path_.empty()) {
+   slot_message_ = L"Selecione um jogo antes de recuperar um estado.";
+   return;
+  }
+  if (selected_slot_ < 0 ||
+      selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de recuperar.";
+   return;
+  }
+  std::string error;
+  if (state_slots_.recover(static_cast<unsigned>(selected_slot_), &error)) {
+   slot_message_ = L"Backup valido recuperado no slot selecionado.";
+   refresh_slots();
+   inspect_slot(static_cast<unsigned>(selected_slot_));
+  } else {
+   slot_message_ = L"Nao foi possivel recuperar: " + std::wstring(error.begin(), error.end());
+   refresh_slots();
+  }
+ }
+
+ void save_selected_state() {
+  if (selected_game_path_.empty()) { slot_message_ = L"Selecione um jogo antes de salvar."; return; }
+  if (active_game_path_.empty() || !same_game_path(selected_game_path_, active_game_path_)) {
+   slot_message_ = L"Abra este jogo primeiro. O estado ativo pertence a outro jogo."; return;
+  }
+  if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de salvar."; return;
+  }
+  std::string error;
+  if (game_session_.save_state(state_slots_.path_for(static_cast<unsigned>(selected_slot_)), &error)) {
+   slot_message_ = L"Estado salvo no slot " + std::to_wstring(selected_slot_ + 1) + L"."; refresh_slots();
+  } else slot_message_ = L"Nao foi possivel salvar: " + std::wstring(error.begin(), error.end());
+ }
+ void load_selected_state() {
+  if (selected_game_path_.empty()) { slot_message_ = L"Selecione um jogo antes de carregar."; return; }
+  if (active_game_path_.empty() || !same_game_path(selected_game_path_, active_game_path_)) {
+   slot_message_ = L"Inicie este jogo antes de carregar um dos seus estados."; return;
+  }
+  if (selected_slot_ < 0 || selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de carregar."; return;
+  }
+  std::string error;
+  if (game_session_.load_state(state_slots_.path_for(static_cast<unsigned>(selected_slot_)), &error)) {
+   slot_message_ = L"Estado restaurado no jogo ativo."; refresh_slots();
+  } else slot_message_ = L"Nao foi possivel carregar: " + std::wstring(error.begin(), error.end());
+ }
  void inspect_slot(unsigned slot) {
   state::Snapshot snapshot;
   std::string error;
@@ -665,6 +1350,38 @@ private:
        L" | RAM: " + std::to_wstring(snapshot.ram.size()) + L" bytes.";
   } else {
    slot_message_ = L"Slot nao carregavel: " + std::wstring(error.begin(), error.end());
+  }
+ }
+
+ void delete_selected_state(HWND owner) {
+  if (selected_game_path_.empty()) {
+   slot_message_ = L"Selecione um jogo antes de apagar um estado.";
+   return;
+  }
+  if (selected_slot_ < 0 ||
+      selected_slot_ >= static_cast<int>(state::StateSlots::kSlotCount)) {
+   slot_message_ = L"Selecione um slot antes de apagar.";
+   return;
+  }
+  if (!state_slots_.exists(static_cast<unsigned>(selected_slot_))) {
+   slot_message_ = L"O slot selecionado ja esta vazio.";
+   refresh_slots();
+   return;
+  }
+  const std::wstring prompt = L"Apagar permanentemente o slot " +
+      std::to_wstring(selected_slot_ + 1) + L" de " +
+      selected_game_path_.stem().wstring() + L"?";
+  if (MessageBoxW(owner, prompt.c_str(), L"Confirmar exclusao de Save State",
+                  MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+   slot_message_ = L"Exclusao cancelada.";
+   return;
+  }
+  std::string error;
+  if (state_slots_.erase(static_cast<unsigned>(selected_slot_), &error)) {
+   slot_message_ = L"Slot apagado.";
+   refresh_slots();
+  } else {
+   slot_message_ = L"Nao foi possivel apagar: " + std::wstring(error.begin(), error.end());
   }
  }
 
@@ -685,8 +1402,9 @@ private:
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
   GetClientRect(h, &r);
-  panel(dc, 0, 0, r.right, r.bottom, RGB(15, 22, 35));
-  panel(dc, 0, 0, 210, r.bottom, RGB(10, 16, 27));
+  panel(dc, 0, 0, r.right, r.bottom, RGB(30, 30, 30));
+  // The former left navigation rail is removed; all page navigation is in the top menu bar.
+  SetViewportOrgEx(dc, -210, 0, nullptr);
   SetBkMode(dc, TRANSPARENT);
   HFONT title = CreateFontW(30, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -698,47 +1416,29 @@ private:
       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
       CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
   HGDIOBJ old = SelectObject(dc, title);
-  draw_text(dc, 28, 28, L"Onix360", RGB(235, 244, 255));
+  draw_text(dc, 250, 28, L"Onix360", RGB(235, 244, 255));
   SelectObject(dc, normal);
-  const wchar_t* nav[] = {L"INICIO", L"JOGOS", L"ARQUIVOS", L"SAVE STATES", L"FAVORITOS", L"CONFIGURACOES", L"SAIR"};
-  for (int i = 0; i < kNavCount; ++i) {
-   if (i == selected_nav_) panel(dc, 12, 105 + i * 48, 186, 40, RGB(0, 116, 153));
-   draw_text(dc, 28, 112 + i * 48, nav[i], RGB(235, 244, 255));
-  }
   const wchar_t* headings[] = {L"INICIO", L"BIBLIOTECA DE JOGOS", L"ARQUIVOS DE JOGOS", L"SAVE STATES", L"JOGOS FAVORITOS", L"CONFIGURACOES", L"SAIR DO ONIX360"};
   draw_text(dc, 250, 35, headings[selected_nav_], RGB(255, 255, 255));
   SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
-  draw_text(dc, 252, 78, L"XBased-style | Onix360", RGB(130, 205, 225));
-  panel(dc, 245, 82, 160, 40, RGB(0, 105, 145)); draw_text(dc, 258, 94, L"ABRIR ISO", RGB(255,255,255));
-  panel(dc, 410, 82, 160, 40, RGB(0, 125, 155)); draw_text(dc, 423, 94, L"ABRIR XEX", RGB(255,255,255));
-  panel(dc, 575, 82, 160, 40, RGB(115, 75, 35)); draw_text(dc, 588, 94, L"ENCERRAR JOGO", RGB(255,255,255));
-  panel(dc, 740, 82, 140, 40, RGB(105, 45, 55)); draw_text(dc, 752, 94, L"SAIR", RGB(255,255,255));
-  panel(dc, 250, 125, r.right - 280, 135, RGB(23, 43, 62));
+  draw_text(dc, 252, 78, L"PCSX2 Desktop Interface | Onix360", RGB(130, 205, 225));
+  panel(dc, 250, 82, r.right - 280, 92, RGB(48, 48, 48));
 
   if (selected_nav_ == 6) {
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
    draw_text(dc, 280, 205, L"Pressione ENTER ou clique em SAIR para fechar o emulador.", RGB(174,197,215));
   } else if (selected_nav_ == 0) {
    draw_text(dc, 278, 155, L"BEM-VINDO AO ONIX360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Dashboard Xbox 360 | Biblioteca, perfis e configuracoes", RGB(174, 197, 215));
-   const wchar_t* cards[] = {L"BIBLIOTECA DE JOGOS", L"ARQUIVOS E PASTAS", L"SAVE STATES",
-     L"COMPATIBILIDADE", L"DESEMPENHO", L"GRAFICOS", L"CONTROLES", L"AUDIO", L"EMULACAO / AVANCADO"};
-   const wchar_t* details[] = {L"Capas, busca, filtros e favoritos", L"ROMs, USB e selecionar arquivo", L"10 slots por jogo (CPU/RAM)",
-     L"Perfil global e por jogo", L"Perfis de desempenho", L"Renderer, escala e VSync", L"Mapeamento e zona morta", L"Saida e latencia", L"CPU, logs e opcoes experimentais"};
-   for (int i = 0; i < 9; ++i) {
-    const int col = i % 3, row = i / 3;
-    const int x = 250 + col * 220, y = 270 + row * 95;
-    panel(dc, x, y, 205, 82, RGB(27, 39, 56));
-    panel(dc, x, y, 205, 5, RGB(0, 166, 204));
-    draw_text(dc, x + 12, y + 19, cards[i], RGB(240, 247, 255));
-    draw_text(dc, x + 12, y + 49, details[i], RGB(140, 165, 188));
-   }
+   draw_text(dc, 280, 205, L"Emulador Xbox 360 | Biblioteca, sistema e configuracoes", RGB(174, 197, 215));
+   draw_text(dc, 280, 285, L"Biblioteca de jogos", RGB(235, 235, 235));
+   draw_text(dc, 280, 325, L"Abra uma ISO ou um XEX pelo menu Arquivo.", RGB(190, 205, 220));
+   draw_text(dc, 280, 365, L"Configure CPU, graficos, audio e controles no menu Configuracoes.", RGB(190, 205, 220));
+   draw_text(dc, 280, 405, L"Gerencie jogos e favoritos na biblioteca; Save State fica em Sistema.", RGB(190, 205, 220));
    draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
-       L" | USB: " + std::to_wstring(usb_roots_.size()) +
-       L" | Estados salvos: 10 slots CPU/RAM").c_str(), RGB(105, 225, 245));
+       L" | USB: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(105, 225, 245));
    draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
@@ -754,53 +1454,82 @@ private:
     const auto format_label = selected_game_path_.extension().wstring();
     const auto game_id = selected_game_path_.stem().string();
     const bool cached_cover = cover_library_.has_cover(game_id);
-    draw_text(dc, 650, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
-    draw_text(dc, 650, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
-    draw_text(dc, 650, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
+    draw_text(dc, 900, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
+    draw_text(dc, 900, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
+    draw_text(dc, 900, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
+    
+    if (cached_cover) {
+     const auto cover_path = cover_library_.cover_path(game_id);
+     Gdiplus::Image cover(cover_path.c_str());
+     if (cover.GetLastStatus() == Gdiplus::Ok) {
+      Gdiplus::Graphics graphics(dc);
+      graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      graphics.DrawImage(&cover, 900, 225, 80, 45);
+     }
+    }
    } else {
-    draw_text(dc, 650, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
+    draw_text(dc, 900, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
    }
    const auto filter_label = std::wstring(L"BUSCA: ") + std::wstring(library_filter_.begin(), library_filter_.end());
-   draw_text(dc, 280, 205, L"CONTROLES DA BIBLIOTECA — clique nas opcoes abaixo; digite para pesquisar.", RGB(174, 197, 215));
-   panel(dc, 250, 230, 250, 34, RGB(27, 48, 66));
-   draw_text(dc, 260, 239, filter_label.c_str(), RGB(105, 225, 245));
-   const auto sort_label = library_sort_ == 0 ? L"ORDENAR: A-Z" : library_sort_ == 1 ? L"ORDENAR: Z-A" : L"ORDENAR: FORMATO";
-   const wchar_t* format_label = library_format_filter_ == 0 ? L"FORMATO: TODOS" : library_format_filter_ == 1 ? L"FORMATO: XEX" : L"FORMATO: ISO";
-   panel(dc, 510, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 518, 239, sort_label, RGB(245, 250, 255));
-   panel(dc, 645, 230, 130, 34, RGB(0, 92, 125)); draw_text(dc, 652, 239, format_label, RGB(245, 250, 255));
-   panel(dc, 780, 230, 120, 34, RGB(0, 92, 125));
-   draw_text(dc, 787, 239, favorites_only_ ? L"SO FAVORITOS" : L"TODOS OS JOGOS", RGB(245, 250, 255));
-   panel(dc, 905, 230, 150, 34, RGB(115, 75, 35));
-   draw_text(dc, 912, 239, L"MARCAR FAVORITO", RGB(255, 255, 255));
+   draw_text(dc, 280, 205, L"Use o menu Biblioteca para ordenar, filtrar, favoritos e capas. Digite para pesquisar.", RGB(174, 197, 215));
+   draw_text(dc, 280, 239, filter_label.c_str(), RGB(105, 225, 245));
+   const auto sort_label = library_sort_ == 0 ? L"A-Z" : library_sort_ == 1 ? L"Z-A" : L"FORMATO";
+   const wchar_t* format_label = library_format_filter_ == 0 ? L"TODOS" : library_format_filter_ == 1 ? L"XEX" : L"ISO";
+   draw_text(dc, 510, 239, (std::wstring(L"ORDEM: ") + sort_label).c_str(), RGB(174, 197, 215));
+   draw_text(dc, 680, 239, (std::wstring(L"TIPO: ") + format_label).c_str(), RGB(174, 197, 215));
+   draw_text(dc, 810, 239, favorites_only_ ? L"FILTRO: FAVORITOS" : L"FILTRO: TODOS", RGB(174, 197, 215));
    if (games_.empty()) {
-    draw_text(dc, 252, 310, L"Nenhum jogo encontrado. Use ABRIR JOGO para selecionar um arquivo XEX ou ISO.", RGB(190, 205, 220));
+    draw_text(dc, 252, 325, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
    } else {
     const auto filtered_games = visible_games();
-    const int visible = std::min<int>(static_cast<int>(filtered_games.size()), 12);
+    draw_text(dc, 252, 278, L"BIBLIOTECA VISUAL — selecione uma capa para ver os detalhes.", RGB(174, 197, 215));
+    const std::size_t page_count = std::max<std::size_t>(1, (filtered_games.size() + 9U) / 10U);
+
+    if (library_page_ >= page_count) library_page_ = page_count - 1U;
+
+    const std::size_t page_begin = library_page_ * 10U;
+
+    const int visible = static_cast<int>(std::min<std::size_t>(filtered_games.size() - std::min(page_begin, filtered_games.size()), 10U));
+
     for (int i = 0; i < visible; ++i) {
-     const int col = i % 3, row = i / 3;
-     const int x = 250 + col * 190, y = 270 + row * 170;
-     const bool selected = !selected_game_path_.empty() && filtered_games[static_cast<std::size_t>(i)].path == selected_game_path_;
-     panel(dc, x, y, 176, 150, selected ? RGB(0, 105, 145) : RGB(27, 39, 56));
-     panel(dc, x + 8, y + 8, 160, 104, RGB(38 + (i * 11) % 28, 58 + (i * 7) % 30, 78 + (i * 13) % 35));
-     const auto& game_entry = filtered_games[static_cast<std::size_t>(i)];
+
+     const auto& game_entry = filtered_games[page_begin + static_cast<std::size_t>(i)];
+     const int col = i % 5, row = i / 5;
+     const int x = 250 + col * 158, y = 300 + row * 180;
+     const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
+     panel(dc, x, y, 146, 170, selected ? RGB(0, 92, 125) : RGB(37, 47, 60));
      const auto game_id = game_entry.path.stem().string();
-     const auto cover_file = cover_library_.cover_path(game_id);
-     bool cover_drawn = false;
-     if (gdiplus_token_ != 0 && !cover_file.empty() && cover_library_.has_cover(game_id)) {
-      Gdiplus::Image cover(cover_file.c_str());
+     bool drew_cover = false;
+     if (cover_library_.has_cover(game_id)) {
+      const auto cover_path = cover_library_.cover_path(game_id);
+      Gdiplus::Image cover(cover_path.c_str());
       if (cover.GetLastStatus() == Gdiplus::Ok) {
        Gdiplus::Graphics graphics(dc);
-       graphics.SetInterpolationMode(Gdiplus::InterpolationModeLowQuality);
-       cover_drawn = graphics.DrawImage(&cover, x + 8, y + 8, 160, 104) == Gdiplus::Ok;
+       graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+       graphics.DrawImage(&cover, x + 12, y + 9, 122, 112);
+       drew_cover = true;
       }
      }
-     if (!cover_drawn) draw_text(dc, x + 18, y + 34, game_entry.format == "XEX" ? L"XEX" : L"ISO", RGB(125, 225, 245));
-     const auto label = filtered_games[static_cast<std::size_t>(i)].path.stem().wstring();
-     const auto clipped = label.size() > 21 ? label.substr(0, 18) + L"..." : label;
-     draw_text(dc, x + 12, y + 122, clipped.c_str(), RGB(240, 247, 255));
+     if (!drew_cover) {
+      panel(dc, x + 12, y + 9, 122, 112, RGB(25, 34, 46));
+      const auto initial = game_entry.path.stem().wstring();
+      const std::wstring mark = initial.empty() ? L"?" : initial.substr(0, 1);
+      draw_text(dc, x + 62, y + 48, mark.c_str(), RGB(105, 225, 245));
+      draw_text(dc, x + 23, y + 91, L"SEM CAPA", RGB(140, 165, 188));
+     }
+     auto label = game_entry.path.stem().wstring();
+     if (label.size() > 19) label = label.substr(0, 16) + L"...";
+     draw_text(dc, x + 8, y + 128, label.c_str(), RGB(245, 248, 255));
+     const auto format = std::wstring(game_entry.format.begin(), game_entry.format.end());
+     draw_text(dc, x + 8, y + 148, format.c_str(), RGB(105, 225, 245));
+     if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
+      draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
-    if (filtered_games.size() > 12) draw_text(dc, 252, 620, L"Mostrando os primeiros 12 resultados.", RGB(140, 165, 188));
+    if (filtered_games.size() > 10) {
+     const auto page_label = L"Pagina " + std::to_wstring(library_page_ + 1U) +
+         L" de " + std::to_wstring(page_count) + L" | PgUp/PgDn ou roda do mouse";
+     draw_text(dc, 252, 666, page_label.c_str(), RGB(140, 165, 188));
+    }
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 640, xex_message_.c_str(), RGB(120, 220, 190));
    draw_text(dc, 252, r.bottom - 68, (L"ROMs: " + rom_root_.wstring() + L" | USB removiveis: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(110, 135, 158));
@@ -809,7 +1538,7 @@ private:
    draw_text(dc, 278, 155, L"FORMATOS CONTENT DETECTADOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Pastas GOD/XBLA/DLC/TU e candidatos STFS identificados:", RGB(174, 197, 215));
    if (content_entries_.empty()) {
-    draw_text(dc, 252, 300, L"Nenhum item Content/GOD encontrado em Onix360-data/roms.", RGB(190, 205, 220));
+    draw_text(dc, 252, 300, L"Nenhum item Content/GOD encontrado na pasta selecionada ou na biblioteca padrao.", RGB(190, 205, 220));
    } else {
     const int visible = std::min<int>(static_cast<int>(content_entries_.size()), 7);
     for (int i = 0; i < visible; ++i) {
@@ -823,18 +1552,35 @@ private:
      draw_text(dc, 252, 280 + i * 34, label.c_str(), RGB(220, 232, 245));
     }
    }
-   draw_text(dc, 252, r.bottom - 68, L"Identificacao de pastas/arquivos apenas; parser STFS e execucao ainda pendentes.", RGB(140, 165, 188));
-  } else if (selected_nav_ == 3) {
-   draw_text(dc, 278, 155, L"10 SLOTS DISPONIVEIS NO GERENCIADOR", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Save State atual: CPU Xenon e RAM.", RGB(174, 197, 215));
+   draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
+  } else if (selected_nav_ == 3 && state_manager_open_) {
+   draw_text(dc, 278, 155, L"SAVE STATE — SLOTS DESTE JOGO", RGB(255, 255, 255));
+   const auto active_title = selected_game_path_.empty() ? std::wstring(L"NENHUM JOGO SELECIONADO") : selected_game_path_.stem().wstring();
+   draw_text(dc, 280, 205, active_title.c_str(), RGB(174, 197, 215));
+   draw_text(dc, 280, 235, L"Os dez slots abaixo pertencem somente a este jogo.", RGB(174, 197, 215));
    for (int i = 0; i < 10; ++i) {
     const int col = i % 5, row = i / 5, x = 250 + col * 170, y = 300 + row * 105;
-    panel(dc, x, y, 150, 78, RGB(27, 39, 56));
+    panel(dc, x, y, 150, 78, i == selected_slot_ ? RGB(0, 92, 125) : RGB(27, 39, 56));
     draw_text(dc, x + 14, y + 18, (std::wstring(L"SLOT ") + std::to_wstring(i + 1)).c_str(), RGB(240, 247, 255));
-    draw_text(dc, x + 14, y + 46, slot_labels_[static_cast<std::size_t>(i)].c_str(), RGB(140, 165, 188));
+    const auto& status = slot_labels_[static_cast<std::size_t>(i)];
+    const COLORREF status_color = status == L"VALIDO" ? RGB(105, 220, 155) :
+        status == L"RECUPERAVEL" ? RGB(245, 190, 95) :
+        status == L"INVALIDO" ? RGB(245, 115, 115) : RGB(140, 165, 188);
+    draw_text(dc, x + 14, y + 46, status.c_str(), status_color);
    }
-   if (!slot_message_.empty()) draw_text(dc, 252, 540, slot_message_.c_str(), RGB(120, 220, 190));
-   draw_text(dc, 252, 570, L"Selecione um slot para verificar checksum e snapshot; Delete apaga o slot.", RGB(140, 165, 188));
+   int valid_count = 0, recoverable_count = 0, invalid_count = 0, empty_count = 0;
+   for (const auto& status : slot_labels_) {
+    if (status == L"VALIDO") ++valid_count;
+    else if (status == L"RECUPERAVEL") ++recoverable_count;
+    else if (status == L"INVALIDO") ++invalid_count;
+    else ++empty_count;
+   }
+   draw_text(dc, 252, 525, (L"Validos: " + std::to_wstring(valid_count) +
+       L" | Recuperaveis: " + std::to_wstring(recoverable_count) +
+       L" | Invalidos: " + std::to_wstring(invalid_count) +
+       L" | Vazios: " + std::to_wstring(empty_count)).c_str(), RGB(174, 197, 215));
+   if (!slot_message_.empty()) draw_text(dc, 252, 550, slot_message_.c_str(), RGB(120, 220, 190));
+   draw_text(dc, 252, 580, L"Setas: selecionar | R: recuperar backup | Delete: apagar | F7/F8: salvar/carregar.", RGB(140, 165, 188));
   } else if (selected_nav_ == 4) {
    draw_text(dc, 278, 155, L"FAVORITOS", RGB(255, 255, 255));
    draw_text(dc, 280, 205, L"Selecione um jogo e use as acoes; a lista e salva automaticamente.", RGB(174, 197, 215));
@@ -847,29 +1593,69 @@ private:
     const int y = 280 + static_cast<int>(i) * 38;
     panel(dc, 250, y - 4, 805, 32, static_cast<int>(i) == selected_favorite_ ? RGB(0, 105, 145) : RGB(27, 39, 56));
     const auto label = favorites_[i].stem().wstring();
-    draw_text(dc, 265, y + 3, label.c_str(), RGB(220, 232, 245));
+    const auto favorite_id = favorites_[i].stem().string();
+    if (cover_library_.has_cover(favorite_id)) {
+     const auto favorite_cover_path = cover_library_.cover_path(favorite_id);
+     Gdiplus::Image favorite_cover(favorite_cover_path.c_str());
+     if (favorite_cover.GetLastStatus() == Gdiplus::Ok) {
+      Gdiplus::Graphics graphics(dc);
+      graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      graphics.DrawImage(&favorite_cover, 265, y - 2, 26, 28);
+     }
+    }
+    draw_text(dc, 302, y + 3, label.c_str(), RGB(220, 232, 245));
    }
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
-   static const wchar_t* pages[] = {L"COMPAT.", L"DESEMP.", L"GRAF.", L"EMUL.", L"CONTROLE", L"AUDIO", L"BIBLIO.", L"SISTEMA", L"AVANC.", L"MAPA CTRL"};
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
-   for (int i = 0; i < kSettingsPageCount; ++i) {
-    const int x = 250 + i * 88;
-    if (i == selected_settings_page_) panel(dc, x, 270, 84, 42, RGB(0, 116, 153));
-    draw_text(dc, x + 4, 282, pages[i], RGB(235, 244, 255));
-   }
-   draw_text(dc, 280, 205, selected_settings_page_ == 9 ?
-       L"CONTROLES: ↑/↓ escolhe a acao; + / - alterna o botao." :
-       L"Use ←/→ para escolher a categoria e + / - ou ESPACO para alterar.", RGB(174, 197, 215));
-   draw_text(dc, 280, 350, setting_description().c_str(), RGB(240, 247, 255));
-   draw_text(dc, 280, 395, setting_value().c_str(), RGB(105, 225, 245));
-   if (selected_settings_page_ == 9)
-    draw_text(dc, 280, 470, L"Mapeamento usado na navegacao do dashboard; entrada dentro dos jogos ainda pendente.", RGB(190, 205, 220));
-   else
-    draw_text(dc, 280, 470, L"As opcoes sao controles de interface; recursos sem backend real permanecem experimentais.", RGB(190, 205, 220));
-   draw_text(dc, 280, 510, L"Atalhos: setas para navegar | + / - para ajustar | F5 atualiza biblioteca.", RGB(140, 165, 188));
+   draw_text(dc, 280, 205, L"Todas as configuracoes ficam agora nos menus superiores.", RGB(174, 197, 215));
+   draw_text(dc, 280, 250, L"Use Configuracoes para compatibilidade, desempenho, graficos,", RGB(190, 205, 220));
+   draw_text(dc, 280, 280, L"emulacao, video, audio, controles, biblioteca e opcoes avancadas.", RGB(190, 205, 220));
+   draw_text(dc, 280, 345, L"As escolhas sao salvas automaticamente em settings.ini.", RGB(105, 225, 245));
+   draw_text(dc, 280, 390, L"Algumas opcoes ainda aguardam integracao com os backends reais;", RGB(190, 205, 220));
+   draw_text(dc, 280, 420, L"selecionar uma opcao nao significa que o recurso ja esteja funcional.", RGB(190, 205, 220));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
+  if (game_session_.status() == machine::GameSession::Status::Running) {
+   const auto& guest_frame = game_session_.core().gpu.framebuffer();
+   const auto& pixels = guest_frame.front_buffer();
+   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
+    bitmap.bmiHeader.biHeight = -static_cast<LONG>(guest_frame.height());
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    SetViewportOrgEx(dc, 0, 0, nullptr);
+    const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
+    const int target_width = (std::min)(
+        static_cast<int>(guest_frame.width()), available_width);
+    const int target_height = static_cast<int>(
+        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
+        guest_frame.width());
+    StretchDIBits(dc, 230, 125, target_width, target_height,
+        0, 0, static_cast<int>(guest_frame.width()),
+        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
+        DIB_RGB_COLORS, SRCCOPY);
+   }
+  }
+  if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
+   const int saved_dc = SaveDC(dc);
+   SetViewportOrgEx(dc, 0, 0, nullptr);
+   panel(dc, (std::max)(12, static_cast<int>(r.right) - 292), 12, 280, 166, RGB(12, 20, 30));
+   panel(dc, (std::max)(12, static_cast<int>(r.right) - 292), 12, 4, 166, RGB(0, 166, 204));
+   const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
+   draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
+   draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
+   const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
+   const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
+   draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
+   draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
+   draw_text(dc, ox, 124, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
+   draw_text(dc, ox, 149, L"FPS / velocidade / frame time: N/D", RGB(245, 190, 125));
+   RestoreDC(dc, saved_dc);
+  }
   if (session_menu_open_) {
    panel(dc, 0, 0, r.right, r.bottom, RGB(5, 9, 16));
    panel(dc, 260, 70, 620, r.bottom - 140, RGB(19, 31, 47));
@@ -892,7 +1678,9 @@ private:
   EndPaint(h, &ps);
  }
 
- input::XInputBackend controller_backend_{};
+ machine::GameSession game_session_{};
+ std::uint64_t last_guest_present_count_{0};
+  input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
  input::XInputBackend::ActionStates previous_controller_actions_{};
  bool previous_analog_left_ = false;
@@ -913,23 +1701,30 @@ private:
  int compatibility_profile_ = 0;
  int controller_deadzone_ = 2;
  bool logging_enabled_ = false;
+ bool osd_enabled_ = true;
+ std::chrono::steady_clock::time_point telemetry_window_start_{};
+ std::uint64_t telemetry_instruction_count_ = 0;
+ std::uint64_t guest_instructions_per_second_ = 0;
  int selected_slot_ = -1;
  std::array<std::wstring, state::StateSlots::kSlotCount> slot_labels_{};
  std::wstring slot_message_;
  std::wstring xex_message_;
  std::wstring emulation_status_;
  std::filesystem::path selected_game_path_;
+ std::filesystem::path active_game_path_;
  FavoritesStore favorites_store_{std::filesystem::path{}};
  covers::CoverLibrary cover_library_{std::filesystem::path{}};
  std::vector<std::filesystem::path> favorites_;
  int selected_favorite_ = -1;
  std::string library_filter_;
+ std::size_t library_page_ = 0;
  int library_sort_ = 0;
  int library_format_filter_ = 0;
  bool favorites_only_ = false;
  std::wstring clock_time_;
  std::wstring clock_date_;
  std::filesystem::path rom_root_;
+ std::filesystem::path content_root_;
  std::filesystem::path settings_path_;
  std::vector<storage::GameFile> games_;
  std::vector<std::filesystem::path> usb_roots_;

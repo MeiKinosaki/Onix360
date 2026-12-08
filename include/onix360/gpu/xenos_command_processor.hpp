@@ -5,7 +5,11 @@
 #include <array>
 #include <vector>
 #include <bit>
+#include <utility>
 #include "onix360/gpu/xenos_framebuffer.hpp"
+#include "onix360/gpu/xenos_vertex_pipeline.hpp"
+#include "onix360/gpu/xenos_microcode.hpp"
+#include "onix360/gpu/xenos_shader.hpp"
 
 namespace onix360::gpu {
 
@@ -24,12 +28,43 @@ struct Pm4PacketView {
     bool predicate{};
     std::span<const std::uint32_t> payload{};
     std::size_t dword_count{}; // Header plus payload.
+    bool one_register_write{}; // Type-0 ONE_REG_WR: repeat the same MMIO index.
+    std::uint16_t register_index2{}; // Xenos Type-1 second register index.
 };
 
 class XenosCommandProcessor {
 public:
+    using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
+    using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
+    void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
+        physical_writeback_ = callback;
+        physical_writeback_context_ = context;
+    }
+    void set_physical_read(PhysicalRead callback, void* context) noexcept {
+        physical_read_ = callback;
+        physical_read_context_ = context;
+    }
+    void clear_physical_writeback() noexcept {
+        physical_writeback_ = nullptr;
+        physical_writeback_context_ = nullptr;
+        physical_read_ = nullptr;
+        physical_read_context_ = nullptr;
+        wait_pending_ = false;
+    }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
+    static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
+    static constexpr std::uint8_t native_pm4_set_constant_opcode = 0x2DU;
+    static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
+    static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
+    static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
+    static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
+    static constexpr std::uint8_t native_pm4_wait_for_idle_opcode = 0x26U;
+    static constexpr std::uint8_t native_pm4_indirect_buffer_pfd_opcode = 0x37U;
+    static constexpr std::uint8_t native_pm4_indirect_buffer_opcode = 0x3FU;
+    static constexpr std::uint8_t native_pm4_event_write_shd_opcode = 0x58U;
+    static constexpr std::uint8_t native_pm4_draw_indx_opcode = 0x22U;
+    static constexpr std::uint8_t native_pm4_draw_indx_2_opcode = 0x36U;
     static constexpr std::uint8_t onix360_draw_triangle_opcode = 0xF0U;
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
@@ -37,12 +72,168 @@ public:
     [[nodiscard]] bool configure_framebuffer(std::uint32_t width, std::uint32_t height) {
         return framebuffer_.resize(width, height);
     }
+    // Installs the translated fragment-stage program used by subsequent draws.
+    // The program is copied into the GPU device so guest draw lifetime is safe.
+    [[nodiscard]] bool set_fragment_program(
+        std::span<const XenosShaderProgram::Instruction> program,
+        const XenosShaderProgram::State& initial_state) {
+        if(program.empty()||program.size()>4096U)return false;
+        try {
+            fragment_program_.assign(program.begin(),program.end());
+        } catch (...) { return false; }
+        fragment_state_=initial_state;
+        fragment_program_enabled_=true;
+        return true;
+    }
+    void clear_fragment_program() noexcept {
+        fragment_program_.clear();
+        fragment_program_enabled_=false;
+        fragment_state_=XenosShaderProgram::State{};
+    }
+    // Installs a translated software-IR vertex program. Register mapping
+    // is explicit: guest attributes are loaded into the selected input
+    // registers and the selected output registers are copied back before
+    // the fixed-function transform/clip/raster stages.
+    [[nodiscard]] bool set_vertex_program(
+        std::span<const XenosShaderProgram::Instruction> program,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(program.empty()||program.size()>4096U||
+           position_input>=128U||color_input>=128U||texcoord_input>=128U||
+           position_output>=128U||color_output>=128U||texcoord_output>=128U)
+            return false;
+        try { vertex_program_.assign(program.begin(),program.end()); }
+        catch (...) { return false; }
+        vertex_state_=initial_state;
+        vertex_state_.instruction_budget=4096U;
+        vertex_position_input_=position_input;
+        vertex_color_input_=color_input;
+        vertex_texcoord_input_=texcoord_input;
+        vertex_position_output_=position_output;
+        vertex_color_output_=color_output;
+        vertex_texcoord_output_=texcoord_output;
+        vertex_program_enabled_=true;
+        return true;
+    }
+    void clear_vertex_program() noexcept {
+        vertex_program_.clear();
+        vertex_program_enabled_=false;
+        vertex_state_=XenosShaderProgram::State{};
+    }
+    // End-to-end entry point for the currently supported native Xenos
+    // vector-ALU subset: decode 96-bit guest ALU slots, translate them to the
+    // software IR, then install that program into the live vertex stage.
+    // Native control-flow, scalar ALU and unsupported operand modes remain
+    // rejected by the microcode translator rather than approximated.
+    [[nodiscard]] bool load_native_vertex_alu_program(
+        std::span<const std::uint32_t> native_alu_dwords,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        std::vector<XenosShaderProgram::Instruction> translated;
+        if(!XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
+            native_alu_dwords,translated)) return false;
+        return set_vertex_program(translated,initial_state,position_input,
+            color_input,texcoord_input,position_output,color_output,
+            texcoord_output);
+    }
+    // Installs a control-flow IR program for the vertex stage. The ALU
+    // stream is shared by EXEC nodes; each vertex starts with a fresh PC,
+    // call stack and loop stack while retaining the supplied constant/texture
+    // bindings and register initialization.
+    [[nodiscard]] bool set_vertex_control_flow_program(
+        std::span<const XenosShaderProgram::FlowInstruction> flow,
+        std::span<const XenosShaderProgram::Instruction> alu,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(flow.empty()||flow.size()>32768U||alu.empty()||alu.size()>65536U||
+           position_input>=128U||color_input>=128U||texcoord_input>=128U||
+           position_output>=128U||color_output>=128U||texcoord_output>=128U)
+            return false;
+        try {
+            vertex_flow_program_.assign(flow.begin(),flow.end());
+            vertex_alu_program_.assign(alu.begin(),alu.end());
+        } catch (...) {
+            vertex_flow_program_.clear();
+            vertex_alu_program_.clear();
+            return false;
+        }
+        vertex_state_=initial_state;
+        vertex_state_.instruction_budget=65536U;
+        vertex_position_input_=position_input;
+        vertex_color_input_=color_input;
+        vertex_texcoord_input_=texcoord_input;
+        vertex_position_output_=position_output;
+        vertex_color_output_=color_output;
+        vertex_texcoord_output_=texcoord_output;
+        vertex_program_enabled_=false;
+        vertex_control_flow_enabled_=true;
+        vertex_program_.clear();
+        return true;
+    }
+    void clear_vertex_control_flow_program() noexcept {
+        vertex_flow_program_.clear();
+        vertex_alu_program_.clear();
+        vertex_control_flow_enabled_=false;
+        vertex_state_=XenosShaderProgram::State{};
+    }
+    // Convenience bridge: retain an already translated control-flow
+    // schedule while decoding the native 96-bit vector-ALU stream that its
+    // EXEC nodes reference. Unsupported scalar/predicated ALU is rejected.
+    [[nodiscard]] bool load_vertex_control_flow_with_native_alu(
+        std::span<const XenosShaderProgram::FlowInstruction> flow,
+        std::span<const std::uint32_t> native_alu_dwords,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        std::vector<XenosShaderProgram::Instruction> translated_alu;
+        if(!XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
+            native_alu_dwords,translated_alu)) return false;
+        return set_vertex_control_flow_program(flow,translated_alu,
+            initial_state,position_input,color_input,texcoord_input,
+            position_output,color_output,texcoord_output);
+    }
     [[nodiscard]] bool execute_packet(const Pm4PacketView& packet) noexcept {
+        // Predicated PM4 execution depends on GPU predicate state. Until that
+        // state is modeled, fail closed instead of executing commands whose
+        // condition has not been evaluated.
+        if (packet.predicate) return false;
+        if (packet.type == Pm4PacketType::Type2)
+            return packet.payload.empty() && packet.dword_count == 1U;
+        if (packet.dword_count != packet.payload.size() + 1U) return false;
         if (packet.type == Pm4PacketType::Type0) return execute_type0(packet);
-        if (packet.type == Pm4PacketType::Type2) return packet.payload.empty();
+        if (packet.type == Pm4PacketType::Type1) return execute_type1(packet);
         if (packet.type != Pm4PacketType::Type3) return false;
+        // Native PM4 NOP is a legal padding/no-operation packet. Its payload
+        // is ignored by hardware; no framebuffer or register state is changed.
+        if (packet.opcode == native_pm4_nop_opcode) return true;
+        // The CP processes commands synchronously for now, so WAIT_FOR_IDLE
+        // completes after all preceding packets have returned. Xenia consumes
+        // one payload DWORD for this native opcode.
+        if (packet.opcode == native_pm4_wait_for_idle_opcode)
+            return packet.payload.size() == 1U;
+        // Native Xenos PM4_SET_CONSTANT / PM4_SET_CONSTANT2. These packets
+        // populate the GPU register/constant banks and are required before
+        // shader and draw state can be consumed.
+        if (packet.opcode == native_pm4_set_constant_opcode)
+            return execute_set_constant(packet, false);
+        if (packet.opcode == native_pm4_set_constant2_opcode)
+            return execute_set_constant(packet, true);
+        if (packet.opcode == native_pm4_mem_write_opcode)
+            return execute_mem_write(packet);
+        if (packet.opcode == native_pm4_event_write_shd_opcode)
+            return execute_event_write_shd(packet);
+        if (packet.opcode == native_pm4_reg_rmw_opcode)
+            return execute_reg_rmw(packet);
         if (packet.opcode == onix360_clear_opcode && packet.payload.size() == 1U) {
             framebuffer_.clear(packet.payload[0]);
+            framebuffer_.clear_depth();
             return true;
         }
         if (packet.opcode == onix360_present_opcode && packet.payload.size() == 1U && packet.payload[0] == 0U) return framebuffer_.present();
@@ -62,7 +253,698 @@ public:
             std::bit_cast<float>(p[2]), std::bit_cast<float>(p[3]),
             std::bit_cast<float>(p[4]), std::bit_cast<float>(p[5]), p[6]);
     }
+    // Decode and retain the fetch phase of a native shader program.
+    // The caller supplies the fetch slots extracted from control-flow EXEC
+    // sequencing; ALU/control-flow translation remains a separate stage.
+    // Resolve native texture-fetch records against the current fragment
+    // register state and bind a fully configured software texture to the
+    // corresponding shader slot. Descriptor interpretation is explicit and
+    // rejects formats/layouts that this backend cannot faithfully represent.
+    [[nodiscard]] bool bind_native_texture_fetch(
+        std::size_t fetch_index,std::uint8_t shader_slot,
+        const XenosTexture::Sampler& sampler,
+        XenosTexture::ReadDword reader,void* memory_context) noexcept {
+        if(fetch_index>=native_fetch_program_.size()||shader_slot>=16U||
+           reader==nullptr)return false;
+        const auto& fetch=native_fetch_program_[fetch_index];
+        if(fetch.kind!=XenosDecodedFetch::Kind::Texture||
+           fetch.texture.opcode!=XenosFetchOpcode::TextureFetch||
+           fetch.texture.dimension!=1U)return false;
+        const auto& instruction=fetch.texture;
+        const auto& constants=fragment_state_.registers;
+        if(instruction.source_register>=constants.size())return false;
+        const auto& coordinates=constants[instruction.source_register];
+        (void)coordinates;
+        // The texture descriptor is supplied by the guest fetch-constant
+        // register bank via the caller-facing descriptor below; native fetch
+        // words alone do not contain base address, pitch or format.
+        return configure_texture_binding(shader_slot,sampler,reader,memory_context);
+    }
+    [[nodiscard]] bool configure_texture_binding(std::uint8_t shader_slot,
+        const XenosTexture::Sampler& sampler,
+        XenosTexture::ReadDword reader,void* memory_context) noexcept {
+        if(shader_slot>=16U||reader==nullptr)return false;
+        fragment_state_.samplers[shader_slot]=sampler;
+        fragment_state_.textures[shader_slot]=&texture_bindings_[shader_slot];
+        texture_readers_[shader_slot]=reader;
+        texture_contexts_[shader_slot]=memory_context;
+        return true;
+    }
+    [[nodiscard]] bool configure_texture_level(std::uint8_t shader_slot,
+        XenosTexture::Format format,std::uint32_t base_address,
+        std::uint32_t width,std::uint32_t height,std::uint32_t pitch,
+        std::uint32_t mip_count) noexcept {
+        if(shader_slot>=16U||texture_readers_[shader_slot]==nullptr)return false;
+        return texture_bindings_[shader_slot].configure_linear(format,base_address,
+            width,height,pitch,mip_count,texture_readers_[shader_slot],
+            texture_contexts_[shader_slot]);
+    }
+
+    [[nodiscard]] bool load_native_fetch_program(
+        std::span<const std::uint32_t> fetch_dwords) {
+        std::vector<XenosDecodedFetch> decoded;
+        if(!XenosMicrocodeFetchDecoder::decode_fetch_stream(fetch_dwords,decoded))
+            return false;
+        native_fetch_program_=std::move(decoded);
+        return true;
+    }
+    [[nodiscard]] std::span<const XenosDecodedFetch>
+    native_fetch_program() const noexcept { return native_fetch_program_; }
+    [[nodiscard]] std::size_t native_texture_fetch_count() const noexcept {
+        std::size_t count=0U;
+        for(const auto& instruction:native_fetch_program_)
+            if(instruction.kind==XenosDecodedFetch::Kind::Texture)++count;
+        return count;
+    }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
+    [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    struct DrawSubmission {
+        std::uint32_t primitive_type{0};
+        std::uint32_t source_select{0};
+        std::uint32_t major_mode{0};
+        std::uint32_t index_format{0};
+        std::uint32_t index_count{0};
+        std::uint32_t index_address{0};
+        std::uint32_t index_byte_length{0};
+        std::uint32_t endian_mode{0};
+        bool indexed{false};
+        bool indices_available{false};
+        std::vector<std::uint32_t> indices;
+        // Primitive assembly output consumed by the vertex/shader pipeline.
+        // Each triangle is stored as three indices in submission order.
+        bool triangles_available{false};
+        std::vector<std::uint32_t> triangle_indices;
+        bool lines_available{false};
+        std::vector<std::uint32_t> line_indices;
+        bool points_available{false};
+        std::vector<std::uint32_t> point_indices;
+        bool adjacency_available{false};
+        std::vector<std::uint32_t> adjacency_indices;
+    };
+    struct Snapshot {
+        std::vector<std::uint32_t> registers;
+        bool wait_pending{false};
+        XenosFramebuffer::Snapshot framebuffer;
+        DrawSubmission last_draw;
+        XenosVertexPipeline::Layout vertex_layout{};
+        bool vertex_layout_valid{false};
+        std::uint64_t draw_count{0};
+        bool blend_state_supported{true};
+    };
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
+                        last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
+                        blend_state_supported_};
+    }
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.registers.size() != registers_.size() ||
+            snapshot.last_draw.indices.size() > 65535U ||
+            snapshot.last_draw.triangle_indices.size() > 196605U ||
+            snapshot.last_draw.line_indices.size() > 131070U ||
+            snapshot.last_draw.point_indices.size() > 65535U ||
+            snapshot.last_draw.adjacency_indices.size() > 65535U ||
+            snapshot.last_draw.index_count > 65535U ||
+            (snapshot.last_draw.indices_available &&
+             snapshot.last_draw.indices.size() != snapshot.last_draw.index_count) ||
+            (snapshot.last_draw.triangles_available &&
+             (snapshot.last_draw.triangle_indices.size() % 3U) != 0U))
+            return false;
+        XenosFramebuffer validated_framebuffer;
+        if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
+            return false;
+        if (snapshot.vertex_layout_valid &&
+            !XenosVertexPipeline::valid(snapshot.vertex_layout))
+            return false;
+        // Restore the framebuffer before committing the remaining GPU state,
+        // so an invalid snapshot cannot leave a partially restored device.
+        if (!framebuffer_.restore_snapshot(snapshot.framebuffer))
+            return false;
+        registers_ = snapshot.registers;
+        wait_pending_ = snapshot.wait_pending;
+        last_draw_ = snapshot.last_draw;
+        vertex_layout_ = snapshot.vertex_layout;
+        vertex_layout_valid_ = snapshot.vertex_layout_valid;
+        draw_count_ = snapshot.draw_count;
+        blend_state_supported_ = snapshot.blend_state_supported;
+        return true;
+    }
+    [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
+        return last_draw_;
+    }
+    // Expose the hardware register banks without copying them. Each Xenos
+    // fetch group occupies six DWORDs and contains three vertex fetch
+    // constants of two DWORDs each (96 vertex fetch constants total).
+    [[nodiscard]] bool read_register_range(std::uint16_t first,
+        std::span<std::uint32_t> output) const noexcept {
+        if (output.empty() || first >= registers_.size() ||
+            output.size() > registers_.size() - first) return false;
+        for (std::size_t i=0;i<output.size();++i)
+            output[i]=registers_[static_cast<std::size_t>(first)+i];
+        return true;
+    }
+    struct VertexFetchConstant {
+        std::uint32_t type{0};
+        std::uint32_t address_dwords{0};
+        std::uint32_t endian{0};
+        std::uint32_t size_words{0};
+        [[nodiscard]] bool is_vertex_buffer() const noexcept { return type == 3U; }
+        [[nodiscard]] std::uint64_t byte_address() const noexcept {
+            return static_cast<std::uint64_t>(address_dwords) * 4U;
+        }
+        [[nodiscard]] std::uint64_t byte_size() const noexcept {
+            return static_cast<std::uint64_t>(size_words) * 4U;
+        }
+    };
+    struct TextureFetchConstant {
+        std::uint32_t type{},format{},endian{},pitch_blocks{},base_address{};
+        std::uint32_t width{},height{},depth{},dimension{},mip_address{};
+        std::uint32_t mip_min{},mip_max{},swizzle{},sign_bits{},clamp_bits{};
+        bool tiled{},stacked{},packed_mips{},normalized{};
+        [[nodiscard]] bool valid_2d() const noexcept {
+            return type==2U&&dimension==1U&&width!=0U&&height!=0U&&
+                width<=8192U&&height<=8192U;
+        }
+        [[nodiscard]] std::uint64_t byte_address() const noexcept {
+            return static_cast<std::uint64_t>(base_address)<<12U;
+        }
+    };
+    [[nodiscard]] bool read_texture_fetch_constant(std::uint32_t index,
+        TextureFetchConstant& output) const noexcept {
+        if(index>=32U)return false;
+        std::array<std::uint32_t,6> w{};
+        const auto first=static_cast<std::uint16_t>(0x4800U+index*6U);
+        if(!read_register_range(first,w))return false;
+        TextureFetchConstant d{};
+        d.type=w[0]&3U;
+        d.sign_bits=(w[0]>>2U)&0xFFU;
+        d.clamp_bits=(w[0]>>10U)&0x1FFU;
+        d.pitch_blocks=(w[0]>>22U)&0x1FFU;
+        d.tiled=(w[0]>>31U)!=0U;
+        d.format=w[1]&0x3FU;
+        d.endian=(w[1]>>6U)&3U;
+        d.stacked=((w[1]>>10U)&1U)!=0U;
+        d.base_address=(w[1]>>12U)&0xFFFFFU;
+        d.width=(w[2]&0x1FFFU)+1U;
+        d.height=((w[2]>>13U)&0x1FFFU)+1U;
+        d.depth=(w[2]>>26U)&0x3FU;
+        d.normalized=(w[3]&1U)==0U;
+        d.swizzle=(w[3]>>1U)&0xFFFU;
+        d.mip_min=(w[4]>>2U)&0xFU;
+        d.mip_max=(w[4]>>6U)&0xFU;
+        d.mip_address=w[5]>>12U;
+        d.dimension=(w[5]>>9U)&3U;
+        d.packed_mips=((w[5]>>11U)&1U)!=0U;
+        d.mip_address&=0xFFFFFU;
+        if(d.type!=2U||d.width>8192U||d.height>8192U||
+           d.mip_max>15U||d.mip_min>d.mip_max)return false;
+        output=d;return true;
+    }
+    [[nodiscard]] bool bind_texture_fetch_constant(std::uint32_t fetch_index,
+        std::uint8_t shader_slot,XenosTexture::ReadDword reader,
+        void* memory_context,const XenosTexture::Sampler& sampler) noexcept {
+        if(shader_slot>=16U||reader==nullptr)return false;
+        TextureFetchConstant descriptor{};
+        if(!read_texture_fetch_constant(fetch_index,descriptor)||
+           !descriptor.valid_2d())return false;
+        XenosTexture::Format format{};
+        switch(descriptor.format){
+        case 6U: format=XenosTexture::Format::RGBA8;break;
+        case 8U: case 9U: case 2U: format=XenosTexture::Format::R8;break;
+        case 10U: format=XenosTexture::Format::RG8;break;
+        default:return false;
+        }
+        const std::uint32_t pitch=descriptor.tiled
+            ? descriptor.width*XenosTexture::bytes_per_pixel(format)
+            : (std::max)(descriptor.width*XenosTexture::bytes_per_pixel(format),
+                         descriptor.pitch_blocks*32U);
+        if(!configure_texture_binding(shader_slot,sampler,reader,memory_context))
+            return false;
+        if(!configure_texture_level(shader_slot,format,
+            static_cast<std::uint32_t>(descriptor.byte_address()),
+            descriptor.width,descriptor.height,pitch,1U))return false;
+        return true;
+    }
+
+    [[nodiscard]] bool read_vertex_fetch_constant(std::uint32_t index,
+        VertexFetchConstant& output) const noexcept {
+        if (index >= 96U) return false;
+        // Xenos vertex fetch constants are exactly two DWORDs, not six.
+        // DWORD0: type[1:0], physical address in DWORDs[31:2].
+        // DWORD1: endian[1:0], size in DWORDs[25:2].
+        std::array<std::uint32_t,2> words{};
+        const auto first=static_cast<std::uint16_t>(0x4800U+index*2U);
+        if (!read_register_range(first, words)) return false;
+        VertexFetchConstant decoded{};
+        decoded.type = words[0] & 0x3U;
+        decoded.address_dwords = words[0] >> 2U;
+        decoded.endian = words[1] & 0x3U;
+        decoded.size_words = (words[1] >> 2U) & 0x00FFFFFFU;
+        if (decoded.type == 3U && decoded.size_words == 0U) return false;
+        output = decoded;
+        return true;
+    }
+    [[nodiscard]] bool read_alu_constant(std::uint32_t index,
+        std::array<std::uint32_t,4>& output) const noexcept {
+        if (index >= 512U) return false;
+        return read_register_range(static_cast<std::uint16_t>(0x4000U+index*4U),
+                                   output);
+    }
+    [[nodiscard]] static constexpr std::uint32_t vertex_element_byte_size(
+        VertexElementFormat format) noexcept {
+        switch (format) {
+            case VertexElementFormat::Float32x1:
+            case VertexElementFormat::UInt32x1:
+            case VertexElementFormat::SInt32x1:
+            case VertexElementFormat::Float16x2:
+            case VertexElementFormat::UNorm8x4:
+            case VertexElementFormat::SNorm8x4:
+            case VertexElementFormat::SNorm16x2:
+            case VertexElementFormat::UNorm16x2:
+            case VertexElementFormat::UNorm10_10_10_2:
+            case VertexElementFormat::SNorm10_10_10_2: return 4U;
+            case VertexElementFormat::Float32x2:
+            case VertexElementFormat::UInt32x2:
+            case VertexElementFormat::SInt32x2:
+            case VertexElementFormat::Float16x4:
+            case VertexElementFormat::SNorm16x4:
+            case VertexElementFormat::UNorm16x4: return 8U;
+            case VertexElementFormat::Float32x3: return 12U;
+            case VertexElementFormat::Float32x4:
+            case VertexElementFormat::UInt32x4:
+            case VertexElementFormat::SInt32x4: return 16U;
+        }
+        return 0U;
+    }
+
+    [[nodiscard]] bool build_vertex_layout_from_fetch(
+        std::span<const std::array<std::uint32_t,3>> shader_fetches,
+        std::uint32_t vertex_count,
+        std::uint32_t position_destination_register,
+        std::uint32_t color_destination_register,
+        XenosVertexPipeline::Layout& output) const noexcept {
+        if (shader_fetches.empty() || shader_fetches.size() > 16U ||
+            vertex_count == 0U || position_destination_register >= 64U ||
+            color_destination_register >= 64U) return false;
+        XenosVertexPipeline::Layout layout{};
+        std::uint16_t position_element = 0xFFFFU;
+        std::uint16_t color_element = 0xFFFFU;
+        std::uint32_t stream_index = 0U;
+        for (const auto& words : shader_fetches) {
+            XenosVertexPipeline::NativeVertexFetchInstruction instruction{};
+            if (!XenosVertexPipeline::decode_native_vfetch(words, instruction))
+                return false;
+            VertexFetchConstant fetch{};
+            if (!read_vertex_fetch_constant(instruction.fetch_constant_index, fetch) ||
+                !fetch.is_vertex_buffer() || fetch.byte_address() > UINT32_MAX ||
+                fetch.byte_size() == 0U)
+                return false;
+            const auto stride = static_cast<std::uint32_t>(instruction.stride_dwords) * 4U;
+            if (stride == 0U || stride > UINT16_MAX ||
+                stream_index >= layout.streams.size())
+                return false;
+            std::uint32_t element_offset = 0U;
+            if (instruction.offset_dwords < 0) return false;
+            const auto offset64=static_cast<std::uint64_t>(instruction.offset_dwords)*4U;
+            if(offset64>UINT16_MAX)return false;
+            element_offset=static_cast<std::uint32_t>(offset64);
+            VertexElement element{};
+            if (!XenosVertexPipeline::decode_native_vertex_element(
+                    instruction.format, instruction.component_signed != 0U,
+                    instruction.number_format == 0U,
+                    static_cast<std::uint16_t>(stream_index),
+                    static_cast<std::uint16_t>(element_offset), element))
+                return false;
+            const auto element_bytes = vertex_element_byte_size(element.format);
+            const auto element_end = static_cast<std::uint64_t>(element_offset) +
+                                     element_bytes;
+            const auto final_vertex_end =
+                static_cast<std::uint64_t>(stride) * (vertex_count - 1U) +
+                element_end;
+            if (element_bytes == 0U || element_end > stride ||
+                final_vertex_end > fetch.byte_size())
+                return false;
+            // Each VFETCH names its own base and stride. A stream is bound
+            // independently; the shader destination register identifies the
+            // semantic consumed by the vertex shader.
+            layout.streams[stream_index] = VertexStream{
+                static_cast<std::uint32_t>(fetch.byte_address()), stride,
+                vertex_count, fetch.endian};
+            if (instruction.destination_register == position_destination_register)
+                position_element = static_cast<std::uint16_t>(layout.element_count);
+            if (instruction.destination_register == color_destination_register)
+                color_element = static_cast<std::uint16_t>(layout.element_count);
+            if (layout.element_count >= layout.elements.size()) return false;
+            layout.elements[layout.element_count++] = element;
+            ++stream_index;
+        }
+        if (position_element == 0xFFFFU) return false;
+        layout.position_element = static_cast<std::uint8_t>(position_element);
+        if (color_element != 0xFFFFU)
+            layout.color_element = static_cast<std::uint8_t>(color_element);
+        if (!XenosVertexPipeline::valid(layout)) return false;
+        output = layout;
+        return true;
+    }
+
+    [[nodiscard]] bool bind_vertex_fetch_constant(
+        std::uint32_t fetch_index, std::uint32_t stream_index,
+        std::uint32_t stride, std::uint32_t vertex_count,
+        XenosVertexPipeline::Layout& layout) const noexcept {
+        if (stream_index >= layout.streams.size() || stride == 0U ||
+            vertex_count == 0U) return false;
+        VertexFetchConstant fetch{};
+        if (!read_vertex_fetch_constant(fetch_index, fetch) ||
+            !fetch.is_vertex_buffer() || fetch.byte_address() > UINT32_MAX ||
+            fetch.byte_size() < stride ||
+            static_cast<std::uint64_t>(stride) * vertex_count > fetch.byte_size())
+            return false;
+        layout.streams[stream_index] = VertexStream{
+            static_cast<std::uint32_t>(fetch.byte_address()), stride,
+            vertex_count, fetch.endian};
+        return true;
+    }
+    [[nodiscard]] bool configure_vertex_layout(
+        const XenosVertexPipeline::Layout& layout) noexcept {
+        if (!XenosVertexPipeline::valid(layout)) return false;
+        vertex_layout_ = layout;
+        vertex_layout_valid_ = true;
+        return true;
+    }
+    [[nodiscard]] bool configure_vertex_layout_from_shader_fetches(
+        std::span<const std::array<std::uint32_t,3>> shader_fetches,
+        std::uint32_t vertex_count,
+        std::uint32_t position_destination_register,
+        std::uint32_t color_destination_register) noexcept {
+        XenosVertexPipeline::Layout decoded{};
+        if (!build_vertex_layout_from_fetch(shader_fetches, vertex_count,
+                position_destination_register, color_destination_register,
+                decoded))
+            return false;
+        return configure_vertex_layout(decoded);
+    }
+    [[nodiscard]] bool render_last_draw() noexcept {
+        if (!blend_state_supported_ || !vertex_layout_valid_ ||
+            physical_read_ == nullptr) return false;
+        const auto fetch_vertex=[&](std::uint32_t index,
+                                    GuestVertex& guest,
+                                    ClipVertex& clip) noexcept {
+            if(!XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
+                    physical_read_context_,guest)) return false;
+            if(vertex_program_enabled_||vertex_control_flow_enabled_){
+                auto state=vertex_state_;
+                state.registers[vertex_position_input_]=guest.position;
+                state.registers[vertex_color_input_]=guest.color;
+                state.registers[vertex_texcoord_input_]=guest.texcoord;
+                state.instruction_pointer=0U;
+                bool shader_ok=false;
+                if(vertex_control_flow_enabled_){
+                    XenosShaderProgram::FlowState flow_state{};
+                    flow_state.budget=65536U;
+                    shader_ok=XenosShaderProgram::execute_control_flow(
+                        vertex_flow_program_,vertex_alu_program_,state,
+                        flow_state,65536U)&&flow_state.ended;
+                }else{
+                    state.instruction_budget=static_cast<std::uint32_t>(
+                        (std::min<std::size_t>)(4096U,vertex_program_.size()));
+                    shader_ok=XenosShaderProgram::execute(vertex_program_,state,0U,
+                        static_cast<std::uint32_t>(vertex_program_.size()));
+                }
+                if(!shader_ok)return false;
+                guest.position=state.registers[vertex_position_output_];
+                guest.color=state.registers[vertex_color_output_];
+                guest.texcoord=state.registers[vertex_texcoord_output_];
+                guest.has_position=true;
+                guest.has_color=true;
+                guest.has_texcoord=true;
+            }
+            return XenosVertexPipeline::transform(vertex_layout_,guest,clip);
+        };
+        if (last_draw_.triangles_available) {
+            for (std::size_t i=0;i+2U<last_draw_.triangle_indices.size();i+=3U) {
+                GuestVertex guest[3]{};
+                std::array<ClipVertex,3> clip{};
+                for(std::size_t v=0;v<3U;++v)
+                    if(!fetch_vertex(last_draw_.triangle_indices[i+v],guest[v],clip[v]))
+                        return false;
+                std::array<ClipVertex,9> clipped{};
+                std::size_t clipped_count=0U;
+                if(!XenosVertexPipeline::clip_triangle(clip,clipped,clipped_count))
+                    return false;
+                for(std::size_t v=1U;v+1U<clipped_count;++v){
+                    const ClipVertex tri[3]{clipped[0],clipped[v],clipped[v+1U]};
+                    std::array<float,3> screen[3]{};
+                    for(std::size_t k=0;k<3U;++k)
+                        if(!XenosVertexPipeline::to_screen(vertex_layout_,tri[k],screen[k]))
+                            return false;
+                    if(!framebuffer_.draw_triangle_interpolated(
+                        screen[0],screen[1],screen[2],tri[0].color,tri[1].color,
+                        tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w,
+                        &tri[0].texcoord,&tri[1].texcoord,&tri[2].texcoord,
+                        fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
+                        fragment_program_enabled_?this:nullptr))
+                        return false;
+                }
+            }
+            return true;
+        }
+        if (last_draw_.lines_available) {
+            if ((last_draw_.line_indices.size()&1U)!=0U) return false;
+            for(std::size_t i=0;i+1U<last_draw_.line_indices.size();i+=2U){
+                GuestVertex ga{},gb{}; ClipVertex a{},b{};
+                if(!fetch_vertex(last_draw_.line_indices[i],ga,a) ||
+                   !fetch_vertex(last_draw_.line_indices[i+1U],gb,b)) return false;
+                ClipVertex clipped_a{},clipped_b{};
+                bool visible=false;
+                if(!XenosVertexPipeline::clip_line(a,b,clipped_a,clipped_b,visible))
+                    return false;
+                if(!visible) continue;
+                std::array<float,3> sa{},sb{};
+                if(!XenosVertexPipeline::to_screen(vertex_layout_,clipped_a,sa) ||
+                   !XenosVertexPipeline::to_screen(vertex_layout_,clipped_b,sb)) return false;
+                if(!framebuffer_.draw_line_interpolated(sa,sb,
+                    clipped_a.color,clipped_b.color,
+                    1.0F/clipped_a.w,1.0F/clipped_b.w)) return false;
+            }
+            return true;
+        }
+        if (last_draw_.points_available) {
+            for(const auto index:last_draw_.point_indices){
+                GuestVertex guest{}; ClipVertex clip{};
+                if(!fetch_vertex(index,guest,clip)) return false;
+                if(clip.w<=1.0e-6F || clip.x < -clip.w || clip.x > clip.w ||
+                   clip.y < -clip.w || clip.y > clip.w ||
+                   clip.z < 0.0F || clip.z > clip.w) continue;
+                std::array<float,3> screen{};
+                if(!XenosVertexPipeline::to_screen(vertex_layout_,clip,screen) ||
+                   !framebuffer_.draw_point_interpolated(
+                       screen,clip.color)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+    [[nodiscard]] std::uint64_t draw_count() const noexcept { return draw_count_; }
+
+    // Execute a guest-provided primary/secondary command stream with
+    // access to physical memory for indirect buffers and WAIT_REG_MEM.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream,
+                                      ReadDword&& read_dword) noexcept {
+        std::size_t cursor = 0;
+        std::size_t total_indirect_dwords = 0;
+        while (cursor < stream.size()) {
+            Pm4PacketView packet{};
+            if (decode_one(stream, cursor, packet) != Pm4DecodeResult::Ok)
+                return false;
+            if (packet.type == Pm4PacketType::Type3 &&
+                (packet.opcode == native_pm4_indirect_buffer_opcode ||
+                 packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                if (!execute_indirect_buffer(packet, read_dword, 0U,
+                                             total_indirect_dwords))
+                    return false;
+            } else if (packet.type == Pm4PacketType::Type3 &&
+                       packet.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto result =
+                    evaluate_wait_reg_mem(packet, read_dword, matched);
+                if (result != WaitResult::Satisfied || !matched) return false;
+            } else if (!execute_packet_with_memory(packet, read_dword)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
+    // Register values are stored as host integers; guest accesses are big-endian.
+    static constexpr std::uint32_t mmio_base = 0x7FC80000U;
+    static constexpr std::uint32_t mmio_size = 0x00020000U;
+
+    [[nodiscard]] bool read_mmio(std::uint32_t address,
+                                 std::span<std::uint8_t> output) const noexcept {
+        if (output.empty() || output.size() > 4U ||
+            address < mmio_base || address - mmio_base >= mmio_size ||
+            (address & 3U) + output.size() > 4U)
+            return false;
+        const auto index = (address - mmio_base) / 4U;
+        if (index >= registers_.size()) return false;
+        const auto value = registers_[index];
+        const auto byte_offset = address & 3U;
+        for (std::size_t i = 0; i < output.size(); ++i) {
+            const auto shift = 24U - static_cast<unsigned>(byte_offset + i) * 8U;
+            output[i] = static_cast<std::uint8_t>(value >> shift);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool write_mmio(std::uint32_t address,
+                                  std::span<const std::uint8_t> input) noexcept {
+        if (input.empty() || input.size() > 4U ||
+            address < mmio_base || address - mmio_base >= mmio_size ||
+            (address & 3U) + input.size() > 4U)
+            return false;
+        const auto index = (address - mmio_base) / 4U;
+        if (index >= registers_.size()) return false;
+        auto value = registers_[index];
+        const auto byte_offset = address & 3U;
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            const auto shift = 24U - static_cast<unsigned>(byte_offset + i) * 8U;
+            const auto mask = static_cast<std::uint32_t>(0xFFU) << shift;
+            value = (value & ~mask) |
+                (static_cast<std::uint32_t>(input[i]) << shift);
+        }
+        return write_register(static_cast<std::uint16_t>(index), value);
+    }
+
+    static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
+    static constexpr std::uint16_t cp_rb_cntl_index = 0x01C1U;
+    static constexpr std::uint16_t cp_rb_rptr_addr_index = 0x01C3U;
+    static constexpr std::uint16_t cp_rb_rptr_index = 0x01C4U;
+    static constexpr std::uint16_t cp_rb_wptr_index = 0x01C5U;
+
+    [[nodiscard]] std::uint32_t ring_buffer_base() const noexcept {
+        return registers_[cp_rb_base_index] & 0xFFFFFFFCU;
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_size_dwords() const noexcept {
+        const auto size_log2 = registers_[cp_rb_cntl_index] & 0x3FU;
+        if (size_log2 <= 1U) return 8U;
+        if (size_log2 > 22U) return 1U << 23U;
+        return 1U << (size_log2 + 1U);
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_read_pointer_address() const noexcept {
+        return registers_[cp_rb_rptr_addr_index] & 0xFFFFFFFCU;
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_read_pointer() const noexcept {
+        return registers_[cp_rb_rptr_index];
+    }
+    [[nodiscard]] std::uint32_t ring_buffer_write_pointer() const noexcept {
+        return registers_[cp_rb_wptr_index];
+    }
+    void set_ring_buffer_read_pointer(std::uint32_t value) noexcept {
+        registers_[cp_rb_rptr_index] = value;
+    }
+
+    // Consume complete PM4 packets from the guest ring. The caller supplies
+    // physical-memory reads; the read pointer advances only after a packet
+    // has been decoded and accepted by the command processor.
+    template <typename ReadDword, typename WriteDword>
+    [[nodiscard]] bool process_ring_buffer(ReadDword&& read_dword,
+                                           WriteDword&& write_dword) noexcept {
+        const auto size_dwords = ring_buffer_size_dwords();
+        const auto base = ring_buffer_base();
+        auto read_index = ring_buffer_read_pointer();
+        const auto write_index = ring_buffer_write_pointer();
+        if (base == 0U || size_dwords < 8U ||
+            read_index >= size_dwords || write_index >= size_dwords)
+            return false;
+
+        std::size_t packets_processed = 0;
+        while (read_index != write_index) {
+            const auto available_dwords = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(write_index) + size_dwords -
+                 read_index) % size_dwords);
+            if (available_dwords == 0U) return false;
+            std::uint32_t header = 0;
+            const auto header_address = static_cast<std::uint64_t>(base) +
+                static_cast<std::uint64_t>(read_index) * 4U;
+            if (!read_dword(header_address, header)) return false;
+
+            const auto raw_type = static_cast<std::uint8_t>(header >> 30U);
+            std::size_t packet_dwords = 1U;
+            if (raw_type == 0U || raw_type == 3U) {
+                packet_dwords = static_cast<std::size_t>(
+                    (header >> 16U) & 0x3FFFU) + 2U;
+            } else if (raw_type == 1U) {
+                // Xenos Type-1 has a fixed three-dword layout: header and
+                // two register values. Keep it distinct from Type-0/Type-3,
+                // whose payload length is encoded in the header.
+                packet_dwords = 3U;
+            } else if (raw_type != 2U) {
+                return false;
+            }
+            if (packet_dwords > 16385U ||
+                packet_dwords > size_dwords ||
+                packet_dwords > available_dwords)
+                return false;
+
+            try {
+                ring_scratch_.resize(packet_dwords);
+            } catch (...) {
+                return false;
+            }
+            for (std::size_t i = 0; i < packet_dwords; ++i) {
+                const auto ring_index =
+                    (static_cast<std::uint64_t>(read_index) + i) % size_dwords;
+                const auto address = static_cast<std::uint64_t>(base) +
+                    ring_index * 4U;
+                if (!read_dword(address, ring_scratch_[i])) return false;
+            }
+            Pm4PacketView ring_packet{};
+            std::size_t packet_cursor = 0;
+            const auto packet_decode = decode_one(ring_scratch_, packet_cursor, ring_packet);
+            if (packet_decode != Pm4DecodeResult::Ok) return false;
+            if (ring_packet.type == Pm4PacketType::Type3 &&
+                ring_packet.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto wait_result = evaluate_wait_reg_mem(ring_packet, read_dword, matched);
+                if (wait_result == WaitResult::Error) return false;
+                if (!matched) {
+                    // Keep RPTR on the WAIT packet. The guest may continue
+                    // updating memory/registers; the next GPU scheduler tick
+                    // re-evaluates it without blocking the host thread.
+                    wait_pending_ = true;
+                    const auto pending_writeback = ring_buffer_read_pointer_address();
+                    if (pending_writeback != 0U &&
+                        !write_dword(pending_writeback, read_index))
+                        return false;
+                    return true;
+                }
+                wait_pending_ = false;
+            } else if (ring_packet.type == Pm4PacketType::Type3 &&
+                       (ring_packet.opcode == native_pm4_indirect_buffer_opcode ||
+                        ring_packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                std::size_t indirect_dwords_consumed = 0;
+                if (!execute_indirect_buffer(ring_packet, read_dword, 0U,
+                                             indirect_dwords_consumed))
+                    return false;
+                wait_pending_ = false;
+            } else {
+                if (!execute_stream_with_memory(ring_scratch_, read_dword)) return false;
+                wait_pending_ = false;
+            }
+
+            read_index = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(read_index) + packet_dwords) %
+                size_dwords);
+            set_ring_buffer_read_pointer(read_index);
+            if (++packets_processed >= 65536U) return false;
+        }
+        const auto writeback_address = ring_buffer_read_pointer_address();
+        if (writeback_address != 0U &&
+            !write_dword(writeback_address, read_index))
+            return false;
+        return true;
+    }
 
     // Executes a complete bounded stream; unsupported packets fail closed.
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream) noexcept {
@@ -75,17 +957,446 @@ public:
         return true;
     }
 
+    // Ring-buffer execution has guest-memory access and must route native
+    // DRAW_INDX packets through the DMA index decoder. The memory-aware path
+    // is also used for streams fetched from guest command buffers; retaining
+    // the memory-less overload above keeps synthetic host-owned streams useful.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_stream_with_memory(
+        std::span<const std::uint32_t> stream, ReadDword&& read_dword) noexcept {
+        std::size_t cursor = 0;
+        while (cursor < stream.size()) {
+            Pm4PacketView packet{};
+            const auto decoded = decode_one(stream, cursor, packet);
+            if (decoded != Pm4DecodeResult::Ok ||
+                !execute_packet_with_memory(packet, read_dword))
+                return false;
+        }
+        return true;
+    }
+
+    enum class WaitResult : std::uint8_t { Satisfied, Pending, Error };
+
+    template <typename ReadDword>
+    [[nodiscard]] WaitResult evaluate_wait_reg_mem(
+        const Pm4PacketView& packet, ReadDword&& read_dword,
+        bool& matched) const noexcept {
+        matched = false;
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.opcode != native_pm4_wait_reg_mem_opcode ||
+            packet.payload.size() != 5U)
+            return WaitResult::Error;
+        const auto wait_info = packet.payload[0];
+        const auto poll_address = packet.payload[1];
+        const auto reference = packet.payload[2];
+        const auto mask = packet.payload[3];
+        const auto memory_space = (wait_info & 0x10U) != 0U;
+        std::uint32_t value = 0U;
+        if (memory_space) {
+            if (!physical_read_) return WaitResult::Error;
+            const auto aligned_address = poll_address & ~0x3U;
+            if (!physical_read_(physical_read_context_, aligned_address, value))
+                return WaitResult::Error;
+            // Xenos encodes the GPU memory endian mode in address[1:0].
+            switch (poll_address & 0x3U) {
+                case 0U: break; // Endian::kNone
+                case 1U: // Endian::k8in16
+                    value = ((value & 0x00FF00FFU) << 8U) |
+                            ((value & 0xFF00FF00U) >> 8U);
+                    break;
+                case 2U: // Endian::k8in32
+                    value = ((value & 0x000000FFU) << 24U) |
+                            ((value & 0x0000FF00U) << 8U) |
+                            ((value & 0x00FF0000U) >> 8U) |
+                            ((value & 0xFF000000U) >> 24U);
+                    break;
+                case 3U: // Endian::k16in32
+                    value = (value << 16U) | (value >> 16U);
+                    break;
+            }
+        } else {
+            if (poll_address >= registers_.size()) return WaitResult::Error;
+            value = registers_[poll_address];
+        }
+        switch (wait_info & 0x7U) {
+            case 0U: matched = false; break; // Never.
+            case 1U: matched = (value & mask) < reference; break;
+            case 2U: matched = (value & mask) <= reference; break;
+            case 3U: matched = (value & mask) == reference; break;
+            case 4U: matched = (value & mask) != reference; break;
+            case 5U: matched = (value & mask) >= reference; break;
+            case 6U: matched = (value & mask) > reference; break;
+            case 7U: matched = true; break; // Always.
+        }
+        return matched ? WaitResult::Satisfied : WaitResult::Pending;
+    }
+
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_packet_with_memory(
+        const Pm4PacketView& packet, ReadDword&& read_dword) noexcept {
+        if (packet.type == Pm4PacketType::Type3 &&
+            (packet.opcode == native_pm4_draw_indx_opcode ||
+             packet.opcode == native_pm4_draw_indx_2_opcode))
+            return execute_draw_packet(packet, read_dword);
+        return execute_packet(packet);
+    }
+
+    // Decode native Xenos indexed draws. DMA index data is fetched from guest
+    // physical memory and retained with the primitive topology. Vertex fetch,
+    // shader execution, clipping and rasterization are subsequent GPU stages.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_draw_packet(
+        const Pm4PacketView& packet, ReadDword&& read_dword) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate)
+            return false;
+        const bool has_viz_token = packet.opcode == native_pm4_draw_indx_opcode;
+        const std::size_t first = has_viz_token ? 1U : 0U;
+        if (packet.payload.size() < first + 1U) return false;
+
+        const auto initiator = packet.payload[first];
+        DrawSubmission draw{};
+        draw.primitive_type = initiator & 0x3FU;
+        draw.source_select = (initiator >> 6U) & 0x3U;
+        draw.major_mode = (initiator >> 8U) & 0x3U;
+        draw.index_format = (initiator >> 11U) & 0x1U;
+        draw.index_count = (initiator >> 16U) & 0xFFFFU;
+        const auto remaining = packet.payload.size() - first - 1U;
+
+        if (draw.source_select == 0U) {
+            if (remaining < 2U) return false;
+            draw.indexed = true;
+            draw.index_address = packet.payload[first + 1U];
+            const auto dma_size = packet.payload[first + 2U];
+            const std::uint32_t index_size_bytes =
+                draw.index_format == 0U ? 2U : 4U;
+            draw.index_address &= ~(index_size_bytes - 1U);
+            const auto num_words = dma_size & 0x00FFFFFFU;
+            draw.endian_mode = dma_size >> 30U;
+            const std::uint64_t byte_length =
+                static_cast<std::uint64_t>(num_words) * sizeof(std::uint32_t);
+            if (byte_length > UINT32_MAX) return false;
+            draw.index_byte_length = static_cast<std::uint32_t>(byte_length);
+
+            const auto requested_index_bytes =
+                static_cast<std::uint64_t>(draw.index_count) * index_size_bytes;
+            const auto required_dma_words =
+                (requested_index_bytes + 3U) / 4U;
+            // DMA size is expressed in DWORDs. Validate the complete source
+            // range for every endian mode before the first guest-memory read;
+            // byte swapping changes interpretation, never the accessible span.
+            if (required_dma_words > num_words)
+                return false;
+            if (draw.index_count != 0U) {
+                try {
+                    draw.indices.reserve(draw.index_count);
+                } catch (...) {
+                    return false;
+                }
+                const auto apply_endian = [](std::uint32_t value,
+                                             std::uint32_t mode) noexcept {
+                    switch (mode) {
+                        case 0U: return value;
+                        case 1U: // Swap bytes within each 16-bit halfword.
+                            return ((value & 0x00FF00FFU) << 8U) |
+                                   ((value & 0xFF00FF00U) >> 8U);
+                        case 2U: // Reverse all four bytes.
+                            return ((value & 0x000000FFU) << 24U) |
+                                   ((value & 0x0000FF00U) << 8U) |
+                                   ((value & 0x00FF0000U) >> 8U) |
+                                   ((value & 0xFF000000U) >> 24U);
+                        case 3U: // Swap the two 16-bit halfwords.
+                            return (value << 16U) | (value >> 16U);
+                        default: return 0U;
+                    }
+                };
+                if (draw.endian_mode > 3U) return false;
+                if (draw.index_format == 1U) {
+                    for (std::uint32_t i = 0; i < draw.index_count; ++i) {
+                        std::uint32_t value = 0;
+                        const auto address =
+                            static_cast<std::uint64_t>(draw.index_address) +
+                            static_cast<std::uint64_t>(i) * 4U;
+                        if (!read_dword(address, value)) return false;
+                        value = apply_endian(value, draw.endian_mode);
+                        draw.indices.push_back(value);
+                    }
+                } else {
+                    std::uint32_t cached_word = 0;
+                    std::uint64_t cached_address = 0;
+                    bool cache_valid = false;
+                    for (std::uint32_t i = 0; i < draw.index_count; ++i) {
+                        const auto address =
+                            static_cast<std::uint64_t>(draw.index_address) +
+                            static_cast<std::uint64_t>(i / 2U) * 4U;
+                        if (!cache_valid || address != cached_address) {
+                            if (!read_dword(address, cached_word)) return false;
+                            cached_word = apply_endian(cached_word, draw.endian_mode);
+                            cached_address = address;
+                            cache_valid = true;
+                        }
+                        draw.indices.push_back((i & 1U) == 0U
+                            ? (cached_word >> 16U) & 0xFFFFU
+                            : cached_word & 0xFFFFU);
+                    }
+                }
+                draw.indices_available = true;
+            }
+        } else if (draw.source_select == 2U) {
+            draw.indices_available = true;
+            try {
+                draw.indices.reserve(draw.index_count);
+                for (std::uint32_t i = 0; i < draw.index_count; ++i)
+                    draw.indices.push_back(i);
+            } catch (...) {
+                return false;
+            }
+        } else if (draw.source_select == 1U) {
+            // Immediate-mode payload requires a distinct vertex-data decoder.
+            // Preserve the submission metadata without treating it as DMA.
+            draw.indices_available = false;
+        } else {
+            return false;
+        }
+
+        // Assemble the common native triangle topologies once the DMA or
+        // auto-index stream has been decoded. This preserves winding and
+        // strip parity for the downstream vertex-fetch/raster stages.
+        if (draw.indices_available) {
+            const auto& indices = draw.indices;
+            try {
+                if (draw.primitive_type == 0x04U) { // TRIANGLE_LIST
+                    if ((indices.size() % 3U) != 0U) return false;
+                    draw.triangle_indices = indices;
+                    draw.triangles_available = true;
+                } else if (draw.primitive_type == 0x05U) { // TRIANGLE_FAN
+                    if (indices.size() >= 3U) {
+                        draw.triangle_indices.reserve((indices.size() - 2U) * 3U);
+                        for (std::size_t i = 1; i + 1U < indices.size(); ++i) {
+                            draw.triangle_indices.push_back(indices[0]);
+                            draw.triangle_indices.push_back(indices[i]);
+                            draw.triangle_indices.push_back(indices[i + 1U]);
+                        }
+                    }
+                    draw.triangles_available = true;
+                } else if (draw.primitive_type == 0x06U) { // TRIANGLE_STRIP
+                    if (indices.size() >= 3U) {
+                        draw.triangle_indices.reserve((indices.size() - 2U) * 3U);
+                        for (std::size_t i = 0; i + 2U < indices.size(); ++i) {
+                            if ((i & 1U) == 0U) {
+                                draw.triangle_indices.push_back(indices[i]);
+                                draw.triangle_indices.push_back(indices[i + 1U]);
+                            } else {
+                                draw.triangle_indices.push_back(indices[i + 1U]);
+                                draw.triangle_indices.push_back(indices[i]);
+                            }
+                            draw.triangle_indices.push_back(indices[i + 2U]);
+                        }
+                    }
+                    draw.triangles_available = true;
+                } else if (draw.primitive_type == 0x01U) { // POINT_LIST
+                    draw.point_indices = indices;
+                    draw.points_available = true;
+                } else if (draw.primitive_type == 0x02U) { // LINE_LIST
+                    if ((indices.size() & 1U) != 0U) return false;
+                    draw.line_indices = indices;
+                    draw.lines_available = true;
+                } else if (draw.primitive_type == 0x03U ||
+                           draw.primitive_type == 0x0CU) { // LINE_STRIP / LINE_LOOP
+                    if (indices.size() >= 2U) {
+                        const auto segments = indices.size() - 1U +
+                            (draw.primitive_type == 0x0CU ? 1U : 0U);
+                        draw.line_indices.reserve(segments * 2U);
+                        for (std::size_t i = 0; i + 1U < indices.size(); ++i) {
+                            draw.line_indices.push_back(indices[i]);
+                            draw.line_indices.push_back(indices[i + 1U]);
+                        }
+                        if (draw.primitive_type == 0x0CU) {
+                            draw.line_indices.push_back(indices.back());
+                            draw.line_indices.push_back(indices.front());
+                        }
+                    }
+                    draw.lines_available = true;
+                } else if (draw.primitive_type == 0x08U ||
+                           draw.primitive_type == 0x09U) {
+                    // Triangle-list adjacency: retain the six-index groups
+                    // intact so later geometry stages can consume neighbour
+                    // vertices without losing their association.
+                    if ((indices.size() % 6U) != 0U) return false;
+                    draw.adjacency_indices = indices;
+                    draw.adjacency_available = true;
+                }
+            } catch (...) {
+                return false;
+            }
+        }
+        last_draw_ = std::move(draw);
+        ++draw_count_;
+        // Once a title-specific fetch layout is decoded and installed, every
+        // native draw submission now flows through the same vertex-fetch and
+        // raster path instead of requiring a separate frontend call.
+        if (vertex_layout_valid_ &&
+            (last_draw_.triangles_available || last_draw_.lines_available ||
+             last_draw_.points_available))
+            return render_last_draw();
+        return true;
+    }
+
     // Type-0 packets write consecutive MMIO registers. The register file is
     // intentionally a bounded software model; device-specific side effects
     // are added only when their Xenos register semantics are implemented.
-    [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
-        if (packet.type != Pm4PacketType::Type0 || packet.payload.empty() ||
-            packet.register_index >= registers_.size() ||
-            packet.payload.size() > registers_.size() - packet.register_index)
+    [[nodiscard]] bool execute_mem_write(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() < 2U || !physical_writeback_)
             return false;
-        for (std::size_t i = 0; i < packet.payload.size(); ++i)
-            registers_[packet.register_index + i] = packet.payload[i];
+        const auto encoded_address = packet.payload[0];
+        // This first implementation accepts only the documented no-swap
+        // aligned form. Other Xenos endian modes must be decoded explicitly.
+        if ((encoded_address & 3U) != 0U) return false;
+        auto address = encoded_address;
+        for (std::size_t i = 1; i < packet.payload.size(); ++i) {
+            if (!physical_writeback_(physical_writeback_context_, address,
+                                     packet.payload[i]))
+                return false;
+            if (address > UINT32_MAX - 4U) return false;
+            address += 4U;
+        }
         return true;
+    }
+
+    // PM4_EVENT_WRITE_SHD reports shader completion by writing a guest
+    // DWORD. The timestamp/counter variant and endian-swizzled destinations
+    // remain unsupported until the counter and Xenos endian paths are modeled.
+    [[nodiscard]] bool execute_event_write_shd(
+        const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U || !physical_writeback_)
+            return false;
+        const auto initiator = packet.payload[0];
+        const auto encoded_address = packet.payload[1];
+        if ((initiator & 0x80000000U) != 0U ||
+            (encoded_address & 3U) != 0U)
+            return false;
+        return physical_writeback_(physical_writeback_context_,
+                                   encoded_address, packet.payload[2]);
+    }
+
+    [[nodiscard]] bool execute_reg_rmw(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U)
+            return false;
+        const auto info = packet.payload[0];
+        const auto target = static_cast<std::uint16_t>(info & 0x1FFFU);
+        const auto and_operand = packet.payload[1];
+        const auto or_operand = packet.payload[2];
+        const auto and_register = static_cast<std::uint16_t>(and_operand & 0x1FFFU);
+        const auto or_register = static_cast<std::uint16_t>(or_operand & 0x1FFFU);
+        if (target >= registers_.size() ||
+            ((info & 0x80000000U) != 0U && and_register >= registers_.size()) ||
+            ((info & 0x40000000U) != 0U && or_register >= registers_.size()))
+            return false;
+        auto value = registers_[target];
+        value &= (info & 0x80000000U) != 0U
+            ? registers_[and_register] : and_operand;
+        value |= (info & 0x40000000U) != 0U
+            ? registers_[or_register] : or_operand;
+        return write_register(target, value);
+    }
+
+    [[nodiscard]] bool execute_set_constant(const Pm4PacketView& packet,
+                                               bool direct_register_index) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() < 2U)
+            return false;
+        const auto offset_type = packet.payload[0];
+        std::uint32_t index = 0;
+        if (direct_register_index) {
+            index = offset_type & 0xFFFFU;
+        } else {
+            index = offset_type & 0x7FFU;
+            const auto type = (offset_type >> 16U) & 0xFFU;
+            switch (type) {
+                case 0U: index += 0x4000U; break; // ALU constants
+                case 1U: index += 0x4800U; break; // Fetch constants
+                case 2U: index += 0x4900U; break; // Boolean constants
+                case 3U: index += 0x4908U; break; // Loop constants
+                case 4U: index += 0x2000U; break; // Register constants
+                default: return false;
+            }
+        }
+        const auto value_count = packet.payload.size() - 1U;
+        if (index >= registers_.size() ||
+            value_count > registers_.size() - index)
+            return false;
+        for (std::size_t i = 0; i < value_count; ++i)
+            if (!write_register(static_cast<std::uint16_t>(index + i),
+                                packet.payload[i + 1U]))
+                return false;
+        return true;
+    }
+
+    [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type0 || packet.predicate ||
+            packet.dword_count != packet.payload.size() + 1U ||
+            packet.payload.empty() || packet.register_index >= registers_.size() ||
+            (!packet.one_register_write &&
+             packet.payload.size() > registers_.size() - packet.register_index))
+            return false;
+        if (packet.one_register_write) {
+            for (const auto value : packet.payload)
+                if (!write_register(packet.register_index, value)) return false;
+        } else {
+            for (std::size_t i = 0; i < packet.payload.size(); ++i)
+                if (!write_register(static_cast<std::uint16_t>(
+                        packet.register_index + i), packet.payload[i])) return false;
+        }
+        return true;
+    }
+
+    // Xenos Type-1 packets carry two 11-bit register indices in the
+    // header followed by exactly two register values.
+    [[nodiscard]] bool execute_type1(const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type1 || packet.predicate ||
+            packet.dword_count != 3U || packet.payload.size() != 2U ||
+            packet.register_index >= 0x800U ||
+            packet.register_index2 >= 0x800U)
+            return false;
+        return write_register(packet.register_index, packet.payload[0]) &&
+               write_register(packet.register_index2, packet.payload[1]);
+    }
+
+    [[nodiscard]] bool write_register(std::uint16_t index,
+                                      std::uint32_t value) noexcept {
+        if (index >= registers_.size()) return false;
+        registers_[index] = value;
+        // RB_BLENDCONTROL0 (Xenos register 0x2201). Decode the common
+        // straight-alpha source-over mode; unsupported equations are retained
+        // in the register bank but never silently approximated as this mode.
+        if (index == 0x2201U) {
+            constexpr std::uint32_t kBlendControlDisabled = 0x00010001U;
+            constexpr std::uint32_t kSourceAlphaOver =
+                0x07060706U; // src-alpha / inv-src-alpha, ADD, RGB + alpha.
+            if (value == kBlendControlDisabled) {
+                framebuffer_.set_alpha_blending(false);
+                blend_state_supported_ = true;
+            } else if (value == kSourceAlphaOver) {
+                framebuffer_.set_alpha_blending(true);
+                blend_state_supported_ = true;
+            } else {
+                framebuffer_.set_alpha_blending(false);
+                blend_state_supported_ = false;
+            }
+        }
+        if (index < 0x0578U || index > 0x057FU) return true;
+        const auto scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
+        const auto mask = registers_[0x01DCU];
+        if ((mask & (1U << scratch_number)) == 0U) return true;
+        if (!physical_writeback_) return true;
+        const auto base = registers_[0x01DDU];
+        const auto address64 = static_cast<std::uint64_t>(base) +
+                               static_cast<std::uint64_t>(scratch_number) * 4U;
+        if (address64 > UINT32_MAX || (address64 & 3U) != 0U) return false;
+        return physical_writeback_(physical_writeback_context_,
+                                   static_cast<std::uint32_t>(address64), value);
     }
 
     [[nodiscard]] std::uint32_t register_value(std::uint16_t index) const noexcept {
@@ -97,13 +1408,36 @@ public:
         if (cursor >= stream.size()) return Pm4DecodeResult::EndOfStream;
         const std::uint32_t header = stream[cursor];
         const auto raw_type = static_cast<std::uint8_t>(header >> 30U);
-        if (raw_type == 1U) return Pm4DecodeResult::UnsupportedPacketType;
+
+        if (raw_type == 1U) {
+            // Xenos Type-1: bits 29:22 reserved, two 11-bit register
+            // indices in bits 21:11 and 10:0, then two data dwords.
+            if ((header & 0x3FC00000U) != 0U)
+                return Pm4DecodeResult::UnsupportedPacketType;
+            if (stream.size() - cursor < 3U)
+                return Pm4DecodeResult::TruncatedPacket;
+            packet = {Pm4PacketType::Type1, 0,
+                      static_cast<std::uint16_t>(header & 0x7FFU), false,
+                      stream.subspan(cursor + 1U, 2U), 3U, false,
+                      static_cast<std::uint16_t>((header >> 11U) & 0x7FFU)};
+            cursor += 3U;
+            return Pm4DecodeResult::Ok;
+        }
 
         if (raw_type == 2U) {
+            // Type-2 is the one-dword NOP/padding packet. Its remaining
+            // header bits are reserved and must not be silently discarded.
+            if (header != 0x80000000U)
+                return Pm4DecodeResult::UnsupportedPacketType;
             packet = {Pm4PacketType::Type2, 0, 0, false, {}, 1};
             ++cursor;
             return Pm4DecodeResult::Ok;
         }
+
+        // Type-3 reserves bits 7:1; only bit 0 is the predicate flag.
+        // Reject malformed headers before consuming any payload.
+        if (raw_type == 3U && (header & 0x000000FEU) != 0U)
+            return Pm4DecodeResult::UnsupportedPacketType;
 
         const std::size_t encoded_count =
             static_cast<std::size_t>((header >> 16U) & 0x3FFFU);
@@ -115,7 +1449,8 @@ public:
         if (raw_type == 0U) {
             packet = {Pm4PacketType::Type0, 0,
                       static_cast<std::uint16_t>(header & 0x7FFFU), false,
-                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U};
+                      stream.subspan(cursor + 1U, payload_count), payload_count + 1U,
+                      (header & 0x00008000U) != 0U};
         } else {
             packet = {Pm4PacketType::Type3,
                       static_cast<std::uint8_t>((header >> 8U) & 0xFFU), 0,
@@ -126,9 +1461,121 @@ public:
         return Pm4DecodeResult::Ok;
     }
 private:
+    // Xenos indirect buffers are nested command streams in guest physical
+    // memory. Bound both recursion and aggregate traffic so a corrupt title
+    // cannot turn one ring-buffer submission into unbounded host work.
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_indirect_buffer(
+        const Pm4PacketView& packet, ReadDword&& read_dword,
+        unsigned depth, std::size_t& total_dwords) noexcept {
+        constexpr unsigned kMaximumIndirectDepth = 8U;
+        constexpr std::size_t kMaximumIndirectDwords = 1U << 20U;
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            (packet.opcode != native_pm4_indirect_buffer_opcode &&
+             packet.opcode != native_pm4_indirect_buffer_pfd_opcode) ||
+            packet.payload.size() != 2U || depth >= kMaximumIndirectDepth)
+            return false;
+
+        const std::uint32_t address = packet.payload[0];
+        const std::uint32_t count = packet.payload[1];
+        if ((address & 3U) != 0U || count == 0U ||
+            (count & ~0x000FFFFFU) != 0U ||
+            count > kMaximumIndirectDwords - total_dwords)
+            return false;
+        const std::uint64_t end_address = static_cast<std::uint64_t>(address) +
+            static_cast<std::uint64_t>(count) * sizeof(std::uint32_t);
+        if (end_address > (std::uint64_t{1} << 32U)) return false;
+        total_dwords += count;
+
+        std::vector<std::uint32_t> stream;
+        try {
+            stream.resize(count);
+        } catch (...) {
+            return false;
+        }
+        for (std::size_t i = 0; i < stream.size(); ++i) {
+            if (!read_dword(static_cast<std::uint64_t>(address) +
+                            i * sizeof(std::uint32_t), stream[i]))
+                return false;
+        }
+
+        std::size_t cursor = 0;
+        while (cursor < stream.size()) {
+            Pm4PacketView nested{};
+            if (decode_one(stream, cursor, nested) != Pm4DecodeResult::Ok)
+                return false;
+            if (nested.type == Pm4PacketType::Type3 &&
+                (nested.opcode == native_pm4_indirect_buffer_opcode ||
+                 nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                if (!execute_indirect_buffer(nested, read_dword, depth + 1U,
+                                             total_dwords))
+                    return false;
+            } else if (nested.type == Pm4PacketType::Type3 &&
+                       nested.opcode == native_pm4_wait_reg_mem_opcode) {
+                bool matched = false;
+                const auto wait_result =
+                    evaluate_wait_reg_mem(nested, read_dword, matched);
+                // A WAIT inside an indirect buffer cannot be resumed safely
+                // without retaining the nested execution cursor. Fail closed
+                // rather than replaying already-executed commands next tick.
+                if (wait_result != WaitResult::Satisfied || !matched)
+                    return false;
+            } else if (!execute_packet_with_memory(nested, read_dword)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Keep the 128 KiB MMIO register file off the host stack. XenonCore embeds
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
+    DrawSubmission last_draw_{};
+    XenosVertexPipeline::Layout vertex_layout_{};
+    bool vertex_layout_valid_{false};
+    std::uint64_t draw_count_{0};
+    std::vector<std::uint32_t> ring_scratch_{};
+    PhysicalWriteback physical_writeback_{nullptr};
+    void* physical_writeback_context_{nullptr};
+    PhysicalRead physical_read_{nullptr};
+    void* physical_read_context_{nullptr};
+    bool wait_pending_{false};
+    bool blend_state_supported_{true};
+    std::vector<XenosDecodedFetch> native_fetch_program_{};
+    std::vector<XenosShaderProgram::Instruction> fragment_program_{};
+    XenosShaderProgram::State fragment_state_{};
+    bool fragment_program_enabled_{false};
+    std::vector<XenosShaderProgram::Instruction> vertex_program_{};
+    XenosShaderProgram::State vertex_state_{};
+    std::uint8_t vertex_position_input_{0U},vertex_color_input_{1U},
+        vertex_texcoord_input_{2U},vertex_position_output_{0U},
+        vertex_color_output_{1U},vertex_texcoord_output_{2U};
+    bool vertex_program_enabled_{false};
+    std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_program_{};
+    std::vector<XenosShaderProgram::Instruction> vertex_alu_program_{};
+    bool vertex_control_flow_enabled_{false};
+    std::array<XenosTexture,16> texture_bindings_{};
+    std::array<XenosTexture::ReadDword,16> texture_readers_{};
+    std::array<void*,16> texture_contexts_{};
+    static bool shade_fragment(void* context,const std::array<float,4>& color,
+        const std::array<float,4>& uv,float depth,
+        std::array<float,4>& output) noexcept {
+        auto* self=static_cast<XenosCommandProcessor*>(context);
+        if(self==nullptr||!self->fragment_program_enabled_||
+           self->fragment_program_.empty())return false;
+        auto state=self->fragment_state_;
+        state.instruction_pointer=0U;
+        state.instruction_budget=static_cast<std::uint32_t>(
+            (std::min<std::size_t>)(65536U,self->fragment_program_.size()));
+        XenosShaderProgram::FragmentInput input{};
+        input.color=color;input.texcoord=uv;input.depth=depth;
+        XenosShaderProgram::FragmentOutput result{};
+        if(!XenosShaderProgram::execute_fragment(self->fragment_program_,
+            input,state,result))return false;
+        if(result.discard)return false;
+        output=result.color;
+        return true;
+    }
     XenosFramebuffer framebuffer_{};
 };
 

@@ -14,8 +14,10 @@ int main() {
     check(compiled.software, "software renderer is always compiled");
 #ifdef _WIN32
     check(compiled.direct3d11, "Direct3D 11 backend is compiled on Windows");
+    check(compiled.direct3d12, "Direct3D 12 backend is compiled on Windows");
 #else
     check(!compiled.direct3d11, "Direct3D 11 is not advertised on non-Windows hosts");
+    check(!compiled.direct3d12, "Direct3D 12 is not advertised on non-Windows hosts");
 #endif
     const RendererAvailability software_only{};
     auto selected = select_renderer(RendererBackend::Automatic, software_only);
@@ -46,10 +48,32 @@ int main() {
     check(factory_software && factory_software.selected == RendererBackend::Software &&
           !factory_software.fallback,
           "renderer factory creates requested software backend");
-    auto factory_fallback = create_renderer(RendererBackend::Vulkan, 2, 2);
-    check(factory_fallback && factory_fallback.selected == RendererBackend::Software &&
-          factory_fallback.fallback,
-          "renderer factory falls back to software for unavailable Vulkan backend");
+    const std::array<RendererBackend,4> native_backends{
+        RendererBackend::Vulkan, RendererBackend::Direct3D11,
+        RendererBackend::Direct3D12, RendererBackend::OpenGL};
+    bool exercised_unavailable_backend = false;
+    for (const auto backend : native_backends) {
+        if (renderer_available(backend, compiled)) continue;
+        const auto fallback = create_renderer(backend, 2, 2);
+        check(fallback && fallback.selected == RendererBackend::Software &&
+              fallback.fallback,
+              "renderer factory falls back to software for an uncompiled explicit backend");
+        exercised_unavailable_backend = true;
+        break;
+    }
+    check(exercised_unavailable_backend ||
+          (compiled.vulkan && compiled.opengl && compiled.direct3d11 &&
+           compiled.direct3d12),
+          "factory fallback test exercises an unavailable backend when one exists");
+    auto factory_automatic = create_renderer(RendererBackend::Automatic, 2, 2);
+    check(static_cast<bool>(factory_automatic),
+          "automatic renderer factory always returns an initialized backend");
+    check(factory_automatic.selected == RendererBackend::Software ||
+          (factory_automatic.selected == RendererBackend::Vulkan && compiled.vulkan) ||
+          (factory_automatic.selected == RendererBackend::Direct3D11 && compiled.direct3d11) ||
+          (factory_automatic.selected == RendererBackend::Direct3D12 && compiled.direct3d12) ||
+          (factory_automatic.selected == RendererBackend::OpenGL && compiled.opengl),
+          "automatic renderer factory selects only compiled backend implementations");
     SoftwareRendererBackend software;
     check(software.backend() == RendererBackend::Software,
           "software presentation adapter identifies its backend");
@@ -63,6 +87,22 @@ int main() {
           "software backend retains presented pixels and frame count");
     check(!software.present({1, 4, pixels}),
           "software backend rejects mismatched frame dimensions");
+    check(software.front_buffer()[2] == 0xFF000003U &&
+          software.present_count() == 1,
+          "rejected frame leaves last software presentation unchanged");
+    const std::array<std::uint32_t,3> short_pixels{
+        0xFF00000AU, 0xFF00000BU, 0xFF00000CU};
+    check(!software.present({2, 2, short_pixels}),
+          "software backend rejects frame storage with incorrect pixel count");
+    check(software.front_buffer()[2] == 0xFF000003U &&
+          software.present_count() == 1,
+          "invalid pixel storage does not publish a partial frame");
+    check(!software.initialize(1921, 2),
+          "software backend rejects width beyond host framebuffer limit");
+    check(software.front_buffer().size() == 4 &&
+          software.front_buffer()[2] == 0xFF000003U &&
+          software.present_count() == 1,
+          "rejected oversized reinitialization preserves last valid presentation");
     check(!software.initialize(0, 2),
           "software backend rejects zero-sized target");
     XenosFramebuffer framebuffer;

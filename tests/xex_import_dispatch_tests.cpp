@@ -26,6 +26,49 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    {
+        const std::array<std::uint8_t, 8> records{
+            0x00, 0x00, 0x01, 0x23, 0x01, 0x00, 0x01, 0x23
+        };
+        if (ram.write(0x500U, records) != memory::MemoryResult::Ok) return EXIT_FAILURE;
+        xex::ImportTable table;
+        xex::ImportLibraryRecord library;
+        library.name = "XBOXKRNL";
+        library.import_thunks = {0x500U, 0x504U};
+        table.libraries.push_back(library);
+        std::vector<kernel::XexImport> decoded;
+        if (xex::decode_import_records(table, ram, decoded) != xex::ImportTableError::Ok ||
+            decoded.size() != 1U || decoded[0].library != "xboxkrnl.exe" ||
+            decoded[0].ordinal != 0x0123U ||
+            decoded[0].kind != kernel::ImportKind::Function ||
+            decoded[0].thunk_address != 0x504U) {
+            std::cerr << "Uppercase xboxkrnl import alias did not normalize correctly\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    {
+        const std::array<std::uint8_t, 8> records{
+            0x00, 0x00, 0x01, 0x91, 0x01, 0x00, 0x01, 0x91
+        };
+        if (ram.write(0x1500U, records) != memory::MemoryResult::Ok) return EXIT_FAILURE;
+        xex::ImportTable table;
+        xex::ImportLibraryRecord library;
+        library.name = "XAM";
+        library.import_thunks = {0x82000500U, 0x82000504U};
+        table.libraries.push_back(library);
+        std::vector<kernel::XexImport> decoded;
+        if (xex::decode_import_records_virtual(table, core.address_space, ram, decoded) !=
+                xex::ImportTableError::Ok ||
+            decoded.size() != 1U || decoded[0].library != "xam.xex" ||
+            decoded[0].ordinal != 0x0191U ||
+            decoded[0].kind != kernel::ImportKind::Function ||
+            decoded[0].thunk_address != 0x82000504U) {
+            std::cerr << "Virtual uppercase XAM import alias did not normalize correctly\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     constexpr std::uint16_t ordinal = 0x0123U;
     constexpr std::uint16_t service_id = 0x0042U;
     constexpr std::uint32_t registered_stub_physical = 0x1800U;
@@ -73,6 +116,106 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Exercise imported kernel heap services through the same guest SC2
+    // thunk path used by XEX images, including the guest-visible return.
+    kernel::KernelHeap guest_heap(ram, 0x3000U, 0x0800U);
+    if (!runtime.register_kernel_heap_exports(
+            guest_heap, 0x0050U, 0x0051U, 0x1900U, 0x1920U, ram)) {
+        std::cerr << "Could not register guest kernel heap exports\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array heap_imports{
+        kernel::XexImport{"xboxkrnl.exe", 0x0009U, 0x82000140U,
+            kernel::ImportKind::Function, 0x82000180U},
+        kernel::XexImport{"xboxkrnl.exe", 0x000FU, 0x82000160U,
+            kernel::ImportKind::Function, 0x82000184U}
+    };
+    if (runtime.resolve_imports_virtual(heap_imports, core.address_space, ram) !=
+        kernel::ImportResolveError::None) {
+        std::cerr << "Kernel heap XEX imports did not resolve\\n";
+        return EXIT_FAILURE;
+    }
+
+    constexpr std::uint64_t heap_return_address = 0x82000220U;
+    core.state.reset(0x82000140U);
+    core.state.lr = heap_return_address;
+    core.state.gpr[3] = 0U;       // NonPagedPool
+    core.state.gpr[4] = 0x80U;    // 128 bytes
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != guest_heap.base() ||
+        guest_heap.allocation_count() != 1U ||
+        core.state.pc != 0x82000144U) {
+        std::cerr << "Imported ExAllocatePool did not allocate guest RAM\\n";
+        return EXIT_FAILURE;
+    }
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != heap_return_address) {
+        std::cerr << "ExAllocatePool thunk did not return to its guest caller\\n";
+        return EXIT_FAILURE;
+    }
+
+    const auto allocated_guest_address = core.state.gpr[3];
+    core.state.pc = 0x82000160U;
+    core.state.lr = heap_return_address + 4U;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] != allocated_guest_address ||
+        guest_heap.allocation_count() != 0U ||
+        guest_heap.free_bytes() != guest_heap.size()) {
+        std::cerr << "Imported ExFreePool did not release guest RAM\\n";
+        return EXIT_FAILURE;
+    }
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != heap_return_address + 4U) {
+        std::cerr << "ExFreePool thunk did not return to its guest caller\\n";
+        return EXIT_FAILURE;
+    }
+
+    // Exercise ExAllocatePoolWithTag through a separately resolved XEX
+    // import thunk and verify that ExFreePool clears the tag accounting.
+    constexpr std::uint32_t pool_tag = 0x54455354U; // 'TEST'
+    if (!runtime.register_kernel_heap_tagged_export(
+            guest_heap, 0x0052U, 0x1940U, ram)) {
+        std::cerr << "Could not register ExAllocatePoolWithTag\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array tagged_heap_import{
+        kernel::XexImport{"xboxkrnl.exe", 0x000AU, 0x820001A0U,
+            kernel::ImportKind::Function, 0x82000188U}
+    };
+    if (runtime.resolve_imports_virtual(tagged_heap_import, core.address_space, ram) !=
+        kernel::ImportResolveError::None) {
+        std::cerr << "ExAllocatePoolWithTag XEX import did not resolve\\n";
+        return EXIT_FAILURE;
+    }
+
+    core.state.reset(0x820001A0U);
+    core.state.lr = heap_return_address + 8U;
+    core.state.gpr[3] = 0U;       // NonPagedPool
+    core.state.gpr[4] = 96U;
+    core.state.gpr[5] = pool_tag;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.gpr[3] == 0U ||
+        runtime.pool_tag_statistics(pool_tag).live_allocations != 1U ||
+        runtime.pool_tag_statistics(pool_tag).live_bytes != 96U) {
+        std::cerr << "Imported ExAllocatePoolWithTag did not track the guest allocation\\n";
+        return EXIT_FAILURE;
+    }
+    const auto tagged_guest_address = static_cast<std::uint32_t>(core.state.gpr[3]);
+    if (core.step(ram) != machine::RunResult::Executed ||
+        core.state.pc != heap_return_address + 8U) {
+        std::cerr << "ExAllocatePoolWithTag thunk did not return to its guest caller\\n";
+        return EXIT_FAILURE;
+    }
+    core.state.pc = 0x82000160U;
+    core.state.lr = heap_return_address + 12U;
+    core.state.gpr[3] = tagged_guest_address;
+    if (core.step(ram) != machine::RunResult::Executed ||
+        runtime.pool_tag_statistics(pool_tag).live_allocations != 0U ||
+        runtime.pool_tag_statistics(pool_tag).live_bytes != 0U) {
+        std::cerr << "ExFreePool did not clear imported tagged allocation accounting\\n";
+        return EXIT_FAILURE;
+    }
+
     // Failed executable mappings must identify the exact XEX import so the
     // Forza probe can report the blocker instead of only a numeric error.
     const std::array unmapped_import{
@@ -87,6 +230,121 @@ int main() {
         failed_library != "xboxkrnl.exe" || failed_ordinal != ordinal) {
         std::cerr << "Unmapped import diagnostic did not identify library and ordinal\\n";
         return EXIT_FAILURE;
+    }
+
+    // XAM XamInputGetState publishes the 16-byte big-endian XINPUT_STATE
+    // layout. Validate byte order, signed-axis encoding and parameter guards
+    // without requiring a physical host controller in CI.
+    {
+        machine::GuestControllerInput input{};
+        input.buttons = 0x1234U;
+        input.left_trigger = 0x56U;
+        input.right_trigger = 0x78U;
+        input.left_x = -1.0F;
+        input.left_y = 1.0F;
+        input.right_x = 0.5F;
+        input.right_y = -0.5F;
+        const auto encoded = machine::XenonCore::encode_xam_input_state(input, 0x01020304U);
+        const std::array<std::uint8_t,16> expected{
+            0x01,0x02,0x03,0x04, 0x12,0x34, 0x56,0x78,
+            0x80,0x00, 0x7F,0xFF, 0x3F,0xFF, 0xC0,0x01
+        };
+        if (encoded != expected) {
+            std::cerr << "XAM XINPUT_STATE big-endian encoding failed\\n";
+            return EXIT_FAILURE;
+        }
+
+        memory::PhysicalMemory xam_ram(0x4000U);
+        kernel::KernelRuntime xam_runtime;
+        machine::XenonCore xam_core;
+        xam_core.attach_kernel_runtime(xam_runtime);
+        if (!xam_core.register_guest_xam_input_get_state(0x2000U, xam_ram)) {
+            std::cerr << "XamInputGetState guest export registration failed\\n";
+            return EXIT_FAILURE;
+        }
+        if (xam_core.write_xam_input_state(xam_ram, 0x1000U, input, 0x01020304U) !=
+                memory::MemoryResult::Ok) {
+            std::cerr << "XamInputGetState guest memory write failed\\n";
+            return EXIT_FAILURE;
+        }
+        std::array<std::uint8_t,16> guest_snapshot{};
+        if (xam_ram.read(0x1000U, guest_snapshot, memory::Access::Read) !=
+                memory::MemoryResult::Ok || guest_snapshot != expected) {
+            std::cerr << "XamInputGetState guest memory layout mismatch\\n";
+            return EXIT_FAILURE;
+        }
+        if (xam_core.write_xam_input_state(xam_ram, 0x4000U, input, 1U) !=
+                memory::MemoryResult::OutOfRange) {
+            std::cerr << "XamInputGetState out-of-range destination was not rejected\\n";
+            return EXIT_FAILURE;
+        }
+        cpu::XenonThreadState invalid_call{};
+        invalid_call.gpr[3] = 4U; // user index outside XInput's 0..3 range
+        invalid_call.gpr[4] = 0x1000U;
+        machine::XenonCore::xam_input_get_state_service(
+            invalid_call, &xam_core.guest_input_context);
+        if (invalid_call.gpr[3] != 87U) {
+            std::cerr << "XamInputGetState invalid user index was not rejected\\n";
+            return EXIT_FAILURE;
+        }
+
+        // Execute the actual guest trampoline (li r0, sc, blr), not only
+        // the host callback, and verify the ABI result reaches guest r3.
+        xam_core.state.reset(0x2000U);
+        xam_core.state.lr = 0x3000U;
+        xam_core.state.gpr[3] = 4U;
+        xam_core.state.gpr[4] = 0x1000U;
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.gpr[3] != 87U ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.pc != 0x3000U) {
+            std::cerr << "XamInputGetState guest trampoline dispatch failed\\n";
+            return EXIT_FAILURE;
+        }
+
+        // Deterministic host snapshot injection exercises the successful
+        // XAM path on CI without requiring an attached XInput device.
+        input.connected = true;
+        xam_core.set_guest_controller_snapshot(input, 0x01020304U, 0U);
+        xam_core.state.reset(0x2000U);
+        xam_core.state.lr = 0x3004U;
+        xam_core.state.gpr[3] = 0U;
+        xam_core.state.gpr[4] = 0x1100U;
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.gpr[3] != 0U) {
+            std::cerr << "XamInputGetState valid guest call failed\\n";
+            return EXIT_FAILURE;
+        }
+        guest_snapshot.fill(0U);
+        if (xam_ram.read(0x1100U, guest_snapshot, memory::Access::Read) !=
+                memory::MemoryResult::Ok || guest_snapshot != expected) {
+            std::cerr << "XamInputGetState valid guest call wrote invalid state\\n";
+            return EXIT_FAILURE;
+        }
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.pc != 0x3004U) {
+            std::cerr << "XamInputGetState successful guest call did not return\\n";
+            return EXIT_FAILURE;
+        }
+
+        // A disconnected deterministic snapshot must return the documented
+        // device-not-connected status and must not fall through to host polling.
+        input.connected = false;
+        xam_core.set_guest_controller_snapshot(input, 0x01020305U, 0U);
+        xam_core.state.reset(0x2000U);
+        xam_core.state.lr = 0x3008U;
+        xam_core.state.gpr[3] = 0U;
+        xam_core.state.gpr[4] = 0x1200U;
+        if (xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.gpr[3] != 1167U ||
+            xam_core.step(xam_ram) != machine::RunResult::Executed ||
+            xam_core.state.pc != 0x3008U) {
+            std::cerr << "XamInputGetState disconnected guest call failed\\n";
+            return EXIT_FAILURE;
+        }
     }
 
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";

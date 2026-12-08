@@ -21,6 +21,19 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    const std::array<std::uint32_t, 2> wait_for_idle_stream{
+        (3U << 30U) | (XenosCommandProcessor::native_pm4_wait_for_idle_opcode << 8U),
+        0x00000000U
+    };
+    check(processor.execute_stream(wait_for_idle_stream),
+          "executes native PM4 WAIT_FOR_IDLE after synchronous prior commands");
+    const std::array<std::uint32_t, 3> malformed_wait_for_idle_stream{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_for_idle_opcode << 8U),
+        0x00000000U, 0x00000000U
+    };
+    check(!processor.execute_stream(malformed_wait_for_idle_stream),
+          "rejects WAIT_FOR_IDLE packets with an invalid payload length");
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type0 && packet.register_index == 0x123U &&
           packet.payload.size() == 2 && packet.payload[0] == 0xAABBCCDDU,
@@ -29,6 +42,32 @@ int main() {
           processor.register_value(0x123U) == 0xAABBCCDDU &&
           processor.register_value(0x124U) == 0x01020304U,
           "executes Type-0 consecutive register writes");
+    Pm4PacketView predicated_type0 = packet;
+    predicated_type0.predicate = true;
+    const auto previous_register = processor.register_value(0x123U);
+    check(!processor.execute_type0(predicated_type0) &&
+          processor.register_value(0x123U) == previous_register,
+          "rejects direct predicated Type-0 writes without predicate state");
+    Pm4PacketView inconsistent_length = packet;
+    inconsistent_length.dword_count = packet.payload.size();
+    check(!processor.execute_packet(inconsistent_length) &&
+          processor.register_value(0x123U) == previous_register,
+          "rejects PM4 views whose declared dword length disagrees with payload");
+    Pm4PacketView malformed_type2_view{Pm4PacketType::Type2, 0, 0, false, {}, 2};
+    check(!processor.execute_packet(malformed_type2_view),
+          "rejects Type-2 views with a noncanonical packet length");
+
+    const std::array<std::uint32_t, 3> repeated_register_stream{
+        (0U << 30U) | (1U << 16U) | 0x8000U | 0x234U,
+        0x11111111U, 0x22222222U
+    };
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(repeated_register_stream, cursor, packet) ==
+              Pm4DecodeResult::Ok && packet.one_register_write &&
+          processor.execute_type0(packet) &&
+          processor.register_value(0x234U) == 0x22222222U &&
+          processor.register_value(0x235U) == 0U,
+          "Type-0 ONE_REG_WR repeats writes to the same register");
     Pm4PacketView overflow{};
     overflow.type = Pm4PacketType::Type0;
     overflow.register_index = 0x7FFFU;
@@ -36,16 +75,45 @@ int main() {
     check(!processor.execute_type0(overflow) &&
           processor.register_value(0x7FFFU) == 0U,
           "rejects Type-0 register range overflow without partial writes");
+
+    const std::array<std::uint32_t, 2> last_register_repeat{
+        (0U << 30U) | 0x8000U | 0x7FFFU, 0x12345678U
+    };
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(last_register_repeat, cursor, packet) ==
+              Pm4DecodeResult::Ok && packet.one_register_write &&
+          processor.execute_type0(packet) &&
+          processor.register_value(0x7FFFU) == 0x12345678U,
+          "ONE_REG_WR permits multiple writes to the final valid register");
+
+    XenosCommandProcessor stream_registers;
+    check(stream_registers.execute_stream(last_register_repeat) &&
+          stream_registers.register_value(0x7FFFU) == 0x12345678U,
+          "PM4 stream executes ONE_REG_WR at the final valid register");
+    cursor = 3;
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type2 && packet.dword_count == 1,
           "decodes Type-2 padding packet");
+
+    const std::array<std::uint32_t, 2> malformed_type3{0xC0000102U, 0x12345678U};
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(malformed_type3, cursor, packet) ==
+              Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
+          "rejects Type-3 reserved header bits without consuming packet");
+
+    const std::array<std::uint32_t, 1> malformed_type2{0x80000001U};
+    cursor = 0;
+    check(XenosCommandProcessor::decode_one(malformed_type2, cursor, packet) ==
+              Pm4DecodeResult::UnsupportedPacketType && cursor == 0,
+          "rejects Type-2 packet with reserved header bits set");
+    cursor = 4;
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) == Pm4DecodeResult::Ok &&
           packet.type == Pm4PacketType::Type3 && packet.opcode == 0x4AU &&
           packet.predicate && packet.payload.size() == 2,
           "decodes Type-3 packet and predicate bit");
     check(XenosCommandProcessor::decode_one(stream, cursor, packet) ==
-          Pm4DecodeResult::UnsupportedPacketType,
-          "rejects unsupported Type-1 packet without consuming it");
+          Pm4DecodeResult::TruncatedPacket,
+          "rejects truncated native Type-1 packet without consuming it");
     check(cursor == 7, "cursor remains at unsupported packet");
 
     const std::array<std::uint32_t, 2> truncated{
@@ -101,6 +169,82 @@ int main() {
     check(!texture_gpu.execute_packet(texture_packet),
           "rejects texture packet with inconsistent pixel payload");
 
+    // Retail PM4_DRAW_INDX_2: DMA source, 16-bit big-endian guest indices.
+    XenosCommandProcessor indexed_gpu;
+    const std::array<std::uint32_t, 2> index_memory{
+        0x00010002U, 0x00030000U};
+    const auto read_index_memory = [&index_memory](std::uint64_t address,
+                                                   std::uint32_t& value) noexcept {
+        if ((address & 3U) != 0U || address / 4U >= index_memory.size())
+            return false;
+        value = index_memory[static_cast<std::size_t>(address / 4U)];
+        return true;
+    };
+    const std::uint32_t indexed_initiator =
+        (3U << 16U) | (0U << 11U) | (0U << 6U) | 4U;
+    const std::array<std::uint32_t, 4> draw_indx_2{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_initiator, 0U, 3U};
+    check(indexed_gpu.execute_stream(draw_indx_2, read_index_memory),
+          "decodes native DRAW_INDX_2 DMA submission");
+    check(indexed_gpu.draw_count() == 1U &&
+          indexed_gpu.last_draw().indexed &&
+          indexed_gpu.last_draw().indices_available &&
+          indexed_gpu.last_draw().primitive_type == 4U &&
+          indexed_gpu.last_draw().index_count == 3U &&
+          indexed_gpu.last_draw().index_byte_length == 12U &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "fetches 16-bit indices and reports DWORD-sized DMA range");
+
+    // A 32-bit index stream still reports the complete DWORD range, not
+    // merely the number of index elements multiplied by a guessed stride.
+    const std::uint32_t indexed_32_initiator =
+        (2U << 16U) | (1U << 11U) | 1U;
+    const std::array<std::uint32_t, 4> draw_indx_32{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_32_initiator, 0U, 2U};
+    check(indexed_gpu.execute_stream(draw_indx_32, read_index_memory) &&
+          indexed_gpu.last_draw().indices_available &&
+          indexed_gpu.last_draw().index_byte_length == 8U &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{0x00010002U, 0x00030000U},
+          "fetches 32-bit indices with DWORD-accurate DMA byte length");
+
+    // DRAW_INDX has a leading visualization-query token before the initiator.
+    const std::array<std::uint32_t, 5> draw_indx{
+        (3U << 30U) | (3U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_opcode << 8U),
+        0U, indexed_initiator, 0U, 3U};
+    check(indexed_gpu.execute_stream(draw_indx, read_index_memory) &&
+          indexed_gpu.draw_count() == 3U &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "decodes DRAW_INDX visualization token and indexed payload");
+
+    auto indexed_snapshot = indexed_gpu.capture_snapshot();
+    XenosCommandProcessor indexed_restored;
+    check(indexed_restored.restore_snapshot(indexed_snapshot) &&
+          indexed_restored.draw_count() == 3U &&
+          indexed_restored.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "preserves decoded indexed draw state in GPU snapshots");
+    indexed_snapshot.last_draw.indices.push_back(4U);
+    check(!indexed_restored.restore_snapshot(indexed_snapshot),
+          "rejects inconsistent indexed draw snapshot data");
+
+    const std::array<std::uint32_t, 4> malformed_index_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_initiator, 0U, 1U};
+    const auto draw_count_before_bad_packet = indexed_gpu.draw_count();
+    check(!indexed_gpu.execute_stream(malformed_index_draw,
+                                      read_index_memory) &&
+          indexed_gpu.draw_count() == draw_count_before_bad_packet,
+          "rejects indexed draw whose DMA range cannot hold requested indices");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
@@ -112,9 +256,53 @@ int main() {
           stream_gpu.framebuffer().front_buffer()[0] == 0xFF123456U &&
           stream_gpu.framebuffer().present_count() == 1U,
           "clear and present update front buffer");
+    const Pm4PacketView predicated_clear{
+        Pm4PacketType::Type3, XenosCommandProcessor::onix360_clear_opcode,
+        0, true, std::span<const std::uint32_t>(clear_present.data() + 1, 1), 2};
+    check(!stream_gpu.execute_packet(predicated_clear) &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "rejects predicated packet until GPU predicate state is implemented");
+    const std::array<std::uint32_t, 2> predicated_stream{
+        (3U << 30U) | (1U << 16U) | (0xF1U << 8U) | 1U,
+        0xFFABCDEFU
+    };
+    check(!stream_gpu.execute_stream(predicated_stream) &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "decoded predicated stream is rejected without changing framebuffer");
+    const std::array<std::uint32_t, 3> native_nop_stream{
+        (3U << 30U) | (1U << 16U) | (0x10U << 8U),
+        0xDEADBEEFU, 0xCAFEBABEU
+    };
+    const auto old_present_count = stream_gpu.framebuffer().present_count();
+    check(stream_gpu.execute_stream(native_nop_stream),
+          "executes native PM4 NOP packet as a side-effect-free command");
+    check(stream_gpu.framebuffer().present_count() == old_present_count &&
+          stream_gpu.framebuffer().pixels()[0] == 0xFF123456U,
+          "native PM4 NOP leaves framebuffer state unchanged");
     const std::array<std::uint32_t, 2> unknown_stream{
         (3U << 30U) | (0xE1U << 8U), 0U
     };
     check(!stream_gpu.execute_stream(unknown_stream), "rejects unknown PM4 command");
+
+    const auto gpu_snapshot = stream_gpu.capture_snapshot();
+    XenosCommandProcessor restored_gpu;
+    check(restored_gpu.restore_snapshot(gpu_snapshot),
+          "restores Xenos registers and framebuffer snapshot");
+    check(restored_gpu.framebuffer().pixels() == stream_gpu.framebuffer().pixels() &&
+          restored_gpu.framebuffer().front_buffer() ==
+              stream_gpu.framebuffer().front_buffer() &&
+          restored_gpu.framebuffer().present_count() ==
+              stream_gpu.framebuffer().present_count(),
+          "GPU save state preserves presented and working framebuffer contents");
+    auto malformed_gpu_snapshot = gpu_snapshot;
+    malformed_gpu_snapshot.registers.pop_back();
+    check(!restored_gpu.restore_snapshot(malformed_gpu_snapshot),
+          "rejects malformed GPU register snapshot");
+
+    auto malformed_framebuffer_snapshot = gpu_snapshot;
+    malformed_framebuffer_snapshot.framebuffer.width = 1920U;
+    check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
+          "rejects framebuffer snapshot with inconsistent pixel storage");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

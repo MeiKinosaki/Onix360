@@ -10,6 +10,28 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
+    // A successfully launched XEX entry must be adoptable as the initial
+    // running guest thread before any child-thread import is dispatched.
+    kernel::KernelThreadScheduler boot_scheduler(2);
+    cpu::XenonThreadState boot_context{}, boot_live{};
+    boot_context.reset(0x82001000U);
+    boot_context.gpr[1] = 0x90001000U;
+    const auto boot_id = boot_scheduler.adopt_current(boot_context);
+    check(boot_id && boot_scheduler.current_id() == boot_id &&
+          boot_scheduler.find(*boot_id)->status == kernel::ThreadStatus::Running &&
+          boot_scheduler.find(*boot_id)->context.pc == 0x82001000U &&
+          boot_scheduler.find(*boot_id)->context.gpr[1] == 0x90001000U,
+          "adopts XEX entry context as the initial running guest thread");
+    check(!boot_scheduler.adopt_current(boot_context),
+          "rejects adopting a second initial guest thread");
+    cpu::XenonThreadState child{};
+    child.reset(0x82002000U);
+    const auto child_id = boot_scheduler.create(child, 20);
+    check(child_id && boot_scheduler.yield(boot_live = boot_context) &&
+          boot_live.pc == 0x82002000U &&
+          boot_scheduler.current_id() == child_id,
+          "initial XEX thread can yield to a newly created guest thread");
+
     kernel::KernelThreadScheduler scheduler(3);
     cpu::XenonThreadState a{}, b{}, c{}, live{};
     a.reset(0x1000); b.reset(0x2000); c.reset(0x3000);
@@ -70,6 +92,31 @@ int main() {
     check(restored.current_id() == before_invalid_restore.current &&
           restored.thread_count() == before_invalid_restore.threads.size(),
           "invalid scheduler snapshot leaves live scheduler unchanged");
+
+    // Failed ExCreateThread publication must be able to remove a child
+    // before it is dispatched, without disturbing the running parent.
+    kernel::KernelThreadScheduler rollback_scheduler(2);
+    cpu::XenonThreadState parent{}, unpublished{}, rollback_live{};
+    parent.reset(0x4000U);
+    unpublished.reset(0x5000U);
+    const auto parent_id = rollback_scheduler.adopt_current(parent);
+    const auto unpublished_id = rollback_scheduler.create(unpublished, 16U);
+    check(parent_id && unpublished_id &&
+          rollback_scheduler.thread_count() == 2U &&
+          rollback_scheduler.ready_count() == 1U,
+          "creates a ready child pending guest handle publication");
+    check(rollback_scheduler.discard_ready_thread(*unpublished_id) &&
+          rollback_scheduler.thread_count() == 1U &&
+          rollback_scheduler.ready_count() == 0U &&
+          rollback_scheduler.find(*unpublished_id) == nullptr &&
+          rollback_scheduler.current_id() == parent_id &&
+          rollback_scheduler.find(*parent_id)->status == kernel::ThreadStatus::Running,
+          "rolls back unpublished child without changing running parent");
+    check(!rollback_scheduler.discard_ready_thread(*unpublished_id),
+          "rejects duplicate rollback of an already discarded thread");
+    const auto replacement_id = rollback_scheduler.create(unpublished, 16U);
+    check(replacement_id && *replacement_id > *unpublished_id,
+          "keeps thread IDs monotonic after rollback");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -5,10 +5,7 @@ This document mirrors the exact metadata subset currently compiled in
 ordinals and kinds only. It is **not** an implementation of the corresponding
 kernel routines and does not assign guest addresses.
 
-The entries are partial subsets transcribed from Xenia's public export tables:
-`xboxkrnl_table.inc` and `xam_table.inc` (BSD-3-Clause project). They are
-useful for cross-checking import records, but are not proof that every title or
-every kernel revision uses an identical export table.
+The entries are partial subsets. The synchronization ordinals (0x70, 0x74, 0x88, 0x8F, 0x9D, 0xB0) are cross-checked against the Xbox 360 ordinal catalog in [exjam/xbox360-emu](https://github.com/exjam/xbox360-emu/blob/master/docs/kernel/ordinals/xboxkrnl.ord). The other listed entries are transcribed from Xenia's public export tables (`xboxkrnl_table.inc` and `xam_table.inc`, BSD-3-Clause project). These tables are useful for cross-checking import records, but do not prove every title or kernel revision uses an identical export table.
 
 ## xboxkrnl.exe
 
@@ -24,6 +21,12 @@ every kernel revision uses an identical export table.
 | 000D | ExCreateThread | function |
 | 000F | ExFreePool | function |
 | 0010 | ExGetXConfigSetting | function |
+| 0070 | KeInitializeEvent | function |
+| 0074 | KeInitializeSemaphore | function |
+| 0088 | KeReleaseSemaphore | function |
+| 008F | KeResetEvent | function |
+| 009D | KeSetEvent | function |
+| 00B0 | KeWaitForSingleObject | function |
 
 ## xam.xex
 
@@ -50,7 +53,7 @@ every kernel revision uses an identical export table.
 * The current list is intentionally small; do not infer support for other
   exports from a matching library name or nearby ordinal.
 
-The current Onix360 resolver supports only explicitly registered exports and
+The synchronization entries above are metadata only: their guest object layouts, wait semantics, timeout handling, and callable handlers are not yet implemented or registered. Do not report them as supported imports. The current Onix360 resolver supports only explicitly registered exports and
 does not yet provide a complete function-trampoline registry or
 variable-storage allocator. Consequently this catalog is preparatory and must
 not be described as complete kernel import support.
@@ -67,6 +70,9 @@ unsupported and the validated-loader path must reject signed images that
 require that verification.
 
 ## References
+
+* Xbox 360 kernel ordinal catalog (exjam/xbox360-emu):
+  https://github.com/exjam/xbox360-emu/blob/master/docs/kernel/ordinals/xboxkrnl.ord
 
 * Xenia xboxkrnl export table:
   https://github.com/xenia-project/xenia/blob/master/src/xenia/kernel/xboxkrnl/xboxkrnl_table.inc
