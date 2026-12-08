@@ -211,10 +211,10 @@ int main() {
     protect_restore.gpr[4] = 0x21004U; protect_restore.gpr[5] = 0x04U;
     protect_restore.gpr[6] = 0x21008U; protect_restore.gpr[7] = 0U;
     check(runtime.dispatch(protect_restore) && protect_restore.gpr[3] == 0U &&
-          get_be32(ram, 0x8008) == 0x20U &&
+          get_be32(ram, 0x8008) == 0x40U &&
           address_space.translate_range(base + 0x1000U, 4, memory::Access::Write, ram).result ==
               memory::MemoryResult::Ok,
-          "NtProtectVirtualMemory restores read-write access and returns prior executable protection");
+          "NtProtectVirtualMemory restores read-write access and returns prior PAGE_EXECUTE_READWRITE protection");
     put_be32(ram, 0x8000, base);
     put_be32(ram, 0x8004, 0x3000U);
     const auto allocation_count = heap.allocation_count();
