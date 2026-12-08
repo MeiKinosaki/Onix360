@@ -2317,8 +2317,23 @@ private:
             return address < static_cast<std::uint64_t>(base) + rounded &&
                    address + 4U > base;
         };
-        const auto old_ptr = static_cast<std::uint32_t>(state.gpr[6]);
-        if (overlaps(state.gpr[3]) || overlaps(state.gpr[4]) ||
+        const auto old_pointer_value = state.gpr[6];
+        if (old_pointer_value > std::numeric_limits<std::uint32_t>::max()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto old_ptr = static_cast<std::uint32_t>(old_pointer_value);
+        const auto word_ranges_overlap = [](std::uint64_t left, std::uint64_t right) {
+            return left < right + 4U && right < left + 4U;
+        };
+        const bool output_alias =
+            word_ranges_overlap(state.gpr[3], state.gpr[4]) ||
+            (old_ptr != 0U &&
+             (word_ranges_overlap(state.gpr[3], old_ptr) ||
+              word_ranges_overlap(state.gpr[4], old_ptr)));
+        const bool unaligned_output =
+            ((state.gpr[3] | state.gpr[4] | old_ptr) & 3U) != 0U;
+        if (output_alias || unaligned_output ||
+            overlaps(state.gpr[3]) || overlaps(state.gpr[4]) ||
             (old_ptr != 0U && overlaps(old_ptr)) ||
             !can_write_guest_bytes(state.gpr[3], 4U, *self.thread_address_space_, *self.thread_ram_) ||
             !can_write_guest_bytes(state.gpr[4], 4U, *self.thread_address_space_, *self.thread_ram_) ||
