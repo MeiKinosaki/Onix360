@@ -2192,7 +2192,9 @@ private:
         constexpr std::uint32_t page_noaccess = 0x01U;
         constexpr std::uint32_t page_readonly = 0x02U;
         constexpr std::uint32_t page_readwrite = 0x04U;
-        constexpr std::uint32_t page_execute_mask = 0xF0U;
+        constexpr std::uint32_t page_execute = 0x10U;
+        constexpr std::uint32_t page_execute_read = 0x20U;
+        constexpr std::uint32_t page_execute_readwrite = 0x40U;
         if (!self.thread_ram_ || !self.thread_address_space_ ||
             state.gpr[7] != 0U || state.gpr[3] == 0U || state.gpr[4] == 0U) {
             state.gpr[3] = status_invalid_parameter; return;
@@ -2203,13 +2205,16 @@ private:
             state.gpr[3] = status_invalid_parameter; return;
         }
         const auto protection = static_cast<std::uint32_t>(state.gpr[5]);
-        if ((protection & page_execute_mask) != 0U) {
-            state.gpr[3] = status_access_denied; return;
-        }
+        // Guest permission bits are read=1, write=2 and execute=4. Keep the
+        // Windows/Xbox PAGE_* values explicit rather than treating their
+        // numeric values as an access mask.
         std::uint8_t permissions = 0U;
         if (protection == page_noaccess) permissions = 0U;
         else if (protection == page_readonly) permissions = 1U;
         else if (protection == page_readwrite) permissions = 3U;
+        else if (protection == page_execute) permissions = 4U;
+        else if (protection == page_execute_read) permissions = 5U;
+        else if (protection == page_execute_readwrite) permissions = 7U;
         else { state.gpr[3] = status_access_denied; return; }
 
         constexpr std::uint32_t page = static_cast<std::uint32_t>(memory::AddressSpace::page_size);
@@ -2252,8 +2257,11 @@ private:
         if (!self.thread_address_space_->protect_range(base, rounded, permissions, old_permissions)) {
             state.gpr[3] = status_access_denied; return;
         }
-        const auto old_protection = old_permissions == 0U ? page_noaccess :
-            old_permissions == 1U ? page_readonly : page_readwrite;
+        const auto old_protection = (old_permissions & 4U) != 0U ?
+            ((old_permissions & 2U) != 0U ? page_execute_readwrite :
+             (old_permissions & 1U) != 0U ? page_execute_read : page_execute) :
+            (old_permissions == 0U ? page_noaccess :
+             (old_permissions & 2U) != 0U ? page_readwrite : page_readonly);
         if (!self.write_guest_u32(state.gpr[3], base) ||
             !self.write_guest_u32(state.gpr[4], rounded) ||
             (old_ptr != 0U && !self.write_guest_u32(old_ptr, old_protection))) {
