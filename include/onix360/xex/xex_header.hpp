@@ -16,6 +16,7 @@ enum class ParseResult : std::uint8_t {
     BadMagic,
     TruncatedHeader,
     MissingEntryPoint,
+    DuplicateOptionalHeader,
 };
 
 struct Header {
@@ -61,24 +62,35 @@ struct Header {
     if (parsed.header_count > (file.size() - fixed_size) / entry_size)
         return ParseResult::TruncatedHeader;
 
+    bool seen_import_libraries = false;
+    bool seen_file_format_info = false;
+    bool seen_entry_point = false;
+    bool seen_default_stack_size = false;
     for (std::size_t i = 0; i < parsed.header_count; ++i) {
         const std::size_t offset = fixed_size + i * entry_size;
         const std::uint32_t key = read_be32(file, offset);
         const std::uint32_t value = read_be32(file, offset + 4U);
+        // These entries control image mapping and startup. Accepting duplicate
+        // definitions would make the selected value depend on directory order.
         if (key == 0x000103FFU) {
+            if (seen_import_libraries) return ParseResult::DuplicateOptionalHeader;
+            seen_import_libraries = true;
             parsed.import_libraries_offset = value;
             parsed.has_import_libraries = true;
-        }
-        if (key == 0x000003FFU) {
+        } else if (key == 0x000003FFU) {
+            if (seen_file_format_info) return ParseResult::DuplicateOptionalHeader;
+            seen_file_format_info = true;
             parsed.file_format_info_offset = value;
             parsed.has_file_format_info = true;
-        }
-        if (key == 0x00010100U) {
+        } else if (key == 0x00010100U) {
+            if (seen_entry_point) return ParseResult::DuplicateOptionalHeader;
+            seen_entry_point = true;
             parsed.entry_point = value;
             parsed.has_entry_point = true;
-        }
-        // XEX_HEADER_DEFAULT_STACK_SIZE is an inline DWORD (key 0x00020200).
-        if (key == 0x00020200U) {
+        } else if (key == 0x00020200U) {
+            // XEX_HEADER_DEFAULT_STACK_SIZE is an inline DWORD.
+            if (seen_default_stack_size) return ParseResult::DuplicateOptionalHeader;
+            seen_default_stack_size = true;
             parsed.default_stack_size = value;
             parsed.has_default_stack_size = true;
         }
