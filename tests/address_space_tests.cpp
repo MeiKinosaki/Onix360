@@ -44,6 +44,23 @@ int main() {
  mmu.unmap_page(0x1000);
  check(mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Unmapped,"unmap invalidates");
  check(mmu.map_page(0x1000,0x5000,3)==MemoryResult::Ok,"remaps page");
+ std::uint8_t old_permissions=0xFFU;
+ check(mmu.protect_range(0x1000,AddressSpace::page_size,1U,old_permissions) &&
+       old_permissions==3U &&
+       mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Ok &&
+       mmu.translate(0x1234,Access::Write,ram).result==MemoryResult::PermissionDenied,
+       "protects mapped page read-only and reports previous permissions");
+ check(mmu.protect_range(0x1000,AddressSpace::page_size,0U,old_permissions) &&
+       old_permissions==1U &&
+       mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::PermissionDenied,
+       "supports a mapped PAGE_NOACCESS range");
+ check(!mmu.protect_range(0x1000,2U*AddressSpace::page_size,3U,old_permissions) &&
+       mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::PermissionDenied,
+       "failed multi-page protection leaves every page unchanged");
+ check(mmu.protect_range(0x1000,AddressSpace::page_size,3U,old_permissions) &&
+       old_permissions==0U &&
+       mmu.translate(0x1234,Access::Write,ram).result==MemoryResult::Ok,
+       "restores read-write access after no-access protection");
  auto snapshot = mmu.capture_snapshot();
  AddressSpace restored_mmu;
  check(restored_mmu.restore_snapshot(snapshot), "restores address-space snapshot");
