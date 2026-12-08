@@ -63,6 +63,9 @@ public:
   wc.hInstance = instance;
   wc.lpszClassName = L"Onix360PCSX2Window";
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+  constexpr WORD kOnix360ApplicationIcon = 101;
+  wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(kOnix360ApplicationIcon));
+  wc.hIconSm = wc.hIcon;
   wc.hbrBackground = nullptr;
   RegisterClassW(&wc);
   instance_ = instance;
