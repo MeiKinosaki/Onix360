@@ -58,7 +58,8 @@ public:
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
 
-  WNDCLASSW wc{};
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
   wc.lpszClassName = L"Onix360PCSX2Window";
@@ -67,7 +68,7 @@ public:
   wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(kOnix360ApplicationIcon));
   wc.hIconSm = wc.hIcon;
   wc.hbrBackground = nullptr;
-  RegisterClassW(&wc);
+  RegisterClassExW(&wc);
   instance_ = instance;
   std::wstring window_title = L"Onix360 ";
   window_title += version::display;
