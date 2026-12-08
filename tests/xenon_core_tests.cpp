@@ -64,6 +64,27 @@ int main() {
               std::span<std::uint8_t>(fetched_instruction.data(), 1U)),
           "execute-only virtual page rejects ordinary data reads");
 
+    memory::AddressSpace transactional_space;
+    check(transactional_space.map_page(0x3000U, 0x4000U, 5U) ==
+              memory::MemoryResult::Ok,
+          "map first page for protection transaction test");
+    std::uint8_t unchanged_old_permissions = 0x7FU;
+    check(!transactional_space.protect_range(0x3000U,
+              memory::PhysicalMemory::page_size * 2U, 1U,
+              unchanged_old_permissions) &&
+          unchanged_old_permissions == 0x7FU &&
+          transactional_space.query_page_mapping(0x3000U)->permissions == 5U,
+          "failed multi-page protection leaves every mapped page and output unchanged");
+    check(transactional_space.map_bat(0U, 0x01000000U, 0x00000000U,
+              memory::AddressSpace::minimum_bat_size, 7U) ==
+              memory::MemoryResult::Ok,
+          "install BAT mapping for protection exclusion test");
+    check(!transactional_space.protect_range(0x01000000U,
+              memory::AddressSpace::minimum_bat_size, 1U,
+              unchanged_old_permissions) &&
+          unchanged_old_permissions == 0x7FU,
+          "page protection rejects BAT windows without mutating output state");
+
     memory::PhysicalMemory privilege_ram(0x4000);
     const std::uint32_t mfmsr_r3 = (31U << 26U) | (3U << 21U) | (83U << 1U);
     const std::array<std::uint8_t,4> mfmsr_bytes{
