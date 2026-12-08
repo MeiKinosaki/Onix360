@@ -1562,6 +1562,18 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         break;
     }
     case 31:
+        if (d.xo == 512U) { // mcrxr: move XER[SO,OV,CA] to CR[BF], then clear them.
+            const unsigned field = (instruction >> 23U) & 7U;
+            const std::uint8_t xer_field = static_cast<std::uint8_t>(
+                (((state.xer >> 31U) & 1U) << 3U) |
+                (((state.xer >> 30U) & 1U) << 2U) |
+                (((state.xer >> 29U) & 1U) << 1U));
+            state.set_condition_field(field, xer_field);
+            state.xer &= ~((std::uint64_t{1} << 31U) |
+                           (std::uint64_t{1} << 30U) |
+                           (std::uint64_t{1} << 29U));
+            break;
+        }
         // ISEL's BC field overlaps the upper bits of the ten-bit XO field.
         // Decode its five-bit XO separately before the ordinary X-form switch.
         if ((d.xo & 0x1FU) == 15U) {
