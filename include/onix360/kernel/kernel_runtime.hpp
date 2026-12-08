@@ -823,6 +823,23 @@ public:
         return true;
     }
 
+    // NtQueryVirtualMemory reports the committed protection run containing
+    // a guest address. The result is bounded by the tracked allocation and
+    // split at page-permission changes.
+    [[nodiscard]] bool register_nt_query_virtual_memory_export(
+        std::uint16_t service_id, std::uint32_t guest_thunk,
+        memory::PhysicalMemory& ram, memory::AddressSpace& address_space) {
+        if (!virtual_memory_heap_ || !virtual_memory_service_ ||
+            thread_ram_ != &ram || thread_address_space_ != &address_space ||
+            service_id > 0x7FFFU || services_.contains(service_id) ||
+            context_services_.contains(service_id) ||
+            imports_.has_export("xboxkrnl.exe", 0x00EEU))
+            return false;
+        return register_context_function_export("xboxkrnl.exe", 0x00EEU,
+            service_id, guest_thunk,
+            &KernelRuntime::guest_nt_query_virtual_memory_service, this, ram);
+    }
+
     // Retail titles query the current process type during startup.
     // X_PROCTYPE_USER is the normal executable process context (value 1).
     [[nodiscard]] bool register_ke_get_current_process_type_export(
@@ -2081,6 +2098,89 @@ private:
             fail(status_access_denied); return;
         }
         fail(status_success);
+    }
+
+    static void guest_nt_query_virtual_memory_service(
+        cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        constexpr std::uint32_t status_success = 0x00000000U;
+        constexpr std::uint32_t status_invalid_parameter = 0xC000000DU;
+        constexpr std::uint32_t status_access_violation = 0xC0000005U;
+        constexpr std::uint32_t mem_commit = 0x00001000U;
+        constexpr std::uint32_t mem_private = 0x00020000U;
+        constexpr std::uint32_t page_noaccess = 0x01U;
+        constexpr std::uint32_t page_readonly = 0x02U;
+        constexpr std::uint32_t page_readwrite = 0x04U;
+        constexpr std::uint32_t page_execute = 0x10U;
+        constexpr std::uint32_t page_execute_read = 0x20U;
+        constexpr std::uint32_t page_execute_readwrite = 0x40U;
+        constexpr std::uint32_t page_size = static_cast<std::uint32_t>(memory::AddressSpace::page_size);
+        const auto query_address = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto output_address = static_cast<std::uint32_t>(state.gpr[4]);
+        if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
+            !self.thread_address_space_ || query_address == 0U || output_address == 0U ||
+            (output_address & 3U) != 0U) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto allocation_it = self.virtual_allocations_.upper_bound(query_address);
+        if (allocation_it == self.virtual_allocations_.begin()) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto owner = std::prev(allocation_it);
+        const auto allocation_base = owner->first;
+        const auto allocation_end = static_cast<std::uint64_t>(allocation_base) + owner->second.size;
+        if (query_address < allocation_base || query_address >= allocation_end) {
+            state.gpr[3] = status_invalid_parameter; return;
+        }
+        const auto page_base = query_address & ~(page_size - 1U);
+        const auto mapping = self.thread_address_space_->query_page_mapping(page_base);
+        if (!mapping) { state.gpr[3] = status_invalid_parameter; return; }
+        const auto permissions = mapping->permissions;
+        std::uint64_t region_base = page_base;
+        std::uint64_t region_end = static_cast<std::uint64_t>(page_base) + page_size;
+        while (region_base > allocation_base) {
+            const auto previous = self.thread_address_space_->query_page_mapping(region_base - page_size);
+            if (!previous || previous->permissions != permissions) break;
+            region_base -= page_size;
+        }
+        while (region_end < allocation_end) {
+            const auto next = self.thread_address_space_->query_page_mapping(region_end);
+            if (!next || next->permissions != permissions) break;
+            region_end += page_size;
+        }
+        const auto to_protection = [](std::uint8_t access) noexcept -> std::uint32_t {
+            if ((access & 4U) != 0U)
+                return (access & 2U) != 0U ? page_execute_readwrite :
+                       (access & 1U) != 0U ? page_execute_read : page_execute;
+            if ((access & 2U) != 0U) return page_readwrite;
+            if ((access & 1U) != 0U) return page_readonly;
+            return page_noaccess;
+        };
+        const auto output = static_cast<std::uint64_t>(output_address);
+        if (output > 0xFFFFFFFFULL - 27U ||
+            !can_write_guest_bytes(output, 28U, *self.thread_address_space_, *self.thread_ram_)) {
+            state.gpr[3] = status_access_violation; return;
+        }
+        // X_MEMORY_BASIC_INFORMATION is seven big-endian ULONG fields.
+        const std::array<std::uint32_t,7> fields{{
+            static_cast<std::uint32_t>(region_base), allocation_base,
+            to_protection(owner->second.permissions),
+            static_cast<std::uint32_t>(region_end - region_base), mem_commit,
+            to_protection(permissions), mem_private}};
+        std::array<std::uint8_t,28> bytes{};
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            bytes[i * 4U] = static_cast<std::uint8_t>(fields[i] >> 24U);
+            bytes[i * 4U + 1U] = static_cast<std::uint8_t>(fields[i] >> 16U);
+            bytes[i * 4U + 2U] = static_cast<std::uint8_t>(fields[i] >> 8U);
+            bytes[i * 4U + 3U] = static_cast<std::uint8_t>(fields[i]);
+        }
+        const auto translated = self.thread_address_space_->translate_range(
+            output, bytes.size(), memory::Access::Write, *self.thread_ram_);
+        if (translated.result != memory::MemoryResult::Ok ||
+            self.thread_ram_->write(translated.physical_address, bytes) != memory::MemoryResult::Ok) {
+            state.gpr[3] = status_access_violation; return;
+        }
+        state.gpr[3] = status_success;
     }
 
     static void guest_nt_protect_virtual_memory_service(
