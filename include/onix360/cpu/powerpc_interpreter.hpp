@@ -439,6 +439,73 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         if (update) { update_base = true; updated_address = address; }
         break;
     }
+    case 48: case 49: case 50: case 51:
+    case 52: case 53: case 54: case 55: { // Floating-point D-form loads/stores.
+        constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
+        if ((state.msr & msr_fp) == 0U)
+            return StepResult::FloatingPointUnavailable;
+        const bool single = d.primary_opcode == 48U || d.primary_opcode == 49U ||
+                            d.primary_opcode == 52U || d.primary_opcode == 53U;
+        const bool load = d.primary_opcode <= 51U;
+        const bool update = (d.primary_opcode & 1U) != 0U;
+        if (update && d.ra == 0U) return StepResult::UnsupportedInstruction;
+        const std::size_t width = single ? 4U : 8U;
+        const std::uint64_t base = d.ra == 0U ? 0U : state.gpr[d.ra];
+        const std::uint64_t address = normalize_effective_address(
+            state, base + static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(d.immediate)));
+        if ((address & (width - 1U)) != 0U) {
+            if (fault_address) *fault_address = address;
+            return StepResult::AlignmentFault;
+        }
+        std::array<std::uint8_t,8> bytes{};
+        if (load) {
+            if (!read_memory(address,
+                    std::span<std::uint8_t>(bytes.data(), width))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            if (single) {
+                const std::uint32_t bits =
+                    (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[3]);
+                const float value = std::bit_cast<float>(bits);
+                state.fpr[d.rt] = std::bit_cast<std::uint64_t>(
+                    static_cast<double>(value));
+            } else {
+                std::uint64_t bits = 0U;
+                for (const auto byte : bytes) bits = (bits << 8U) | byte;
+                state.fpr[d.rt] = bits;
+            }
+        } else {
+            if (single) {
+                const double source = std::bit_cast<double>(state.fpr[d.rt]);
+                const float value = static_cast<float>(source);
+                const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+                bytes[0] = static_cast<std::uint8_t>(bits >> 24U);
+                bytes[1] = static_cast<std::uint8_t>(bits >> 16U);
+                bytes[2] = static_cast<std::uint8_t>(bits >> 8U);
+                bytes[3] = static_cast<std::uint8_t>(bits);
+            } else {
+                const std::uint64_t bits = state.fpr[d.rt];
+                for (std::size_t i = 0; i < width; ++i)
+                    bytes[i] = static_cast<std::uint8_t>(
+                        bits >> ((width - 1U - i) * 8U));
+            }
+            if (!write_memory(address,
+                    std::span<const std::uint8_t>(bytes.data(), width))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+        }
+        if (update) {
+            update_base = true;
+            updated_address = address;
+        }
+        break;
+    }
     case 58: case 62: { // DS-form doubleword loads/stores and sign-extending LWA.
         const unsigned form = instruction & 3U;
         const bool load = d.primary_opcode == 58U;
