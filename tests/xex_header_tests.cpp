@@ -35,6 +35,37 @@ int main() {
     Header header{};
     check(parse_header(file, header) == ParseResult::Ok,
           "parse XEX2 fixed header and optional entry point");
+    // Critical optional headers must be unique: ambiguous entry points,
+    // import tables, or format metadata must never be resolved by order.
+    auto duplicate_entry = file;
+    put_be32(duplicate_entry, 20, 2);
+    put_be32(duplicate_entry, 32, 0x00010100U);
+    put_be32(duplicate_entry, 36, 0x00013000U);
+    check(parse_header(duplicate_entry, header) ==
+              ParseResult::DuplicateOptionalHeader,
+          "reject duplicate XEX entry-point optional headers");
+    auto duplicate_format = file;
+    put_be32(duplicate_format, 20, 2);
+    put_be32(duplicate_format, 32, 0x000003FFU);
+    put_be32(duplicate_format, 36, 0x00000040U);
+    check(parse_header(duplicate_format, header) ==
+              ParseResult::DuplicateOptionalHeader,
+          "reject duplicate XEX file-format optional headers");
+    auto duplicate_imports = file;
+    put_be32(duplicate_imports, 20, 2);
+    put_be32(duplicate_imports, 32, 0x000103FFU);
+    put_be32(duplicate_imports, 36, 0x00000050U);
+    check(parse_header(duplicate_imports, header) ==
+              ParseResult::DuplicateOptionalHeader,
+          "reject duplicate XEX import-library optional headers");
+    auto duplicate_stack = file;
+    put_be32(duplicate_stack, 20, 2);
+    put_be32(duplicate_stack, 32, 0x00020200U);
+    put_be32(duplicate_stack, 36, 0x00010000U);
+    check(parse_header(duplicate_stack, header) ==
+              ParseResult::DuplicateOptionalHeader,
+          "reject duplicate XEX default-stack-size optional headers");
+
     check(header.entry_point == 0x00012000U && header.has_entry_point,
           "extract entry point optional header");
     check(header.pe_data_offset == 48U, "extract PE data offset");
