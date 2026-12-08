@@ -2025,6 +2025,79 @@ private:
             fail(status_invalid_parameter); return;
         }
         const auto rounded = static_cast<std::uint32_t>(rounded64);
+
+        // MEM_COMMIT against an existing reservation maps only the requested
+        // pages. Already committed pages remain intact; decommitted pages
+        // reuse their original physical backing instead of allocating a second
+        // heap block.
+        if ((allocation & mem_commit) != 0U && (allocation & mem_reserve) == 0U) {
+            if (requested_base == 0U) { fail(status_invalid_parameter); return; }
+            const auto commit_base = requested_base & ~(page - 1U);
+            const auto offset = static_cast<std::uint64_t>(requested_base) - commit_base;
+            const auto span = offset + requested_size;
+            if (span > std::numeric_limits<std::uint32_t>::max()) {
+                fail(status_invalid_parameter); return;
+            }
+            const auto commit_size64 = (span + page - 1U) & ~(static_cast<std::uint64_t>(page) - 1U);
+            if (commit_size64 == 0U || commit_size64 > std::numeric_limits<std::uint32_t>::max() ||
+                static_cast<std::uint64_t>(commit_base) + commit_size64 > 0x100000000ULL) {
+                fail(status_invalid_parameter); return;
+            }
+            const auto commit_size = static_cast<std::uint32_t>(commit_size64);
+            auto owner_it = self.virtual_allocations_.upper_bound(commit_base);
+            if (owner_it == self.virtual_allocations_.begin()) {
+                fail(status_invalid_parameter); return;
+            }
+            --owner_it;
+            const auto owner_base = owner_it->first;
+            const auto owner_end = static_cast<std::uint64_t>(owner_base) + owner_it->second.size;
+            if (commit_base < owner_base ||
+                static_cast<std::uint64_t>(commit_base) + commit_size > owner_end) {
+                fail(status_invalid_parameter); return;
+            }
+            std::vector<memory::AddressSpace::PageMapping> new_pages;
+            try {
+                new_pages.reserve(commit_size / page);
+                for (std::uint32_t offset_in_range = 0; offset_in_range < commit_size;
+                     offset_in_range += page) {
+                    const auto va = static_cast<std::uint64_t>(commit_base) + offset_in_range;
+                    const auto expected_pa = static_cast<std::uint64_t>(owner_it->second.physical_base) +
+                        (va - owner_base);
+                    const auto existing = self.thread_address_space_->query_page_mapping(va);
+                    if (existing) {
+                        if (existing->physical_address != expected_pa) {
+                            fail(status_access_denied); return;
+                        }
+                        continue;
+                    }
+                    if (self.thread_address_space_->has_page_mapping(va)) {
+                        fail(status_access_denied); return;
+                    }
+                    new_pages.push_back({va, expected_pa, permissions});
+                }
+            } catch (...) {
+                fail(status_no_memory); return;
+            }
+            if ((allocation & mem_nozero) == 0U) {
+                std::array<std::uint8_t, memory::PhysicalMemory::page_size> zeroes{};
+                for (const auto& mapping : new_pages) {
+                    if (self.thread_ram_->write(mapping.physical_address, zeroes) !=
+                        memory::MemoryResult::Ok) {
+                        fail(status_no_memory); return;
+                    }
+                }
+            }
+            if (self.thread_address_space_->map_pages(new_pages) != memory::MemoryResult::Ok) {
+                fail(status_no_memory); return;
+            }
+            if (!self.write_guest_u32(state.gpr[3], commit_base) ||
+                !self.write_guest_u32(state.gpr[4], commit_size)) {
+                fail(status_invalid_parameter); return;
+            }
+            fail(status_success);
+            return;
+        }
+
         std::uint32_t base = requested_base == 0 ? 0U : (requested_base & ~(page - 1U));
         if (base == 0) {
             constexpr std::uint32_t low = 0x70000000U;
