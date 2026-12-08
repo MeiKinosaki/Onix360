@@ -27,23 +27,10 @@ bool has_sse2() noexcept {
 #else
     return false;
 #endif
-}
-}
+}}
 
-int main(int argc, char** argv) {
-    std::filesystem::path executable;
-#if defined(_WIN32)
-    std::wstring module_path(32768, L' ');
-    const DWORD module_length = GetModuleFileNameW(
-        GetModuleHandleW(nullptr), module_path.data(),
-        static_cast<DWORD>(module_path.size()));
-    if (module_length != 0 && module_length < module_path.size()) {
-        module_path.resize(module_length);
-        executable = module_path;
-    }
-#endif
-    if (executable.empty() && argc > 0 && argv[0] != nullptr)
-        executable = std::filesystem::absolute(argv[0]);
+namespace {
+int run_application(std::filesystem::path executable) {
     if (executable.empty())
         executable = std::filesystem::current_path() / "Onix360.exe";
 
@@ -78,3 +65,26 @@ int main(int argc, char** argv) {
     return 0;
 #endif
 }
+}
+
+#if defined(_WIN32)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    std::wstring module_path(32768, L' ');
+    const DWORD module_length = GetModuleFileNameW(
+        GetModuleHandleW(nullptr), module_path.data(),
+        static_cast<DWORD>(module_path.size()));
+    std::filesystem::path executable;
+    if (module_length != 0 && module_length < module_path.size()) {
+        module_path.resize(module_length);
+        executable = module_path;
+    }
+    return run_application(std::move(executable));
+}
+#else
+int main(int argc, char** argv) {
+    std::filesystem::path executable;
+    if (argc > 0 && argv[0] != nullptr)
+        executable = std::filesystem::absolute(argv[0]);
+    return run_application(std::move(executable));
+}
+#endif
