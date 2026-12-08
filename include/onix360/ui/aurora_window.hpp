@@ -239,20 +239,39 @@ private:
   return bar;
  }
 
+ static HMENU find_command_menu(HMENU root, UINT command) {
+  if (!root) return nullptr;
+  const int count = GetMenuItemCount(root);
+  for (int i = 0; i < count; ++i) {
+   if (GetMenuItemID(root, i) == command) return root;
+   HMENU child = GetSubMenu(root, i);
+   if (child) {
+    HMENU found = find_command_menu(child, command);
+    if (found) return found;
+   }
+  }
+  return nullptr;
+ }
+ void check_radio_command(HWND h, UINT first, UINT last, UINT selected) {
+  HMENU owner = find_command_menu(GetMenu(h), first);
+  if (owner) CheckMenuRadioItem(owner, first, last, selected, MF_BYCOMMAND);
+ }
+ void check_toggle_command(HWND h, UINT command, bool enabled) {
+  HMENU owner = find_command_menu(GetMenu(h), command);
+  if (owner) CheckMenuItem(owner, command, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+ }
  void update_menu_checks(HWND h) {
-  HMENU menu = GetMenu(h);
-  if (!menu) return;
-  CheckMenuRadioItem(menu, CmdCompatSafe, CmdCompatCustom, CmdCompatSafe + static_cast<UINT>(compatibility_profile_), MF_BYCOMMAND);
-  CheckMenuRadioItem(menu, CmdPerfEco, CmdPerfUnlimited, CmdPerfEco + static_cast<UINT>(performance_preset_), MF_BYCOMMAND);
-  CheckMenuRadioItem(menu, CmdRendererAuto, CmdRendererSoftware, CmdRendererAuto + static_cast<UINT>(renderer_), MF_BYCOMMAND);
-  CheckMenuRadioItem(menu, CmdCpuInterpreter, CmdCpuExperimental, CmdCpuInterpreter + static_cast<UINT>(cpu_mode_), MF_BYCOMMAND);
-  CheckMenuRadioItem(menu, CmdDeadzone0, CmdDeadzone40, CmdDeadzone0 + static_cast<UINT>(controller_deadzone_), MF_BYCOMMAND);
-  CheckMenuRadioItem(menu, CmdAudioVeryLow, CmdAudioHigh, CmdAudioVeryLow + static_cast<UINT>(audio_latency_), MF_BYCOMMAND);
-  CheckMenuRadioItem(menu, CmdScale50, CmdScale150, CmdScale50 + static_cast<UINT>(resolution_scale_), MF_BYCOMMAND);
-  CheckMenuItem(menu, CmdToggleVsync, MF_BYCOMMAND | (vsync_ ? MF_CHECKED : MF_UNCHECKED));
-  CheckMenuItem(menu, CmdToggleLogging, MF_BYCOMMAND | (logging_enabled_ ? MF_CHECKED : MF_UNCHECKED));
-  CheckMenuItem(menu, CmdToggleOsd, MF_BYCOMMAND | (osd_enabled_ ? MF_CHECKED : MF_UNCHECKED));
-  CheckMenuItem(menu, CmdFavoritesOnly, MF_BYCOMMAND | (favorites_only_ ? MF_CHECKED : MF_UNCHECKED));
+  check_radio_command(h, CmdCompatSafe, CmdCompatCustom, CmdCompatSafe + static_cast<UINT>(compatibility_profile_));
+  check_radio_command(h, CmdPerfEco, CmdPerfUnlimited, CmdPerfEco + static_cast<UINT>(performance_preset_));
+  check_radio_command(h, CmdRendererAuto, CmdRendererSoftware, CmdRendererAuto + static_cast<UINT>(renderer_));
+  check_radio_command(h, CmdCpuInterpreter, CmdCpuExperimental, CmdCpuInterpreter + static_cast<UINT>(cpu_mode_));
+  check_radio_command(h, CmdDeadzone0, CmdDeadzone40, CmdDeadzone0 + static_cast<UINT>(controller_deadzone_));
+  check_radio_command(h, CmdAudioVeryLow, CmdAudioHigh, CmdAudioVeryLow + static_cast<UINT>(audio_latency_));
+  check_radio_command(h, CmdScale50, CmdScale150, CmdScale50 + static_cast<UINT>(resolution_scale_));
+  check_toggle_command(h, CmdToggleVsync, vsync_ != 0);
+  check_toggle_command(h, CmdToggleLogging, logging_enabled_);
+  check_toggle_command(h, CmdToggleOsd, osd_enabled_);
+  check_toggle_command(h, CmdFavoritesOnly, favorites_only_);
  }
 
  void handle_menu_command(HWND h, UINT command) {
