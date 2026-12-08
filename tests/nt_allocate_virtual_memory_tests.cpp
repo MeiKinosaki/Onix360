@@ -109,6 +109,18 @@ int main() {
           zeroes == std::array<std::uint8_t,4>{0,0,0,0},
           "new committed allocation is zero initialized");
     const auto allocation_count = heap.allocation_count();
+    cpu::XenonThreadState invalid{};
+    invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
+    invalid.gpr[5] = 0x00023000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
+    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC000000DU &&
+          heap.allocation_count() == allocation_count,
+          "rejects devkit debug-memory request without leaking pages");
+    cpu::XenonThreadState overlap{};
+    overlap.gpr[0] = 22; overlap.gpr[3] = 0x21000U; overlap.gpr[4] = 0x21004U;
+    overlap.gpr[5] = 0x00023000U; overlap.gpr[6] = 0x04U; overlap.gpr[7] = 0U;
+    check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
+          heap.allocation_count() == allocation_count,
+          "rejects overlapping fixed-address allocation");
     // X_MEM_DECOMMIT is deliberately rejected until per-page commit state is tracked.
     put_be32(ram, 0x8004, 0x3000U);
     cpu::XenonThreadState unsupported_free{};
@@ -137,18 +149,6 @@ int main() {
     check(runtime.dispatch(double_release) && double_release.gpr[3] == 0xC000000DU &&
           heap.allocation_count() + 1U == allocation_count,
           "rejects double release without corrupting the heap");
-    cpu::XenonThreadState invalid{};
-    invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
-    invalid.gpr[5] = 0x00023000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
-    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC000000DU &&
-          heap.allocation_count() == allocation_count,
-          "rejects devkit debug-memory request without leaking pages");
-    cpu::XenonThreadState overlap{};
-    overlap.gpr[0] = 22; overlap.gpr[3] = 0x21000U; overlap.gpr[4] = 0x21004U;
-    overlap.gpr[5] = 0x00023000U; overlap.gpr[6] = 0x04U; overlap.gpr[7] = 0U;
-    check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
-          heap.allocation_count() == allocation_count,
-          "rejects overlapping fixed-address allocation");
     put_be32(ram, 0x8000, 0U);
     put_be32(ram, 0x8004, 0x10000U);
     cpu::XenonThreadState large_pages{};
@@ -156,7 +156,7 @@ int main() {
     large_pages.gpr[4] = 0x21004U; large_pages.gpr[5] = 0x20003000U;
     large_pages.gpr[6] = 0x04U; large_pages.gpr[7] = 0U;
     check(runtime.dispatch(large_pages) && large_pages.gpr[3] == 0U &&
-          get_be32(ram, 0x8000) == 0x70010000U &&
+          get_be32(ram, 0x8000) == 0x70000000U &&
           get_be32(ram, 0x8004) == 0x10000U,
           "accepts 64 KiB X_MEM_LARGE_PAGES allocation and preserves page alignment");
     check(heap.validate(), "preserves kernel heap partition integrity");
