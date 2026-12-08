@@ -45,23 +45,29 @@ int main() {
               ParseResult::DuplicateOptionalHeader,
           "reject duplicate XEX entry-point optional headers");
     auto duplicate_format = file;
-    put_be32(duplicate_format, 20, 2);
+    put_be32(duplicate_format, 20, 3);
     put_be32(duplicate_format, 32, 0x000003FFU);
     put_be32(duplicate_format, 36, 0x00000040U);
+    put_be32(duplicate_format, 40, 0x000003FFU);
+    put_be32(duplicate_format, 44, 0x00000048U);
     check(parse_header(duplicate_format, header) ==
               ParseResult::DuplicateOptionalHeader,
           "reject duplicate XEX file-format optional headers");
     auto duplicate_imports = file;
-    put_be32(duplicate_imports, 20, 2);
+    put_be32(duplicate_imports, 20, 3);
     put_be32(duplicate_imports, 32, 0x000103FFU);
     put_be32(duplicate_imports, 36, 0x00000050U);
+    put_be32(duplicate_imports, 40, 0x000103FFU);
+    put_be32(duplicate_imports, 44, 0x00000058U);
     check(parse_header(duplicate_imports, header) ==
               ParseResult::DuplicateOptionalHeader,
           "reject duplicate XEX import-library optional headers");
     auto duplicate_stack = file;
-    put_be32(duplicate_stack, 20, 2);
+    put_be32(duplicate_stack, 20, 3);
     put_be32(duplicate_stack, 32, 0x00020200U);
     put_be32(duplicate_stack, 36, 0x00010000U);
+    put_be32(duplicate_stack, 40, 0x00020200U);
+    put_be32(duplicate_stack, 44, 0x00020000U);
     check(parse_header(duplicate_stack, header) ==
               ParseResult::DuplicateOptionalHeader,
           "reject duplicate XEX default-stack-size optional headers");
