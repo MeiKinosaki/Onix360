@@ -316,6 +316,26 @@ int main() {
           address_space.translate_range(base + 0x2000U, 4, memory::Access::Read, ram).result ==
               memory::MemoryResult::Ok,
           "MEM_DECOMMIT unmaps only requested page and retains the reservation");
+
+    cpu::XenonThreadState query_decommitted{};
+    query_decommitted.gpr[0] = 30; query_decommitted.gpr[3] = base + 0x1000U;
+    query_decommitted.gpr[4] = 0x21020U;
+    check(runtime.dispatch(query_decommitted) && query_decommitted.gpr[3] == 0U &&
+          get_be32(ram, 0x8020U) == base + 0x1000U &&
+          get_be32(ram, 0x8024U) == base &&
+          get_be32(ram, 0x8028U) == 0x04U &&
+          get_be32(ram, 0x802CU) == 0x1000U &&
+          get_be32(ram, 0x8030U) == 0x2000U &&
+          get_be32(ram, 0x8034U) == 0U &&
+          get_be32(ram, 0x8038U) == 0x00020000U,
+          "NtQueryVirtualMemory reports decommitted pages as reserved within their allocation");
+
+    cpu::XenonThreadState query_wide_address{};
+    query_wide_address.gpr[0] = 30;
+    query_wide_address.gpr[3] = 0x100000000ULL + base;
+    query_wide_address.gpr[4] = 0x21020U;
+    check(runtime.dispatch(query_wide_address) && query_wide_address.gpr[3] == 0xC000000DU,
+          "NtQueryVirtualMemory rejects guest addresses wider than the 32-bit ABI");
     put_be32(ram, 0x8000, base + 0x1000U);
     put_be32(ram, 0x8004, 0x1000U);
     cpu::XenonThreadState double_decommit{};
