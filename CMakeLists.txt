@@ -305,7 +305,7 @@ if(BUILD_TESTING)
 endif()
 
 if(MSVC)
-  target_compile_options(onix360 PRIVATE /W4 /permissive-)
+  target_compile_options(onix360 PRIVATE /W4 /permissive- /utf-8)
   target_compile_options(onix360_test_runner PRIVATE /W4 /permissive-)
   if(BUILD_TESTING)
     target_compile_options(onix360_aes128_tests PRIVATE /W4 /permissive-)
