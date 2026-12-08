@@ -2108,7 +2108,7 @@ private:
         const auto physical = allocation->second.physical_base;
         if (!self.virtual_memory_heap_->release_mapped_pages(
                 *self.thread_address_space_, base, physical, size)) {
-            state.gpr[3] = status_invalid_parameter; return;
+            state.gpr[3] = 0xC0000001U; return; // STATUS_UNSUCCESSFUL
         }
         self.virtual_allocations_.erase(allocation);
         if (!self.write_guest_u32(state.gpr[3], base) ||
