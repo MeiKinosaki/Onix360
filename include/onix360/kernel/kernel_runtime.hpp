@@ -1345,7 +1345,10 @@ private:
         const auto buffer=static_cast<std::uint32_t>(state.gpr[8]);
         const auto length=static_cast<std::uint32_t>(state.gpr[9]);
         const auto offset_ptr=static_cast<std::uint32_t>(state.gpr[10]);
-        if (!iosb || (!buffer && length) || length>16U*1024U*1024U) {
+        if (!iosb || (!buffer && length) || length>16U*1024U*1024U ||
+            !can_write_guest_bytes(iosb, 8U, *self.thread_address_space_, *self.thread_ram_) ||
+            (length != 0U && !can_write_guest_bytes(
+                buffer, length, *self.thread_address_space_, *self.thread_ram_))) {
             state.gpr[3]=0xC000000DU; return;
         }
         if (offset_ptr) {
@@ -1432,6 +1435,18 @@ private:
                 (static_cast<std::uint32_t>(b[1]) << 16U) |
                 (static_cast<std::uint32_t>(b[2]) << 8U) | b[3];
         return true;
+    }
+
+    [[nodiscard]] static bool can_write_guest_bytes(
+        std::uint64_t guest_address, std::size_t size,
+        memory::AddressSpace& address_space, memory::PhysicalMemory& ram) noexcept {
+        if (guest_address == 0 || size == 0) return false;
+        if (address_space.translate_range(
+                guest_address, size, memory::Access::Write, ram).result ==
+                memory::MemoryResult::Ok)
+            return true;
+        return ram.check_access(guest_address, size, memory::Access::Write) ==
+            memory::MemoryResult::Ok;
     }
 
     [[nodiscard]] static bool write_guest_bytes(
