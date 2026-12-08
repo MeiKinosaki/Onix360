@@ -230,17 +230,36 @@ int main() {
     check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
           heap.allocation_count() == allocation_count,
           "rejects overlapping fixed-address allocation");
-    // X_MEM_DECOMMIT is deliberately rejected until per-page commit state is tracked.
-    put_be32(ram, 0x8004, 0x3000U);
-    cpu::XenonThreadState unsupported_free{};
-    unsupported_free.gpr[0] = 28; unsupported_free.gpr[3] = 0x21000U;
-    unsupported_free.gpr[4] = 0x21004U; unsupported_free.gpr[5] = 0x4000U;
-    unsupported_free.gpr[6] = 0U;
-    check(runtime.dispatch(unsupported_free) && unsupported_free.gpr[3] == 0xC000000DU &&
+    // Decommit one page without releasing the backing reservation. The
+    // neighboring committed pages remain mapped and the decommitted page
+    // becomes inaccessible while its physical allocation stays owned.
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState decommit{};
+    decommit.gpr[0] = 28; decommit.gpr[3] = 0x21000U;
+    decommit.gpr[4] = 0x21004U; decommit.gpr[5] = 0x4000U;
+    decommit.gpr[6] = 0U;
+    check(runtime.dispatch(decommit) && decommit.gpr[3] == 0U &&
+          get_be32(ram, 0x8000) == base + 0x1000U &&
+          get_be32(ram, 0x8004) == 0x1000U &&
           heap.allocation_count() == allocation_count &&
           address_space.translate_range(base, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Ok &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Unmapped &&
+          address_space.translate_range(base + 0x2000U, 4, memory::Access::Read, ram).result ==
               memory::MemoryResult::Ok,
-          "rejects unsupported MEM_DECOMMIT without unmapping or leaking pages");
+          "MEM_DECOMMIT unmaps only requested page and retains the reservation");
+    put_be32(ram, 0x8000, base + 0x1000U);
+    put_be32(ram, 0x8004, 0x1000U);
+    cpu::XenonThreadState double_decommit{};
+    double_decommit.gpr[0] = 28; double_decommit.gpr[3] = 0x21000U;
+    double_decommit.gpr[4] = 0x21004U; double_decommit.gpr[5] = 0x4000U;
+    check(runtime.dispatch(double_decommit) && double_decommit.gpr[3] == 0xC000000DU &&
+          heap.allocation_count() == allocation_count &&
+          address_space.translate_range(base + 0x1000U, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Unmapped,
+          "rejects repeated MEM_DECOMMIT without changing reservation ownership");
     put_be32(ram, 0x8004, 0U);
     cpu::XenonThreadState release{};
     release.gpr[0] = 28; release.gpr[3] = 0x21000U;
