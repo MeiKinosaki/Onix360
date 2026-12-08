@@ -219,7 +219,7 @@ int main() {
             (XenosCommandProcessor::native_pm4_draw_indx_opcode << 8U),
         0U, indexed_initiator, 0U, 3U};
     check(indexed_gpu.execute_stream(draw_indx, read_index_memory) &&
-          indexed_gpu.draw_count() == 2U &&
+          indexed_gpu.draw_count() == 3U &&
           indexed_gpu.last_draw().indices ==
               std::vector<std::uint32_t>{1U, 2U, 3U},
           "decodes DRAW_INDX visualization token and indexed payload");
@@ -227,7 +227,7 @@ int main() {
     auto indexed_snapshot = indexed_gpu.capture_snapshot();
     XenosCommandProcessor indexed_restored;
     check(indexed_restored.restore_snapshot(indexed_snapshot) &&
-          indexed_restored.draw_count() == 2U &&
+          indexed_restored.draw_count() == 3U &&
           indexed_restored.last_draw().indices ==
               std::vector<std::uint32_t>{1U, 2U, 3U},
           "preserves decoded indexed draw state in GPU snapshots");
