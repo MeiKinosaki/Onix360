@@ -1,7 +1,17 @@
 # Onix360
+## Estado atual — v1.0.41b
+
+- **Versão formal:** v1.0.41b (mantida; a CI verde não promove versão).
+- **Aceitação formal:** 0/67 critérios completos.
+- **Código implementado globalmente:** percentual não mensurado de forma confiável.
+- **Build/CI:** execução [#48116579492](https://github.com/MeiKinosaki/Onix360/actions/runs/48116579492), commit `c5fbcd89e8a05d01de376eef679ff4102cf2afb9`: build Windows e Ubuntu aprovadas; diagnóstico Xenon Windows aprovado; 65 testes Windows aprovados e 1 teste OpenGL 4.6 ignorado pelo ambiente.
+- **Pacote portátil Windows:** [Onix360-Windows-x64-Portable](https://github.com/MeiKinosaki/Onix360/actions/runs/48116579492/artifacts/16192729555), 990.081 bytes, SHA-256 `9997e4aea5a513b3b76829fb25bbaa644e3f9101924f0365f776ff570b5aca75`.
+- **Compatibilidade comercial comprovada:** nenhum jogo (0 títulos).
+- A CI comprova compilação, testes automatizados e empacotamento; não comprova boot ou gameplay comercial.
+
 ## Marco v1.0.41b — predicação inicial de saltos e chamadas Xenos
 
-- **Progresso global:** não mensurado de forma confiável. A auditoria atual registra 0/67 critérios de aceitação formalmente concluídos; isso não significa 0% de código implementado. Consulte `docs/implementation-validation-matrix.md` para o estado separado de código, build, testes e compatibilidade.
+- **Progresso global:** não mensurado de forma confiável. Os percentuais em marcos antigos abaixo são registros históricos de andamento, não métricas atuais, nem percentuais de código ou compatibilidade. Consulte `docs/implementation-validation-matrix.md` para a auditoria atual e os 67 critérios.
 - Adicionada `translate_control_flow_with_predicated_transfers` para traduzir `COND_JUMP` e `COND_CALL` com predicado BOOL para desvios IR seguidos de `Jump/Call`; `RETURN` e blocos `EXEC/EXEC_END` suportados permanecem disponíveis.
 - Adicionada `GameSession::install_native_vertex_control_flow_with_predicated_transfers_from_guest_memory`, que conecta a tradução à ALU vetorial suportada, carrega BOOL pela memória virtual guest e instala o programa vertex.
 - O chamador ainda precisa fornecer destinos resolvidos para cada registro nativo. A conversão entre endereços/sequence nativos e PCs IR, especialmente após inserção dos desvios BOOL, não é automática; esta rota é um tradutor parcial, não decodificação integral do fluxo Xenos.
