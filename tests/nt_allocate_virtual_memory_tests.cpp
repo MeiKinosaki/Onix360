@@ -45,6 +45,9 @@ int main() {
     check(runtime.register_nt_allocate_virtual_memory_export(
               22, 0x5000, heap, ram, address_space),
           "registers source-verified NtAllocateVirtualMemory export");
+    check(runtime.register_nt_free_virtual_memory_export(
+              28, 0x7000, ram, address_space),
+          "registers source-verified NtFreeVirtualMemory export");
     check(runtime.register_ke_get_current_process_type_export(
               23, 0x6000, ram),
           "registers source-verified KeGetCurrentProcessType export");
@@ -106,6 +109,34 @@ int main() {
           zeroes == std::array<std::uint8_t,4>{0,0,0,0},
           "new committed allocation is zero initialized");
     const auto allocation_count = heap.allocation_count();
+    // X_MEM_DECOMMIT is deliberately rejected until per-page commit state is tracked.
+    put_be32(ram, 0x8004, 0x3000U);
+    cpu::XenonThreadState unsupported_free{};
+    unsupported_free.gpr[0] = 28; unsupported_free.gpr[3] = 0x21000U;
+    unsupported_free.gpr[4] = 0x21004U; unsupported_free.gpr[5] = 0x4000U;
+    unsupported_free.gpr[6] = 0U;
+    check(runtime.dispatch(unsupported_free) && unsupported_free.gpr[3] == 0xC000000DU &&
+          heap.allocation_count() == allocation_count &&
+          address_space.translate_range(base, 4, memory::Access::Read, ram).result ==
+              memory::MemoryResult::Ok,
+          "rejects unsupported MEM_DECOMMIT without unmapping or leaking pages");
+    put_be32(ram, 0x8004, 0U);
+    cpu::XenonThreadState release{};
+    release.gpr[0] = 28; release.gpr[3] = 0x21000U;
+    release.gpr[4] = 0x21004U; release.gpr[5] = 0x8000U; release.gpr[6] = 0U;
+    check(runtime.dispatch(release) && release.gpr[3] == 0U &&
+          get_be32(ram, 0x8000) == base && get_be32(ram, 0x8004) == 0x3000U &&
+          heap.allocation_count() + 1U == allocation_count &&
+          address_space.translate_range(base, 4, memory::Access::Read, ram).result !=
+              memory::MemoryResult::Ok,
+          "NtFreeVirtualMemory releases the tracked region, unmaps it and returns size");
+    put_be32(ram, 0x8004, 0U);
+    cpu::XenonThreadState double_release{};
+    double_release.gpr[0] = 28; double_release.gpr[3] = 0x21000U;
+    double_release.gpr[4] = 0x21004U; double_release.gpr[5] = 0x8000U;
+    check(runtime.dispatch(double_release) && double_release.gpr[3] == 0xC000000DU &&
+          heap.allocation_count() + 1U == allocation_count,
+          "rejects double release without corrupting the heap");
     cpu::XenonThreadState invalid{};
     invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
     invalid.gpr[5] = 0x00023000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
