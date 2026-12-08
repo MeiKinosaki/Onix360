@@ -17,25 +17,18 @@ Não converter testes sintéticos em alegações de boot comercial. Não declara
 ## Estado auditado em 08/12/2026
 
 - Branch principal: `main`.
-- PR #1 foi integrada; commit de merge: `0a73104f8e311c9ee80de253d71fa59b98c6e7e4`.
-- CI do commit de merge: execução push #47991537263 concluída com sucesso em Windows e Ubuntu.
-- Windows: build, testes, empacotamento e upload do ZIP portátil concluídos com sucesso.
-- Ubuntu: build e testes automatizados concluídos com sucesso.
-- Artefato Windows: `Onix360-Windows-x64-Portable`, ID `16137860365`.
-- A CI comprova apenas as etapas automatizadas acima; não comprova boot ou gameplay de jogos comerciais.
-- O README registra **99% como índice interno de andamento**, não como percentual medido de compatibilidade ou conclusão. A matriz abaixo continua registrando os subsistemas pendentes e os critérios de aceitação.
-- Esta atualização sincroniza a identificação do aplicativo e do CMake com **v1.0.41b**; não representa, por si só, um novo marco funcional.
+- Versão formal mantida: `v1.0.41b`; esta atualização de CI não promove versão.
+- Execução GitHub Actions #48116579492, commit `c5fbcd89e8a05d01de376eef679ff4102cf2afb9`.
+- Windows x64: configuração e build aprovadas; diagnóstico de integração Xenon aprovado; 65 testes aprovados, com 1 teste OpenGL 4.6 ignorado pelo ambiente; ZIP portátil criado e enviado.
+- Ubuntu: build e etapa de testes concluídas com sucesso. O job não executa empacotamento Windows.
+- Artefato Windows: `Onix360-Windows-x64-Portable`, ID `16192729555`, tamanho 990.081 bytes, SHA-256 `9997e4aea5a513b3b76829fb25bbaa644e3f9101924f0365f776ff570b5aca75`.
+- A CI comprova somente build, testes automatizados e empacotamento no commit indicado. Não comprova execução ou gameplay de jogos comerciais.
+- A aceitação formal permanece **0/67 critérios aceitos (0%)**.
+- Percentual global de código implementado permanece **não mensurado**; quantidade de arquivos, commits e testes não serve como substituto.
+- Jogos comerciais inicializados e comprovados: **0**.
+- O commit desta execução corrige fixtures dos testes de cabeçalhos opcionais XEX duplicados; não altera a versão do produto.
 
-## Atualização de progresso — auditoria de 08/12/2026 (commit 6b8d58c)
-
-- **Aceitação formal:** 0/67 critérios aceitos (0%). Nenhum item foi promovido sem evidência de aceitação completa.
-- **Implementação de código:** percentual global ainda **não mensurado**. A matriz não contém inventário linha a linha do código suficiente para produzir um número confiável; não usar 0% nem 99% como substituto.
-- **Build/testes Ubuntu:** aprovados na execução #48002058765.
-- **Build/testes Windows:** ainda em execução na última consulta; a etapa Build estava em andamento. Testes Windows e empacotamento portátil ainda não concluídos nessa execução.
-- **Boot/gameplay comercial:** 0 títulos comprovados nesta matriz; não há evidência anexada de execução de jogo comercial.
-- **Observação:** existem implementações e testes no repositório (por exemplo, interpretador PowerPC, loader XEX, testes de VMX/XEX/Xenos/kernel e formatos de disco). A presença desses arquivos não equivale à conclusão dos critérios completos de cada subsistema.
-
-A partir desta auditoria, o relatório separa quatro métricas: (1) implementação de código revisada, (2) build por plataforma, (3) testes específicos aprovados e (4) execução/compatibilidade real. Só a métrica de aceitação formal pode ser calculada diretamente como 0/67 neste momento; as demais exigem inventário e evidências por critério.
+A partir desta auditoria, o relatório separa: (1) código revisado, (2) build por plataforma, (3) testes automatizados, (4) execução real e (5) compatibilidade por jogo. Nenhuma dessas métricas deve ser inferida a partir das demais.
 
 ## Matriz de trabalho
 
