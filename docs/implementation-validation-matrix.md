@@ -211,3 +211,12 @@ Um critério só recebe [x] quando todas as portas gerais e específicas aplicá
 Toda alteração de status deve registrar: ID do critério, evidência, commit, workflow/run e jobs, comandos, ambiente, hashes, resultados, limitações e responsável pela revisão. Evidência expirada ou invalidada por regressão reabre o critério. A auditoria deve ser refeita após mudanças que afetem o comportamento.
 
 **Contagem atual preservada:** 0/67 critérios aceitos. O código global continua sem percentual mensurado; jogos comerciais comprovados continuam em 0. Este protocolo aumenta a exigência de prova e não representa implementação adicional.
+
+
+## Registro de implementação — controle de disponibilidade da FPU Xenon
+- **Commits:** `9b98b81f65150bbc70c85699dbbfadf79ef20256` (controle MSR[FP]) e `e5c6c4507904d7d7a1f92df12e0ba8d56130952a` (regressões).
+- **Arquivos:** `include/onix360/cpu/powerpc_interpreter.hpp`; `tests/powerpc_interpreter_tests.cpp`.
+- **Código registrado:** instruções FPU nos grupos 48–55, 59 e 63 retornam `FloatingPointUnavailable` quando MSR[FP] (bit 13) está limpo; o caminho de entrega converte o resultado em exceção no vetor `0x800`.
+- **Cobertura adicionada:** execução bloqueada sem alteração do destino; entrega de exceção e gravação de SRR0/vetor.
+- **Estado:** implementação registrada; validação de build e testes pendente da CI dos commits acima. Não aceita nenhum critério por enquanto.
+- **Limites conhecidos:** esta alteração não implementa toda a semântica FPU, FPSCR, exceções precisas, VMX128 ou compatibilidade de jogos. O controle MSR[FP] deve ainda ser conferido contra a documentação Xenon/PowerPC e vetores independentes antes de aceitação.
