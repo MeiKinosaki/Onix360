@@ -220,3 +220,12 @@ Toda alteração de status deve registrar: ID do critério, evidência, commit, 
 - **Cobertura adicionada:** execução bloqueada sem alteração do destino; entrega de exceção e gravação de SRR0/vetor.
 - **Estado:** implementação registrada; validação de build e testes pendente da CI dos commits acima. Não aceita nenhum critério por enquanto.
 - **Limites conhecidos:** esta alteração não implementa toda a semântica FPU, FPSCR, exceções precisas, VMX128 ou compatibilidade de jogos. O controle MSR[FP] deve ainda ser conferido contra a documentação Xenon/PowerPC e vetores independentes antes de aceitação.
+
+
+## Registro de implementação — NtProtectVirtualMemory
+- **Commits:** `ba74be9` (proteção transacional de páginas), `642f5ba` (testes da AddressSpace), `37f14e8` (handler do kernel), `404a66b` (ordinal/export), `a1b67c0` (testes de integração).
+- **Arquivos:** `include/onix360/memory/address_space.hpp`, `include/onix360/kernel/kernel_runtime.hpp`, `include/onix360/kernel/xbox360_export_metadata.hpp`, `tests/address_space_tests.cpp`, `tests/nt_allocate_virtual_memory_tests.cpp`.
+- **Código registrado:** export Xbox `NtProtectVirtualMemory` ordinal `0x00E1`; arredondamento de intervalos para páginas de 4 KiB; mudança atômica de permissões em páginas totalmente mapeadas; retorno da proteção anterior; suporte a PAGE_NOACCESS, READONLY e READWRITE.
+- **Restrições deliberadas:** proteção executável e modificadores não modelados são rejeitados; regiões que cruzam alocações ou BATs não são alteradas.
+- **Testes adicionados:** proteção read-only, PAGE_NOACCESS, restauração read-write, falha de faixa parcial sem mutação, serviço de kernel e rejeição de proteção executável.
+- **Estado:** código gravado; CI da revisão integrada ainda em execução. Não aceitar critério até build/testes passarem e a assinatura/semântica ser confirmada com vetores independentes.
