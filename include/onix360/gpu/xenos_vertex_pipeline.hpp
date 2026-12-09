@@ -8,6 +8,7 @@
 #include <limits>
 #include <span>
 #include <vector>
+#include "onix360/gpu/xenos_half_float.hpp"
 
 namespace onix360::gpu {
 
@@ -509,25 +510,7 @@ private:
     }
 
     [[nodiscard]] static float half_to_float(std::uint16_t h) noexcept {
-        const std::uint32_t sign = static_cast<std::uint32_t>(h & 0x8000U) << 16U;
-        std::uint32_t exponent = (h >> 10U) & 0x1FU;
-        std::uint32_t mantissa = h & 0x03FFU;
-        std::uint32_t bits = 0;
-        if (exponent == 0U) {
-            if (mantissa == 0U) bits = sign;
-            else {
-                int shift = 0;
-                while ((mantissa & 0x0400U) == 0U) { mantissa <<= 1U; ++shift; }
-                mantissa &= 0x03FFU;
-                bits = sign | (static_cast<std::uint32_t>(127 - 15 - shift) << 23U) |
-                       (mantissa << 13U);
-            }
-        } else if (exponent == 31U) {
-            bits = sign | 0x7F800000U | (mantissa << 13U);
-        } else {
-            bits = sign | ((exponent + 112U) << 23U) | (mantissa << 13U);
-        }
-        return std::bit_cast<float>(bits);
+        return detail::half_to_float(h);
     }
 
     [[nodiscard]] static bool decode_element(std::uint64_t address,
