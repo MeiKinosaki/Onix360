@@ -22,6 +22,7 @@ int main() {
     scalar.opcode = XenosShaderProgram::Opcode::Nop;
     scalar.has_scalar_alu = true;
     scalar.scalar_opcode = XenosScalarAluOpcode::Adds;
+    scalar.scalar_destination = 4U;
     scalar.scalar_source_a = 1U;
     scalar.scalar_source_b = 2U;
     scalar.scalar_component_a = 3U;
@@ -31,8 +32,8 @@ int main() {
     check(XenosShaderProgram::execute(program,state,0U,1U),
           "shader executor accepts scalar-only IR instruction");
     check(close(state.previous_scalar,15.0F) &&
-          close(state.registers[0][0],15.0F) &&
-          close(state.registers[0][3],15.0F),
+          close(state.registers[4][0],15.0F) &&
+          close(state.registers[4][3],15.0F),
           "scalar ALU writes replicated result and persistent ps");
 
     scalar.scalar_opcode = XenosScalarAluOpcode::AddsPrev;
@@ -44,9 +45,9 @@ int main() {
     check(XenosShaderProgram::execute(chained,state,0U,1U),
           "shader executor chains scalar previous-result operation");
     check(close(state.previous_scalar,17.0F) &&
-          close(state.registers[0][0],17.0F) &&
-          close(state.registers[0][2],17.0F) &&
-          close(state.registers[0][1],15.0F),
+          close(state.registers[4][0],17.0F) &&
+          close(state.registers[4][2],17.0F) &&
+          close(state.registers[4][1],15.0F),
           "ADDs_PREV reads ps and honors sparse scalar mask");
 
     scalar.scalar_opcode = XenosScalarAluOpcode::Muls;
@@ -70,7 +71,7 @@ int main() {
     check(XenosShaderProgram::execute(retain,state,0U,1U),
           "shader executor executes RETAIN_PREV");
     check(close(state.previous_scalar,before) &&
-          close(state.registers[0][2],before),
+          close(state.registers[4][2],before),
           "RETAIN_PREV writes ps without modifying ps");
 
     scalar.scalar_component_a = 4U;
