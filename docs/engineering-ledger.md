@@ -78,3 +78,13 @@ Nenhum opcode escalar é declarado implementado neste registro.
 - Versão: **v1.0.41b**.
 
 A contagem formal não apaga código parcial existente. Da mesma forma, código parcial, build e testes unitários não são promovidos artificialmente a compatibilidade comercial.
+
+
+## Auditoria de limpeza e correção de teste órfão (09/12/2026)
+
+- Snapshot da árvore `main`: 171 arquivos versionados, incluindo 68 arquivos `.cpp` em `tests/` e 3 arquivos em `src/`. Esses números descrevem a árvore, não a quantidade de componentes úteis ou funcionalidades concluídas.
+- A comparação entre os 68 testes e os registros do `CMakeLists.txt` encontrou um teste existente não incluído no CTest: `tests/slot_navigation_tests.cpp`. O teste cobre movimentação esquerda/direita/cima/baixo nos dez slots e limites inválidos.
+- Correção: registrado `onix360_slot_navigation_tests` no CMake/CTest, sem criar outro teste e sem remover código. Commit: `ea70a641daa9866ca0e3e6f9d9863efea42a7f63`.
+- A execução CI `48378335660` corresponde ao commit anterior `d48cb0bebef16849ca5e59e575d0ec0ec6c474e8`; Ubuntu concluiu build/teste com sucesso, Windows ainda estava em andamento na consulta. Essa CI não valida a correção do teste órfão, pois foi iniciada antes do commit acima.
+- Auditoria do microcódigo: `translate_scalar_alu()` existe e possui teste direto, mas a busca no arquivo não encontrou chamada pelo pipeline de tradução principal. Portanto, permanece classificada como função isolada/não integrada; não deve ser tratada como tradução escalar nativa executável pelo caminho normal.
+- Nenhum arquivo foi apagado nesta etapa. Não há base suficiente para classificar arquivos inteiros como inúteis apenas pela árvore ou por ausência de referência textual simples. Próxima limpeza deve usar análise de referências cruzadas e dependências por componente, seguida de build e CTest em Windows e Linux.
