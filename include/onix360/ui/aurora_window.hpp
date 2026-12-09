@@ -42,7 +42,7 @@
 #include "onix360/machine/game_session.hpp"
 
 namespace onix360::ui {
-class PCSX2Window {
+class Onix360Window {
 public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
@@ -62,7 +62,7 @@ public:
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = L"Onix360PCSX2Window";
+  wc.lpszClassName = L"Onix360Onix360Window";
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
   constexpr WORD kOnix360ApplicationIcon = 101;
   wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(kOnix360ApplicationIcon));
@@ -411,10 +411,10 @@ private:
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 10;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-  PCSX2Window* self = reinterpret_cast<PCSX2Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
    auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
-   self = static_cast<PCSX2Window*>(cs->lpCreateParams);
+   self = static_cast<Onix360Window*>(cs->lpCreateParams);
    SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   }
   if (!self) return DefWindowProcW(h, m, w, l);
