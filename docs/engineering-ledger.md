@@ -98,3 +98,12 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Não foi comprovada duplicação de arquivos ou classes entre os subsistemas examinados. Nenhum arquivo de produção foi removido, pois não há prova segura de que os candidatos não atendam a requisitos existentes.
 - A função `translate_scalar_alu()` continua marcada como código experimental isolado: é exercitada diretamente pelo teste, mas não foi localizada no fluxo principal. Não foi removida nem declarada integrada.
 - CI `48379151753` para o commit `ea70a641`: build e testes concluídos com sucesso em Windows e Ubuntu. CI `48379203715` para `f0a12571`: build e testes concluídos com sucesso nos dois sistemas; workflow ainda estava finalizando etapas posteriores. CI `48379527394` para o commit atual `837a81d5`: Ubuntu concluiu build/testes; Windows ainda estava no build na última consulta.
+
+
+## Limpeza de nomenclatura legada da janela (09/12/2026)
+
+- A classe principal da janela estava nomeada `PCSX2Window`, apesar de pertencer ao Onix360. A referência em `src/main.cpp` confirmava que não era código morto; era nomenclatura herdada e enganosa.
+- Renomeada para `Onix360Window` em `include/onix360/ui/aurora_window.hpp` (commit `483acee21162132fa31d2e4c2e5822afdadbff35`) e atualizada a instanciação em `src/main.cpp` (commit `e0959fde0b4ba1bf065d7f1f3679e6948b455c86`). A releitura dos dois arquivos confirmou o novo símbolo e ausência do antigo nesses pontos.
+- Nenhum método ou comportamento da janela foi alterado; não houve remoção de código.
+- CI do header rename `48380783842` e do update de main `48380869099` estavam pendentes na consulta; não declarar a alteração compilada/testada até ambos concluírem.
+- A pesquisa de módulos GPU também identificou `XenosTexture` e `XenosVertexPipeline` como código sem integração de alto nível demonstrada; foram preservados por serem capacidades centrais necessárias, não lixo descartável.
