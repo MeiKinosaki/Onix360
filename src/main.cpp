@@ -59,7 +59,7 @@ int run_application(std::filesystem::path executable) {
               << "Status: limited PowerPC interpreter; not a complete Xenon CPU.\n";
     if (result != onix360::cpu::StepResult::Executed || thread.gpr[3] != 1) return 2;
 #if defined(_WIN32)
-    onix360::ui::PCSX2Window desktop;
+    onix360::ui::Onix360Window desktop;
     return desktop.run(GetModuleHandleW(nullptr), SW_SHOW, directories.roms());
 #else
     return 0;
