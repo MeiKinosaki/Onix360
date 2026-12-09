@@ -40,6 +40,7 @@ public:
         XenosScalarAluOpcode scalar_opcode{XenosScalarAluOpcode::Adds};
         std::uint8_t scalar_destination{}, scalar_source_a{}, scalar_source_b{};
         std::uint8_t scalar_component_a{3U}, scalar_component_b{3U};
+        bool scalar_negate_a{false};
         std::uint8_t scalar_write_mask{0x0F};
         bool scalar_predicate{true}, scalar_clamp{false};
     };
@@ -374,7 +375,9 @@ public:
                 auto scalar_destination=state.registers[ins.scalar_destination];
                 if(!XenosScalarAlu::execute(
                     ins.scalar_opcode,
-                    state.registers[ins.scalar_source_a][ins.scalar_component_a],
+                    ins.scalar_negate_a
+                        ? -state.registers[ins.scalar_source_a][ins.scalar_component_a]
+                        : state.registers[ins.scalar_source_a][ins.scalar_component_a],
                     state.registers[ins.scalar_source_b][ins.scalar_component_b],
                     ins.scalar_predicate,ins.scalar_clamp,ins.scalar_write_mask,
                     scalar_destination,state.previous_scalar))
