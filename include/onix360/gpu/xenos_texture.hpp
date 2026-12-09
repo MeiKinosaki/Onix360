@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include "onix360/gpu/xenos_half_float.hpp"
 
 namespace onix360::gpu {
 
@@ -142,15 +143,7 @@ public:
     }
 private:
     [[nodiscard]] static float half_to_float(std::uint16_t h) noexcept {
-        const std::uint32_t sign=static_cast<std::uint32_t>(h&0x8000U)<<16U;
-        std::uint32_t exp=(h>>10U)&0x1FU, mant=h&0x3FFU, bits{};
-        if(exp==0U){
-            if(mant==0U)bits=sign;
-            else {int e=-14;while((mant&0x400U)==0U){mant<<=1U;--e;}
-                mant&=0x3FFU;bits=sign|(static_cast<std::uint32_t>(e+127)<<23U)|(mant<<13U);}
-        } else if(exp==31U) bits=sign|0x7F800000U|(mant<<13U);
-        else bits=sign|((exp+112U)<<23U)|(mant<<13U);
-        return std::bit_cast<float>(bits);
+        return detail::half_to_float(h);
     }
     [[nodiscard]] bool read_pixel(const Level& l,std::uint32_t x,std::uint32_t y,
                                   std::array<float,4>& out) const noexcept {
