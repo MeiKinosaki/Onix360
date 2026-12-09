@@ -20,13 +20,37 @@ class XenosScalarAlu {
 public:
     using Register = std::array<float, 4>;
 
+    [[nodiscard]] static constexpr bool is_supported_opcode(
+        XenosScalarAluOpcode opcode) noexcept {
+        switch (opcode) {
+        case XenosScalarAluOpcode::Adds:
+        case XenosScalarAluOpcode::AddsPrev:
+        case XenosScalarAluOpcode::Muls:
+        case XenosScalarAluOpcode::MulsPrev:
+        case XenosScalarAluOpcode::Seqs:
+        case XenosScalarAluOpcode::Sgts:
+        case XenosScalarAluOpcode::Sges:
+        case XenosScalarAluOpcode::Snes:
+        case XenosScalarAluOpcode::Frcs:
+        case XenosScalarAluOpcode::Truncs:
+        case XenosScalarAluOpcode::Floors:
+        case XenosScalarAluOpcode::Subs:
+        case XenosScalarAluOpcode::SubsPrev:
+        case XenosScalarAluOpcode::RetainPrev:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     // A false predicate suppresses both the destination write and the update
     // of ps. Scalar results are replicated to every enabled destination lane.
     [[nodiscard]] static bool execute(
         XenosScalarAluOpcode opcode, float a, float b, bool predicate,
         bool clamp, std::uint8_t write_mask, Register& destination,
         float& previous) noexcept {
-        if ((write_mask & 0xF0U) != 0U) return false;
+        if ((write_mask & 0xF0U) != 0U || !is_supported_opcode(opcode))
+            return false;
         if (!predicate) return true;
 
         float result{};
