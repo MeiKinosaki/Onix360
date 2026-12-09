@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include "onix360/gpu/xenos_scalar_alu.hpp"
 #include <span>
 #include "onix360/gpu/xenos_texture.hpp"
 
@@ -31,6 +33,15 @@ public:
         std::array<std::uint8_t,4> swizzle_c{0,1,2,3};
         bool negate_a{false}, negate_b{false}, saturate{false};
         std::uint8_t write_mask{0x0F};
+        // Optional co-issued scalar ALU operation. Operand register/component
+        // resolution is explicit in the IR; native decoding must populate it
+        // only for operand forms it has fully resolved.
+        bool has_scalar_alu{false};
+        XenosScalarAluOpcode scalar_opcode{XenosScalarAluOpcode::Adds};
+        std::uint8_t scalar_source_a{}, scalar_source_b{};
+        std::uint8_t scalar_component_a{3U}, scalar_component_b{3U};
+        std::uint8_t scalar_write_mask{0x0F};
+        bool scalar_predicate{true}, scalar_clamp{false};
     };
     enum class FlowOpcode : std::uint8_t {
         Alu, BranchZero, BranchNonZero, BranchBoolFalse, BranchBoolTrue,
@@ -64,6 +75,8 @@ public:
         std::array<XenosTexture::Sampler,16> samplers{};
         std::uint32_t instruction_pointer{0};
         std::uint32_t instruction_budget{4096};
+        // Xenos previous-scalar (ps) register starts at the LIT sentinel.
+        float previous_scalar{-std::numeric_limits<float>::max()};
         Vec4 exported_color{};
         bool has_color_export{false};
         bool fragment_killed{false};
@@ -269,6 +282,13 @@ public:
                ins.source_b>=state.registers.size()||
                ins.source_c>=state.registers.size()||
                (ins.write_mask&0xF0U)!=0U)return false;
+            if(ins.has_scalar_alu &&
+               (ins.scalar_source_a>=state.registers.size()||
+                ins.scalar_source_b>=state.registers.size()||
+                ins.scalar_component_a>=4U||ins.scalar_component_b>=4U||
+                (ins.scalar_write_mask&0xF0U)!=0U||
+                !XenosScalarAlu::is_supported_opcode(ins.scalar_opcode)))
+                return false;
             Vec4 a{},b{},c{},result{};
             for(std::size_t i=0;i<4U;++i){
                 if(ins.swizzle[i]>=4U)return false;
@@ -279,8 +299,11 @@ public:
                 if(ins.negate_a)a[i]=-a[i];
                 if(ins.negate_b)b[i]=-b[i];
             }
+            bool write_vector_result=true;
             switch(ins.opcode){
-            case Opcode::Nop:continue;
+            case Opcode::Nop:
+                write_vector_result=false;
+                break;
             case Opcode::LoadConstant:
                 if(ins.constant_index>=state.constants.size())return false;
                 result=state.constants[ins.constant_index];
@@ -325,7 +348,8 @@ public:
             case Opcode::ExportColor:
                 state.exported_color=a;
                 state.has_color_export=true;
-                continue;
+                write_vector_result=false;
+                break;
             case Opcode::KillEqual:
                 state.fragment_killed=false;
                 for(int i=0;i<4;++i)state.fragment_killed|=
@@ -345,8 +369,22 @@ public:
             }
             for(float value:result)if(!std::isfinite(value))return false;
             if(ins.saturate)for(float& value:result)value=std::clamp(value,0.0F,1.0F);
-            for(std::size_t i=0;i<4U;++i)
-                if((ins.write_mask&(1U<<i))!=0U)state.registers[ins.destination][i]=result[i];
+            if(ins.has_scalar_alu){
+                auto scalar_destination=state.registers[ins.destination];
+                if(!XenosScalarAlu::execute(
+                    ins.scalar_opcode,
+                    state.registers[ins.scalar_source_a][ins.scalar_component_a],
+                    state.registers[ins.scalar_source_b][ins.scalar_component_b],
+                    ins.scalar_predicate,ins.scalar_clamp,ins.scalar_write_mask,
+                    scalar_destination,state.previous_scalar))
+                    return false;
+                state.registers[ins.destination]=scalar_destination;
+            }
+            if(write_vector_result){
+                for(std::size_t i=0;i<4U;++i)
+                    if((ins.write_mask&(1U<<i))!=0U)
+                        state.registers[ins.destination][i]=result[i];
+            }
         }
         state.instruction_pointer=pc;
         state.instruction_budget-=count;
