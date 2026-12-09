@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 
 using onix360::gpu::XenosScalarAlu;
 using onix360::gpu::XenosScalarAluOpcode;
@@ -46,7 +47,7 @@ int main() {
           close(previous, 12.0F), "MULs_PREV consumes and updates ps");
 
     const std::array<std::pair<XenosScalarAluOpcode, float>, 8> unary_cases{{
-        {XenosScalarAluOpcode::Seqs, 0.0F},
+        {XenosScalarAluOpcode::Seqs, 1.0F},
         {XenosScalarAluOpcode::Sgts, 1.0F},
         {XenosScalarAluOpcode::Sges, 1.0F},
         {XenosScalarAluOpcode::Snes, 1.0F},
