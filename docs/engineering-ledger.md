@@ -88,3 +88,14 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - A execução CI `48378335660` corresponde ao commit anterior `d48cb0bebef16849ca5e59e575d0ec0ec6c474e8`; Ubuntu concluiu build/teste com sucesso, Windows ainda estava em andamento na consulta. Essa CI não valida a correção do teste órfão, pois foi iniciada antes do commit acima.
 - Auditoria do microcódigo: `translate_scalar_alu()` existe e possui teste direto, mas a busca no arquivo não encontrou chamada pelo pipeline de tradução principal. Portanto, permanece classificada como função isolada/não integrada; não deve ser tratada como tradução escalar nativa executável pelo caminho normal.
 - Nenhum arquivo foi apagado nesta etapa. Não há base suficiente para classificar arquivos inteiros como inúteis apenas pela árvore ou por ausência de referência textual simples. Próxima limpeza deve usar análise de referências cruzadas e dependências por componente, seguida de build e CTest em Windows e Linux.
+
+
+## Auditoria de referências cruzadas — etapa 2 (09/12/2026)
+
+- Revisada a árvore de headers e as relações diretas de `#include` dos subsistemas GPU, CPU, kernel, memória, storage, XEX, áudio, input, UI, state e machine.
+- Não foi identificado, nessa amostra de dependências, header de subsistema que possa ser declarado descartável com segurança. Headers aparentemente sem uso direto possuem dependências transitivas ou pontos de entrada por UI, sessão, testes ou factory.
+- Revisão CMake após a correção anterior: os 68 arquivos de teste em `tests/*.cpp` possuem alvo `add_executable` e registro `add_test`; não restou teste órfão no inventário atual.
+- Os três arquivos em `src/*.cpp` estão listados no build principal. Os utilitários `tools/onix360_test_runner.cpp` e `tools/onix360_xex_probe.cpp` possuem alvos próprios; não são duplicações do executável principal.
+- Nenhum arquivo de produção foi removido: a análise estática disponível não provou código morto ou duplicado que pudesse ser apagado sem risco. Remover componentes apenas por não aparecerem como include direto seria incorreto.
+- A função `translate_scalar_alu()` continua marcada como código experimental isolado: é exercitada diretamente pelo teste, mas não foi localizada no fluxo principal. Não foi removida nem declarada integrada.
+- CI do commit `ea70a641daa9866ca0e3e6f9d9863efea42a7f63`: Ubuntu concluiu com sucesso; Windows ainda executava build na última consulta. CI do commit seguinte `f0a1257154aa2c1c4c7447520ab92ff1a95b4bd6` estava em build nos dois sistemas. Aguardando conclusão para validar o estado final.
