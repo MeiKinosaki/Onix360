@@ -703,6 +703,50 @@ public:
     // Translate the well-defined vector ALU subset to the software IR.
     // Scalar side effects, constant-bank addressing, relative addressing and
     // predication are rejected rather than silently approximated.
+    // Translate only scalar opcodes whose native src3 temporary operand is
+    // fully resolvable without constant-bank or relative addressing. The
+    // scalar ISA's two-operand forms use an additional encoded temp selector
+    // and constant-bank source, so they remain rejected by this entry point.
+    [[nodiscard]] static bool translate_scalar_alu(
+        const XenosNativeAlu& native,
+        XenosShaderProgram::Instruction& output) noexcept {
+        using Scalar = XenosScalarAluOpcode;
+        if (native.scalar_destination_relative || native.predicated ||
+            native.export_data || native.scalar_write_mask == 0U ||
+            native.scalar_destination >= 128U ||
+            !native.source3_temporary || native.source3 >= 128U)
+            return false;
+        const auto opcode = static_cast<Scalar>(native.scalar_opcode);
+        switch (opcode) {
+        case Scalar::AddsPrev:
+        case Scalar::MulsPrev:
+        case Scalar::Seqs:
+        case Scalar::Sgts:
+        case Scalar::Sges:
+        case Scalar::Snes:
+        case Scalar::Frcs:
+        case Scalar::Truncs:
+        case Scalar::Floors:
+        case Scalar::RetainPrev:
+            break;
+        default:
+            return false;
+        }
+        XenosShaderProgram::Instruction ir{};
+        ir.opcode = XenosShaderProgram::Opcode::Nop;
+        ir.has_scalar_alu = true;
+        ir.scalar_opcode = opcode;
+        ir.scalar_destination = native.scalar_destination;
+        ir.scalar_source_a = native.source3;
+        ir.scalar_component_a = static_cast<std::uint8_t>(
+            ((native.source3_swizzle >> 6U) + 3U) & 3U);
+        ir.scalar_negate_a = native.source3_negate;
+        ir.scalar_write_mask = native.scalar_write_mask;
+        ir.scalar_clamp = native.scalar_clamp;
+        output = ir;
+        return true;
+    }
+
     [[nodiscard]] static bool translate_vector_alu(
         const XenosNativeAlu& native,
         XenosShaderProgram::Instruction& output) noexcept {
