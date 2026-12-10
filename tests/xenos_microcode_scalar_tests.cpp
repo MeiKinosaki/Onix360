@@ -54,5 +54,56 @@ int main() {
     invalid.predicated = true;
     check(!XenosMicrocodeFetchDecoder::translate_scalar_alu(invalid, ir),
           "rejects unresolved native predicate");
+
+    // Exercise the same complete-slot translator used by the live command
+    // processor entry point, not only the isolated scalar helper.
+    const std::array<std::uint32_t,3> scalar_slot{
+        (6U<<8U)|(0x05U<<20U)|
+            (static_cast<std::uint32_t>(XenosScalarAluOpcode::Sgts)<<26U),
+        0xC0U|(1U<<24U),
+        9U|(1U<<29U)
+    };
+    std::vector<XenosShaderProgram::Instruction> slot_program;
+    check(XenosMicrocodeFetchDecoder::translate_alu_stream(
+              scalar_slot,slot_program)&&slot_program.size()==1U&&
+              slot_program[0].has_scalar_alu,
+          "complete ALU stream translates scalar-only slot");
+    XenosShaderProgram::State slot_state{};
+    slot_state.registers[9][2]=-4.0F;
+    check(slot_program.size()==1U&&XenosShaderProgram::execute(
+              slot_program,slot_state,0U,1U)&&
+              slot_state.registers[6][0]==1.0F&&
+              slot_state.registers[6][2]==1.0F,
+          "scalar-only native slot reaches shader executor");
+
+    const std::array<std::uint32_t,3> coissued_slot{
+        (5U)|(6U<<8U)|(0x0FU<<16U)|(0x05U<<20U)|
+            (static_cast<std::uint32_t>(XenosScalarAluOpcode::Sgts)<<26U),
+        0xC0U|(1U<<24U),
+        1U|(2U<<8U)|9U|(0U<<24U)|(1U<<29U)|(1U<<30U)|(1U<<31U)
+    };
+    slot_program.clear();
+    check(XenosMicrocodeFetchDecoder::translate_alu_stream(
+              coissued_slot,slot_program)&&slot_program.size()==1U&&
+              slot_program[0].has_scalar_alu&&
+              slot_program[0].opcode==XenosShaderProgram::Opcode::Add,
+          "complete ALU stream preserves co-issued vector and scalar halves");
+    slot_state=XenosShaderProgram::State{};
+    slot_state.registers[1]={1.0F,2.0F,3.0F,4.0F};
+    slot_state.registers[2]={5.0F,6.0F,7.0F,8.0F};
+    slot_state.registers[9][2]=-4.0F;
+    check(XenosShaderProgram::execute(slot_program,slot_state,0U,1U)&&
+              slot_state.registers[5][0]==6.0F&&
+              slot_state.registers[5][3]==12.0F&&
+              slot_state.registers[6][0]==1.0F&&
+              slot_state.registers[6][2]==1.0F,
+          "shader executor applies both co-issued ALU operations");
+
+    auto unsupported_slot=coissued_slot;
+    unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
+        (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
+    check(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+              unsupported_slot,slot_program),
+          "complete ALU stream rejects unresolved two-operand scalar opcode");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
