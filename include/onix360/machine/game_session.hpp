@@ -442,6 +442,9 @@ private:
         constexpr std::uint32_t exit_thunk_physical = 0x00003000U;
         constexpr std::uint32_t xconfig_stub_physical = 0x00007000U;
         constexpr std::uint32_t event_stub_physical = 0x0000D000U;
+        // Virtual-memory kernel exports share a dedicated guest-executable
+        // trampoline page; each 16-byte slot is independently addressable.
+        constexpr std::uint32_t virtual_memory_stub_physical = 0x0000F000U;
         // KeDelayExecutionThread receives its own executable trampoline page;
         // it must be mapped before the XEX import resolver can patch callers.
         constexpr std::uint32_t delay_execution_stub_physical = 0x0000E000U;
@@ -502,6 +505,22 @@ private:
             result.failure_stage = 18U;
         } else if (!core_.register_guest_xam_input_set_state(0x0000B200U, *ram_)) {
             result.failure_stage = 19U;
+        } else if (core_.address_space.map_page(
+                       virtual_memory_stub_physical, virtual_memory_stub_physical, 7U) !=
+                   memory::MemoryResult::Ok) {
+            result.failure_stage = 20U;
+        } else if (!kernel_runtime_.register_nt_free_virtual_memory_export(
+                       0x007AU, virtual_memory_stub_physical + 0x10U, *ram_,
+                       core_.address_space)) {
+            result.failure_stage = 21U;
+        } else if (!kernel_runtime_.register_nt_protect_virtual_memory_export(
+                       0x007BU, virtual_memory_stub_physical + 0x20U, *ram_,
+                       core_.address_space)) {
+            result.failure_stage = 22U;
+        } else if (!kernel_runtime_.register_nt_query_virtual_memory_export(
+                       0x007CU, virtual_memory_stub_physical + 0x30U, *ram_,
+                       core_.address_space)) {
+            result.failure_stage = 23U;
         }
         if (result.failure_stage != 0U) {
             kernel_runtime_ = kernel::KernelRuntime{};
@@ -512,7 +531,7 @@ private:
             return result;
         }
 
-        result.failure_stage = 20U;
+        result.failure_stage = 28U;
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
@@ -530,7 +549,7 @@ private:
         // payload size. Reject any collision with the kernel heap before
         // allowing guest code or kernel allocations to run.
         if (image_mappings_overlap_kernel_heap(validated->page_mappings())) {
-            result.failure_stage = 21U;
+            result.failure_stage = 31U;
             stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
@@ -540,7 +559,7 @@ private:
         // XEX DefaultStackSize configures the default stack requested by
         // subsequent ExCreateThread calls (r4 == 0). Keep the runtime's
         // conservative 64 KiB fallback when the optional header is absent.
-        result.failure_stage = 22U;
+        result.failure_stage = 26U;
         if (validated->has_default_stack_size() &&
             !kernel_runtime_.set_default_guest_stack_size(
                 validated->default_stack_size())) {
@@ -553,7 +572,7 @@ private:
         // Import-bearing images commit their staged address-space mappings
         // inside load_validated(); images without imports need the explicit
         // validated mapping step here.
-        result.failure_stage = 23U;
+        result.failure_stage = 27U;
         if (image.header.has_import_libraries) {
             // The loader committed import patches and the page table together.
             core_.mmu_enabled = true;
@@ -564,7 +583,7 @@ private:
             return result;
         }
 
-        result.failure_stage = 24U;
+        result.failure_stage = 28U;
         result.launch_result = core_.start_xex(*validated, *ram_);
         if (result.launch_result != LaunchResult::Started) {
             ram_.reset();
@@ -576,7 +595,7 @@ private:
         // The PE stack reserve is the best per-image startup hint exposed
         // by the current validated loader. Map it fully for now; guard-page
         // and reserve-vs-commit semantics remain future kernel work.
-        result.failure_stage = 23U;
+        result.failure_stage = 29U;
         std::uint32_t boot_stack_size = validated->stack_reserve_size();
         if (boot_stack_size < 16U * 1024U ||
             boot_stack_size > 16U * 1024U * 1024U)
@@ -622,7 +641,7 @@ private:
             find_stack_range(0x10000000U, 0x6F000000U);
         // Register the XEX entry context as the initial guest thread with a
         // real mapped stack and a 16-byte aligned r1 before scheduling starts.
-        result.failure_stage = 24U;
+        result.failure_stage = 30U;
         if (!boot_stack_virtual_base ||
             !kernel_runtime_.adopt_current_guest_thread_with_stack(
                 core_.state, boot_stack_size, *boot_stack_virtual_base,
@@ -640,7 +659,7 @@ private:
         // This is a bounded software presentation surface, not a claim that the
         // native Xenos display registers/shaders are fully emulated. Later guest
         // display programming will replace these dimensions with the title mode.
-        result.failure_stage = 25U;
+        result.failure_stage = 31U;
         if (!core_.gpu.configure_framebuffer(kBootstrapFramebufferWidth,
                                              kBootstrapFramebufferHeight)) {
             stop();
