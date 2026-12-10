@@ -60,7 +60,7 @@ int main() {
     const std::array<std::uint32_t,3> scalar_slot{
         (6U<<8U)|(0x05U<<20U)|
             (static_cast<std::uint32_t>(XenosScalarAluOpcode::Sgts)<<26U),
-        0x00E4E4C0U|(1U<<24U),
+        0xC0U|(1U<<24U),
         9U|(1U<<29U)
     };
     std::vector<XenosShaderProgram::Instruction> slot_program;
@@ -79,7 +79,7 @@ int main() {
     const std::array<std::uint32_t,3> coissued_slot{
         (5U)|(6U<<8U)|(0x0FU<<16U)|(0x05U<<20U)|
             (static_cast<std::uint32_t>(XenosScalarAluOpcode::Sgts)<<26U),
-        0xC0U|(1U<<24U),
+        0x00E4E4C0U|(1U<<24U),
         (1U<<16U)|(2U<<8U)|9U|(0U<<24U)|(1U<<29U)|(1U<<30U)|(1U<<31U)
     };
     slot_program.clear();
