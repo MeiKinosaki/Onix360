@@ -130,3 +130,14 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Releitura dos arquivos confirmou que o command processor encaminha para a função canônica e que os 20 asserts estão no teste existente.
 - CI dos três commits estava pendente/em andamento na última consulta (runs `48475193871`, `48475240286`, `48475318190`). Portanto, a mudança ainda não está declarada compilada/testada.
 - Não houve alteração de decodificação de formatos nem de layout binário. A versão do projeto permanece inalterada.
+
+
+## Consolidação da conversão endian Xenos no command processor (10/12/2026)
+
+- O helper compartilhado `include/onix360/gpu/xenos_endian.hpp` agora é usado pelos três caminhos identificados: fetch de vértices, leitura de memória em `WAIT_REG_MEM` e decodificação de índices DMA em `DRAW_INDX_2` (índices de 16 e 32 bits).
+- Foram removidos do command processor os dois switches e a lambda duplicados. Os caminhos agora verificam o retorno do helper; erro de modo resulta em falha explícita, sem aceitar silenciosamente conversão inválida.
+- Adicionados cinco `static_assert` no teste existente `tests/xenos_command_processor_tests.cpp`, cobrindo modos 0, 1, 2, 3 e rejeição do modo 4. Nenhum novo arquivo de teste foi criado.
+- Commits: integração no command processor `8e1466e910eaa74545bd641305799cd12c1b084f`; cobertura compile-time `af4bd69265abc160c4ef76107f1fcce72b6d968e`.
+- Releitura pós-commit confirmou o include compartilhado, três pontos de uso no command processor e ausência dos switches/lambda duplicados; os asserts estão no teste já registrado no CMake.
+- Status de compilação e execução: aguardando a CI disparada para os commits acima. Não declarar validado até Windows e Ubuntu concluírem build e testes.
+- Escopo: deduplicação da transformação endian e cobertura compile-time. Não comprova, por si só, precisão completa do subsistema GPU nem compatibilidade com jogos comerciais.
