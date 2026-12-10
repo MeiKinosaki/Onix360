@@ -80,7 +80,7 @@ int main() {
         (5U)|(6U<<8U)|(0x0FU<<16U)|(0x05U<<20U)|
             (static_cast<std::uint32_t>(XenosScalarAluOpcode::Sgts)<<26U),
         0xC0U|(1U<<24U),
-        1U|(2U<<8U)|9U|(0U<<24U)|(1U<<29U)|(1U<<30U)|(1U<<31U)
+        (1U<<16U)|(2U<<8U)|9U|(0U<<24U)|(1U<<29U)|(1U<<30U)|(1U<<31U)
     };
     slot_program.clear();
     check(XenosMicrocodeFetchDecoder::translate_alu_stream(
