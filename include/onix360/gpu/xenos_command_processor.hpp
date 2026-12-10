@@ -123,11 +123,10 @@ public:
         vertex_program_enabled_=false;
         vertex_state_=XenosShaderProgram::State{};
     }
-    // End-to-end entry point for the currently supported native Xenos
-    // vector-ALU subset: decode 96-bit guest ALU slots, translate them to the
-    // software IR, then install that program into the live vertex stage.
-    // Native control-flow, scalar ALU and unsupported operand modes remain
-    // rejected by the microcode translator rather than approximated.
+    // End-to-end entry point for the supported native Xenos ALU subset:
+    // decode 96-bit guest slots, preserve co-issued vector/scalar operations,
+    // translate them to software IR and install the live vertex stage.
+    // Native control-flow and unresolved scalar operand modes remain rejected.
     [[nodiscard]] bool load_native_vertex_alu_program(
         std::span<const std::uint32_t> native_alu_dwords,
         const XenosShaderProgram::State& initial_state,
@@ -135,7 +134,7 @@ public:
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
         std::vector<XenosShaderProgram::Instruction> translated;
-        if(!XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
+        if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
             native_alu_dwords,translated)) return false;
         return set_vertex_program(translated,initial_state,position_input,
             color_input,texcoord_input,position_output,color_output,
