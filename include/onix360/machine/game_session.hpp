@@ -510,15 +510,15 @@ private:
                    memory::MemoryResult::Ok) {
             result.failure_stage = 20U;
         } else if (!kernel_runtime_.register_nt_free_virtual_memory_export(
-                       0x007AU, virtual_memory_stub_physical + 0x10U, *ram_,
+                       0x00DCU, virtual_memory_stub_physical + 0x10U, *ram_,
                        core_.address_space)) {
             result.failure_stage = 21U;
         } else if (!kernel_runtime_.register_nt_protect_virtual_memory_export(
-                       0x007BU, virtual_memory_stub_physical + 0x20U, *ram_,
+                       0x00E1U, virtual_memory_stub_physical + 0x20U, *ram_,
                        core_.address_space)) {
             result.failure_stage = 22U;
         } else if (!kernel_runtime_.register_nt_query_virtual_memory_export(
-                       0x007CU, virtual_memory_stub_physical + 0x30U, *ram_,
+                       0x00EEU, virtual_memory_stub_physical + 0x30U, *ram_,
                        core_.address_space)) {
             result.failure_stage = 23U;
         }
