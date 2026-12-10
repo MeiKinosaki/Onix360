@@ -4,6 +4,27 @@
 #include <array>
 #include <bit>
 
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float32x1) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float32x2) == 8U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float32x3) == 12U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float32x4) == 16U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float16x2) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float16x4) == 8U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UNorm8x4) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SNorm8x4) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SNorm16x2) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UNorm16x2) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SNorm16x4) == 8U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UNorm16x4) == 8U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UInt32x1) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UInt32x2) == 8U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UInt32x4) == 16U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SInt32x1) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SInt32x2) == 8U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SInt32x4) == 16U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UNorm10_10_10_2) == 4U);
+static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SNorm10_10_10_2) == 4U);
+
 int main() {
     using namespace onix360::gpu;
     int failures = 0;
