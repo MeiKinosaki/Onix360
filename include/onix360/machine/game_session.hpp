@@ -531,7 +531,7 @@ private:
             return result;
         }
 
-        result.failure_stage = 28U;
+        result.failure_stage = 24U;
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
@@ -549,7 +549,7 @@ private:
         // payload size. Reject any collision with the kernel heap before
         // allowing guest code or kernel allocations to run.
         if (image_mappings_overlap_kernel_heap(validated->page_mappings())) {
-            result.failure_stage = 31U;
+            result.failure_stage = 25U;
             stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
