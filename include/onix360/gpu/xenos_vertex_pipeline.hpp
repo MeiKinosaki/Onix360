@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 #include "onix360/gpu/xenos_half_float.hpp"
+#include "onix360/gpu/xenos_endian.hpp"
 
 namespace onix360::gpu {
 
@@ -495,21 +496,9 @@ private:
             std::uint32_t word = 0;
             const auto aligned = static_cast<std::uint32_t>(current & ~3ULL);
             if (!reader(context, aligned, word)) return false;
-            switch (endian) {
-                case 0U: break;
-                case 1U:
-                    word = ((word & 0x00FF00FFU) << 8U) |
-                           ((word & 0xFF00FF00U) >> 8U);
-                    break;
-                case 2U:
-                    word = ((word & 0x000000FFU) << 24U) |
-                           ((word & 0x0000FF00U) << 8U) |
-                           ((word & 0x00FF0000U) >> 8U) |
-                           ((word & 0xFF000000U) >> 24U);
-                    break;
-                case 3U: word = (word << 16U) | (word >> 16U); break;
-                default: return false;
-            }
+            std::uint32_t transformed = 0U;
+            if (!apply_xenos_endian(word, endian, transformed)) return false;
+            word = transformed;
             const auto shift = 24U - static_cast<unsigned>(current & 3ULL) * 8U;
             bytes[i] = static_cast<std::uint8_t>(word >> shift);
         }
