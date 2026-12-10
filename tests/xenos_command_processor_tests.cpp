@@ -3,6 +3,31 @@
 #include <iostream>
 #include <array>
 #include <bit>
+static_assert([] {
+    std::uint32_t output = 0U;
+    return onix360::gpu::apply_xenos_endian(0x11223344U, 0U, output) &&
+           output == 0x11223344U;
+}());
+static_assert([] {
+    std::uint32_t output = 0U;
+    return onix360::gpu::apply_xenos_endian(0x11223344U, 1U, output) &&
+           output == 0x22114433U;
+}());
+static_assert([] {
+    std::uint32_t output = 0U;
+    return onix360::gpu::apply_xenos_endian(0x11223344U, 2U, output) &&
+           output == 0x44332211U;
+}());
+static_assert([] {
+    std::uint32_t output = 0U;
+    return onix360::gpu::apply_xenos_endian(0x11223344U, 3U, output) &&
+           output == 0x33441122U;
+}());
+static_assert([] {
+    std::uint32_t output = 0U;
+    return !onix360::gpu::apply_xenos_endian(0x11223344U, 4U, output);
+}());
+
 
 static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float32x1) == 4U);
 static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::Float32x2) == 8U);
