@@ -119,3 +119,14 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Releitura pós-commit confirmou que ambos os módulos agora chamam `detail::half_to_float` e não contêm mais os corpos duplicados.
 - CI dos commits de helper/textura/vértices: runs `48381612990`, `48381706650` e `48388951548` concluídos com sucesso em Windows e Ubuntu. Para o commit do novo teste `9ae0c5c`, Ubuntu passou e Windows ainda estava em andamento; CI do registro CMake `17f6550` estava na fila na última consulta. Portanto, o novo teste ainda não está declarado validado nos dois sistemas.
 - Escopo: deduplicação e correção numérica local. Não implica integração do pipeline de vértices/texturas ao renderer nem compatibilidade de jogos.
+
+
+## Deduplicação do tamanho dos formatos de vértice Xenos (10/12/2026)
+
+- Auditoria identificou dois switches independentes que mapeavam `VertexElementFormat` para tamanho em bytes: `XenosVertexPipeline::element_size` e `XenosCommandProcessor::vertex_element_byte_size`.
+- Criada a função canônica `onix360::gpu::vertex_element_byte_size` no cabeçalho `xenos_vertex_pipeline.hpp`. A validação do layout usa essa função via wrapper interno e o command processor também encaminha para ela; as duas tabelas duplicadas foram removidas.
+- Adicionados 20 `static_assert` em `tests/xenos_command_processor_tests.cpp`, cobrindo todos os 20 formatos, sem criar arquivo de teste adicional.
+- Commits: função compartilhada `36d754b7623cfe071723453f467768f47984e95a`; command processor `bb66c0f21fb137a71bfd23e16cc655569fc6b3c4`; asserts `0586dc64eecca09f865b8208a50b276cfc5099f1`.
+- Releitura dos arquivos confirmou que o command processor encaminha para a função canônica e que os 20 asserts estão no teste existente.
+- CI dos três commits estava pendente/em andamento na última consulta (runs `48475193871`, `48475240286`, `48475318190`). Portanto, a mudança ainda não está declarada compilada/testada.
+- Não houve alteração de decodificação de formatos nem de layout binário. A versão do projeto permanece inalterada.
