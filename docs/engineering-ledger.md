@@ -141,3 +141,16 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Releitura pós-commit confirmou o include compartilhado, três pontos de uso no command processor e ausência dos switches/lambda duplicados; os asserts estão no teste já registrado no CMake.
 - Status de compilação e execução: aguardando a CI disparada para os commits acima. Não declarar validado até Windows e Ubuntu concluírem build e testes.
 - Escopo: deduplicação da transformação endian e cobertura compile-time. Não comprova, por si só, precisão completa do subsistema GPU nem compatibilidade com jogos comerciais.
+
+
+## Integração da ALU escalar no fluxo de tradução de slots Xenos (10/12/2026)
+
+- Auditoria confirmou que `translate_scalar_alu()` e o executor escalar já existiam, mas só eram exercitados diretamente pelo teste unitário; o tradutor de fluxo e a entrada do command processor usavam exclusivamente a tradução vetorial.
+- Adicionado `XenosMicrocodeFetchDecoder::translate_alu_stream()`: percorre slots nativos de 96 bits, traduz a metade vetorial quando presente, traduz a metade escalar quando presente e preserva ambas no mesmo `XenosShaderProgram::Instruction` para operações co-emitidas.
+- O caminho escalar permanece deliberadamente limitado aos opcodes/operandos que `translate_scalar_alu()` já resolve sem constantes, predicação ou endereçamento relativo. Slots escalares não suportados são rejeitados; não são descartados silenciosamente. Controle de fluxo nativo continua fora do escopo.
+- `XenosCommandProcessor::load_native_vertex_alu_program()` foi ligado ao tradutor completo `translate_alu_stream()`, substituindo a chamada anterior ao tradutor exclusivamente vetorial.
+- O teste existente `tests/xenos_microcode_scalar_tests.cpp` agora cobre tradução de slot escalar completo, execução no shader IR, co-emissão vetorial+escalar e rejeição de opcode escalar de dois operandos ainda não resolvido. Não foi criado arquivo de teste redundante.
+- Commits: tradutor `d0d5e74c8d238fd3d1e7db6512f4447a668e6706`; ligação ao command processor `9c1ed774e42c9f31f1e967e9c020f58acc36dca8`; testes `e3d3889b66828764afbdc696d614819d197c98f9`.
+- Releitura confirmou a presença do tradutor completo e que a entrada `load_native_vertex_alu_program()` o utiliza. A execução de shader IR já existente aplica a operação escalar e a vetorial no mesmo passo.
+- CI dos três commits ainda estava em andamento na consulta: runs `48509690572`, `48509726275` e `48509755295`; Ubuntu estava em build/configure e Windows ainda em configure/fila. Portanto, build/teste desta integração ainda não estão validados.
+- Escopo não inclui tradução de todos os opcodes escalares, resolução de constant banks, predicação nativa, endereçamento relativo, exports, controle de fluxo completo, pixel shader nativo nem compatibilidade de jogos. Não aceitar critério amplo de GPU com base nesta etapa.
