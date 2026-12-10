@@ -684,6 +684,57 @@ public:
         output=std::move(translated);return true;
     }
 
+    // Translate complete 96-bit ALU slots, preserving co-issued vector and
+    // scalar operations in one IR instruction. Unsupported scalar operand
+    // forms are rejected; the supported scalar subset is never silently dropped.
+    [[nodiscard]] static bool translate_alu_stream(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosShaderProgram::Instruction>& output) {
+        if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>65536U)
+            return false;
+        std::vector<XenosShaderProgram::Instruction> translated;
+        translated.reserve(dwords.size()/3U);
+        for(std::size_t i=0;i<dwords.size();i+=3U){
+            XenosNativeAlu native{};
+            if(!decode_alu({dwords[i],dwords[i+1U],dwords[i+2U]},native))
+                return false;
+            const bool has_vector=native.vector_write_mask!=0U;
+            const bool has_scalar=native.scalar_write_mask!=0U;
+            if(!has_vector&&!has_scalar)return false;
+
+            XenosShaderProgram::Instruction instruction{};
+            if(has_vector){
+                auto vector_native=native;
+                // Translate the vector half independently, then attach the
+                // scalar half below when both are issued in this native slot.
+                vector_native.scalar_write_mask=0U;
+                if(!translate_vector_alu(vector_native,instruction))return false;
+            }
+            if(has_scalar){
+                XenosShaderProgram::Instruction scalar{};
+                if(!translate_scalar_alu(native,scalar))return false;
+                if(has_vector){
+                    instruction.has_scalar_alu=scalar.has_scalar_alu;
+                    instruction.scalar_opcode=scalar.scalar_opcode;
+                    instruction.scalar_destination=scalar.scalar_destination;
+                    instruction.scalar_source_a=scalar.scalar_source_a;
+                    instruction.scalar_source_b=scalar.scalar_source_b;
+                    instruction.scalar_component_a=scalar.scalar_component_a;
+                    instruction.scalar_component_b=scalar.scalar_component_b;
+                    instruction.scalar_negate_a=scalar.scalar_negate_a;
+                    instruction.scalar_write_mask=scalar.scalar_write_mask;
+                    instruction.scalar_predicate=scalar.scalar_predicate;
+                    instruction.scalar_clamp=scalar.scalar_clamp;
+                }else{
+                    instruction=scalar;
+                }
+            }
+            translated.push_back(instruction);
+        }
+        output=std::move(translated);
+        return true;
+    }
+
     [[nodiscard]] static bool translate_fetch_stream(
         std::span<const std::uint32_t> dwords,
         std::vector<XenosShaderProgram::Instruction>& output) {
