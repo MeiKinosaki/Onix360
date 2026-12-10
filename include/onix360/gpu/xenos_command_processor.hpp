@@ -511,29 +511,7 @@ public:
     }
     [[nodiscard]] static constexpr std::uint32_t vertex_element_byte_size(
         VertexElementFormat format) noexcept {
-        switch (format) {
-            case VertexElementFormat::Float32x1:
-            case VertexElementFormat::UInt32x1:
-            case VertexElementFormat::SInt32x1:
-            case VertexElementFormat::Float16x2:
-            case VertexElementFormat::UNorm8x4:
-            case VertexElementFormat::SNorm8x4:
-            case VertexElementFormat::SNorm16x2:
-            case VertexElementFormat::UNorm16x2:
-            case VertexElementFormat::UNorm10_10_10_2:
-            case VertexElementFormat::SNorm10_10_10_2: return 4U;
-            case VertexElementFormat::Float32x2:
-            case VertexElementFormat::UInt32x2:
-            case VertexElementFormat::SInt32x2:
-            case VertexElementFormat::Float16x4:
-            case VertexElementFormat::SNorm16x4:
-            case VertexElementFormat::UNorm16x4: return 8U;
-            case VertexElementFormat::Float32x3: return 12U;
-            case VertexElementFormat::Float32x4:
-            case VertexElementFormat::UInt32x4:
-            case VertexElementFormat::SInt32x4: return 16U;
-        }
-        return 0U;
+        return onix360::gpu::vertex_element_byte_size(format);
     }
 
     [[nodiscard]] bool build_vertex_layout_from_fetch(
