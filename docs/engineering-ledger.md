@@ -107,3 +107,15 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Nenhum método ou comportamento da janela foi alterado; não houve remoção de código.
 - CI do header rename `48380783842` e do update de main `48380869099` estavam pendentes na consulta; não declarar a alteração compilada/testada até ambos concluírem.
 - A pesquisa de módulos GPU também identificou `XenosTexture` e `XenosVertexPipeline` como código sem integração de alto nível demonstrada; foram preservados por serem capacidades centrais necessárias, não lixo descartável.
+
+
+## Deduplicação da conversão IEEE-754 binary16 (10/12/2026)
+
+- Auditoria interna dos módulos GPU encontrou duas implementações independentes de half-float: uma em `xenos_texture.hpp` e outra em `xenos_vertex_pipeline.hpp`.
+- A versão do pipeline de vértices normalizava subnormais com expoente incorreto: usava `127 - 15 - shift`, enquanto a normalização correta começa no expoente não enviesado -14 e decrementa a cada deslocamento. Isso alterava os valores de subnormais.
+- Criado `include/onix360/gpu/xenos_half_float.hpp` com uma única conversão compartilhada para binary16→binary32, incluindo zero com sinal, subnormais, números normais, infinitos e NaNs.
+- Os dois módulos preservam seus métodos internos como wrappers para a função comum; as implementações duplicadas foram removidas. Commits: helper `85eaf83a2cef007ddc9716ce1227641a7b722f25`, textura `f86b3b982118b1bdaf763b6547ac3311ffed21a2`, vértices `df36b669f0c5f015f6b54fdc4cc1d99b5cfc8bcc`.
+- Criado `tests/xenos_half_float_tests.cpp` com casos de zero positivo/negativo, 1.0, -2.0, menor subnormal, maior subnormal, ±infinito e NaN; registrado no CTest via CMake. Commits: teste `9ae0c5cefb0409e69fc1dce574b6cb7f6ded49d9`, CMake `17f65502ebbd3a277a178b6212bf73250dc4d9a7`.
+- Releitura pós-commit confirmou que ambos os módulos agora chamam `detail::half_to_float` e não contêm mais os corpos duplicados.
+- CI dos commits de helper/textura/vértices: runs `48381612990`, `48381706650` e `48388951548` concluídos com sucesso em Windows e Ubuntu. Para o commit do novo teste `9ae0c5c`, Ubuntu passou e Windows ainda estava em andamento; CI do registro CMake `17f6550` estava na fila na última consulta. Portanto, o novo teste ainda não está declarado validado nos dois sistemas.
+- Escopo: deduplicação e correção numérica local. Não implica integração do pipeline de vértices/texturas ao renderer nem compatibilidade de jogos.
