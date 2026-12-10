@@ -10,6 +10,7 @@
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
 #include "onix360/gpu/xenos_microcode.hpp"
 #include "onix360/gpu/xenos_shader.hpp"
+#include "onix360/gpu/xenos_endian.hpp"
 
 namespace onix360::gpu {
 
@@ -976,22 +977,10 @@ public:
             if (!physical_read_(physical_read_context_, aligned_address, value))
                 return WaitResult::Error;
             // Xenos encodes the GPU memory endian mode in address[1:0].
-            switch (poll_address & 0x3U) {
-                case 0U: break; // Endian::kNone
-                case 1U: // Endian::k8in16
-                    value = ((value & 0x00FF00FFU) << 8U) |
-                            ((value & 0xFF00FF00U) >> 8U);
-                    break;
-                case 2U: // Endian::k8in32
-                    value = ((value & 0x000000FFU) << 24U) |
-                            ((value & 0x0000FF00U) << 8U) |
-                            ((value & 0x00FF0000U) >> 8U) |
-                            ((value & 0xFF000000U) >> 24U);
-                    break;
-                case 3U: // Endian::k16in32
-                    value = (value << 16U) | (value >> 16U);
-                    break;
-            }
+            std::uint32_t converted = 0U;
+            if (!apply_xenos_endian(value, poll_address & 0x3U, converted))
+                return WaitResult::Error;
+            value = converted;
         } else {
             if (poll_address >= registers_.size()) return WaitResult::Error;
             value = registers_[poll_address];
@@ -1070,23 +1059,6 @@ public:
                 } catch (...) {
                     return false;
                 }
-                const auto apply_endian = [](std::uint32_t value,
-                                             std::uint32_t mode) noexcept {
-                    switch (mode) {
-                        case 0U: return value;
-                        case 1U: // Swap bytes within each 16-bit halfword.
-                            return ((value & 0x00FF00FFU) << 8U) |
-                                   ((value & 0xFF00FF00U) >> 8U);
-                        case 2U: // Reverse all four bytes.
-                            return ((value & 0x000000FFU) << 24U) |
-                                   ((value & 0x0000FF00U) << 8U) |
-                                   ((value & 0x00FF0000U) >> 8U) |
-                                   ((value & 0xFF000000U) >> 24U);
-                        case 3U: // Swap the two 16-bit halfwords.
-                            return (value << 16U) | (value >> 16U);
-                        default: return 0U;
-                    }
-                };
                 if (draw.endian_mode > 3U) return false;
                 if (draw.index_format == 1U) {
                     for (std::uint32_t i = 0; i < draw.index_count; ++i) {
@@ -1095,8 +1067,10 @@ public:
                             static_cast<std::uint64_t>(draw.index_address) +
                             static_cast<std::uint64_t>(i) * 4U;
                         if (!read_dword(address, value)) return false;
-                        value = apply_endian(value, draw.endian_mode);
-                        draw.indices.push_back(value);
+                        std::uint32_t converted = 0U;
+                        if (!apply_xenos_endian(value, draw.endian_mode, converted))
+                            return false;
+                        draw.indices.push_back(converted);
                     }
                 } else {
                     std::uint32_t cached_word = 0;
@@ -1108,7 +1082,11 @@ public:
                             static_cast<std::uint64_t>(i / 2U) * 4U;
                         if (!cache_valid || address != cached_address) {
                             if (!read_dword(address, cached_word)) return false;
-                            cached_word = apply_endian(cached_word, draw.endian_mode);
+                            std::uint32_t converted = 0U;
+                            if (!apply_xenos_endian(cached_word, draw.endian_mode,
+                                                    converted))
+                                return false;
+                            cached_word = converted;
                             cached_address = address;
                             cache_valid = true;
                         }
