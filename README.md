@@ -1,15 +1,17 @@
 # Onix360
-## Estado atual — v1.0.41b
+## Estado atual — v0.1b
 
-- **Versão formal:** v1.0.41b (mantida; a CI verde não promove versão).
-- **Aceitação formal:** 0/67 critérios completos.
+- **Versão oficial atual:** v0.1b.
+- **Regra de numeração:** avançar sequencialmente, sem saltos: v0.1b, v0.2b, v0.3b... Uma versão só é promovida depois que o marco correspondente estiver implementado, integrado e validado; commits intermediários e CI pendente não promovem versão.
+- **Histórico:** a antiga série v1.0.x foi encerrada e permanece abaixo apenas como registro histórico. A redefinição para v0.1b não apaga código, commits, testes ou marcos anteriores.
+- **Aceitação formal:** 0/67 critérios completos (última matriz formal consultada; atualizar após nova auditoria).
 - **Código implementado globalmente:** percentual não mensurado de forma confiável.
-- **Build/CI:** execução [#48116579492](https://github.com/MeiKinosaki/Onix360/actions/runs/48116579492), commit `c5fbcd89e8a05d01de376eef679ff4102cf2afb9`: build Windows e Ubuntu aprovadas; diagnóstico Xenon Windows aprovado; 65 testes Windows aprovados e 1 teste OpenGL 4.6 ignorado pelo ambiente.
-- **Pacote portátil Windows:** [Onix360-Windows-x64-Portable](https://github.com/MeiKinosaki/Onix360/actions/runs/48116579492/artifacts/16192729555), 990.081 bytes, SHA-256 `9997e4aea5a513b3b76829fb25bbaa644e3f9101924f0365f776ff570b5aca75`.
+- **Build/CI:** a CI do novo teste de imports virtuais e a redefinição de versão precisam ser verificadas no commit atual; não presumir aprovação.
 - **Compatibilidade comercial comprovada:** nenhum jogo (0 títulos).
-- A CI comprova compilação, testes automatizados e empacotamento; não comprova boot ou gameplay comercial.
+- **Nota:** build, testes e pacote portátil não comprovam boot ou gameplay comercial.
 
-## Marco v1.0.41b — predicação inicial de saltos e chamadas Xenos
+## Histórico técnico — antiga numeração v1.0.41b
+
 
 - **Progresso global:** não mensurado de forma confiável. Os percentuais em marcos antigos abaixo são registros históricos de andamento, não métricas atuais, nem percentuais de código ou compatibilidade. Consulte `docs/implementation-validation-matrix.md` para a auditoria atual e os 67 critérios.
 - Adicionada `translate_control_flow_with_predicated_transfers` para traduzir `COND_JUMP` e `COND_CALL` com predicado BOOL para desvios IR seguidos de `Jump/Call`; `RETURN` e blocos `EXEC/EXEC_END` suportados permanecem disponíveis.
