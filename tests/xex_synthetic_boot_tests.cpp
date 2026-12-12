@@ -1,5 +1,6 @@
 #include "onix360/machine/xenon_core.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/kernel/kernel_heap.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/crypto/sha1.hpp"
 
@@ -276,6 +277,69 @@ int main() {
         import_core.state.pc != 0x82000200U) {
         std::cerr << "Loader-resolved XEX import did not dispatch and return\n";
         return EXIT_FAILURE;
+    }
+
+    // Resolve the four retail virtual-memory exports through the same
+    // validated XEX import path used by GameSession. Service IDs are emulator
+    // internals; the registered export ordinals are supplied by KernelRuntime.
+    memory::PhysicalMemory vm_ram(0x20000U);
+    kernel::KernelHeap vm_heap(vm_ram, 0x10000U, 0x10000U);
+    kernel::KernelRuntime vm_kernel;
+    memory::AddressSpace vm_address_space;
+    if (!vm_heap.valid() ||
+        vm_address_space.map_page(0x6000U, 0x6000U, 7U) != memory::MemoryResult::Ok ||
+        !vm_kernel.register_kernel_thread_exports(
+            vm_heap, 0x60U, 0x61U, 0x0800U, 0x6000U, vm_ram, vm_address_space) ||
+        !vm_kernel.register_nt_allocate_virtual_memory_export(
+            0x100U, 0x1000U, vm_heap, vm_ram, vm_address_space) ||
+        !vm_kernel.register_nt_free_virtual_memory_export(
+            0x101U, 0x1010U, vm_ram, vm_address_space) ||
+        !vm_kernel.register_nt_protect_virtual_memory_export(
+            0x102U, 0x1020U, vm_ram, vm_address_space) ||
+        !vm_kernel.register_nt_query_virtual_memory_export(
+            0x103U, 0x1030U, vm_ram, vm_address_space)) {
+        std::cerr << "Could not register retail virtual-memory kernel exports\n";
+        return EXIT_FAILURE;
+    }
+    auto vm_image = complete_image;
+    vm_image.header.has_import_libraries = true;
+    constexpr std::array<std::uint16_t, 4> vm_ordinals{
+        0x00CCU, 0x00DCU, 0x00E1U, 0x00EEU
+    };
+    xex::ImportLibraryRecord vm_library{};
+    vm_library.name = "xboxkrnl";
+    vm_library.import_count = 8U;
+    for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
+        const auto record_offset = 0x300U + 0x200U + 0x40U + i * 8U;
+        const auto ordinal = static_cast<std::uint32_t>(vm_ordinals[i]);
+        put_be32(vm_image.bytes, record_offset, ordinal);
+        put_be32(vm_image.bytes, record_offset + 4U, 0x01000000U | ordinal);
+        vm_library.import_thunks.push_back(
+            0x82001040U + static_cast<std::uint32_t>(i * 8U));
+        vm_library.import_thunks.push_back(
+            0x82001044U + static_cast<std::uint32_t>(i * 8U));
+    }
+    vm_image.imports.libraries.push_back(std::move(vm_library));
+    const auto vm_validated = xex::XexImageLoader::load_validated(
+        vm_image, vm_ram, 0x2000U, 0x82000000U,
+        crypto::XexKeySet::Retail, &vm_kernel, &vm_address_space);
+    if (!vm_validated) {
+        std::cerr << "Validated XEX did not resolve all four virtual-memory imports\n";
+        return EXIT_FAILURE;
+    }
+    for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
+        std::array<std::uint8_t, 4> descriptor{};
+        std::array<std::uint8_t, 8> thunk{};
+        const auto descriptor_physical = 0x3040U + i * 8U;
+        if (vm_ram.read(descriptor_physical, descriptor) != memory::MemoryResult::Ok ||
+            vm_ram.read(descriptor_physical + 4U, thunk) != memory::MemoryResult::Ok ||
+            descriptor != std::array<std::uint8_t, 4>{0xDE, 0xAD, 0xC0, 0xDE} ||
+            thunk != std::array<std::uint8_t, 8>{
+                0x44, 0x00, 0x00, 0x42, 0x4E, 0x80, 0x00, 0x20}) {
+            std::cerr << "Virtual-memory XEX import was not patched for ordinal 0x"
+                      << std::hex << vm_ordinals[i] << std::dec << "\n";
+            return EXIT_FAILURE;
+        }
     }
 
     // Unknown kernel imports must fail closed and leave caller-visible
