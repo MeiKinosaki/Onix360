@@ -27,7 +27,7 @@ void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     b[o] = static_cast<std::uint8_t>(v >> 24); b[o + 1] = static_cast<std::uint8_t>(v >> 16);
     b[o + 2] = static_cast<std::uint8_t>(v >> 8); b[o + 3] = static_cast<std::uint8_t>(v);
 }
-std::vector<std::uint8_t> make_synthetic_xbox_pe() {
+std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false) {
     constexpr std::size_t pe = 0x80, coff = pe + 4, optional = coff + 20;
     constexpr std::size_t section = optional + 224, raw = 0x200;
     std::vector<std::uint8_t> image(0x400, 0);
@@ -87,6 +87,31 @@ std::vector<std::uint8_t> make_synthetic_xex2(const std::vector<std::uint8_t>& p
     std::copy(root_digest.begin(), root_digest.end(), xex.begin() + security_info + 0x114);
     return xex;
 }
+std::vector<std::uint8_t> make_synthetic_xex2_with_kernel_import(
+    const std::vector<std::uint8_t>& pe) {
+    auto xex = make_synthetic_xex2(pe);
+    // Add XEX_HEADER_IMPORT_LIBRARIES at the fourth optional-header slot.
+    put_be32(xex, 20, 4);
+    put_be32(xex, 48, 0x000103FFU);
+    put_be32(xex, 52, 0x200U);
+
+    // One xboxkrnl library, one padded name, and the paired type-0/type-1
+    // guest import records already embedded at 0x82001040/0x82001044.
+    constexpr std::size_t table = 0x200U;
+    constexpr std::size_t library = table + 0x18U;
+    put_be32(xex, table, 0x48U);       // complete table size
+    put_be32(xex, table + 4U, 0x0CU); // string-table size
+    put_be32(xex, table + 8U, 1U);    // one library name
+    constexpr char name[] = "xboxkrnl";
+    std::copy(name, name + sizeof(name), xex.begin() + table + 12U);
+    put_be32(xex, library, 0x30U);    // library record plus two VAs
+    put_be16(xex, library + 0x24U, 0U);
+    put_be16(xex, library + 0x26U, 2U);
+    put_be32(xex, library + 0x28U, 0x82001040U);
+    put_be32(xex, library + 0x2CU, 0x82001044U);
+    return xex;
+}
+
 }
 
 int main() {
@@ -460,6 +485,58 @@ int main() {
         return EXIT_FAILURE;
     }
     session.stop();
+
+    // Full GameSession integration: parse the XEX import directory, resolve
+    // the xboxkrnl ordinal, patch its guest thunk, execute sc 2, and return
+    // through blr to the original title code. This remains a synthetic ABI
+    // integration test, not a commercial-title compatibility claim.
+    auto import_pe = make_synthetic_xbox_pe(true);
+    const auto import_xex_bytes = make_synthetic_xex2_with_kernel_import(import_pe);
+    machine::GameSession import_session;
+    const auto import_session_start = import_session.start_xex_bytes(
+        import_xex_bytes, "synthetic-kernel-import-session.xex");
+    if (!import_session_start ||
+        !import_session.core().guest_scheduler_enabled ||
+        import_session.core().state.pc != 0x82001000U) {
+        std::cerr << "GameSession rejected the synthetic kernel-import XEX"
+                  << " status=" << static_cast<int>(import_session_start.status)
+                  << " load_error=" << static_cast<int>(import_session_start.load_error)
+                  << " import_error=" << static_cast<int>(import_session_start.diagnostics.import_error)
+                  << " import_stage=" << static_cast<int>(import_session_start.diagnostics.stage)
+                  << " failure_stage=" << static_cast<int>(import_session_start.failure_stage)
+                  << "\\n";
+        return EXIT_FAILURE;
+    }
+    for (unsigned instruction = 0; instruction < 7U; ++instruction) {
+        const auto batch = import_session.run_batch(1U);
+        if (batch.instructions_executed != 1U ||
+            batch.stop_reason != machine::RunResult::Executed) {
+            std::cerr << "Guest did not reach its imported kernel thunk at instruction "
+                      << instruction << "\\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (import_session.core().state.pc != 0x82001044U) {
+        std::cerr << "Guest branch did not enter the resolved kernel thunk\\n";
+        return EXIT_FAILURE;
+    }
+    const auto import_call = import_session.run_batch(1U);
+    if (import_call.instructions_executed != 1U ||
+        import_call.stop_reason != machine::RunResult::Executed ||
+        import_session.core().state.pc != 0x82001048U ||
+        import_session.core().state.exception_pending) {
+        std::cerr << "GameSession failed to dispatch the imported sc 2 thunk\\n";
+        return EXIT_FAILURE;
+    }
+    const auto import_return = import_session.run_batch(1U);
+    if (import_return.instructions_executed != 1U ||
+        import_return.stop_reason != machine::RunResult::Executed ||
+        import_session.core().state.pc != 0x8200101CU ||
+        import_session.status() != machine::GameSession::Status::Running) {
+        std::cerr << "Imported kernel call did not return to guest title code\\n";
+        return EXIT_FAILURE;
+    }
+    import_session.stop();
 
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;
