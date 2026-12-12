@@ -113,6 +113,19 @@ std::vector<std::uint8_t> make_synthetic_xex2_with_kernel_import(
     put_be16(xex, library + 0x26U, 2U);
     put_be32(xex, library + 0x28U, 0x82001040U);
     put_be32(xex, library + 0x2CU, 0x82001044U);
+
+    // The optional-header directory changes the authenticated XEX metadata.
+    // Rebuild the root digest after adding the import-library directory so
+    // GameSession exercises import resolution instead of failing page hashes.
+    constexpr std::size_t security_info = 0x100U;
+    std::vector<std::uint8_t> padded_page(0x1000U, 0U);
+    std::copy(pe.begin(), pe.end(), padded_page.begin());
+    std::vector<std::uint8_t> authenticated = padded_page;
+    authenticated.insert(authenticated.end(), xex.begin() + security_info + 0x184U,
+                         xex.begin() + security_info + 0x19CU);
+    const auto root_digest = onix360::crypto::sha1(authenticated);
+    std::copy(root_digest.begin(), root_digest.end(),
+              xex.begin() + security_info + 0x114U);
     return xex;
 }
 
