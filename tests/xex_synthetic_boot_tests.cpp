@@ -336,11 +336,20 @@ int main() {
     const auto vm_root_digest = crypto::sha1(vm_authenticated);
     std::copy(vm_root_digest.begin(), vm_root_digest.end(),
               vm_image.bytes.begin() + 0x100U + 0x114U);
+    xex::LoadDiagnostics vm_diagnostics{};
     const auto vm_validated = xex::XexImageLoader::load_validated(
         vm_image, vm_ram, 0x2000U, 0x82000000U,
-        crypto::XexKeySet::Retail, &vm_kernel, &vm_address_space);
+        crypto::XexKeySet::Retail, &vm_kernel, &vm_address_space,
+        &vm_diagnostics);
     if (!vm_validated) {
-        std::cerr << "Validated XEX did not resolve all four virtual-memory imports\n";
+        std::cerr << "Validated XEX did not resolve virtual-memory imports"
+                  << " (stage=" << static_cast<unsigned>(vm_diagnostics.stage)
+                  << ", error=" << static_cast<unsigned>(vm_diagnostics.error)
+                  << ", import_result=" << static_cast<unsigned>(vm_diagnostics.import_result)
+                  << ", resolve_error=" << static_cast<unsigned>(vm_diagnostics.import_error)
+                  << ", library=" << vm_diagnostics.failed_import_library
+                  << ", ordinal=0x" << std::hex << vm_diagnostics.failed_import_ordinal
+                  << std::dec << ")\n";
         return EXIT_FAILURE;
     }
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
