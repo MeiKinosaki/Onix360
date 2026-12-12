@@ -320,6 +320,22 @@ int main() {
             0x82001044U + static_cast<std::uint32_t>(i * 8U));
     }
     vm_image.imports.libraries.push_back(std::move(vm_library));
+    // Import records are part of the authenticated PE page; refresh both
+    // the page digest and the XEX security root after constructing this image.
+    std::vector<std::uint8_t> vm_padded_page(0x1000U, 0U);
+    std::copy(vm_image.bytes.begin() + 0x300U,
+              vm_image.bytes.begin() + 0x300U + vm_image.security.image_size,
+              vm_padded_page.begin());
+    const auto vm_page_digest = crypto::sha1(vm_padded_page);
+    std::copy(vm_page_digest.begin(), vm_page_digest.end(),
+              vm_image.bytes.begin() + 0x100U + 0x188U);
+    std::vector<std::uint8_t> vm_authenticated = vm_padded_page;
+    vm_authenticated.insert(vm_authenticated.end(),
+        vm_image.bytes.begin() + 0x100U + 0x184U,
+        vm_image.bytes.begin() + 0x100U + 0x19CU);
+    const auto vm_root_digest = crypto::sha1(vm_authenticated);
+    std::copy(vm_root_digest.begin(), vm_root_digest.end(),
+              vm_image.bytes.begin() + 0x100U + 0x114U);
     const auto vm_validated = xex::XexImageLoader::load_validated(
         vm_image, vm_ram, 0x2000U, 0x82000000U,
         crypto::XexKeySet::Retail, &vm_kernel, &vm_address_space);
