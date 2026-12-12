@@ -519,6 +519,10 @@ int main() {
                   << " status=" << static_cast<int>(import_session_start.status)
                   << " load_error=" << static_cast<int>(import_session_start.load_error)
                   << " import_error=" << static_cast<int>(import_session_start.diagnostics.import_error)
+                  << " import_table_result=" << static_cast<int>(import_session_start.diagnostics.import_result)
+                  << " header_result=" << static_cast<int>(import_session_start.diagnostics.header_result)
+                  << " import_offset=0x" << std::hex << import_session_start.diagnostics.format_info_offset
+                  << std::dec
                   << " import_stage=" << static_cast<int>(import_session_start.diagnostics.stage)
                   << " failure_stage=" << static_cast<int>(import_session_start.failure_stage)
                   << "\\n";
