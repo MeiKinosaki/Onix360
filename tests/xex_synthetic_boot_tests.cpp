@@ -48,8 +48,8 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false
     // XEX import records used by the loader-to-kernel integration test.
     // They are included before page hashing so the synthetic image remains
     // integrity-valid when loaded through the production path.
-    put_be32(image, raw + 0x40, 0x00000123U); // type 0: descriptor, ordinal 0x123
-    put_be32(image, raw + 0x44, 0x01000123U); // type 1: callable thunk, same ordinal
+    put_be32(image, raw + 0x40, call_kernel_import ? 0x00000066U : 0x00000123U); // type 0: registered ordinal for integrated call
+    put_be32(image, raw + 0x44, call_kernel_import ? 0x01000066U : 0x01000123U); // type 1: callable thunk
     // Synthetic PPC payload: LIS r6,0x8200; initialize r3/r4; STW/LWZ through
     // the mapped guest image page; then invoke the development test service.
     put_be32(image, raw, 0x3CC08200U);       // lis r6, 0x8200
@@ -58,7 +58,7 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false
     put_be32(image, raw + 12U, 0x90661100U); // stw r3, 0x1100(r6)
     put_be32(image, raw + 16U, 0x80A61100U); // lwz r5, 0x1100(r6)
     put_be32(image, raw + 20U, 0x38000042U); // li r0, 0x42
-    put_be32(image, raw + 24U, 0x44000002U); // sc -> host-backed test service
+    put_be32(image, raw + 24U, call_kernel_import ? 0x4800002DU : 0x44000002U); // bl import thunk, or development sc
     return image;
 }
 std::vector<std::uint8_t> make_synthetic_xex2(const std::vector<std::uint8_t>& pe) {
