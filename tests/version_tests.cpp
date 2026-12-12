@@ -7,16 +7,18 @@
 int main() {
     const std::string expected =
         std::to_string(onix360::version::major) + "." +
-        std::to_string(onix360::version::minor) + "." +
-        std::to_string(onix360::version::patch) + "b";
+        std::to_string(onix360::version::minor) + "b";
+    if (onix360::version::patch != 0U) {
+        std::cerr << "Two-component beta versions must keep patch at zero\\n";
+        return EXIT_FAILURE;
+    }
     if (expected != onix360::version::string) {
         std::cerr << "Version string does not match numeric version components\n";
         return EXIT_FAILURE;
     }
     const std::wstring expected_display = L"v" +
         std::to_wstring(onix360::version::major) + L"." +
-        std::to_wstring(onix360::version::minor) + L"." +
-        std::to_wstring(onix360::version::patch) + L"b";
+        std::to_wstring(onix360::version::minor) + L"b";
     if (expected_display != onix360::version::display) {
         std::cerr << "Display version does not match numeric version components\n";
         return EXIT_FAILURE;
