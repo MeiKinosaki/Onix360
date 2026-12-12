@@ -23,6 +23,10 @@ void put16(std::vector<std::uint8_t>& b, std::size_t o, std::uint16_t v) {
 void put32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i) b[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
 }
+void put_be16(std::vector<std::uint8_t>& b, std::size_t o, std::uint16_t v) {
+    b[o] = static_cast<std::uint8_t>(v >> 8);
+    b[o + 1U] = static_cast<std::uint8_t>(v);
+}
 void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     b[o] = static_cast<std::uint8_t>(v >> 24); b[o + 1] = static_cast<std::uint8_t>(v >> 16);
     b[o + 2] = static_cast<std::uint8_t>(v >> 8); b[o + 3] = static_cast<std::uint8_t>(v);
