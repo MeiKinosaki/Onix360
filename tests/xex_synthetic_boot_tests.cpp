@@ -608,12 +608,12 @@ int main() {
         }
     }
     if (vm_call_session.core().state.pc != 0x82001044U ||
-        vm_call_session.core().state.gpr[3] != 0xFFFFFFFFU ||
-        vm_call_session.core().state.gpr[4] != 0x82001100U ||
-        vm_call_session.core().state.gpr[5] != 0U ||
-        vm_call_session.core().state.gpr[6] != 0x82001104U ||
-        vm_call_session.core().state.gpr[7] != 0x3000U ||
-        vm_call_session.core().state.gpr[8] != 4U) {
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[3]) != 0xFFFFFFFFU ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[4]) != 0x82001100U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[5]) != 0U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[6]) != 0x82001104U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[7]) != 0x3000U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[8]) != 4U) {
         std::cerr << "Guest NtAllocateVirtualMemory ABI setup is incorrect"
                   << " pc=0x" << std::hex << vm_call_session.core().state.pc
                   << " r3=0x" << vm_call_session.core().state.gpr[3]
