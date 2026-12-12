@@ -1991,24 +1991,24 @@ private:
         constexpr std::uint32_t page_execute_readwrite = 0x40U;
         auto fail = [&](std::uint32_t status) { state.gpr[3] = status; };
         if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
-            !self.thread_address_space_ || state.gpr[5] != 0 ||
-            state.gpr[4] == 0 || state.gpr[6] == 0) {
+            !self.thread_address_space_ || state.gpr[7] != 0 ||
+            state.gpr[3] == 0 || state.gpr[4] == 0) {
             fail(status_invalid_parameter); return;
         }
         std::uint32_t requested_base = 0, requested_size = 0;
-        if (!self.read_guest_u32(state.gpr[4], requested_base) ||
-            !self.read_guest_u32(state.gpr[6], requested_size) || requested_size == 0 ||
+        if (!self.read_guest_u32(state.gpr[3], requested_base) ||
+            !self.read_guest_u32(state.gpr[4], requested_size) || requested_size == 0 ||
             requested_size > 64U * 1024U * 1024U) {
             fail(status_invalid_parameter); return;
         }
-        const auto allocation = static_cast<std::uint32_t>(state.gpr[7]);
+        const auto allocation = static_cast<std::uint32_t>(state.gpr[5]);
         if ((allocation & (mem_commit | mem_reserve | mem_reset)) == 0 ||
             (allocation & mem_reset) != 0 || (allocation & mem_16mb_pages) != 0 ||
             (allocation & ~(mem_commit | mem_reserve | mem_top_down |
                            mem_private | mem_nozero | mem_large_pages | mem_heap)) != 0) {
             fail(status_invalid_parameter); return;
         }
-        const auto protection = static_cast<std::uint32_t>(state.gpr[8]);
+        const auto protection = static_cast<std::uint32_t>(state.gpr[6]);
         std::uint8_t permissions = 0;
         if (protection == page_readonly) permissions = 1U;
         else if (protection == page_readwrite) permissions = 3U;
@@ -2095,8 +2095,8 @@ private:
             if (self.thread_address_space_->map_pages(new_pages) != memory::MemoryResult::Ok) {
                 fail(status_no_memory); return;
             }
-            if (!self.write_guest_u32(state.gpr[4], commit_base) ||
-                !self.write_guest_u32(state.gpr[6], commit_size)) {
+            if (!self.write_guest_u32(state.gpr[3], commit_base) ||
+                !self.write_guest_u32(state.gpr[4], commit_size)) {
                 fail(status_invalid_parameter); return;
             }
             fail(status_success);
@@ -2168,8 +2168,8 @@ private:
                 *self.thread_address_space_, base, *physical, rounded);
             fail(status_no_memory); return;
         }
-        if (!self.write_guest_u32(state.gpr[4], base) ||
-            !self.write_guest_u32(state.gpr[6], rounded)) {
+        if (!self.write_guest_u32(state.gpr[3], base) ||
+            !self.write_guest_u32(state.gpr[4], rounded)) {
             self.virtual_allocations_.erase(base);
             (void)self.virtual_memory_heap_->release_mapped_pages(
                 *self.thread_address_space_, base, *physical, rounded);
