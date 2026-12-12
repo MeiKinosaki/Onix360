@@ -109,6 +109,8 @@ struct LoadDiagnostics {
     kernel::ImportResolveError import_error{kernel::ImportResolveError::None};
     std::string failed_import_library{};
     std::uint32_t failed_import_ordinal{};
+    std::uint64_t failed_translation_address{};
+    memory::MemoryResult failed_translation_result{memory::MemoryResult::Ok};
     std::uint8_t decrypt_error_code{};
     std::uint8_t transform_error_code{};
     std::uint8_t page_hash_error_code{};
@@ -371,14 +373,26 @@ public:
             const auto grant_write = [&](std::uint64_t va, std::size_t length) -> bool {
                 const auto translated = staged_address_space.translate_range(
                     va, length, memory::Access::Read, load_memory);
-                if (translated.result != memory::MemoryResult::Ok) return false;
+                if (translated.result != memory::MemoryResult::Ok) {
+                    if (load_diagnostics) {
+                        load_diagnostics->failed_translation_address = va;
+                        load_diagnostics->failed_translation_result = translated.result;
+                    }
+                    return false;
+                }
                 const auto first = translated.physical_address / memory::PhysicalMemory::page_size;
                 const auto last = (translated.physical_address + length - 1U) /
                                   memory::PhysicalMemory::page_size;
                 for (auto page = first; page <= last; ++page) {
                     const auto pa = page * memory::PhysicalMemory::page_size;
                     const auto prior = load_memory.page_permissions(pa);
-                    if (!prior) return false;
+                    if (!prior) {
+                        if (load_diagnostics) {
+                            load_diagnostics->failed_translation_address = va;
+                            load_diagnostics->failed_translation_result = memory::MemoryResult::Unmapped;
+                        }
+                        return false;
+                    }
                     if (std::none_of(restore.begin(), restore.end(),
                         [&](const auto& entry) { return entry.first == pa; }))
                         restore.emplace_back(pa, *prior);
@@ -386,8 +400,13 @@ public:
                         load_memory.set_page_permissions(pa, memory::PhysicalMemory::page_size,
                             static_cast<std::uint8_t>(*prior |
                                 static_cast<std::uint8_t>(memory::Access::Write))) !=
-                            memory::MemoryResult::Ok)
+                            memory::MemoryResult::Ok) {
+                        if (load_diagnostics) {
+                            load_diagnostics->failed_translation_address = va;
+                            load_diagnostics->failed_translation_result = memory::MemoryResult::PermissionDenied;
+                        }
                         return false;
+                    }
                 }
                 return true;
             };
@@ -402,7 +421,9 @@ public:
                 ? kernel_runtime->resolve_imports_virtual(decoded_imports,
                     staged_address_space, load_memory,
                     load_diagnostics ? &load_diagnostics->failed_import_library : nullptr,
-                    load_diagnostics ? &load_diagnostics->failed_import_ordinal : nullptr)
+                    load_diagnostics ? &load_diagnostics->failed_import_ordinal : nullptr,
+                    load_diagnostics ? &load_diagnostics->failed_translation_address : nullptr,
+                    load_diagnostics ? &load_diagnostics->failed_translation_result : nullptr)
                 : kernel::ImportResolveError::TranslationFailed;
             if (load_diagnostics) load_diagnostics->import_error = resolved;
             bool restored = true;
