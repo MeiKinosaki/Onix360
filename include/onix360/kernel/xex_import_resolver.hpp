@@ -61,7 +61,13 @@ public:
     [[nodiscard]] ImportResolveError resolve_virtual(
         std::span<const XexImport> imports,
         const memory::AddressSpace& address_space,
-        memory::PhysicalMemory& guest_memory) const {
+        memory::PhysicalMemory& guest_memory,
+        std::uint64_t* failed_address = nullptr,
+        memory::MemoryResult* failed_result = nullptr) const {
+        const auto report_failure = [&](std::uint64_t address, memory::MemoryResult result) {
+            if (failed_address) *failed_address = address;
+            if (failed_result) *failed_result = result;
+        };
         std::vector<XexImport> physical_imports;
         physical_imports.reserve(imports.size());
         for (const auto& item : imports) {
@@ -69,14 +75,18 @@ public:
             if (item.kind == ImportKind::Function) {
                 const auto thunk = address_space.translate_range(
                     item.thunk_address, 16, memory::Access::Write, guest_memory);
-                if (thunk.result != memory::MemoryResult::Ok)
+                if (thunk.result != memory::MemoryResult::Ok) {
+                    report_failure(item.thunk_address, thunk.result);
                     return ImportResolveError::TranslationFailed;
+                }
                 translated.thunk_address = thunk.physical_address;
             }
             const auto slot = address_space.translate_range(
                 item.value_address, 4, memory::Access::Write, guest_memory);
-            if (slot.result != memory::MemoryResult::Ok)
+            if (slot.result != memory::MemoryResult::Ok) {
+                report_failure(item.value_address, slot.result);
                 return ImportResolveError::TranslationFailed;
+            }
             translated.value_address = slot.physical_address;
             physical_imports.push_back(std::move(translated));
         }
