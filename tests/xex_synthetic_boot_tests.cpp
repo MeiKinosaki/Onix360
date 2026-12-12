@@ -287,6 +287,7 @@ int main() {
     kernel::KernelRuntime vm_kernel;
     memory::AddressSpace vm_address_space;
     if (!vm_heap.valid() ||
+        vm_address_space.map_page(0x1000U, 0x1000U, 7U) != memory::MemoryResult::Ok ||
         vm_address_space.map_page(0x6000U, 0x6000U, 7U) != memory::MemoryResult::Ok ||
         !vm_kernel.register_kernel_thread_exports(
             vm_heap, 0x60U, 0x61U, 0x0800U, 0x6000U, vm_ram, vm_address_space) ||
