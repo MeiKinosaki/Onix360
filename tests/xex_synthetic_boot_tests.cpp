@@ -97,11 +97,11 @@ std::vector<std::uint8_t> make_synthetic_xex2_with_kernel_import(
     // Add XEX_HEADER_IMPORT_LIBRARIES at the fourth optional-header slot.
     put_be32(xex, 20, 4);
     put_be32(xex, 48, 0x000103FFU);
-    put_be32(xex, 52, 0x200U);
+    put_be32(xex, 52, 0x2A0U);
 
     // One xboxkrnl library, one padded name, and the paired type-0/type-1
     // guest import records already embedded at 0x82001040/0x82001044.
-    constexpr std::size_t table = 0x200U;
+    constexpr std::size_t table = 0x2A0U;
     constexpr std::size_t library = table + 0x18U;
     put_be32(xex, table, 0x48U);       // complete table size
     put_be32(xex, table + 4U, 0x0CU); // string-table size
@@ -528,7 +528,7 @@ int main() {
                   << " import_libraries_offset=0x" << import_header.import_libraries_offset
                   << " table_header=";
         for (std::size_t i = 0; i < 24U; ++i)
-            std::cerr << std::hex << static_cast<unsigned>(import_xex_bytes[0x200U + i]) << ',';
+            std::cerr << std::hex << static_cast<unsigned>(import_xex_bytes[import_header.import_libraries_offset + i]) << ',';
         std::cerr << std::dec
                   << " parsed_header_result=" << static_cast<unsigned>(import_header_result)
                   << " import_stage=" << static_cast<int>(import_session_start.diagnostics.stage)
