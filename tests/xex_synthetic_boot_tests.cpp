@@ -567,6 +567,93 @@ int main() {
     }
     import_session.stop();
 
+    // Exercise retail NtAllocateVirtualMemory through the full guest XEX path.
+    auto vm_call_pe = make_synthetic_xbox_pe(true);
+    constexpr std::size_t vm_call_raw = 0x200U;
+    constexpr std::array<std::uint32_t, 12> vm_call_code{
+        0x3C608200U, // lis  r3, 0x8200
+        0x38631100U, // addi r3, r3, 0x1100 (BaseAddress*)
+        0x3C808200U, // lis  r4, 0x8200
+        0x38841104U, // addi r4, r4, 0x1104 (RegionSize*)
+        0x38A03000U, // li   r5, MEM_RESERVE | MEM_COMMIT
+        0x38C00004U, // li   r6, PAGE_READWRITE
+        0x38E00000U, // li   r7, ZeroBits
+        0x48000029U, // bl   0x82001044 (resolved import thunk)
+        0x3D208200U, // lis  r9, 0x8200
+        0x81091100U, // lwz  r8, 0x1100(r9)
+        0x81491104U, // lwz  r10, 0x1104(r9)
+        0x81680000U  // lwz  r11, 0(r8): verify zero-filled committed page
+    };
+    for (std::size_t i = 0; i < vm_call_code.size(); ++i)
+        put_be32(vm_call_pe, vm_call_raw + i * 4U, vm_call_code[i]);
+    put_be32(vm_call_pe, vm_call_raw + 0x40U, 0x000000CCU);
+    put_be32(vm_call_pe, vm_call_raw + 0x44U, 0x010000CCU);
+    put_be32(vm_call_pe, vm_call_raw + 0x100U, 0U);
+    put_be32(vm_call_pe, vm_call_raw + 0x104U, 0x1000U);
+    const auto vm_call_xex = make_synthetic_xex2_with_kernel_import(vm_call_pe);
+    machine::GameSession vm_call_session;
+    const auto vm_call_start = vm_call_session.start_xex_bytes(
+        vm_call_xex, "synthetic-nt-allocate-virtual-memory.xex");
+    if (!vm_call_start || vm_call_session.core().state.pc != 0x82001000U) {
+        std::cerr << "GameSession could not launch NtAllocateVirtualMemory integration XEX\n";
+        return EXIT_FAILURE;
+    }
+    for (unsigned i = 0; i < 8U; ++i) {
+        const auto batch = vm_call_session.run_batch(1U);
+        if (batch.instructions_executed != 1U ||
+            batch.stop_reason != machine::RunResult::Executed) {
+            std::cerr << "Guest failed before NtAllocateVirtualMemory thunk\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (vm_call_session.core().state.pc != 0x82001044U ||
+        vm_call_session.core().state.gpr[3] != 0x82001100U ||
+        vm_call_session.core().state.gpr[4] != 0x82001104U ||
+        vm_call_session.core().state.gpr[5] != 0x3000U ||
+        vm_call_session.core().state.gpr[6] != 4U ||
+        vm_call_session.core().state.gpr[7] != 0U) {
+        std::cerr << "Guest NtAllocateVirtualMemory ABI setup is incorrect\n";
+        return EXIT_FAILURE;
+    }
+    const auto vm_call = vm_call_session.run_batch(1U);
+    if (vm_call.instructions_executed != 1U ||
+        vm_call.stop_reason != machine::RunResult::Executed ||
+        vm_call_session.core().state.gpr[3] != 0U ||
+        vm_call_session.core().state.pc != 0x82001048U) {
+        std::cerr << "NtAllocateVirtualMemory import did not return STATUS_SUCCESS\n";
+        return EXIT_FAILURE;
+    }
+    const auto vm_return = vm_call_session.run_batch(1U);
+    if (vm_return.instructions_executed != 1U ||
+        vm_return.stop_reason != machine::RunResult::Executed ||
+        vm_call_session.core().state.pc != 0x82001020U) {
+        std::cerr << "NtAllocateVirtualMemory thunk did not return to guest code\n";
+        return EXIT_FAILURE;
+    }
+    for (unsigned i = 0; i < 4U; ++i) {
+        const auto batch = vm_call_session.run_batch(1U);
+        if (batch.instructions_executed != 1U ||
+            batch.stop_reason != machine::RunResult::Executed) {
+            std::cerr << "Guest failed while reading NtAllocateVirtualMemory outputs\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const auto allocated_base = static_cast<std::uint32_t>(
+        vm_call_session.core().state.gpr[8]);
+    if (allocated_base < 0x70000000U || allocated_base >= 0x7F000000U ||
+        !vm_call_session.core().address_space.has_page_mapping(allocated_base) ||
+        vm_call_session.core().state.gpr[10] != 0x1000U ||
+        vm_call_session.core().state.gpr[11] != 0U ||
+        vm_call_session.status() != machine::GameSession::Status::Running) {
+        std::cerr << "NtAllocateVirtualMemory outputs, mapping, or zero-fill are invalid"
+                  << " base=0x" << std::hex << allocated_base
+                  << " size=0x" << vm_call_session.core().state.gpr[10]
+                  << " first_word=0x" << vm_call_session.core().state.gpr[11]
+                  << std::dec << "\n";
+        return EXIT_FAILURE;
+    }
+    vm_call_session.stop();
+
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;
 }
