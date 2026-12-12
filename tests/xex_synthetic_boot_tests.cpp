@@ -337,6 +337,16 @@ int main() {
     const auto vm_root_digest = crypto::sha1(vm_authenticated);
     std::copy(vm_root_digest.begin(), vm_root_digest.end(),
               vm_image.bytes.begin() + 0x100U + 0x114U);
+    // FullXexImage keeps parsed SecurityInfo separately from its source bytes.
+    // Reparse after mutating the authenticated XEX bytes so load_validated()
+    // verifies the refreshed page descriptor and section-digest chain rather
+    // than the stale metadata copied from complete_image.
+    if (xex::parse_security_info(vm_image.bytes,
+            vm_image.header.security_info_offset, vm_image.security) !=
+        xex::SecurityParseError::Ok) {
+        std::cerr << "Could not refresh synthetic XEX SecurityInfo after rehashing\\n";
+        return EXIT_FAILURE;
+    }
     xex::LoadDiagnostics vm_diagnostics{};
     const auto vm_validated = xex::XexImageLoader::load_validated(
         vm_image, vm_ram, 0x2000U, 0x82000000U,
