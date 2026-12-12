@@ -360,7 +360,9 @@ int main() {
                   << ", resolve_error=" << static_cast<unsigned>(vm_diagnostics.import_error)
                   << ", library=" << vm_diagnostics.failed_import_library
                   << ", ordinal=0x" << std::hex << vm_diagnostics.failed_import_ordinal
-                  << std::dec << ")\n";
+                  << ", address=0x" << vm_diagnostics.failed_translation_address
+                  << std::dec << ", memory_result="
+                  << static_cast<unsigned>(vm_diagnostics.failed_translation_result) << ")\n";
         return EXIT_FAILURE;
     }
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
