@@ -630,7 +630,16 @@ int main() {
         vm_call.stop_reason != machine::RunResult::Executed ||
         vm_call_session.core().state.gpr[3] != 0U ||
         vm_call_session.core().state.pc != 0x82001048U) {
-        std::cerr << "NtAllocateVirtualMemory import did not return STATUS_SUCCESS\n";
+        std::cerr << "NtAllocateVirtualMemory import did not return STATUS_SUCCESS"
+                  << " status=0x" << std::hex
+                  << static_cast<std::uint32_t>(vm_call_session.core().state.gpr[3])
+                  << " pc=0x" << vm_call_session.core().state.pc
+                  << " r4=0x" << vm_call_session.core().state.gpr[4]
+                  << " r5=0x" << vm_call_session.core().state.gpr[5]
+                  << " r6=0x" << vm_call_session.core().state.gpr[6]
+                  << " r7=0x" << vm_call_session.core().state.gpr[7]
+                  << " r8=0x" << vm_call_session.core().state.gpr[8]
+                  << std::dec << "\\n";
         return EXIT_FAILURE;
     }
     const auto vm_return = vm_call_session.run_batch(1U);
