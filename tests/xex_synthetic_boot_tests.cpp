@@ -311,14 +311,14 @@ int main() {
     vm_library.name = "xboxkrnl";
     vm_library.import_count = 8U;
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
-        const auto record_offset = 0x300U + 0x200U + 0x40U + i * 8U;
+        const auto record_offset = 0x300U + 0x200U + 0x40U + i * 20U;
         const auto ordinal = static_cast<std::uint32_t>(vm_ordinals[i]);
         put_be32(vm_image.bytes, record_offset, ordinal);
         put_be32(vm_image.bytes, record_offset + 4U, 0x01000000U | ordinal);
         vm_library.import_thunks.push_back(
-            0x82001040U + static_cast<std::uint32_t>(i * 16U));
+            0x82001040U + static_cast<std::uint32_t>(i * 20U));
         vm_library.import_thunks.push_back(
-            0x82001044U + static_cast<std::uint32_t>(i * 16U));
+            0x82001044U + static_cast<std::uint32_t>(i * 20U));
     }
     vm_image.imports.libraries.push_back(std::move(vm_library));
     // Import records are part of the authenticated PE page; refresh both
@@ -368,7 +368,7 @@ int main() {
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
         std::array<std::uint8_t, 4> descriptor{};
         std::array<std::uint8_t, 8> thunk{};
-        const auto descriptor_physical = 0x3040U + i * 16U;
+        const auto descriptor_physical = 0x3040U + i * 20U;
         if (vm_ram.read(descriptor_physical, descriptor) != memory::MemoryResult::Ok ||
             vm_ram.read(descriptor_physical + 4U, thunk) != memory::MemoryResult::Ok ||
             descriptor != std::array<std::uint8_t, 4>{0xDE, 0xAD, 0xC0, 0xDE} ||
