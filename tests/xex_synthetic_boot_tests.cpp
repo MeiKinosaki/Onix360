@@ -515,14 +515,22 @@ int main() {
     if (!import_session_start ||
         !import_session.core().guest_scheduler_enabled ||
         import_session.core().state.pc != 0x82001000U) {
+        xex::Header import_header{};
+        const auto import_header_result = xex::parse_header(
+            import_xex_bytes, import_header, import_xex_bytes.size());
         std::cerr << "GameSession rejected the synthetic kernel-import XEX"
                   << " status=" << static_cast<int>(import_session_start.status)
                   << " load_error=" << static_cast<int>(import_session_start.load_error)
                   << " import_error=" << static_cast<int>(import_session_start.diagnostics.import_error)
                   << " import_table_result=" << static_cast<int>(import_session_start.diagnostics.import_result)
                   << " header_result=" << static_cast<int>(import_session_start.diagnostics.header_result)
-                  << " import_offset=0x" << std::hex << import_session_start.diagnostics.format_info_offset
-                  << std::dec
+                  << " format_info_offset=0x" << std::hex << import_session_start.diagnostics.format_info_offset
+                  << " import_libraries_offset=0x" << import_header.import_libraries_offset
+                  << " table_header=";
+        for (std::size_t i = 0; i < 24U; ++i)
+            std::cerr << std::hex << static_cast<unsigned>(import_xex_bytes[0x200U + i]) << ',';
+        std::cerr << std::dec
+                  << " parsed_header_result=" << static_cast<unsigned>(import_header_result)
                   << " import_stage=" << static_cast<int>(import_session_start.diagnostics.stage)
                   << " failure_stage=" << static_cast<int>(import_session_start.failure_stage)
                   << "\\n";
