@@ -570,15 +570,16 @@ int main() {
     // Exercise retail NtAllocateVirtualMemory through the full guest XEX path.
     auto vm_call_pe = make_synthetic_xbox_pe(true);
     constexpr std::size_t vm_call_raw = 0x200U;
-    constexpr std::array<std::uint32_t, 12> vm_call_code{
-        0x3C608200U, // lis  r3, 0x8200
-        0x38631100U, // addi r3, r3, 0x1100 (BaseAddress*)
+    constexpr std::array<std::uint32_t, 13> vm_call_code{
+        0x3860FFFFU, // li   r3, -1 (current-process pseudo-handle)
         0x3C808200U, // lis  r4, 0x8200
-        0x38841104U, // addi r4, r4, 0x1104 (RegionSize*)
-        0x38A03000U, // li   r5, MEM_RESERVE | MEM_COMMIT
-        0x38C00004U, // li   r6, PAGE_READWRITE
-        0x38E00000U, // li   r7, ZeroBits
-        0x48000029U, // bl   0x82001044 (resolved import thunk)
+        0x38841100U, // addi r4, r4, 0x1100 (BaseAddress*)
+        0x38A00000U, // li   r5, ZeroBits
+        0x3CC08200U, // lis  r6, 0x8200
+        0x38C61104U, // addi r6, r6, 0x1104 (RegionSize*)
+        0x38E03000U, // li   r7, MEM_RESERVE | MEM_COMMIT
+        0x39000004U, // li   r8, PAGE_READWRITE
+        0x48000025U, // bl   0x82001044 (resolved import thunk)
         0x3D208200U, // lis  r9, 0x8200
         0x81091100U, // lwz  r8, 0x1100(r9)
         0x81491104U, // lwz  r10, 0x1104(r9)
@@ -598,7 +599,7 @@ int main() {
         std::cerr << "GameSession could not launch NtAllocateVirtualMemory integration XEX\n";
         return EXIT_FAILURE;
     }
-    for (unsigned i = 0; i < 8U; ++i) {
+    for (unsigned i = 0; i < 9U; ++i) {
         const auto batch = vm_call_session.run_batch(1U);
         if (batch.instructions_executed != 1U ||
             batch.stop_reason != machine::RunResult::Executed) {
@@ -607,11 +608,12 @@ int main() {
         }
     }
     if (vm_call_session.core().state.pc != 0x82001044U ||
-        vm_call_session.core().state.gpr[3] != 0x82001100U ||
-        vm_call_session.core().state.gpr[4] != 0x82001104U ||
-        vm_call_session.core().state.gpr[5] != 0x3000U ||
-        vm_call_session.core().state.gpr[6] != 4U ||
-        vm_call_session.core().state.gpr[7] != 0U) {
+        vm_call_session.core().state.gpr[3] != 0xFFFFFFFFU ||
+        vm_call_session.core().state.gpr[4] != 0x82001100U ||
+        vm_call_session.core().state.gpr[5] != 0U ||
+        vm_call_session.core().state.gpr[6] != 0x82001104U ||
+        vm_call_session.core().state.gpr[7] != 0x3000U ||
+        vm_call_session.core().state.gpr[8] != 4U) {
         std::cerr << "Guest NtAllocateVirtualMemory ABI setup is incorrect\n";
         return EXIT_FAILURE;
     }
@@ -626,7 +628,7 @@ int main() {
     const auto vm_return = vm_call_session.run_batch(1U);
     if (vm_return.instructions_executed != 1U ||
         vm_return.stop_reason != machine::RunResult::Executed ||
-        vm_call_session.core().state.pc != 0x82001020U) {
+        vm_call_session.core().state.pc != 0x82001024U) {
         std::cerr << "NtAllocateVirtualMemory thunk did not return to guest code\n";
         return EXIT_FAILURE;
     }
