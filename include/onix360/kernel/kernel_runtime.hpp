@@ -934,7 +934,9 @@ public:
         const memory::AddressSpace& address_space,
         memory::PhysicalMemory& ram,
         std::string* failed_library = nullptr,
-        std::uint32_t* failed_ordinal = nullptr) {
+        std::uint32_t* failed_ordinal = nullptr,
+        std::uint64_t* failed_translation_address = nullptr,
+        memory::MemoryResult* failed_translation_result = nullptr) {
         auto staged_thunks = thunk_services_;
         for (const auto& item : imports) {
             if (item.kind != ImportKind::Function) continue;
@@ -950,6 +952,8 @@ public:
             if (executable.result != memory::MemoryResult::Ok) {
                 if (failed_library) *failed_library = item.library;
                 if (failed_ordinal) *failed_ordinal = item.ordinal;
+                if (failed_translation_address) *failed_translation_address = item.thunk_address;
+                if (failed_translation_result) *failed_translation_result = executable.result;
                 return ImportResolveError::TranslationFailed;
             }
             const auto key = static_cast<std::uint32_t>(item.thunk_address);
@@ -959,7 +963,8 @@ public:
                 return ImportResolveError::DuplicateThunk;
             }
         }
-        const auto result = imports_.resolve_virtual(imports, address_space, ram);
+        const auto result = imports_.resolve_virtual(imports, address_space, ram,
+            failed_translation_address, failed_translation_result);
         if (result != ImportResolveError::None) return result;
         thunk_services_.swap(staged_thunks);
         return ImportResolveError::None;
