@@ -88,15 +88,23 @@ int main() {
     process_type.gpr[0] = 23;
     check(runtime.dispatch(process_type) && process_type.gpr[3] == 1U,
           "returns X_PROCTYPE_USER for a retail game process");
+    const auto prepare_allocate_call = [](cpu::XenonThreadState& state,
+            std::uint32_t base_pointer, std::uint32_t size_pointer,
+            std::uint32_t allocation, std::uint32_t protection) {
+        // Retail NtAllocateVirtualMemory ABI: ProcessHandle, BaseAddress*,
+        // ZeroBits, RegionSize*, AllocationType, Protect.
+        state.gpr[3] = 0xFFFFFFFFU;
+        state.gpr[4] = base_pointer;
+        state.gpr[5] = 0U;
+        state.gpr[6] = size_pointer;
+        state.gpr[7] = allocation;
+        state.gpr[8] = protection;
+    };
     put_be32(ram, 0x8000, 0U);
     put_be32(ram, 0x8004, 0x3000U);
     cpu::XenonThreadState guest{};
     guest.gpr[0] = 22;
-    guest.gpr[3] = 0x21000U;
-    guest.gpr[4] = 0x21004U;
-    guest.gpr[5] = 0x00023000U;
-    guest.gpr[6] = 0x04U;
-    guest.gpr[7] = 0U;
+    prepare_allocate_call(guest, 0x21000U, 0x21004U, 0x00023000U, 0x04U);
     check(runtime.dispatch(guest) && guest.gpr[3] == 0U,
           "allocates and commits guest virtual memory successfully");
     const auto base = get_be32(ram, 0x8000);
@@ -252,9 +260,8 @@ int main() {
     put_be32(ram, 0x8000, base);
     put_be32(ram, 0x8004, 0x3000U);
     cpu::XenonThreadState recommit{};
-    recommit.gpr[0] = 22; recommit.gpr[3] = 0x21000U;
-    recommit.gpr[4] = 0x21004U; recommit.gpr[5] = 0x1000U;
-    recommit.gpr[6] = 0x04U; recommit.gpr[7] = 0U;
+    recommit.gpr[0] = 22;
+    prepare_allocate_call(recommit, 0x21000U, 0x21004U, 0x1000U, 0x04U);
     check(runtime.dispatch(recommit) && recommit.gpr[3] == 0U &&
           get_be32(ram, 0x8000) == base &&
           get_be32(ram, 0x8004) == 0x3000U &&
@@ -285,14 +292,14 @@ int main() {
     put_be32(ram, 0x8004, 0x3000U);
     const auto allocation_count = heap.allocation_count();
     cpu::XenonThreadState invalid{};
-    invalid.gpr[0] = 22; invalid.gpr[3] = 0x21000U; invalid.gpr[4] = 0x21004U;
-    invalid.gpr[5] = 0x00023000U; invalid.gpr[6] = 0x04U; invalid.gpr[7] = 1U;
-    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC000000DU &&
+    invalid.gpr[0] = 22;
+    prepare_allocate_call(invalid, 0x21000U, 0x21004U, 0x00023000U, 1U);
+    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC0000022U &&
           heap.allocation_count() == allocation_count,
-          "rejects devkit debug-memory request without leaking pages");
+          "rejects unsupported PAGE_NOACCESS protection without leaking pages");
     cpu::XenonThreadState overlap{};
-    overlap.gpr[0] = 22; overlap.gpr[3] = 0x21000U; overlap.gpr[4] = 0x21004U;
-    overlap.gpr[5] = 0x00023000U; overlap.gpr[6] = 0x04U; overlap.gpr[7] = 0U;
+    overlap.gpr[0] = 22;
+    prepare_allocate_call(overlap, 0x21000U, 0x21004U, 0x00023000U, 0x04U);
     check(runtime.dispatch(overlap) && overlap.gpr[3] == 0xC0000022U &&
           heap.allocation_count() == allocation_count,
           "rejects overlapping fixed-address allocation");
@@ -369,9 +376,8 @@ int main() {
     put_be32(ram, 0x8000, 0U);
     put_be32(ram, 0x8004, 0x10000U);
     cpu::XenonThreadState large_pages{};
-    large_pages.gpr[0] = 22; large_pages.gpr[3] = 0x21000U;
-    large_pages.gpr[4] = 0x21004U; large_pages.gpr[5] = 0x20003000U;
-    large_pages.gpr[6] = 0x04U; large_pages.gpr[7] = 0U;
+    large_pages.gpr[0] = 22;
+    prepare_allocate_call(large_pages, 0x21000U, 0x21004U, 0x20003000U, 0x04U);
     check(runtime.dispatch(large_pages) && large_pages.gpr[3] == 0U &&
           get_be32(ram, 0x8000) == 0x70000000U &&
           get_be32(ram, 0x8004) == 0x10000U,

@@ -1990,15 +1990,20 @@ private:
         constexpr std::uint32_t page_execute_read = 0x20U;
         constexpr std::uint32_t page_execute_readwrite = 0x40U;
         auto fail = [&](std::uint32_t status) { state.gpr[3] = status; };
+        // Xenon is a 32-bit guest: PowerPC load-immediate sequences may
+        // leave guest pointers sign-extended in the host's 64-bit GPR slots.
+        // Normalize pointer arguments before address-space translation.
+        const auto base_address_pointer = static_cast<std::uint32_t>(state.gpr[4]);
+        const auto region_size_pointer = static_cast<std::uint32_t>(state.gpr[6]);
         if (!self.virtual_memory_heap_ || !self.thread_ram_ ||
             !self.thread_address_space_ ||
             static_cast<std::uint32_t>(state.gpr[3]) != 0xFFFFFFFFU ||
-            state.gpr[5] != 0 || state.gpr[4] == 0 || state.gpr[6] == 0) {
+            state.gpr[5] != 0 || base_address_pointer == 0 || region_size_pointer == 0) {
             fail(status_invalid_parameter); return;
         }
         std::uint32_t requested_base = 0, requested_size = 0;
-        if (!self.read_guest_u32(state.gpr[4], requested_base) ||
-            !self.read_guest_u32(state.gpr[6], requested_size) || requested_size == 0 ||
+        if (!self.read_guest_u32(base_address_pointer, requested_base) ||
+            !self.read_guest_u32(region_size_pointer, requested_size) || requested_size == 0 ||
             requested_size > 64U * 1024U * 1024U) {
             fail(status_invalid_parameter); return;
         }
@@ -2096,8 +2101,8 @@ private:
             if (self.thread_address_space_->map_pages(new_pages) != memory::MemoryResult::Ok) {
                 fail(status_no_memory); return;
             }
-            if (!self.write_guest_u32(state.gpr[4], commit_base) ||
-                !self.write_guest_u32(state.gpr[6], commit_size)) {
+            if (!self.write_guest_u32(base_address_pointer, commit_base) ||
+                !self.write_guest_u32(region_size_pointer, commit_size)) {
                 fail(status_invalid_parameter); return;
             }
             fail(status_success);
@@ -2169,8 +2174,8 @@ private:
                 *self.thread_address_space_, base, *physical, rounded);
             fail(status_no_memory); return;
         }
-        if (!self.write_guest_u32(state.gpr[4], base) ||
-            !self.write_guest_u32(state.gpr[6], rounded)) {
+        if (!self.write_guest_u32(base_address_pointer, base) ||
+            !self.write_guest_u32(region_size_pointer, rounded)) {
             self.virtual_allocations_.erase(base);
             (void)self.virtual_memory_heap_->release_mapped_pages(
                 *self.thread_address_space_, base, *physical, rounded);
