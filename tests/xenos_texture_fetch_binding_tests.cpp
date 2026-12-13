@@ -1,0 +1,90 @@
+#include "onix360/gpu/xenos_command_processor.hpp"
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+
+using namespace onix360::gpu;
+
+namespace {
+struct GuestMemory {
+    std::array<std::uint32_t, 4096> words{};
+    static bool read(void* opaque, std::uint32_t address,
+                     std::uint32_t& value) noexcept {
+        auto* self = static_cast<GuestMemory*>(opaque);
+        if (self == nullptr || address < 0x1000U ||
+            (address & 3U) != 0U) return false;
+        const auto index = (address - 0x1000U) / 4U;
+        if (index >= self->words.size()) return false;
+        value = self->words[index];
+        return true;
+    }
+};
+bool near(float a, float b) { return std::fabs(a-b) < 0.0001F; }
+}
+
+int main() {
+    GuestMemory memory{};
+    // Four distinct RGBA texels, in guest big-endian DWORD order.
+    memory.words[0] = 0xFF0000FFU;
+    memory.words[1] = 0x00FF00FFU;
+    memory.words[32] = 0x0000FFFFU;
+    memory.words[33] = 0xFFFFFFFFU;
+
+    XenosCommandProcessor gpu;
+    constexpr std::uint32_t fetch_constant = 3U;
+    constexpr std::uint16_t base =
+        static_cast<std::uint16_t>(0x4800U + fetch_constant * 6U);
+    // Type=2, pitch_blocks=0, linear layout.
+    if (!gpu.write_register(base, 2U | (1U << 22U)) ||
+        !gpu.write_register(base+1U, (6U) | (1U << 12U)) ||
+        !gpu.write_register(base+2U, 1U | (1U << 13U)) ||
+        !gpu.write_register(base+3U, 0U) ||
+        !gpu.write_register(base+4U, 0U) ||
+        !gpu.write_register(base+5U, 1U << 9U)) return EXIT_FAILURE;
+
+    // Native TextureFetch opcode=1, fetch-constant index=3, 2D dimension=1.
+    const std::array<std::uint32_t,3> native_fetch{
+        1U | (fetch_constant << 20U), 0U, 1U << 14U};
+    if (!gpu.load_native_fetch_program(native_fetch)) return EXIT_FAILURE;
+    XenosTexture::Sampler sampler{};
+    sampler.min_filter = XenosTexture::Filter::Nearest;
+    sampler.mag_filter = XenosTexture::Filter::Nearest;
+    if (!gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory)) return EXIT_FAILURE;
+
+    std::array<float,4> sampled{};
+    if (!gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled) ||
+        !near(sampled[0],1.0F) || !near(sampled[1],0.0F) ||
+        !near(sampled[2],0.0F) || !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+    if (!gpu.sample_bound_texture(2U, 0.75F, 0.75F, 0.0F, sampled) ||
+        !near(sampled[0],1.0F) || !near(sampled[1],1.0F) ||
+        !near(sampled[2],1.0F) || !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+
+    // Endian mode 2 reverses each fetched DWORD before texel lane decoding.
+    if (!gpu.write_register(base+1U, 6U | (2U << 6U) | (1U << 12U)))
+        return EXIT_FAILURE;
+    memory.words[0] = 0x11223344U;
+    if (!gpu.bind_native_texture_fetch(0U, 3U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(3U, 0.25F, 0.25F, 0.0F, sampled) ||
+        !near(sampled[0],0x44/255.0F) ||
+        !near(sampled[1],0x33/255.0F) ||
+        !near(sampled[2],0x22/255.0F) ||
+        !near(sampled[3],0x11/255.0F))
+        return EXIT_FAILURE;
+
+    // Unsupported tiled descriptors must be rejected without corrupting the
+    // already configured binding in another shader slot.
+    if (!gpu.write_register(base, 2U | (1U << 22U) | (1U << 31U)) ||
+        gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory)) return EXIT_FAILURE;
+    if (!gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled))
+        return EXIT_FAILURE;
+
+    std::cout << "Native Xenos texture fetch binding integration passed.\n";
+    return EXIT_SUCCESS;
+}

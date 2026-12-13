@@ -271,15 +271,24 @@ public:
            fetch.texture.opcode!=XenosFetchOpcode::TextureFetch||
            fetch.texture.dimension!=1U)return false;
         const auto& instruction=fetch.texture;
-        const auto& constants=fragment_state_.registers;
-        if(instruction.source_register>=constants.size())return false;
-        const auto& coordinates=constants[instruction.source_register];
-        (void)coordinates;
-        // The texture descriptor is supplied by the guest fetch-constant
-        // register bank via the caller-facing descriptor below; native fetch
-        // words alone do not contain base address, pitch or format.
-        return configure_texture_binding(shader_slot,sampler,reader,memory_context);
+        // The fetch instruction identifies the guest fetch-constant slot;
+        // the six-DWORD descriptor in the PM4 register bank supplies the
+        // physical address, dimensions, pitch and format. Bind both together
+        // instead of leaving an unconfigured texture object in shader state.
+        return bind_texture_fetch_constant(instruction.fetch_constant_index,
+            shader_slot,reader,memory_context,sampler);
     }
+    // Exposes the configured software binding through the same sampler state
+    // consumed by the fragment shader. Also useful for validating the complete
+    // descriptor-to-texel path without requiring a rasterized game frame.
+    [[nodiscard]] bool sample_bound_texture(std::uint8_t shader_slot,
+        float u,float v,float lod,std::array<float,4>& output) const noexcept {
+        if(shader_slot>=16U||fragment_state_.textures[shader_slot]==nullptr)
+            return false;
+        return fragment_state_.textures[shader_slot]->sample(
+            u,v,lod,fragment_state_.samplers[shader_slot],output);
+    }
+
     [[nodiscard]] bool configure_texture_binding(std::uint8_t shader_slot,
         const XenosTexture::Sampler& sampler,
         XenosTexture::ReadDword reader,void* memory_context) noexcept {
@@ -459,13 +468,31 @@ public:
            d.mip_max>15U||d.mip_min>d.mip_max)return false;
         output=d;return true;
     }
+    struct TextureReadContext {
+        XenosTexture::ReadDword reader{};
+        void* context{};
+        std::uint32_t endian{};
+    };
+    static bool read_texture_word_with_endian(void* opaque,std::uint32_t address,
+        std::uint32_t& value) noexcept {
+        auto* context=static_cast<TextureReadContext*>(opaque);
+        if(context==nullptr||context->reader==nullptr||
+           !context->reader(context->context,address,value))return false;
+        std::uint32_t converted{};
+        if(!apply_xenos_endian(value,context->endian,converted))return false;
+        value=converted;
+        return true;
+    }
+
     [[nodiscard]] bool bind_texture_fetch_constant(std::uint32_t fetch_index,
         std::uint8_t shader_slot,XenosTexture::ReadDword reader,
         void* memory_context,const XenosTexture::Sampler& sampler) noexcept {
         if(shader_slot>=16U||reader==nullptr)return false;
         TextureFetchConstant descriptor{};
         if(!read_texture_fetch_constant(fetch_index,descriptor)||
-           !descriptor.valid_2d())return false;
+           !descriptor.valid_2d()||descriptor.tiled||descriptor.stacked||
+           descriptor.packed_mips||!descriptor.normalized||
+           descriptor.mip_min!=0U||descriptor.mip_max!=0U)return false;
         XenosTexture::Format format{};
         switch(descriptor.format){
         case 6U: format=XenosTexture::Format::RGBA8;break;
@@ -473,15 +500,39 @@ public:
         case 10U: format=XenosTexture::Format::RG8;break;
         default:return false;
         }
-        const std::uint32_t pitch=descriptor.tiled
-            ? descriptor.width*XenosTexture::bytes_per_pixel(format)
-            : (std::max)(descriptor.width*XenosTexture::bytes_per_pixel(format),
-                         descriptor.pitch_blocks*32U);
-        if(!configure_texture_binding(shader_slot,sampler,reader,memory_context))
-            return false;
-        if(!configure_texture_level(shader_slot,format,
+        const auto bytes_per_pixel=XenosTexture::bytes_per_pixel(format);
+        // Xenos dword_0.pitch is a base row pitch in texels divided by 32,
+        // not a byte count. Linear texture rows are laid out in 32-texel
+        // blocks; the supported formats here all have 1x1 texel blocks.
+        const std::uint64_t pitch_texels =
+            static_cast<std::uint64_t>(descriptor.pitch_blocks) * 32U;
+        const std::uint64_t aligned_pitch_texels =
+            (pitch_texels + 31U) & ~std::uint64_t{31U};
+        if(aligned_pitch_texels<descriptor.width)return false;
+        const std::uint64_t pitch=aligned_pitch_texels*bytes_per_pixel;
+        if(pitch>UINT32_MAX)return false;
+        // Build off to the side so a malformed descriptor cannot leave a
+        // half-configured binding or overwrite a previously working texture.
+        if(descriptor.endian>3U)return false;
+        // Xenos texture memory endian conversion is applied per fetched DWORD,
+        // before the texel byte lanes are decoded by XenosTexture.
+        const auto previous_context=texture_read_contexts_[shader_slot];
+        texture_read_contexts_[shader_slot]=TextureReadContext{
+            reader,memory_context,descriptor.endian};
+        XenosTexture candidate;
+        if(!candidate.configure_linear(format,
             static_cast<std::uint32_t>(descriptor.byte_address()),
-            descriptor.width,descriptor.height,pitch,1U))return false;
+            descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch),
+            1U,&XenosCommandProcessor::read_texture_word_with_endian,
+            &texture_read_contexts_[shader_slot])) {
+            texture_read_contexts_[shader_slot]=previous_context;
+            return false;
+        }
+        texture_bindings_[shader_slot]=candidate;
+        texture_readers_[shader_slot]=reader;
+        texture_contexts_[shader_slot]=memory_context;
+        fragment_state_.samplers[shader_slot]=sampler;
+        fragment_state_.textures[shader_slot]=&texture_bindings_[shader_slot];
         return true;
     }
 
@@ -1509,6 +1560,7 @@ private:
     std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_program_{};
     std::vector<XenosShaderProgram::Instruction> vertex_alu_program_{};
     bool vertex_control_flow_enabled_{false};
+    std::array<TextureReadContext,16> texture_read_contexts_{};
     std::array<XenosTexture,16> texture_bindings_{};
     std::array<XenosTexture::ReadDword,16> texture_readers_{};
     std::array<void*,16> texture_contexts_{};
