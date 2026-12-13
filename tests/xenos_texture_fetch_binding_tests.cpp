@@ -94,9 +94,11 @@ int main() {
         return EXIT_FAILURE;
 
     // Separate mip allocation: base image is page 1, mip chain page 2.
-    // A 2x2 base texture selects a 1x1 level at LOD 1.
+    // Restore endian mode 0 so this case validates mip addressing rather
+    // than reusing the preceding test's DWORD byte-reversal state.
     memory.words[1024] = 0x336699FFU;
-    if (!gpu.write_register(base+4U, 1U << 6U) ||
+    if (!gpu.write_register(base+1U, 6U | (1U << 12U)) ||
+        !gpu.write_register(base+4U, 1U << 6U) ||
         !gpu.write_register(base+5U, (2U << 12U) | (1U << 9U)) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory) ||
