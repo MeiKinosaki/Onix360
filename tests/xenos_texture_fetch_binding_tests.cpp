@@ -94,22 +94,32 @@ int main() {
         return EXIT_FAILURE;
 
     // Separate mip allocation: base image is page 1, mip chain page 2.
-    // Restore endian mode 0 so this case validates mip addressing rather
-    // than reusing the preceding test's DWORD byte-reversal state.
-    memory.words[1024] = 0x336699FFU;
+    // Use a 4x4 base image so two mip levels expose the exact subresource
+    // stride: a 2x2 RGBA8 level occupies 256-byte rows x 32 padded rows
+    // (8192 bytes), with no additional 4-KB rounding between levels.
+    // Restore endian mode 0 rather than inheriting the previous test's mode 2.
+    memory.words[1024] = 0x336699FFU; // mip 1 at 0x3000
+    memory.words[4096] = 0xAABBCCFFU; // mip 2 at 0x5000 (8192-byte offset)
     if (!gpu.write_register(base+1U, 6U | (1U << 12U)) ||
-        !gpu.write_register(base+4U, 1U << 6U) ||
+        !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
+        !gpu.write_register(base+4U, 2U << 6U) ||
         !gpu.write_register(base+5U, (2U << 12U) | (1U << 9U)) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory) ||
-        !gpu.sample_bound_texture(2U, 0.5F, 0.5F, 1.0F, sampled) ||
+        !gpu.sample_bound_texture(2U, 0.25F, 0.25F, 1.0F, sampled) ||
         !near(sampled[0],0x33/255.0F) ||
         !near(sampled[1],0x66/255.0F) ||
         !near(sampled[2],0x99/255.0F) ||
+        !near(sampled[3],1.0F) ||
+        !gpu.sample_bound_texture(2U, 0.5F, 0.5F, 2.0F, sampled) ||
+        !near(sampled[0],0xAA/255.0F) ||
+        !near(sampled[1],0xBB/255.0F) ||
+        !near(sampled[2],0xCC/255.0F) ||
         !near(sampled[3],1.0F))
         return EXIT_FAILURE;
     // Restore a single-level descriptor before malformed-layout checks.
-    if (!gpu.write_register(base+4U, 0U) ||
+    if (!gpu.write_register(base+2U, 1U | (1U << 13U)) ||
+        !gpu.write_register(base+4U, 0U) ||
         !gpu.write_register(base+5U, 1U << 9U) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory)) return EXIT_FAILURE;
