@@ -271,12 +271,23 @@ public:
            fetch.texture.opcode!=XenosFetchOpcode::TextureFetch||
            fetch.texture.dimension!=1U)return false;
         const auto& instruction=fetch.texture;
+        // Xenos filter encodings 0 and 1 map to point and linear. Fetch-constant
+        // indirection and anisotropic ratios above 1:1 are not implemented yet;
+        // reject them instead of silently using the caller's fallback sampler.
+        if(instruction.unnormalized_coordinates||instruction.mag_filter>1U||
+           instruction.min_filter>1U||instruction.anisotropic_filter>1U)
+            return false;
+        auto native_sampler=sampler;
+        native_sampler.mag_filter=instruction.mag_filter==0U
+            ? XenosTexture::Filter::Nearest : XenosTexture::Filter::Linear;
+        native_sampler.min_filter=instruction.min_filter==0U
+            ? XenosTexture::Filter::Nearest : XenosTexture::Filter::Linear;
         // The fetch instruction identifies the guest fetch-constant slot;
         // the six-DWORD descriptor in the PM4 register bank supplies the
         // physical address, dimensions, pitch and format. Bind both together
         // instead of leaving an unconfigured texture object in shader state.
         return bind_texture_fetch_constant(instruction.fetch_constant_index,
-            shader_slot,reader,memory_context,sampler);
+            shader_slot,reader,memory_context,native_sampler);
     }
     // Exposes the configured software binding through the same sampler state
     // consumed by the fragment shader. Also useful for validating the complete
