@@ -98,8 +98,8 @@ int main() {
     // stride: a 2x2 RGBA8 level occupies 256-byte rows x 32 padded rows
     // (8192 bytes), with no additional 4-KB rounding between levels.
     // Restore endian mode 0 rather than inheriting the previous test's mode 2.
-    memory.words[1024] = 0x336699FFU; // mip 1 at 0x3000
-    memory.words[4096] = 0xAABBCCFFU; // mip 2 at 0x5000 (8192-byte offset)
+    memory.words[1024] = 0x336699FFU; // mip 1 at 0x2000
+    memory.words[3072] = 0xAABBCCFFU; // mip 2 at 0x4000 (8192-byte offset)
     if (!gpu.write_register(base+1U, 6U | (1U << 12U)) ||
         !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
         !gpu.write_register(base+4U, 2U << 6U) ||
