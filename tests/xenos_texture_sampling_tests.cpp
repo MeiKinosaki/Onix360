@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 
 namespace {
 struct GuestMemory {
@@ -107,6 +108,30 @@ int main() {
     check(!texture.configure_linear(Texture::Format::RGBA8,0xFFFFFFFCU,
         2U,2U,8U,1U,read_dword,&memory),
         "rejects guest address overflow");
+
+    // Address modes are part of the sampler contract and must wrap,
+    // reflect, or clamp normalized coordinates deterministically.
+    sampler.min_filter = sampler.mag_filter = Texture::Filter::Nearest;
+    sampler.u = Texture::Address::Repeat;
+    check(texture.sample(1.25F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F),
+        "repeat addressing wraps coordinates into the texture");
+    sampler.u = Texture::Address::Mirror;
+    check(texture.sample(1.25F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "mirror addressing reflects coordinates beyond the edge");
+    sampler.u = Texture::Address::Clamp;
+    check(texture.sample(1.25F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "clamp addressing selects the edge texel");
+    check(!texture.sample(std::numeric_limits<float>::quiet_NaN(),0.5F,
+        0.0F,sampler,color),
+        "rejects non-finite texture coordinates");
+    auto invalid_sampler = sampler;
+    invalid_sampler.min_lod = 2.0F;
+    invalid_sampler.max_lod = 1.0F;
+    check(!texture.sample(0.5F,0.5F,0.0F,invalid_sampler,color),
+        "rejects an inverted sampler LOD range");
 
     if (failures != 0) return 1;
     std::cout << "Xenos texture sampling tests passed\n";
