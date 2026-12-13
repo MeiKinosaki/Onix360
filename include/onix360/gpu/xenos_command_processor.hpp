@@ -563,7 +563,7 @@ public:
                 const std::uint32_t w=(std::max)(1U,base_w>>level);
                 const std::uint32_t h=(std::max)(1U,base_h>>level);
                 const std::uint64_t row_texels=(static_cast<std::uint64_t>(w)+31U)&~std::uint64_t{31U};
-                const std::uint64_t row_bytes=row_texels*bytes_per_pixel;
+                const std::uint64_t row_bytes=(row_texels*bytes_per_pixel+255U)&~std::uint64_t{255U};
                 const std::uint64_t rows=(static_cast<std::uint64_t>(h)+31U)&~std::uint64_t{31U};
                 const std::uint64_t level_bytes=(row_bytes*rows+4095U)&~std::uint64_t{4095U};
                 if(row_bytes>UINT32_MAX || mip_cursor>UINT32_MAX ||
