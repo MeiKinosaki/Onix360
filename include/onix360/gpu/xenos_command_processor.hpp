@@ -521,7 +521,10 @@ public:
             (pitch_texels + 31U) & ~std::uint64_t{31U};
         if(aligned_pitch_texels<descriptor.width)return false;
         const std::uint64_t pitch=aligned_pitch_texels*bytes_per_pixel;
-        if(pitch>UINT32_MAX)return false;
+        // Xenos linear texture block rows require 256-byte alignment. The
+        // guest pitch field is expected to have been authored accordingly;
+        // do not silently widen it because that changes guest row addressing.
+        if(pitch>UINT32_MAX||(pitch&0xFFU)!=0U)return false;
         // Build off to the side so a malformed descriptor cannot leave a
         // half-configured binding or overwrite a previously working texture.
         if(descriptor.endian>3U)return false;

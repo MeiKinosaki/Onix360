@@ -29,15 +29,15 @@ int main() {
     // Four distinct RGBA texels, in guest big-endian DWORD order.
     memory.words[0] = 0xFF0000FFU;
     memory.words[1] = 0x00FF00FFU;
-    memory.words[32] = 0x0000FFFFU;
-    memory.words[33] = 0xFFFFFFFFU;
+    memory.words[64] = 0x0000FFFFU;
+    memory.words[65] = 0xFFFFFFFFU;
 
     XenosCommandProcessor gpu;
     constexpr std::uint32_t fetch_constant = 3U;
     constexpr std::uint16_t base =
         static_cast<std::uint16_t>(0x4800U + fetch_constant * 6U);
     // Type=2, pitch_blocks=0, linear layout.
-    if (!gpu.write_register(base, 2U | (1U << 22U)) ||
+    if (!gpu.write_register(base, 2U | (2U << 22U)) ||
         !gpu.write_register(base+1U, (6U) | (1U << 12U)) ||
         !gpu.write_register(base+2U, 1U | (1U << 13U)) ||
         !gpu.write_register(base+3U, 0U) ||
@@ -70,6 +70,15 @@ int main() {
         !near(sampled[0],0.5F) || !near(sampled[1],0.5F) ||
         !near(sampled[2],0.5F) || !near(sampled[3],1.0F))
         return EXIT_FAILURE;
+
+    // A 32-texel pitch for RGBA8 is only 128 bytes and violates the
+    // Xenos 256-byte linear-row requirement. Reject it and preserve binding.
+    if (!gpu.write_register(base, 2U | (1U << 22U)) ||
+        gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled))
+        return EXIT_FAILURE;
+    if (!gpu.write_register(base, 2U | (2U << 22U))) return EXIT_FAILURE;
 
     // Endian mode 2 reverses each fetched DWORD before texel lane decoding.
     if (!gpu.write_register(base+1U, 6U | (2U << 6U) | (1U << 12U)))
