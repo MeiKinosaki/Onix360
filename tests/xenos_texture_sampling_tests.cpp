@@ -113,15 +113,15 @@ int main() {
     // reflect, or clamp normalized coordinates deterministically.
     sampler.min_filter = sampler.mag_filter = Texture::Filter::Nearest;
     sampler.u = Texture::Address::Repeat;
-    check(texture.sample(1.25F,0.5F,0.0F,sampler,color) &&
+    check(texture.sample(1.25F,0.25F,0.0F,sampler,color) &&
         near(color[0],1.0F) && near(color[1],0.0F),
         "repeat addressing wraps coordinates into the texture");
     sampler.u = Texture::Address::Mirror;
-    check(texture.sample(1.25F,0.5F,0.0F,sampler,color) &&
+    check(texture.sample(1.25F,0.25F,0.0F,sampler,color) &&
         near(color[0],0.0F) && near(color[1],1.0F),
         "mirror addressing reflects coordinates beyond the edge");
     sampler.u = Texture::Address::Clamp;
-    check(texture.sample(1.25F,0.5F,0.0F,sampler,color) &&
+    check(texture.sample(1.25F,0.25F,0.0F,sampler,color) &&
         near(color[0],0.0F) && near(color[1],1.0F),
         "clamp addressing selects the edge texel");
     check(!texture.sample(std::numeric_limits<float>::quiet_NaN(),0.5F,
