@@ -503,7 +503,7 @@ public:
         if(!read_texture_fetch_constant(fetch_index,descriptor)||
            !descriptor.valid_2d()||descriptor.tiled||descriptor.stacked||
            descriptor.packed_mips||!descriptor.normalized||
-           descriptor.mip_min!=0U||descriptor.packed_mips)return false;
+           descriptor.mip_min!=0U)return false;
         XenosTexture::Format format{};
         switch(descriptor.format){
         case 6U: format=XenosTexture::Format::RGBA8;break;
@@ -541,8 +541,9 @@ public:
             descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch)};
         // The Xenos base image and mip chain are separate guest allocations.
         // This bounded path supports 2D linear, unpacked chains with mip_min=0.
-        // Each mip uses power-of-two-derived dimensions, 32-texel row/height
-        // alignment, 256-byte row alignment and 4-KB subresource alignment.
+        // Each mip uses power-of-two-derived dimensions, 32-block row/height
+        // alignment and 256-byte linear-row alignment. Consecutive mip
+        // addresses advance by the exact guest extent of the prior level.
         if(descriptor.mip_address!=0U &&
            descriptor.mip_address!=descriptor.base_address &&
            descriptor.mip_max>0U) {
@@ -565,7 +566,7 @@ public:
                 const std::uint64_t row_texels=(static_cast<std::uint64_t>(w)+31U)&~std::uint64_t{31U};
                 const std::uint64_t row_bytes=(row_texels*bytes_per_pixel+255U)&~std::uint64_t{255U};
                 const std::uint64_t rows=(static_cast<std::uint64_t>(h)+31U)&~std::uint64_t{31U};
-                const std::uint64_t level_bytes=(row_bytes*rows+4095U)&~std::uint64_t{4095U};
+                const std::uint64_t level_bytes=row_bytes*rows;
                 if(row_bytes>UINT32_MAX || mip_cursor>UINT32_MAX ||
                    level_bytes==0U || mip_cursor+level_bytes>0x100000000ULL ||
                    (row_bytes&0xFFU)!=0U) {
