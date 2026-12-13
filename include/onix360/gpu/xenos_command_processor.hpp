@@ -503,7 +503,7 @@ public:
         if(!read_texture_fetch_constant(fetch_index,descriptor)||
            !descriptor.valid_2d()||descriptor.tiled||descriptor.stacked||
            descriptor.packed_mips||!descriptor.normalized||
-           descriptor.mip_min!=0U||descriptor.mip_max!=0U)return false;
+           descriptor.mip_min!=0U||descriptor.packed_mips)return false;
         XenosTexture::Format format{};
         switch(descriptor.format){
         case 6U: format=XenosTexture::Format::RGBA8;break;
@@ -534,10 +534,56 @@ public:
         texture_read_contexts_[shader_slot]=TextureReadContext{
             reader,memory_context,descriptor.endian};
         XenosTexture candidate;
-        if(!candidate.configure_linear(format,
+        std::array<XenosTexture::Level,16> levels{};
+        std::uint32_t level_count=1U;
+        levels[0]=XenosTexture::Level{
             static_cast<std::uint32_t>(descriptor.byte_address()),
-            descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch),
-            1U,&XenosCommandProcessor::read_texture_word_with_endian,
+            descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch)};
+        // The Xenos base image and mip chain are separate guest allocations.
+        // This bounded path supports 2D linear, unpacked chains with mip_min=0.
+        // Each mip uses power-of-two-derived dimensions, 32-texel row/height
+        // alignment, 256-byte row alignment and 4-KB subresource alignment.
+        if(descriptor.mip_address!=0U &&
+           descriptor.mip_address!=descriptor.base_address &&
+           descriptor.mip_max>0U) {
+            const std::uint32_t max_dimension=(std::max)(descriptor.width,descriptor.height);
+            std::uint32_t max_levels=1U;
+            for(std::uint32_t d=max_dimension;d>1U;d>>=1U)++max_levels;
+            if(descriptor.mip_max>=max_levels || descriptor.mip_max>=levels.size()) {
+                texture_read_contexts_[shader_slot]=previous_context;
+                return false;
+            }
+            const auto next_power=[](std::uint32_t v) noexcept {
+                std::uint32_t p=1U; while(p<v && p<=4096U)p<<=1U; return p;
+            };
+            const std::uint32_t base_w=next_power(descriptor.width);
+            const std::uint32_t base_h=next_power(descriptor.height);
+            std::uint64_t mip_cursor=static_cast<std::uint64_t>(descriptor.mip_address)<<12U;
+            for(std::uint32_t level=1U;level<=descriptor.mip_max;++level) {
+                const std::uint32_t w=(std::max)(1U,base_w>>level);
+                const std::uint32_t h=(std::max)(1U,base_h>>level);
+                const std::uint64_t row_texels=(static_cast<std::uint64_t>(w)+31U)&~std::uint64_t{31U};
+                const std::uint64_t row_bytes=row_texels*bytes_per_pixel;
+                const std::uint64_t rows=(static_cast<std::uint64_t>(h)+31U)&~std::uint64_t{31U};
+                const std::uint64_t level_bytes=(row_bytes*rows+4095U)&~std::uint64_t{4095U};
+                if(row_bytes>UINT32_MAX || mip_cursor>UINT32_MAX ||
+                   level_bytes==0U || mip_cursor+level_bytes>0x100000000ULL ||
+                   (row_bytes&0xFFU)!=0U) {
+                    texture_read_contexts_[shader_slot]=previous_context;
+                    return false;
+                }
+                levels[level_count++]=XenosTexture::Level{
+                    static_cast<std::uint32_t>(mip_cursor),w,h,
+                    static_cast<std::uint32_t>(row_bytes)};
+                mip_cursor+=level_bytes;
+            }
+        } else if(descriptor.mip_max!=0U && descriptor.mip_address==0U) {
+            // A zero mip address means the guest has not allocated a mip chain.
+            level_count=1U;
+        }
+        if(!candidate.configure(format,
+            std::span<const XenosTexture::Level>(levels.data(),level_count),
+            &XenosCommandProcessor::read_texture_word_with_endian,
             &texture_read_contexts_[shader_slot])) {
             texture_read_contexts_[shader_slot]=previous_context;
             return false;
