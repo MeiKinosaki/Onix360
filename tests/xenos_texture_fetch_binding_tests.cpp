@@ -9,7 +9,7 @@ using namespace onix360::gpu;
 
 namespace {
 struct GuestMemory {
-    std::array<std::uint32_t, 4096> words{};
+    std::array<std::uint32_t, 16384> words{};
     static bool read(void* opaque, std::uint32_t address,
                      std::uint32_t& value) noexcept {
         auto* self = static_cast<GuestMemory*>(opaque);
