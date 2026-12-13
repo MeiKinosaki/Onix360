@@ -468,6 +468,22 @@ public:
            d.mip_max>15U||d.mip_min>d.mip_max)return false;
         output=d;return true;
     }
+    struct TextureReadContext {
+        XenosTexture::ReadDword reader{};
+        void* context{};
+        std::uint32_t endian{};
+    };
+    static bool read_texture_word_with_endian(void* opaque,std::uint32_t address,
+        std::uint32_t& value) noexcept {
+        auto* context=static_cast<TextureReadContext*>(opaque);
+        if(context==nullptr||context->reader==nullptr||
+           !context->reader(context->context,address,value))return false;
+        std::uint32_t converted{};
+        if(!apply_xenos_endian(value,context->endian,converted))return false;
+        value=converted;
+        return true;
+    }
+
     [[nodiscard]] bool bind_texture_fetch_constant(std::uint32_t fetch_index,
         std::uint8_t shader_slot,XenosTexture::ReadDword reader,
         void* memory_context,const XenosTexture::Sampler& sampler) noexcept {
@@ -492,11 +508,21 @@ public:
         if(pitch>UINT32_MAX)return false;
         // Build off to the side so a malformed descriptor cannot leave a
         // half-configured binding or overwrite a previously working texture.
+        if(descriptor.endian>3U)return false;
+        // Xenos texture memory endian conversion is applied per fetched DWORD,
+        // before the texel byte lanes are decoded by XenosTexture.
+        const auto previous_context=texture_read_contexts_[shader_slot];
+        texture_read_contexts_[shader_slot]=TextureReadContext{
+            reader,memory_context,descriptor.endian};
         XenosTexture candidate;
         if(!candidate.configure_linear(format,
             static_cast<std::uint32_t>(descriptor.byte_address()),
             descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch),
-            1U,reader,memory_context))return false;
+            1U,&XenosCommandProcessor::read_texture_word_with_endian,
+            &texture_read_contexts_[shader_slot])) {
+            texture_read_contexts_[shader_slot]=previous_context;
+            return false;
+        }
         texture_bindings_[shader_slot]=candidate;
         texture_readers_[shader_slot]=reader;
         texture_contexts_[shader_slot]=memory_context;
@@ -1529,6 +1555,7 @@ private:
     std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_program_{};
     std::vector<XenosShaderProgram::Instruction> vertex_alu_program_{};
     bool vertex_control_flow_enabled_{false};
+    std::array<TextureReadContext,16> texture_read_contexts_{};
     std::array<XenosTexture,16> texture_bindings_{};
     std::array<XenosTexture::ReadDword,16> texture_readers_{};
     std::array<void*,16> texture_contexts_{};
