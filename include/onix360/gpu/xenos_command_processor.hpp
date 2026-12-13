@@ -501,10 +501,15 @@ public:
         default:return false;
         }
         const auto bytes_per_pixel=XenosTexture::bytes_per_pixel(format);
-        const std::uint64_t minimum_pitch=
-            static_cast<std::uint64_t>(descriptor.width)*bytes_per_pixel;
-        const std::uint64_t pitch=(std::max)(minimum_pitch,
-            static_cast<std::uint64_t>(descriptor.pitch_blocks)*32U);
+        // Xenos dword_0.pitch is a base row pitch in texels divided by 32,
+        // not a byte count. Linear texture rows are laid out in 32-texel
+        // blocks; the supported formats here all have 1x1 texel blocks.
+        const std::uint64_t pitch_texels =
+            static_cast<std::uint64_t>(descriptor.pitch_blocks) * 32U;
+        const std::uint64_t aligned_pitch_texels =
+            (pitch_texels + 31U) & ~std::uint64_t{31U};
+        if(aligned_pitch_texels<descriptor.width)return false;
+        const std::uint64_t pitch=aligned_pitch_texels*bytes_per_pixel;
         if(pitch>UINT32_MAX)return false;
         // Build off to the side so a malformed descriptor cannot leave a
         // half-configured binding or overwrite a previously working texture.
