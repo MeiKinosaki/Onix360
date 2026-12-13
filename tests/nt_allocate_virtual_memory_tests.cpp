@@ -294,9 +294,9 @@ int main() {
     cpu::XenonThreadState invalid{};
     invalid.gpr[0] = 22;
     prepare_allocate_call(invalid, 0x21000U, 0x21004U, 0x00023000U, 1U);
-    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC000000DU &&
+    check(runtime.dispatch(invalid) && invalid.gpr[3] == 0xC0000022U &&
           heap.allocation_count() == allocation_count,
-          "rejects devkit debug-memory request without leaking pages");
+          "rejects unsupported PAGE_NOACCESS protection without leaking pages");
     cpu::XenonThreadState overlap{};
     overlap.gpr[0] = 22;
     prepare_allocate_call(overlap, 0x21000U, 0x21004U, 0x00023000U, 0x04U);
