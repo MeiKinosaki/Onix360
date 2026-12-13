@@ -278,6 +278,17 @@ public:
         return bind_texture_fetch_constant(instruction.fetch_constant_index,
             shader_slot,reader,memory_context,sampler);
     }
+    // Exposes the configured software binding through the same sampler state
+    // consumed by the fragment shader. Also useful for validating the complete
+    // descriptor-to-texel path without requiring a rasterized game frame.
+    [[nodiscard]] bool sample_bound_texture(std::uint8_t shader_slot,
+        float u,float v,float lod,std::array<float,4>& output) const noexcept {
+        if(shader_slot>=16U||fragment_state_.textures[shader_slot]==nullptr)
+            return false;
+        return fragment_state_.textures[shader_slot]->sample(
+            u,v,lod,fragment_state_.samplers[shader_slot],output);
+    }
+
     [[nodiscard]] bool configure_texture_binding(std::uint8_t shader_slot,
         const XenosTexture::Sampler& sampler,
         XenosTexture::ReadDword reader,void* memory_context) noexcept {
