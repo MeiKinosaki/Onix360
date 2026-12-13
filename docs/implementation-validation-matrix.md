@@ -17,7 +17,7 @@ Não converter testes sintéticos em alegações de boot comercial. Não declara
 ## Estado auditado em 08/12/2026
 
 - Branch principal: `main`.
-- Versão formal mantida: `v1.0.41b`; esta atualização de CI não promove versão.
+- **Versão oficial atual:** `v0.1b`, em concordância com `README.md`, `include/onix360/version.hpp` e `CMakeLists.txt` (`0.1.0`). A antiga série `v1.0.x` é somente histórico; `v1.0.41b` não é a versão atual. Esta auditoria não promove versão.
 - Execução GitHub Actions #48116579492, commit `c5fbcd89e8a05d01de376eef679ff4102cf2afb9`.
 - Windows x64: configuração e build aprovadas; diagnóstico de integração Xenon aprovado; 65 testes aprovados, com 1 teste OpenGL 4.6 ignorado pelo ambiente; ZIP portátil criado e enviado.
 - Ubuntu: build e etapa de testes concluídas com sucesso. O job não executa empacotamento Windows.
