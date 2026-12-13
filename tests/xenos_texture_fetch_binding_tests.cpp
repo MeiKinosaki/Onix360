@@ -29,15 +29,15 @@ int main() {
     // Four distinct RGBA texels, in guest big-endian DWORD order.
     memory.words[0] = 0xFF0000FFU;
     memory.words[1] = 0x00FF00FFU;
-    memory.words[2] = 0x0000FFFFU;
-    memory.words[3] = 0xFFFFFFFFU;
+    memory.words[32] = 0x0000FFFFU;
+    memory.words[33] = 0xFFFFFFFFU;
 
     XenosCommandProcessor gpu;
     constexpr std::uint32_t fetch_constant = 3U;
     constexpr std::uint16_t base =
         static_cast<std::uint16_t>(0x4800U + fetch_constant * 6U);
     // Type=2, pitch_blocks=0, linear layout.
-    if (!gpu.write_register(base, 2U) ||
+    if (!gpu.write_register(base, 2U | (1U << 22U)) ||
         !gpu.write_register(base+1U, (6U) | (1U << 12U)) ||
         !gpu.write_register(base+2U, 1U | (1U << 13U)) ||
         !gpu.write_register(base+3U, 0U) ||
@@ -79,7 +79,7 @@ int main() {
 
     // Unsupported tiled descriptors must be rejected without corrupting the
     // already configured binding in another shader slot.
-    if (!gpu.write_register(base, 2U | (1U << 31U)) ||
+    if (!gpu.write_register(base, 2U | (1U << 22U) | (1U << 31U)) ||
         gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory)) return EXIT_FAILURE;
     if (!gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled))
