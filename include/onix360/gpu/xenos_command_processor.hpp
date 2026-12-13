@@ -271,14 +271,12 @@ public:
            fetch.texture.opcode!=XenosFetchOpcode::TextureFetch||
            fetch.texture.dimension!=1U)return false;
         const auto& instruction=fetch.texture;
-        const auto& constants=fragment_state_.registers;
-        if(instruction.source_register>=constants.size())return false;
-        const auto& coordinates=constants[instruction.source_register];
-        (void)coordinates;
-        // The texture descriptor is supplied by the guest fetch-constant
-        // register bank via the caller-facing descriptor below; native fetch
-        // words alone do not contain base address, pitch or format.
-        return configure_texture_binding(shader_slot,sampler,reader,memory_context);
+        // The fetch instruction identifies the guest fetch-constant slot;
+        // the six-DWORD descriptor in the PM4 register bank supplies the
+        // physical address, dimensions, pitch and format. Bind both together
+        // instead of leaving an unconfigured texture object in shader state.
+        return bind_texture_fetch_constant(instruction.fetch_constant_index,
+            shader_slot,reader,memory_context,sampler);
     }
     [[nodiscard]] bool configure_texture_binding(std::uint8_t shader_slot,
         const XenosTexture::Sampler& sampler,
@@ -465,7 +463,9 @@ public:
         if(shader_slot>=16U||reader==nullptr)return false;
         TextureFetchConstant descriptor{};
         if(!read_texture_fetch_constant(fetch_index,descriptor)||
-           !descriptor.valid_2d())return false;
+           !descriptor.valid_2d()||descriptor.tiled||descriptor.stacked||
+           descriptor.packed_mips||!descriptor.normalized||
+           descriptor.mip_min!=0U||descriptor.mip_max!=0U)return false;
         XenosTexture::Format format{};
         switch(descriptor.format){
         case 6U: format=XenosTexture::Format::RGBA8;break;
@@ -473,15 +473,24 @@ public:
         case 10U: format=XenosTexture::Format::RG8;break;
         default:return false;
         }
-        const std::uint32_t pitch=descriptor.tiled
-            ? descriptor.width*XenosTexture::bytes_per_pixel(format)
-            : (std::max)(descriptor.width*XenosTexture::bytes_per_pixel(format),
-                         descriptor.pitch_blocks*32U);
-        if(!configure_texture_binding(shader_slot,sampler,reader,memory_context))
-            return false;
-        if(!configure_texture_level(shader_slot,format,
+        const auto bytes_per_pixel=XenosTexture::bytes_per_pixel(format);
+        const std::uint64_t minimum_pitch=
+            static_cast<std::uint64_t>(descriptor.width)*bytes_per_pixel;
+        const std::uint64_t pitch=(std::max)(minimum_pitch,
+            static_cast<std::uint64_t>(descriptor.pitch_blocks)*32U);
+        if(pitch>UINT32_MAX)return false;
+        // Build off to the side so a malformed descriptor cannot leave a
+        // half-configured binding or overwrite a previously working texture.
+        XenosTexture candidate;
+        if(!candidate.configure_linear(format,
             static_cast<std::uint32_t>(descriptor.byte_address()),
-            descriptor.width,descriptor.height,pitch,1U))return false;
+            descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch),
+            1U,reader,memory_context))return false;
+        texture_bindings_[shader_slot]=candidate;
+        texture_readers_[shader_slot]=reader;
+        texture_contexts_[shader_slot]=memory_context;
+        fragment_state_.samplers[shader_slot]=sampler;
+        fragment_state_.textures[shader_slot]=&texture_bindings_[shader_slot];
         return true;
     }
 
