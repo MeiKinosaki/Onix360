@@ -541,9 +541,10 @@ public:
             descriptor.width,descriptor.height,static_cast<std::uint32_t>(pitch)};
         // The Xenos base image and mip chain are separate guest allocations.
         // This bounded path supports 2D linear, unpacked chains with mip_min=0.
-        // Each mip uses power-of-two-derived dimensions, 32-block row/height
-        // alignment and 256-byte linear-row alignment. Consecutive mip
-        // addresses advance by the exact guest extent of the prior level.
+        // Sampling dimensions floor-halve the actual fetch dimensions;
+        // storage strides use power-of-two-derived dimensions with 32x32
+        // minimum block alignment and 256-byte linear-row alignment.
+        // Consecutive mip addresses advance by the padded guest extent.
         if(descriptor.mip_address!=0U &&
            descriptor.mip_address!=descriptor.base_address &&
            descriptor.mip_max>0U) {
@@ -561,11 +562,17 @@ public:
             const std::uint32_t base_h=next_power(descriptor.height);
             std::uint64_t mip_cursor=static_cast<std::uint64_t>(descriptor.mip_address)<<12U;
             for(std::uint32_t level=1U;level<=descriptor.mip_max;++level) {
-                const std::uint32_t w=(std::max)(1U,base_w>>level);
-                const std::uint32_t h=(std::max)(1U,base_h>>level);
-                const std::uint64_t row_texels=(static_cast<std::uint64_t>(w)+31U)&~std::uint64_t{31U};
+                // Sampling dimensions follow floor-halving of the actual
+                // fetch dimensions. Storage stride instead follows the
+                // power-of-two-derived base extent, with a minimum 32x32
+                // block footprint for every linear mip level.
+                const std::uint32_t w=(std::max)(1U,descriptor.width>>level);
+                const std::uint32_t h=(std::max)(1U,descriptor.height>>level);
+                const std::uint32_t storage_w=(std::max)(32U,base_w>>level);
+                const std::uint32_t storage_h=(std::max)(32U,base_h>>level);
+                const std::uint64_t row_texels=(static_cast<std::uint64_t>(storage_w)+31U)&~std::uint64_t{31U};
                 const std::uint64_t row_bytes=(row_texels*bytes_per_pixel+255U)&~std::uint64_t{255U};
-                const std::uint64_t rows=(static_cast<std::uint64_t>(h)+31U)&~std::uint64_t{31U};
+                const std::uint64_t rows=(static_cast<std::uint64_t>(storage_h)+31U)&~std::uint64_t{31U};
                 const std::uint64_t level_bytes=row_bytes*rows;
                 if(row_bytes>UINT32_MAX || mip_cursor>UINT32_MAX ||
                    level_bytes==0U || mip_cursor+level_bytes>0x100000000ULL ||
