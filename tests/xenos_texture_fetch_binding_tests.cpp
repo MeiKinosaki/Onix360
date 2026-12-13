@@ -117,6 +117,29 @@ int main() {
         !near(sampled[2],0xCC/255.0F) ||
         !near(sampled[3],1.0F))
         return EXIT_FAILURE;
+    // NPOT base dimensions (6x4): sampling levels must be 3x2 then
+    // 1x1, while the separately allocated mip storage retains the padded
+    // 32x32 block footprint. The selected center texel in mip 1 is (1,1).
+    memory.words[1089] = 0x123456FFU; // 0x2000 + 1*256 + 1*4
+    memory.words[3072] = 0xABCDEFffU; // second padded mip at 0x4000
+    if (!gpu.write_register(base+1U, 6U | (1U << 12U)) ||
+        !gpu.write_register(base+2U, 5U | (3U << 13U)) ||
+        !gpu.write_register(base+4U, 2U << 6U) ||
+        !gpu.write_register(base+5U, (2U << 12U) | (1U << 9U)) ||
+        !gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.5F, 0.5F, 1.0F, sampled) ||
+        !near(sampled[0],0x12/255.0F) ||
+        !near(sampled[1],0x34/255.0F) ||
+        !near(sampled[2],0x56/255.0F) ||
+        !near(sampled[3],1.0F) ||
+        !gpu.sample_bound_texture(2U, 0.5F, 0.5F, 2.0F, sampled) ||
+        !near(sampled[0],0xAB/255.0F) ||
+        !near(sampled[1],0xCD/255.0F) ||
+        !near(sampled[2],0xEF/255.0F) ||
+        !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+
     // Restore a single-level descriptor before malformed-layout checks.
     if (!gpu.write_register(base+2U, 1U | (1U << 13U)) ||
         !gpu.write_register(base+4U, 0U) ||
