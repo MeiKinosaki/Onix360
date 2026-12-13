@@ -46,7 +46,8 @@ int main() {
 
     // Native TextureFetch opcode=1, fetch-constant index=3, 2D dimension=1.
     const std::array<std::uint32_t,3> native_fetch{
-        1U | (fetch_constant << 20U), 0U, 1U << 14U};
+        1U | (fetch_constant << 20U),
+        (1U << 12U) | (1U << 14U), 1U << 14U};
     if (!gpu.load_native_fetch_program(native_fetch)) return EXIT_FAILURE;
     XenosTexture::Sampler sampler{};
     sampler.min_filter = XenosTexture::Filter::Nearest;
@@ -62,6 +63,12 @@ int main() {
     if (!gpu.sample_bound_texture(2U, 0.75F, 0.75F, 0.0F, sampled) ||
         !near(sampled[0],1.0F) || !near(sampled[1],1.0F) ||
         !near(sampled[2],1.0F) || !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+    // Native fetch instruction requested linear min/mag filtering even
+    // though the fallback sampler passed by the caller was nearest.
+    if (!gpu.sample_bound_texture(2U, 0.5F, 0.5F, 0.0F, sampled) ||
+        !near(sampled[0],0.5F) || !near(sampled[1],0.5F) ||
+        !near(sampled[2],0.5F) || !near(sampled[3],1.0F))
         return EXIT_FAILURE;
 
     // Endian mode 2 reverses each fetched DWORD before texel lane decoding.
