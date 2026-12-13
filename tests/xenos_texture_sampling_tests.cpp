@@ -1,0 +1,139 @@
+#include "onix360/gpu/xenos_texture.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <limits>
+
+namespace {
+struct GuestMemory {
+    std::uint32_t base{0x1000U};
+    std::array<std::uint8_t, 256> bytes{};
+};
+bool read_dword(void* opaque, std::uint32_t address,
+                std::uint32_t& value) noexcept {
+    const auto& memory = *static_cast<GuestMemory*>(opaque);
+    if (address < memory.base || (address & 3U) != 0U ||
+        static_cast<std::uint64_t>(address - memory.base) + 4U >
+            memory.bytes.size()) return false;
+    const auto offset = address - memory.base;
+    value = (static_cast<std::uint32_t>(memory.bytes[offset]) << 24U) |
+            (static_cast<std::uint32_t>(memory.bytes[offset + 1U]) << 16U) |
+            (static_cast<std::uint32_t>(memory.bytes[offset + 2U]) << 8U) |
+            memory.bytes[offset + 3U];
+    return true;
+}
+void put(GuestMemory& memory, std::uint32_t address,
+         std::initializer_list<std::uint8_t> bytes) {
+    const auto offset = address - memory.base;
+    std::size_t i = 0;
+    for (const auto byte : bytes) memory.bytes[offset + i++] = byte;
+}
+bool near(float a, float b) { return std::fabs(a - b) < 0.002F; }
+}
+
+int main() {
+    using Texture = onix360::gpu::XenosTexture;
+    GuestMemory memory;
+    int failures = 0;
+    const auto check = [&](bool condition, const char* label) {
+        if (!condition) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
+    };
+
+    put(memory, 0x1000U, {255,0,0,255, 0,255,0,255});
+    Texture texture;
+    check(texture.configure_linear(Texture::Format::RGBA8, 0x1000U,
+        2U, 1U, 8U, 1U, read_dword, &memory),
+        "configures a bounded linear RGBA8 texture");
+    Texture::Sampler sampler;
+    sampler.min_filter = sampler.mag_filter = Texture::Filter::Nearest;
+    std::array<float,4> color{};
+    check(texture.sample(0.25F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) &&
+        near(color[2],0.0F) && near(color[3],1.0F),
+        "nearest sampling reads the first RGBA8 texel");
+    check(texture.sample(0.75F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "nearest sampling reads the second RGBA8 texel");
+
+    sampler.min_filter = sampler.mag_filter = Texture::Filter::Linear;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.5F) && near(color[1],0.5F),
+        "linear filtering interpolates neighboring texels");
+
+    put(memory, 0x1020U, {0,0,255,255});
+    check(texture.configure_linear(Texture::Format::BGRA8,0x1020U,
+        1U,1U,4U,1U,read_dword,&memory) &&
+        texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) && near(color[2],0.0F),
+        "BGRA8 channels are reordered to RGBA");
+
+    put(memory, 0x1030U, {128,64});
+    check(texture.configure_linear(Texture::Format::RG8,0x1030U,
+        1U,1U,2U,1U,read_dword,&memory) &&
+        texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],128.0F/255.0F) && near(color[1],64.0F/255.0F) &&
+        near(color[2],0.0F) && near(color[3],1.0F),
+        "RG8 sampling supplies zero blue and opaque alpha");
+
+    put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
+    check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
+        1U,1U,8U,1U,read_dword,&memory) &&
+        texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.5F) &&
+        near(color[2],0.0F) && near(color[3],1.0F),
+        "RGBA16F sampling converts IEEE binary16 channels");
+
+    put(memory, 0x1060U, {255,0,0,255, 0,255,0,255,
+                          0,0,255,255, 255,255,255,255});
+    check(texture.configure_morton(Texture::Format::RGBA8,0x1060U,
+        2U,2U,read_dword,&memory) &&
+        texture.sample(0.25F,0.25F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) &&
+        texture.sample(0.75F,0.25F,0.0F,sampler,color) &&
+        near(color[1],1.0F) &&
+        texture.sample(0.25F,0.75F,0.0F,sampler,color) &&
+        near(color[2],1.0F),
+        "Morton layout fetches texels in interleaved coordinate order");
+
+    std::uint64_t offset = 0;
+    check(Texture::morton_offset(1U,1U,2U,2U,4U,offset) && offset == 12U,
+        "Morton helper computes the expected final texel offset");
+    check(!Texture::morton_offset(2U,0U,2U,2U,4U,offset),
+        "Morton helper rejects out-of-range coordinates");
+    check(!texture.configure_linear(Texture::Format::RGBA8,0x1000U,
+        0U,1U,4U,1U,read_dword,&memory),
+        "rejects zero-width texture configuration");
+    check(!texture.configure_linear(Texture::Format::RGBA8,0xFFFFFFFCU,
+        2U,2U,8U,1U,read_dword,&memory),
+        "rejects guest address overflow");
+
+    // Address modes are part of the sampler contract and must wrap,
+    // reflect, or clamp normalized coordinates deterministically.
+    sampler.min_filter = sampler.mag_filter = Texture::Filter::Nearest;
+    sampler.u = Texture::Address::Repeat;
+    check(texture.sample(1.25F,0.25F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F),
+        "repeat addressing wraps coordinates into the texture");
+    sampler.u = Texture::Address::Mirror;
+    check(texture.sample(1.25F,0.25F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "mirror addressing reflects coordinates beyond the edge");
+    sampler.u = Texture::Address::Clamp;
+    check(texture.sample(1.25F,0.25F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "clamp addressing selects the edge texel");
+    check(!texture.sample(std::numeric_limits<float>::quiet_NaN(),0.5F,
+        0.0F,sampler,color),
+        "rejects non-finite texture coordinates");
+    auto invalid_sampler = sampler;
+    invalid_sampler.min_lod = 2.0F;
+    invalid_sampler.max_lod = 1.0F;
+    check(!texture.sample(0.5F,0.5F,0.0F,invalid_sampler,color),
+        "rejects an inverted sampler LOD range");
+
+    if (failures != 0) return 1;
+    std::cout << "Xenos texture sampling tests passed\n";
+    return 0;
+}
