@@ -93,6 +93,25 @@ int main() {
         !near(sampled[3],0x11/255.0F))
         return EXIT_FAILURE;
 
+    // Separate mip allocation: base image is page 1, mip chain page 2.
+    // A 2x2 base texture selects a 1x1 level at LOD 1.
+    memory.words[1024] = 0x336699FFU;
+    if (!gpu.write_register(base+4U, 1U << 6U) ||
+        !gpu.write_register(base+5U, (2U << 12U) | (1U << 9U)) ||
+        !gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.5F, 0.5F, 1.0F, sampled) ||
+        !near(sampled[0],0x33/255.0F) ||
+        !near(sampled[1],0x66/255.0F) ||
+        !near(sampled[2],0x99/255.0F) ||
+        !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+    // Restore a single-level descriptor before malformed-layout checks.
+    if (!gpu.write_register(base+4U, 0U) ||
+        !gpu.write_register(base+5U, 1U << 9U) ||
+        !gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory)) return EXIT_FAILURE;
+
     // Unsupported tiled descriptors must be rejected without corrupting the
     // already configured binding in another shader slot.
     if (!gpu.write_register(base, 2U | (1U << 22U) | (1U << 31U)) ||
