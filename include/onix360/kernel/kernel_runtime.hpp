@@ -867,12 +867,13 @@ public:
     [[nodiscard]] WaitResult enter_guest_critical_section(
         std::uint32_t address, cpu::XenonThreadState& live) {
         const auto current = threads_.current_id();
+        const auto current_id = current.value_or(1U);
         std::array<std::uint32_t, 7> words{};
-        if (!current || address == 0U || (address & 3U) != 0U ||
+        if (address == 0U || (address & 3U) != 0U ||
             !read_guest_critical_section(address, words))
             return WaitResult::InvalidObject;
         auto lock_count = static_cast<std::int32_t>(words[4]);
-        if (words[6] == *current && words[6] != 0U) {
+        if (words[6] == current_id && words[6] != 0U) {
             if (words[5] == UINT32_MAX || lock_count == INT32_MAX)
                 return WaitResult::InvalidObject;
             ++words[5];
@@ -884,18 +885,28 @@ public:
         if (words[6] == 0U && lock_count == -1) {
             words[4] = 0U;
             words[5] = 1U;
-            words[6] = *current;
+            words[6] = current_id;
             return write_guest_critical_section(address, words)
                 ? WaitResult::Acquired : WaitResult::InvalidObject;
         }
-        auto& waiters = critical_section_waiters_[address];
-        if (std::find(waiters.begin(), waiters.end(), *current) != waiters.end())
-            return WaitResult::Blocked;
-        try { waiters.push_back(*current); }
-        catch (...) { return WaitResult::InvalidObject; }
-        if (!threads_.block_current(live)) {
-            waiters.pop_back();
-            if (waiters.empty()) critical_section_waiters_.erase(address);
+        // Legacy direct dispatch has no scheduler thread to suspend. Preserve
+        // its historical owner-ID fallback for uncontended/recursive use,
+        // but never enqueue a fabricated thread ID or report a blocked wait.
+        if (!current) return WaitResult::InvalidObject;
+        try {
+            auto& waiters = critical_section_waiters_[address];
+            if (std::find(waiters.begin(), waiters.end(), *current) != waiters.end())
+                return WaitResult::Blocked;
+            waiters.push_back(*current);
+            if (!threads_.block_current(live)) {
+                waiters.pop_back();
+                if (waiters.empty()) critical_section_waiters_.erase(address);
+                return WaitResult::InvalidObject;
+            }
+        } catch (...) {
+            const auto queue = critical_section_waiters_.find(address);
+            if (queue != critical_section_waiters_.end() && queue->second.empty())
+                critical_section_waiters_.erase(queue);
             return WaitResult::InvalidObject;
         }
         (void)threads_.set_saved_return(*current, 0U);
@@ -904,11 +915,11 @@ public:
 
     [[nodiscard]] bool leave_guest_critical_section(
         std::uint32_t address) noexcept {
-        const auto current = threads_.current_id();
+        const auto current_id = threads_.current_id().value_or(1U);
         std::array<std::uint32_t, 7> words{};
-        if (!current || address == 0U || (address & 3U) != 0U ||
+        if (address == 0U || (address & 3U) != 0U ||
             !read_guest_critical_section(address, words) ||
-            words[6] != *current || words[5] == 0U)
+            words[6] != current_id || words[5] == 0U)
             return false;
         if (words[5] > 1U) {
             --words[5];
@@ -2627,9 +2638,16 @@ private:
         auto& self = *static_cast<KernelRuntime*>(opaque);
         std::array<std::uint32_t,7> words{};
         words[0] = 0x01000000U; words[4] = 0xFFFFFFFFU;
-        if (!self.write_guest_critical_section(state.gpr[3], words))
+        if (!self.write_guest_critical_section(state.gpr[3], words)) {
             state.gpr[3] = 0xC0000005U;
-        else self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
+            return;
+        }
+        try {
+            self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
+            state.gpr[3] = 0U;
+        } catch (...) {
+            state.gpr[3] = 0xC0000017U;
+        }
     }
     static void guest_initialize_critical_section_spin(
         cpu::XenonThreadState& state, void* opaque) noexcept {
@@ -2639,11 +2657,15 @@ private:
         const auto rounded = std::min<std::uint32_t>((spin + 255U) >> 8U, 255U);
         words[0] = 0x01000000U | (rounded << 16U);
         words[4] = 0xFFFFFFFFU;
-        if (!self.write_guest_critical_section(state.gpr[3], words))
+        if (!self.write_guest_critical_section(state.gpr[3], words)) {
             state.gpr[3] = 0xC0000005U;
-        else {
+            return;
+        }
+        try {
             self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
             state.gpr[3] = 0U;
+        } catch (...) {
+            state.gpr[3] = 0xC0000017U;
         }
     }
     static void guest_enter_critical_section(
