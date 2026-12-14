@@ -64,10 +64,10 @@ public:
         const auto next = static_cast<HWND>(window);
         if (window_ == next) return;
         window_ = next;
+        have_mouse_position_ = false;
 #else
         (void)window;
 #endif
-        have_mouse_position_ = false;
     }
 
     [[nodiscard]] bool poll(ControllerState& output, unsigned user_index = 0,
@@ -102,7 +102,10 @@ public:
         last_mouse_ = cursor;
         have_mouse_position_ = true;
         const auto next = translate(keys);
-        if (next.buttons != output_.buttons || next.left_x != output_.left_x ||\n            next.left_y != output_.left_y || next.right_x != output_.right_x ||\n            next.right_y != output_.right_y || next.left_trigger != output_.left_trigger ||\n            next.right_trigger != output_.right_trigger) ++packet_;
+        if (next.buttons != output_.buttons || next.left_x != output_.left_x ||
+            next.left_y != output_.left_y || next.right_x != output_.right_x ||
+            next.right_y != output_.right_y || next.left_trigger != output_.left_trigger ||
+            next.right_trigger != output_.right_trigger) ++packet_;
         output_ = next;
         output = next;
         if (packet_number) *packet_number = packet_;
