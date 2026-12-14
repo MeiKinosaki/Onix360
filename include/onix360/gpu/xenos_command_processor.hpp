@@ -545,9 +545,16 @@ public:
         // storage strides use power-of-two-derived dimensions with 32x32
         // minimum block alignment and 256-byte linear-row alignment.
         // Consecutive mip addresses advance by the padded guest extent.
-        if(descriptor.mip_address!=0U &&
-           descriptor.mip_address!=descriptor.base_address &&
-           descriptor.mip_max>0U) {
+        // An aliased base/mip address has a distinct Xenos interpretation
+        // (mipmapped allocation with a lower LOD clamp) and is not implemented
+        // by this separate-allocation path. Reject it instead of silently
+        // exposing only the base level.
+        if(descriptor.mip_max>0U && descriptor.mip_address!=0U &&
+           descriptor.mip_address==descriptor.base_address) {
+            texture_read_contexts_[shader_slot]=previous_context;
+            return false;
+        }
+        if(descriptor.mip_address!=0U && descriptor.mip_max>0U) {
             const std::uint32_t max_dimension=(std::max)(descriptor.width,descriptor.height);
             std::uint32_t max_levels=1U;
             for(std::uint32_t d=max_dimension;d>1U;d>>=1U)++max_levels;
