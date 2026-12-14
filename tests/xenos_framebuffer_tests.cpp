@@ -108,8 +108,8 @@ int main(){
        point_color,point_color,1.0F,1.0F,&uv_a,&uv_b,
        &test_fragment,nullptr),
        "line primitive invokes fragment shading with perspective-correct UV");
- check(fragment_primitives.pixels()[5U*8U+3U]==0xFF808000U,
-       "line fragment receives midpoint UV and shades midpoint pixel");
+ check(fragment_primitives.pixels()[5U*8U+3U]==0xFF996600U,
+       "line fragment receives perspective-correct UV and shades its sample");
  // Blitting from the framebuffer's own storage must behave as if the
  // source were immutable for the duration of the operation.
  onix360::gpu::XenosFramebuffer alias;
