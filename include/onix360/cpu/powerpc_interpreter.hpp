@@ -1652,6 +1652,52 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         switch (d.xo) {
+        case 597: case 725: { // lswi / stswi: byte string, big-endian GPR packing.
+            const bool store = d.xo == 725U;
+            const std::size_t count = d.rb == 0U ? 32U : d.rb;
+            const std::uint64_t address = normalize_effective_address(
+                state, d.ra == 0U ? 0U : state.gpr[d.ra]);
+            std::array<std::uint8_t, 32> bytes{};
+            if (store) {
+                // Stage the complete source before touching guest memory. The
+                // register sequence wraps from r31 to r0 as required.
+                for (std::size_t i = 0; i < count; ++i) {
+                    const unsigned reg = (static_cast<unsigned>(d.rt) +
+                                          static_cast<unsigned>(i / 4U)) & 31U;
+                    const unsigned shift = 24U -
+                        static_cast<unsigned>(i % 4U) * 8U;
+                    bytes[i] = static_cast<std::uint8_t>(state.gpr[reg] >> shift);
+                }
+                if (!write_memory(address,
+                        std::span<const std::uint8_t>(bytes.data(), count))) {
+                    if (fault_address) *fault_address = address;
+                    return StepResult::MemoryFault;
+                }
+            } else {
+                // Read first so a fault cannot leave a partially updated
+                // destination register sequence.
+                if (!read_memory(address,
+                        std::span<std::uint8_t>(bytes.data(), count))) {
+                    if (fault_address) *fault_address = address;
+                    return StepResult::MemoryFault;
+                }
+                const unsigned register_count =
+                    static_cast<unsigned>((count + 3U) / 4U);
+                for (unsigned n = 0; n < register_count; ++n) {
+                    std::uint32_t value = 0U;
+                    for (unsigned lane = 0; lane < 4U; ++lane) {
+                        const std::size_t index =
+                            static_cast<std::size_t>(n) * 4U + lane;
+                        value <<= 8U;
+                        if (index < count) value |= bytes[index];
+                    }
+                    const unsigned reg =
+                        (static_cast<unsigned>(d.rt) + n) & 31U;
+                    state.gpr[reg] = value;
+                }
+            }
+            break;
+        }
         case 54:  // dcbst: unified guest memory is already coherent; no write-back cache exists.
         case 86:  // dcbf: no emulated data cache to flush.
         case 246: // dcbtst: prefetch hint; intentionally no-op.
