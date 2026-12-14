@@ -155,7 +155,7 @@ public:
     }
     [[nodiscard]] bool terminate_guest_thread(cpu::XenonThreadState& live) noexcept {
         const auto current = threads_.current_id();
-        if (!current) return false;
+        if (!current || !release_owned_critical_sections(*current)) return false;
         synchronization_.cancel_thread(*current);
         if (!threads_.terminate_current(live)) return false;
         const auto stack = guest_thread_stacks_.find(*current);
@@ -254,12 +254,14 @@ public:
         KernelSynchronization::Snapshot synchronization;
         std::map<std::uint32_t, std::uint32_t> guest_event_objects;
         std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects;
+        std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters;
+        std::set<std::uint32_t> critical_sections;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
                         synchronization_.capture_snapshot(), guest_event_objects_,
-                        guest_semaphore_objects_};
+                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -304,10 +306,20 @@ public:
             if (guest_address == 0 || (guest_address & 3U) != 0U ||
                 !restored_synchronization.has_semaphore(semaphore_id)) return false;
         }
+        for (const auto address : snapshot.critical_sections)
+            if (address == 0U || (address & 3U) != 0U) return false;
+        for (const auto& [guest_address, waiters] : snapshot.critical_section_waiters) {
+            if (!snapshot.critical_sections.contains(guest_address) || waiters.empty())
+                return false;
+            for (const auto waiter : waiters)
+                if (!validate_waiter(waiter, false)) return false;
+        }
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
         guest_event_objects_ = snapshot.guest_event_objects;
         guest_semaphore_objects_ = snapshot.guest_semaphore_objects;
+        critical_section_waiters_ = snapshot.critical_section_waiters;
+        critical_sections_ = snapshot.critical_sections;
         return true;
     }
 
@@ -850,9 +862,93 @@ public:
             &KernelRuntime::guest_get_current_process_type_service, ram);
     }
 
+    // Critical sections share the guest ABI state with the title while
+    // the FIFO waiter queue remains emulator-owned and snapshot-safe.
+    [[nodiscard]] WaitResult enter_guest_critical_section(
+        std::uint32_t address, cpu::XenonThreadState& live) {
+        const auto current = threads_.current_id();
+        const auto current_id = current.value_or(1U);
+        std::array<std::uint32_t, 7> words{};
+        if (address == 0U || (address & 3U) != 0U ||
+            !read_guest_critical_section(address, words))
+            return WaitResult::InvalidObject;
+        auto lock_count = static_cast<std::int32_t>(words[4]);
+        if (words[6] == current_id && words[6] != 0U) {
+            if (words[5] == UINT32_MAX || lock_count == INT32_MAX)
+                return WaitResult::InvalidObject;
+            ++words[5];
+            ++lock_count;
+            words[4] = static_cast<std::uint32_t>(lock_count);
+            return write_guest_critical_section(address, words)
+                ? WaitResult::Acquired : WaitResult::InvalidObject;
+        }
+        if (words[6] == 0U && lock_count == -1) {
+            words[4] = 0U;
+            words[5] = 1U;
+            words[6] = current_id;
+            return write_guest_critical_section(address, words)
+                ? WaitResult::Acquired : WaitResult::InvalidObject;
+        }
+        // Legacy direct dispatch has no scheduler thread to suspend. Preserve
+        // its historical owner-ID fallback for uncontended/recursive use,
+        // but never enqueue a fabricated thread ID or report a blocked wait.
+        if (!current) return WaitResult::InvalidObject;
+        try {
+            auto& waiters = critical_section_waiters_[address];
+            if (std::find(waiters.begin(), waiters.end(), *current) != waiters.end())
+                return WaitResult::Blocked;
+            waiters.push_back(*current);
+            if (!threads_.block_current(live)) {
+                waiters.pop_back();
+                if (waiters.empty()) critical_section_waiters_.erase(address);
+                return WaitResult::InvalidObject;
+            }
+        } catch (...) {
+            const auto queue = critical_section_waiters_.find(address);
+            if (queue != critical_section_waiters_.end() && queue->second.empty())
+                critical_section_waiters_.erase(queue);
+            return WaitResult::InvalidObject;
+        }
+        (void)threads_.set_saved_return(*current, 0U);
+        return WaitResult::Blocked;
+    }
+
+    [[nodiscard]] bool leave_guest_critical_section(
+        std::uint32_t address) noexcept {
+        const auto current_id = threads_.current_id().value_or(1U);
+        std::array<std::uint32_t, 7> words{};
+        if (address == 0U || (address & 3U) != 0U ||
+            !read_guest_critical_section(address, words) ||
+            words[6] != current_id || words[5] == 0U)
+            return false;
+        if (words[5] > 1U) {
+            --words[5];
+            words[4] = static_cast<std::uint32_t>(
+                static_cast<std::int32_t>(words[4]) - 1);
+            return write_guest_critical_section(address, words);
+        }
+        auto queue = critical_section_waiters_.find(address);
+        if (queue == critical_section_waiters_.end() || queue->second.empty()) {
+            words[4] = 0xFFFFFFFFU;
+            words[5] = 0U;
+            words[6] = 0U;
+            return write_guest_critical_section(address, words);
+        }
+        const auto next = queue->second.front();
+        const auto* waiter = threads_.find(next);
+        if (!waiter || waiter->status != ThreadStatus::Blocked) return false;
+        words[4] = 0U;
+        words[5] = 1U;
+        words[6] = next;
+        if (!write_guest_critical_section(address, words)) return false;
+        queue->second.erase(queue->second.begin());
+        if (queue->second.empty()) critical_section_waiters_.erase(queue);
+        return threads_.wake_timed_or_blocked(next, 0U);
+    }
+
     // RTL critical sections use a 28-byte Xbox dispatch-header layout.
-    // Contended waits are not yet scheduled; the handlers below support
-    // initialization, recursive ownership and uncontended lock transitions.
+    // Contended acquisition blocks the guest thread and transfers ownership
+    // directly to the oldest waiter when the owner leaves.
     [[nodiscard]] bool register_critical_section_exports(
         std::uint16_t first_service, std::uint32_t first_thunk,
         memory::PhysicalMemory& ram) {
@@ -2542,8 +2638,16 @@ private:
         auto& self = *static_cast<KernelRuntime*>(opaque);
         std::array<std::uint32_t,7> words{};
         words[0] = 0x01000000U; words[4] = 0xFFFFFFFFU;
-        if (!self.write_guest_critical_section(state.gpr[3], words))
+        if (!self.write_guest_critical_section(state.gpr[3], words)) {
             state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        try {
+            self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
+            state.gpr[3] = 0U;
+        } catch (...) {
+            state.gpr[3] = 0xC0000017U;
+        }
     }
     static void guest_initialize_critical_section_spin(
         cpu::XenonThreadState& state, void* opaque) noexcept {
@@ -2553,46 +2657,60 @@ private:
         const auto rounded = std::min<std::uint32_t>((spin + 255U) >> 8U, 255U);
         words[0] = 0x01000000U | (rounded << 16U);
         words[4] = 0xFFFFFFFFU;
-        if (!self.write_guest_critical_section(state.gpr[3], words))
+        if (!self.write_guest_critical_section(state.gpr[3], words)) {
             state.gpr[3] = 0xC0000005U;
-        else state.gpr[3] = 0U;
+            return;
+        }
+        try {
+            self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
+            state.gpr[3] = 0U;
+        } catch (...) {
+            state.gpr[3] = 0xC0000017U;
+        }
     }
     static void guest_enter_critical_section(
         cpu::XenonThreadState& state, void* opaque) noexcept {
         auto& self = *static_cast<KernelRuntime*>(opaque);
-        std::array<std::uint32_t,7> words{};
-        if (!self.read_guest_critical_section(state.gpr[3], words)) return;
-        const auto current = self.threads_.current_id().value_or(1U);
-        auto lock_count = static_cast<std::int32_t>(words[4]);
-        const auto recursion = words[5];
-        const auto owner = words[6];
-        if (owner == current && owner != 0) {
-            if (recursion == UINT32_MAX || lock_count == INT32_MAX) return;
-            words[4] = static_cast<std::uint32_t>(lock_count + 1);
-            words[5] = recursion + 1U;
-        } else if (owner == 0 && lock_count == -1) {
-            words[4] = 0U; words[5] = 1U; words[6] = current;
-        } else {
-            // A contended critical section needs a scheduler wait queue.
-            // Do not steal ownership or corrupt the guest lock state.
-            return;
-        }
-        (void)self.write_guest_critical_section(state.gpr[3], words);
+        (void)self.enter_guest_critical_section(
+            static_cast<std::uint32_t>(state.gpr[3]), state);
     }
     static void guest_leave_critical_section(
         cpu::XenonThreadState& state, void* opaque) noexcept {
         auto& self = *static_cast<KernelRuntime*>(opaque);
-        std::array<std::uint32_t,7> words{};
-        if (!self.read_guest_critical_section(state.gpr[3], words)) return;
-        const auto current = self.threads_.current_id().value_or(1U);
-        if (words[6] != current || words[5] == 0) return;
-        if (words[5] > 1U) {
-            --words[5];
-            --words[4];
-        } else {
-            words[4] = 0xFFFFFFFFU; words[5] = 0U; words[6] = 0U;
+        if (!self.leave_guest_critical_section(
+                static_cast<std::uint32_t>(state.gpr[3])))
+            state.gpr[3] = 0xC0000005U;
+    }
+
+    [[nodiscard]] bool release_owned_critical_sections(
+        std::uint32_t thread_id) noexcept {
+        for (const auto address : critical_sections_) {
+            std::array<std::uint32_t, 7> words{};
+            if (!read_guest_critical_section(address, words)) return false;
+            if (words[6] != thread_id) continue;
+            auto queue = critical_section_waiters_.find(address);
+            if (queue == critical_section_waiters_.end() || queue->second.empty()) {
+                words[4] = 0xFFFFFFFFU; words[5] = 0U; words[6] = 0U;
+                if (!write_guest_critical_section(address, words)) return false;
+                continue;
+            }
+            const auto next = queue->second.front();
+            const auto* waiter = threads_.find(next);
+            if (!waiter || waiter->status != ThreadStatus::Blocked) return false;
+            words[4] = 0U; words[5] = 1U; words[6] = next;
+            if (!write_guest_critical_section(address, words) ||
+                !threads_.wake_timed_or_blocked(next, 0U)) return false;
+            queue->second.erase(queue->second.begin());
+            if (queue->second.empty()) critical_section_waiters_.erase(queue);
         }
-        (void)self.write_guest_critical_section(state.gpr[3], words);
+        for (auto it = critical_section_waiters_.begin();
+             it != critical_section_waiters_.end();) {
+            auto& queue = it->second;
+            queue.erase(std::remove(queue.begin(), queue.end(), thread_id), queue.end());
+            if (queue.empty()) it = critical_section_waiters_.erase(it);
+            else ++it;
+        }
+        return true;
     }
 
     static void guest_get_current_process_type_service(
@@ -2627,6 +2745,8 @@ private:
     std::map<std::uint32_t, GuestThreadStack> guest_thread_stacks_;
     std::map<std::uint32_t, std::uint32_t> guest_event_objects_;
     std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects_;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters_;
+    std::set<std::uint32_t> critical_sections_;
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
     storage::GuestFileSystem guest_files_{};
