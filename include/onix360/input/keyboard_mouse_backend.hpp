@@ -61,7 +61,9 @@ public:
 
     void set_focus_window(void* window) noexcept {
 #if defined(_WIN32)
-        window_ = static_cast<HWND>(window);
+        const auto next = static_cast<HWND>(window);
+        if (window_ == next) return;
+        window_ = next;
 #else
         (void)window;
 #endif
