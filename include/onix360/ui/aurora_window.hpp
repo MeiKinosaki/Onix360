@@ -298,7 +298,7 @@ private:
       xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
      } else if (extension == L".iso") {
       const auto result = game_session_.start_iso(selected_game_path_);
-      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
+      if (result) { active_game_path_ = selected_game_path_; apply_active_game_profile(); select_game_state_directory(active_game_path_); }
       xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
         L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
      } else {
@@ -782,6 +782,9 @@ private:
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
   settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
+  game_profiles_store_ = GameProfileStore(rom_root_.parent_path() / "configs" / "game_profiles.ini");
+  game_profiles_.clear();
+  (void)game_profiles_store_.load(game_profiles_);
   save_settings();
   refresh_library();
   selected_nav_ = 1;
@@ -1124,7 +1127,7 @@ private:
    (void)game_profiles_store_.save(game_profiles_);
    return;
   }
-  (void)SettingsStore::save(settings_path_, saved);
+  if (SettingsStore::save(settings_path_, saved)) global_settings_ = saved;
  }
  void apply_active_game_profile() {
   if (active_game_path_.empty()) return;
