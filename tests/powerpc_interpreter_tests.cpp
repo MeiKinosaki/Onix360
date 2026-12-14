@@ -2909,6 +2909,66 @@ int main() {
               "STSWI memory fault leaves guest memory unchanged");
     }
 
+    // Indexed string transfers use XER[BC] and RA+RB, not RB as a byte count.
+    {
+        std::array<std::uint8_t, 128> indexed_memory{};
+        for (unsigned i = 0; i < indexed_memory.size(); ++i)
+            indexed_memory[i] = static_cast<std::uint8_t>(i + 1U);
+        s.reset(0x6600U);
+        s.gpr[4] = 8U;
+        s.gpr[5] = 3U;
+        s.xer = 5U;
+        check(execute(s, x_form(30U, 4U, 5U, 533U), indexed_memory) ==
+                  StepResult::Executed &&
+              s.gpr[30] == 0x0C0D0E0FU && s.gpr[31] == 0x10000000U &&
+              s.xer == 5U,
+              "LSWX loads XER[BC] bytes from RA+RB and preserves byte count");
+
+        s.reset(0x6604U);
+        s.gpr[4] = 16U;
+        s.gpr[5] = 2U;
+        s.gpr[31] = 0xA1B2C3D4U;
+        s.gpr[0] = 0xE5F60708U;
+        s.xer = 6U;
+        check(execute(s, x_form(31U, 4U, 5U, 661U), indexed_memory) ==
+                  StepResult::Executed &&
+              indexed_memory[18] == 0xA1U && indexed_memory[19] == 0xB2U &&
+              indexed_memory[20] == 0xC3U && indexed_memory[21] == 0xD4U &&
+              indexed_memory[22] == 0xE5U && indexed_memory[23] == 0xF6U &&
+              s.xer == 6U,
+              "STSWX stores XER[BC] bytes across r31-to-r0 wrap and preserves byte count");
+
+        s.reset(0x6608U);
+        s.gpr[4] = 0U;
+        s.gpr[5] = 0U;
+        s.xer = 0x80U;
+        check(execute(s, x_form(7U, 4U, 5U, 533U), indexed_memory) ==
+                  StepResult::Executed && s.gpr[7] == 0U && s.xer == 0x80U,
+              "LSWX with XER[BC]=0 performs no transfer and preserves XER");
+
+        std::array<std::uint8_t, 8> short_memory{};
+        short_memory.fill(0x5AU);
+        s.reset(0x660CU);
+        s.gpr[4] = 0U;
+        s.gpr[5] = 0U;
+        s.gpr[7] = 0x1122334455667788ULL;
+        s.xer = 9U;
+        check(execute(s, x_form(7U, 4U, 5U, 533U), short_memory) ==
+                  StepResult::MemoryFault &&
+              s.gpr[7] == 0x1122334455667788ULL && s.xer == 9U,
+              "LSWX memory fault preserves destination GPRs and XER[BC]");
+        s.reset(0x6610U);
+        s.gpr[4] = 0U;
+        s.gpr[5] = 0U;
+        s.gpr[7] = 0xAABBCCDDU;
+        s.xer = 9U;
+        check(execute(s, x_form(7U, 4U, 5U, 661U), short_memory) ==
+                  StepResult::MemoryFault && s.xer == 9U &&
+              std::all_of(short_memory.begin(), short_memory.end(),
+                          [](std::uint8_t value) { return value == 0x5AU; }),
+              "STSWX memory fault preserves guest memory and XER[BC]");
+    }
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
