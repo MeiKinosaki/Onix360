@@ -2862,6 +2862,53 @@ int main() {
           s.gpr[3] == 0x8000000000000000ULL &&
           (s.xer & test_xer_ov) == 0U,
           "SUBFZEO avoids signed overflow when complemented operand crosses to INT64_MIN");
+    // LSWI/STSWI transfer byte strings through sequential GPRs in big-endian
+    // order, wrap at r31, and treat NB=0 as a 32-byte transfer.
+    {
+        std::array<std::uint8_t, 48> string_memory{};
+        for (unsigned i = 0; i < string_memory.size(); ++i)
+            string_memory[i] = static_cast<std::uint8_t>(i + 1U);
+        s.reset(0x65E0U);
+        s.gpr[4] = 8U;
+        check(execute(s, x_form(30U, 4U, 5U, 597U), string_memory) ==
+                  StepResult::Executed &&
+              s.gpr[30] == 0x090A0B0CU && s.gpr[31] == 0x0D000000U,
+              "LSWI loads five bytes into consecutive GPRs with zero padding");
+        s.reset(0x65E4U);
+        s.gpr[4] = 16U;
+        s.gpr[31] = 0xA1B2C3D4U;
+        s.gpr[0] = 0xE5F60708U;
+        check(execute(s, x_form(31U, 4U, 6U, 725U), string_memory) ==
+                  StepResult::Executed &&
+              string_memory[16] == 0xA1U && string_memory[17] == 0xB2U &&
+              string_memory[18] == 0xC3U && string_memory[19] == 0xD4U &&
+              string_memory[20] == 0xE5U && string_memory[21] == 0xF6U,
+              "STSWI stores six bytes across r31-to-r0 wrap in big-endian order");
+        s.reset(0x65E8U);
+        s.gpr[4] = 0U;
+        check(execute(s, x_form(5U, 4U, 0U, 597U), string_memory) ==
+                  StepResult::Executed &&
+              s.gpr[5] == 0x01020304U && s.gpr[12] == 0x1D1E1F20U,
+              "LSWI NB=0 transfers all 32 bytes");
+        std::array<std::uint8_t, 8> short_memory{};
+        short_memory.fill(0x5AU);
+        s.reset(0x65ECU);
+        s.gpr[4] = 6U;
+        s.gpr[7] = 0x1122334455667788ULL;
+        check(execute(s, x_form(7U, 4U, 5U, 597U), short_memory) ==
+                  StepResult::MemoryFault &&
+              s.gpr[7] == 0x1122334455667788ULL,
+              "LSWI memory fault leaves destination GPRs unchanged");
+        s.reset(0x65F0U);
+        s.gpr[4] = 6U;
+        s.gpr[7] = 0xAABBCCDDU;
+        check(execute(s, x_form(7U, 4U, 5U, 725U), short_memory) ==
+                  StepResult::MemoryFault &&
+              std::all_of(short_memory.begin(), short_memory.end(),
+                          [](std::uint8_t value) { return value == 0x5AU; }),
+              "STSWI memory fault leaves guest memory unchanged");
+    }
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
