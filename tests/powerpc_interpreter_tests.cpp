@@ -2921,8 +2921,8 @@ int main() {
         check(execute(s, x_form(30U, 4U, 5U, 533U), indexed_memory) ==
                   StepResult::Executed &&
               s.gpr[30] == 0x0C0D0E0FU && s.gpr[31] == 0x10000000U &&
-              (s.xer & 0x7FU) == 0U,
-              "LSWX loads XER[BC] bytes from RA+RB and clears byte count");
+              s.xer == 5U,
+              "LSWX loads XER[BC] bytes from RA+RB and preserves byte count");
 
         s.reset(0x6604U);
         s.gpr[4] = 16U;
@@ -2935,17 +2935,16 @@ int main() {
               indexed_memory[18] == 0xA1U && indexed_memory[19] == 0xB2U &&
               indexed_memory[20] == 0xC3U && indexed_memory[21] == 0xD4U &&
               indexed_memory[22] == 0xE5U && indexed_memory[23] == 0xF6U &&
-              (s.xer & 0x7FU) == 0U,
-              "STSWX stores XER[BC] bytes across r31-to-r0 wrap");
+              s.xer == 6U,
+              "STSWX stores XER[BC] bytes across r31-to-r0 wrap and preserves byte count");
 
         s.reset(0x6608U);
         s.gpr[4] = 0U;
         s.gpr[5] = 0U;
         s.xer = 0x80U;
         check(execute(s, x_form(7U, 4U, 5U, 533U), indexed_memory) ==
-                  StepResult::Executed && s.gpr[7] == 0U &&
-              (s.xer & 0x7FU) == 0U,
-              "LSWX with XER[BC]=0 performs no transfer");
+                  StepResult::Executed && s.gpr[7] == 0U && s.xer == 0x80U,
+              "LSWX with XER[BC]=0 performs no transfer and preserves XER");
 
         std::array<std::uint8_t, 8> short_memory{};
         short_memory.fill(0x5AU);
