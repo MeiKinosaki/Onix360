@@ -128,7 +128,7 @@ int main() {
         !gpu.write_register(base+5U, (2U << 12U) | (1U << 9U)) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory) ||
-        !gpu.sample_bound_texture(2U, 0.5F, 0.5F, 1.0F, sampled) ||
+        !gpu.sample_bound_texture(2U, 0.5F, 0.75F, 1.0F, sampled) ||
         !near(sampled[0],0x12/255.0F) ||
         !near(sampled[1],0x34/255.0F) ||
         !near(sampled[2],0x56/255.0F) ||
