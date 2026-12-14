@@ -827,7 +827,10 @@ public:
                    !XenosVertexPipeline::to_screen(vertex_layout_,clipped_b,sb)) return false;
                 if(!framebuffer_.draw_line_interpolated(sa,sb,
                     clipped_a.color,clipped_b.color,
-                    1.0F/clipped_a.w,1.0F/clipped_b.w)) return false;
+                    1.0F/clipped_a.w,1.0F/clipped_b.w,
+                    &clipped_a.texcoord,&clipped_b.texcoord,
+                    fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
+                    fragment_program_enabled_?this:nullptr)) return false;
             }
             return true;
         }
@@ -841,7 +844,9 @@ public:
                 std::array<float,3> screen{};
                 if(!XenosVertexPipeline::to_screen(vertex_layout_,clip,screen) ||
                    !framebuffer_.draw_point_interpolated(
-                       screen,clip.color)) return false;
+                       screen,clip.color,clip.texcoord,
+                       fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
+                       fragment_program_enabled_?this:nullptr)) return false;
             }
             return true;
         }
