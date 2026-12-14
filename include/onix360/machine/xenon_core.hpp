@@ -9,6 +9,7 @@
 #include "onix360/audio/audio_engine.hpp"
 #include "onix360/input/controller_state.hpp"
 #include "onix360/input/xinput_backend.hpp"
+#include "onix360/input/keyboard_mouse_backend.hpp"
 #include "onix360/gpu/xenos_command_processor.hpp"
 
 #include <array>
@@ -58,6 +59,11 @@ struct XenonCore {
     std::vector<std::uint32_t> gpu_command_scratch{};
     input::ControllerState controller{};
     input::XInputBackend xinput{};
+    input::KeyboardMouseBackend keyboard_mouse{};
+
+    void set_keyboard_mouse_window(void* window) noexcept {
+        keyboard_mouse.set_focus_window(window);
+    }
 
     [[nodiscard]] static constexpr memory::XenonAddressRegionInfo
     classify_guest_address(std::uint32_t address) noexcept {
@@ -104,10 +110,15 @@ struct XenonCore {
         std::uint32_t packet_number = 0;
         if (!xinput.poll_mapped(controller_mapping, actions, &raw, user_index,
                                 &packet_number)) {
-            guest_input_packet_number = 0;
-            controller = {};
-            guest_controller_input = {};
-            return false;
+            if (!keyboard_mouse.poll(raw, user_index, &packet_number)) {
+                guest_input_packet_number = 0;
+                controller = {};
+                guest_controller_input = {};
+                return false;
+            }
+            for (std::size_t i = 0; i < actions.size(); ++i)
+                actions[i] = controller_mapping.active(
+                    static_cast<input::GameAction>(i), raw);
         }
         controller = raw;
         guest_input_packet_number = packet_number;

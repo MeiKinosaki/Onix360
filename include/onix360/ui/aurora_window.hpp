@@ -433,7 +433,7 @@ private:
     return 0;
    case WM_TIMER:
     if (w == kControllerTimerId) { self->poll_controller(h); return 0; }
-    if (w == kGameTimerId) { self->run_game_frame(h); return 0; }
+    if (w == kGameTimerId) { self->game_session_.core().set_keyboard_mouse_window(h); self->game_session_.core().controller_mapping = self->controller_mapping_; self->run_game_frame(h); return 0; }
     if (w == kClockTimerId) {
      self->update_clock();
      InvalidateRect(h, nullptr, FALSE);

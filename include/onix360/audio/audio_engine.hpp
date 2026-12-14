@@ -1,5 +1,6 @@
 #pragma once
 #include "onix360/audio/windows_pcm_output.hpp"
+#include "onix360/audio/pcm16_mixer.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,15 @@ namespace onix360::audio {
 class AudioEngine {
 public:
     explicit AudioEngine(std::size_t max_frames = 16384) : max_frames_(max_frames) {}
+
+    // Mixes same-rate PCM16 stereo sources with saturation, then appends the
+    // complete result atomically to the bounded playback queue.
+    [[nodiscard]] bool submit_mixed_pcm16(
+        const std::vector<std::vector<std::int16_t>>& sources) {
+        std::vector<std::int16_t> mixed;
+        if (!Pcm16Mixer::mix(sources, mixed, max_frames_ - frames())) return false;
+        return submit_pcm16(mixed);
+    }
 
     // Appends complete interleaved stereo frames atomically. On overflow or
     // malformed input, the existing queue remains unchanged.
