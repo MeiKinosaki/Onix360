@@ -1173,6 +1173,7 @@ public:
     [[nodiscard]] const std::filesystem::path& image_path() const noexcept {
         return image_path_;
     }
+    [[nodiscard]] XenonCore& core() noexcept { return core_; }
     [[nodiscard]] const XenonCore& core() const noexcept { return core_; }
 
 private:
