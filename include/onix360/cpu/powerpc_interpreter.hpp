@@ -1742,7 +1742,6 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     state.gpr[reg] = staged_registers[n];
                 }
             }
-            state.xer &= ~std::uint64_t{0x7FU};
             break;
         }
         case 54:  // dcbst: unified guest memory is already coherent; no write-back cache exists.
