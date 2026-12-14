@@ -274,9 +274,15 @@ public:
         }
         return true;
     }
-    // Depth-tested point primitive used by the native Xenos point-list path.
+    // Depth-tested point primitive. Optional fragment shading receives the
+    // interpolated color, texture coordinate and depth just like triangle pixels.
     [[nodiscard]] bool draw_point_interpolated(
-        const std::array<float,3>& p, const std::array<float,4>& color) noexcept {
+        const std::array<float,3>& p, const std::array<float,4>& color,
+        const std::array<float,4>& texcoord={},
+        bool (*fragment)(void*,const std::array<float,4>&,
+                         const std::array<float,4>&,float,
+                         std::array<float,4>&) noexcept=nullptr,
+        void* fragment_context=nullptr) noexcept {
         if (pixels_.empty() || !std::isfinite(p[0]) || !std::isfinite(p[1]) ||
             !std::isfinite(p[2]) || p[0] < 0.0F || p[1] < 0.0F ||
             p[0] >= static_cast<float>(width_) ||
@@ -286,22 +292,52 @@ public:
         const auto y=static_cast<std::uint32_t>(p[1]);
         const auto offset=static_cast<std::size_t>(y)*width_+x;
         if (p[2] >= depth_buffer_[offset]) return true;
-        const auto channel=[&](std::size_t i) noexcept {
-            const float v=std::isfinite(color[i])?color[i]:0.0F;
-            return static_cast<std::uint32_t>(
-                (std::max)(0.0F,(std::min)(1.0F,v))*255.0F+0.5F);
+        std::array<float,4> shaded=color;
+        if(fragment!=nullptr){
+            // A false shader result means fragment discard; it must not write
+            // color or depth. Shader-produced non-finite values are errors.
+            if(!fragment(fragment_context,color,texcoord,p[2],shaded))return true;
+            for(float& component:shaded){
+                if(!std::isfinite(component))return false;
+                component=std::clamp(component,0.0F,1.0F);
+            }
+        }else{
+            // Preserve the legacy unshaded point behavior: non-finite vertex
+            // channels are sanitized to zero before framebuffer conversion.
+            for(float& component:shaded){
+                if(!std::isfinite(component))component=0.0F;
+                component=std::clamp(component,0.0F,1.0F);
+            }
+        }
+        const auto pack=[](float v) noexcept {
+            return static_cast<std::uint32_t>(v*255.0F+0.5F);
         };
-        const auto a=channel(3),r=channel(0),g=channel(1),b=channel(2);
-        pixels_[offset]=(a<<24U)|(r<<16U)|(g<<8U)|b;
+        const auto a=pack(shaded[3]),r=pack(shaded[0]),
+                   g=pack(shaded[1]),b=pack(shaded[2]);
+        if(alpha_blend_enabled_&&a<255U){
+            const std::uint32_t dst=pixels_[offset],ia=255U-a;
+            const auto blend=[&](std::uint32_t s,std::uint32_t d) noexcept {
+                return (s*a+d*ia+127U)/255U;
+            };
+            pixels_[offset]=(a+(((dst>>24U)&255U)*ia+127U)/255U)<<24U |
+                blend(r,(dst>>16U)&255U)<<16U |
+                blend(g,(dst>>8U)&255U)<<8U | blend(b,dst&255U);
+        }else pixels_[offset]=(a<<24U)|(r<<16U)|(g<<8U)|b;
         depth_buffer_[offset]=p[2];
         return true;
     }
 
-    // DDA line primitive with perspective-correct color and linear screen depth.
+    // DDA line primitive with perspective-correct color/UV and linear depth.
     [[nodiscard]] bool draw_line_interpolated(
         const std::array<float,3>& a, const std::array<float,3>& b,
         const std::array<float,4>& ca, const std::array<float,4>& cb,
-        float inv_wa=1.0F, float inv_wb=1.0F) noexcept {
+        float inv_wa=1.0F, float inv_wb=1.0F,
+        const std::array<float,4>* ta=nullptr,
+        const std::array<float,4>* tb=nullptr,
+        bool (*fragment)(void*,const std::array<float,4>&,
+                         const std::array<float,4>&,float,
+                         std::array<float,4>&) noexcept=nullptr,
+        void* fragment_context=nullptr) noexcept {
         if (pixels_.empty() || !std::isfinite(inv_wa) ||
             !std::isfinite(inv_wb) || inv_wa<=0.0F || inv_wb<=0.0F)
             return false;
@@ -311,6 +347,9 @@ public:
         const float steps_f=(std::max)(std::fabs(dx),std::fabs(dy));
         if (!std::isfinite(steps_f) || steps_f>1000000.0F) return false;
         const auto steps=static_cast<std::uint32_t>((std::max)(1.0F,std::ceil(steps_f)));
+        const std::array<float,4> zero_uv{};
+        const auto& uv_a=ta?*ta:zero_uv;
+        const auto& uv_b=tb?*tb:zero_uv;
         for(std::uint32_t i=0;i<=steps;++i){
             const float t=static_cast<float>(i)/static_cast<float>(steps);
             const float x=a[0]+dx*t,y=a[1]+dy*t,z=a[2]+(b[2]-a[2])*t;
@@ -318,11 +357,14 @@ public:
                y>=static_cast<float>(height_)||z<0.0F||z>1.0F)continue;
             const float wa=(1.0F-t)*inv_wa,wb=t*inv_wb,den=wa+wb;
             if(!std::isfinite(den)||den<=1.0e-20F)continue;
-            std::array<float,4> color{};
-            for(std::size_t k=0;k<4U;++k)
+            std::array<float,4> color{},uv{};
+            for(std::size_t k=0;k<4U;++k){
                 color[k]=(ca[k]*wa+cb[k]*wb)/den;
+                uv[k]=(uv_a[k]*wa+uv_b[k]*wb)/den;
+            }
             const std::array<float,3> point{x,y,z};
-            if(!draw_point_interpolated(point,color)) return false;
+            if(!draw_point_interpolated(point,color,uv,fragment,
+                                        fragment_context)) return false;
         }
         return true;
     }

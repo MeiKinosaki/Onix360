@@ -3,6 +3,13 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+static bool test_fragment(void*,const std::array<float,4>& color,
+ const std::array<float,4>& uv,float depth,
+ std::array<float,4>& output) noexcept {
+ (void)color;(void)depth;
+ output={uv[0],uv[1],0.0F,1.0F};
+ return true;
+}
 int main(){
  onix360::gpu::XenosFramebuffer fb;int failures=0;
  auto check=[&](bool ok,const char* s){if(!ok){std::cerr<<"FAIL: "<<s<<'\n';++failures;}};
@@ -85,6 +92,34 @@ int main(){
  check(fb.front_buffer().size()==640U*480U &&
        fb.front_buffer()[0]==0xFF000000U && fb.present_count()==first_present_count+1U,
        "rejected resize preserves the last presented snapshot and count");
+ // Lines and points must execute the same fragment callback as triangles.
+ onix360::gpu::XenosFramebuffer fragment_primitives;
+ check(fragment_primitives.resize(8,8),"initializes fragment primitive target");
+ const std::array<float,4> point_color{1,1,1,1},point_uv{1,0,0,0};
+ const std::array<float,3> point_position{3.0F,3.0F,0.25F};
+ check(fragment_primitives.draw_point_interpolated(point_position,point_color,
+       point_uv,&test_fragment,nullptr),
+       "point primitive invokes fragment shading with interpolated UV");
+ check(fragment_primitives.pixels()[3U*8U+3U]==0xFFFF0000U,
+       "point fragment output is written to framebuffer");
+ const std::array<float,3> line_a{1.0F,5.0F,0.2F},line_b{6.0F,5.0F,0.2F};
+ const std::array<float,4> uv_a{1,0,0,0},uv_b{0,1,0,0};
+ check(fragment_primitives.draw_line_interpolated(line_a,line_b,
+       point_color,point_color,1.0F,1.0F,&uv_a,&uv_b,
+       &test_fragment,nullptr),
+       "line primitive invokes fragment shading with perspective-correct UV");
+ check(fragment_primitives.pixels()[5U*8U+3U]==0xFF996600U,
+       "line fragment receives perspective-correct UV and shades its sample");
+ // Preserve the pre-shader unshaded-point contract for invalid vertex color.
+ onix360::gpu::XenosFramebuffer sanitized_point;
+ check(sanitized_point.resize(2,2),"initializes unshaded point compatibility target");
+ const std::array<float,4> invalid_point_color{
+     std::numeric_limits<float>::quiet_NaN(),0.5F,1.0F,1.0F};
+ check(sanitized_point.draw_point_interpolated(
+       std::array<float,3>{0.0F,0.0F,0.25F},invalid_point_color),
+       "unshaded point sanitizes non-finite vertex color");
+ check(sanitized_point.pixels()[0]==0xFF0080FFU,
+       "unshaded point maps non-finite color channel to zero");
  // Blitting from the framebuffer's own storage must behave as if the
  // source were immutable for the duration of the operation.
  onix360::gpu::XenosFramebuffer alias;
