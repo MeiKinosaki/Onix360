@@ -255,12 +255,13 @@ public:
         std::map<std::uint32_t, std::uint32_t> guest_event_objects;
         std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects;
         std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters;
+        std::set<std::uint32_t> critical_sections;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
                         synchronization_.capture_snapshot(), guest_event_objects_,
-                        guest_semaphore_objects_, critical_section_waiters_};
+                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -305,8 +306,10 @@ public:
             if (guest_address == 0 || (guest_address & 3U) != 0U ||
                 !restored_synchronization.has_semaphore(semaphore_id)) return false;
         }
+        for (const auto address : snapshot.critical_sections)
+            if (address == 0U || (address & 3U) != 0U) return false;
         for (const auto& [guest_address, waiters] : snapshot.critical_section_waiters) {
-            if (guest_address == 0 || (guest_address & 3U) != 0U || waiters.empty())
+            if (!snapshot.critical_sections.contains(guest_address) || waiters.empty())
                 return false;
             for (const auto waiter : waiters)
                 if (!validate_waiter(waiter, false)) return false;
@@ -316,6 +319,7 @@ public:
         guest_event_objects_ = snapshot.guest_event_objects;
         guest_semaphore_objects_ = snapshot.guest_semaphore_objects;
         critical_section_waiters_ = snapshot.critical_section_waiters;
+        critical_sections_ = snapshot.critical_sections;
         return true;
     }
 
@@ -867,7 +871,7 @@ public:
         if (!current || address == 0U || (address & 3U) != 0U ||
             !read_guest_critical_section(address, words))
             return WaitResult::InvalidObject;
-        const auto lock_count = static_cast<std::int32_t>(words[4]);
+        auto lock_count = static_cast<std::int32_t>(words[4]);
         if (words[6] == *current && words[6] != 0U) {
             if (words[5] == UINT32_MAX || lock_count == INT32_MAX)
                 return WaitResult::InvalidObject;
@@ -2625,6 +2629,7 @@ private:
         words[0] = 0x01000000U; words[4] = 0xFFFFFFFFU;
         if (!self.write_guest_critical_section(state.gpr[3], words))
             state.gpr[3] = 0xC0000005U;
+        else self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
     }
     static void guest_initialize_critical_section_spin(
         cpu::XenonThreadState& state, void* opaque) noexcept {
@@ -2636,7 +2641,10 @@ private:
         words[4] = 0xFFFFFFFFU;
         if (!self.write_guest_critical_section(state.gpr[3], words))
             state.gpr[3] = 0xC0000005U;
-        else state.gpr[3] = 0U;
+        else {
+            self.critical_sections_.insert(static_cast<std::uint32_t>(state.gpr[3]));
+            state.gpr[3] = 0U;
+        }
     }
     static void guest_enter_critical_section(
         cpu::XenonThreadState& state, void* opaque) noexcept {
@@ -2654,32 +2662,30 @@ private:
 
     [[nodiscard]] bool release_owned_critical_sections(
         std::uint32_t thread_id) noexcept {
+        for (const auto address : critical_sections_) {
+            std::array<std::uint32_t, 7> words{};
+            if (!read_guest_critical_section(address, words)) return false;
+            if (words[6] != thread_id) continue;
+            auto queue = critical_section_waiters_.find(address);
+            if (queue == critical_section_waiters_.end() || queue->second.empty()) {
+                words[4] = 0xFFFFFFFFU; words[5] = 0U; words[6] = 0U;
+                if (!write_guest_critical_section(address, words)) return false;
+                continue;
+            }
+            const auto next = queue->second.front();
+            const auto* waiter = threads_.find(next);
+            if (!waiter || waiter->status != ThreadStatus::Blocked) return false;
+            words[4] = 0U; words[5] = 1U; words[6] = next;
+            if (!write_guest_critical_section(address, words) ||
+                !threads_.wake_timed_or_blocked(next, 0U)) return false;
+            queue->second.erase(queue->second.begin());
+            if (queue->second.empty()) critical_section_waiters_.erase(queue);
+        }
         for (auto it = critical_section_waiters_.begin();
              it != critical_section_waiters_.end();) {
             auto& queue = it->second;
             queue.erase(std::remove(queue.begin(), queue.end(), thread_id), queue.end());
             if (queue.empty()) it = critical_section_waiters_.erase(it);
-            else ++it;
-        }
-        for (auto it = critical_section_waiters_.begin();
-             it != critical_section_waiters_.end();) {
-            std::array<std::uint32_t, 7> words{};
-            if (!read_guest_critical_section(it->first, words)) return false;
-            if (words[6] != thread_id) { ++it; continue; }
-            if (it->second.empty()) {
-                words[4] = 0xFFFFFFFFU; words[5] = 0U; words[6] = 0U;
-                if (!write_guest_critical_section(it->first, words)) return false;
-                it = critical_section_waiters_.erase(it);
-                continue;
-            }
-            const auto next = it->second.front();
-            const auto* waiter = threads_.find(next);
-            if (!waiter || waiter->status != ThreadStatus::Blocked) return false;
-            words[4] = 0U; words[5] = 1U; words[6] = next;
-            if (!write_guest_critical_section(it->first, words) ||
-                !threads_.wake_timed_or_blocked(next, 0U)) return false;
-            it->second.erase(it->second.begin());
-            if (it->second.empty()) it = critical_section_waiters_.erase(it);
             else ++it;
         }
         return true;
@@ -2718,6 +2724,7 @@ private:
     std::map<std::uint32_t, std::uint32_t> guest_event_objects_;
     std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects_;
     std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters_;
+    std::set<std::uint32_t> critical_sections_;
     KernelThreadScheduler threads_{};
     KernelSynchronization synchronization_{};
     storage::GuestFileSystem guest_files_{};
