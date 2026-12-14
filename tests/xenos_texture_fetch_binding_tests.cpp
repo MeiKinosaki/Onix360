@@ -140,6 +140,19 @@ int main() {
         !near(sampled[3],1.0F))
         return EXIT_FAILURE;
 
+    // A nonzero mip address equal to the base address uses an aliased
+    // Xenos allocation mode that this separate-allocation path does not
+    // implement. Reject it and preserve the previously valid texture binding.
+    if (!gpu.write_register(base+4U, 2U << 6U) ||
+        !gpu.write_register(base+5U, (1U << 12U) | (1U << 9U)) ||
+        gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.5F, 0.75F, 1.0F, sampled) ||
+        !near(sampled[0],0x12/255.0F) ||
+        !near(sampled[1],0x34/255.0F) ||
+        !near(sampled[2],0x56/255.0F))
+        return EXIT_FAILURE;
+
     // Restore a single-level descriptor before malformed-layout checks.
     if (!gpu.write_register(base+2U, 1U | (1U << 13U)) ||
         !gpu.write_register(base+4U, 0U) ||
