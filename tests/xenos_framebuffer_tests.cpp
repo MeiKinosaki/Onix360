@@ -110,6 +110,16 @@ int main(){
        "line primitive invokes fragment shading with perspective-correct UV");
  check(fragment_primitives.pixels()[5U*8U+3U]==0xFF996600U,
        "line fragment receives perspective-correct UV and shades its sample");
+ // Preserve the pre-shader unshaded-point contract for invalid vertex color.
+ onix360::gpu::XenosFramebuffer sanitized_point;
+ check(sanitized_point.resize(2,2),"initializes unshaded point compatibility target");
+ const std::array<float,4> invalid_point_color{
+     std::numeric_limits<float>::quiet_NaN(),0.5F,1.0F,1.0F};
+ check(sanitized_point.draw_point_interpolated(
+       std::array<float,3>{0.0F,0.0F,0.25F},invalid_point_color),
+       "unshaded point sanitizes non-finite vertex color");
+ check(sanitized_point.pixels()[0]==0xFF0080FFU,
+       "unshaded point maps non-finite color channel to zero");
  // Blitting from the framebuffer's own storage must behave as if the
  // source were immutable for the duration of the operation.
  onix360::gpu::XenosFramebuffer alias;
