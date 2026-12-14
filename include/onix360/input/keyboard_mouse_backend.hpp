@@ -100,7 +100,7 @@ public:
         last_mouse_ = cursor;
         have_mouse_position_ = true;
         const auto next = translate(keys);
-        if (!(next == output_)) ++packet_;
+        if (next.buttons != output_.buttons || next.left_x != output_.left_x ||\n            next.left_y != output_.left_y || next.right_x != output_.right_x ||\n            next.right_y != output_.right_y || next.left_trigger != output_.left_trigger ||\n            next.right_trigger != output_.right_trigger) ++packet_;
         output_ = next;
         output = next;
         if (packet_number) *packet_number = packet_;
