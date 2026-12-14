@@ -824,6 +824,7 @@ private:
          bytes, selected / std::filesystem::path(boot.name));
      if (result) {
       active_game_path_ = selected;
+      apply_active_game_profile();
       select_game_state_directory(active_game_path_);
       emulation_status_ = L"ISO: default.xex carregado; sessao Xenon iniciada.";
       xex_message_ = emulation_status_;
@@ -858,6 +859,7 @@ private:
   const auto result = game_session_.start_xex(selected);
   if (result) {
    active_game_path_ = selected;
+   apply_active_game_profile();
    select_game_state_directory(active_game_path_);
    emulation_status_ = L"Sessao Xenon iniciada; executando lotes limitados.";
    xex_message_ = emulation_status_;
@@ -929,6 +931,7 @@ private:
   selected_nav_ = 1;
   if (result) {
    active_game_path_ = root;
+   apply_active_game_profile();
    select_game_state_directory(root);
    emulation_status_ = L"GOD extraido: default.xex localizado e sessao Xenon iniciada.";
    xex_message_ = emulation_status_;
@@ -981,6 +984,7 @@ private:
    const auto result = game_session_.start_xex(*extracted_xex);
    if (result) {
     active_game_path_ = path;
+    apply_active_game_profile();
     select_game_state_directory(active_game_path_);
     emulation_status_ = L"GOD/SVOD: default.xex extraido e sessao Xenon iniciada.";
     xex_message_ = emulation_status_;
@@ -995,6 +999,7 @@ private:
   const auto result = game_session_.start_stfs_package(path);
   if (result) {
    active_game_path_ = path;
+   apply_active_game_profile();
    select_game_state_directory(active_game_path_);
    emulation_status_ = L"STFS: default.xex passou pelo carregador e a sessao Xenon foi criada.";
    xex_message_ = emulation_status_;
