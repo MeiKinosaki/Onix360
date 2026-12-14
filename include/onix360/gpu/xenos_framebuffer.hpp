@@ -293,11 +293,21 @@ public:
         const auto offset=static_cast<std::size_t>(y)*width_+x;
         if (p[2] >= depth_buffer_[offset]) return true;
         std::array<float,4> shaded=color;
-        if(fragment!=nullptr &&
-           !fragment(fragment_context,color,texcoord,p[2],shaded)) return true;
-        for(float& component:shaded){
-            if(!std::isfinite(component))return false;
-            component=std::clamp(component,0.0F,1.0F);
+        if(fragment!=nullptr){
+            // A false shader result means fragment discard; it must not write
+            // color or depth. Shader-produced non-finite values are errors.
+            if(!fragment(fragment_context,color,texcoord,p[2],shaded))return true;
+            for(float& component:shaded){
+                if(!std::isfinite(component))return false;
+                component=std::clamp(component,0.0F,1.0F);
+            }
+        }else{
+            // Preserve the legacy unshaded point behavior: non-finite vertex
+            // channels are sanitized to zero before framebuffer conversion.
+            for(float& component:shaded){
+                if(!std::isfinite(component))component=0.0F;
+                component=std::clamp(component,0.0F,1.0F);
+            }
         }
         const auto pack=[](float v) noexcept {
             return static_cast<std::uint32_t>(v*255.0F+0.5F);
