@@ -294,7 +294,7 @@ private:
          [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
      if (extension == L".xex") {
       const auto result = game_session_.start_xex(selected_game_path_);
-      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
+      if (result) { active_game_path_ = selected_game_path_; apply_active_game_profile(); select_game_state_directory(active_game_path_); }
       xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
      } else if (extension == L".iso") {
       const auto result = game_session_.start_iso(selected_game_path_);
@@ -308,6 +308,7 @@ private:
       const auto result = game_session_.start_content(selected_game_path_);
       if (result) {
        active_game_path_ = selected_game_path_;
+       apply_active_game_profile();
        select_game_state_directory(active_game_path_);
        xex_message_ = L"Sessao Xenon iniciada pelo pacote selecionado.";
       } else {
@@ -1058,6 +1059,7 @@ private:
   // Stop the guest first so no further timer tick can execute against its RAM.
   game_session_.stop();
   active_game_path_.clear();
+  apply_settings(global_settings_);
   last_guest_present_count_ = 0;
   telemetry_instruction_count_ = 0;
   guest_instructions_per_second_ = 0;
@@ -1112,9 +1114,10 @@ private:
   game_profiles_store_ = GameProfileStore(rom_root_.parent_path() / "configs" / "game_profiles.ini");
   Settings saved;
   if (SettingsStore::load(settings_path_, saved)) apply_settings(saved);
+  global_settings_ = current_settings();
   (void)game_profiles_store_.load(game_profiles_);
  }
- void save_settings() const {
+ void save_settings() {
   const auto saved = current_settings();
   if (!active_game_path_.empty()) {
    (void)GameProfileStore::set(game_profiles_, active_game_path_, saved);
@@ -1125,7 +1128,7 @@ private:
  }
  void apply_active_game_profile() {
   if (active_game_path_.empty()) return;
-  apply_settings(GameProfileStore::resolve(game_profiles_, active_game_path_, current_global_settings_));
+  apply_settings(GameProfileStore::resolve(game_profiles_, active_game_path_, global_settings_));
  }
 
  void adjust_setting(int direction) {
@@ -1809,6 +1812,14 @@ private:
  std::filesystem::path rom_root_;
  std::filesystem::path content_root_;
  std::filesystem::path settings_path_;
+ GameProfileStore game_profiles_store_{std::filesystem::path{}};
+ GameProfileStore::Profiles game_profiles_{};
+ Settings global_settings_{};
+ int cpu_clock_percent_ = 100;
+ int target_fps_ = 60;
+ int frame_skip_ = 0;
+ int cpu_cycle_skip_ = 0;
+ bool frame_limiter_ = true;
  std::vector<storage::GameFile> games_;
  std::vector<std::filesystem::path> usb_roots_;
  std::vector<storage::ContentEntry> content_entries_;
