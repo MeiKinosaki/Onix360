@@ -2895,14 +2895,14 @@ int main() {
         s.reset(0x65ECU);
         s.gpr[4] = 6U;
         s.gpr[7] = 0x1122334455667788ULL;
-        check(execute(s, x_form(7U, 4U, 5U, 597U), short_memory) ==
+        check(execute(s, x_form(7U, 4U, 9U, 597U), short_memory) ==
                   StepResult::MemoryFault &&
               s.gpr[7] == 0x1122334455667788ULL,
               "LSWI memory fault leaves destination GPRs unchanged");
         s.reset(0x65F0U);
         s.gpr[4] = 6U;
         s.gpr[7] = 0xAABBCCDDU;
-        check(execute(s, x_form(7U, 4U, 5U, 725U), short_memory) ==
+        check(execute(s, x_form(7U, 4U, 9U, 725U), short_memory) ==
                   StepResult::MemoryFault &&
               std::all_of(short_memory.begin(), short_memory.end(),
                           [](std::uint8_t value) { return value == 0x5AU; }),
