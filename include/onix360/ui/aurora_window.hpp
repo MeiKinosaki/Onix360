@@ -1014,6 +1014,9 @@ private:
  void run_game_frame(HWND owner) {
   if (game_session_.status() != machine::GameSession::Status::Running) return;
   const auto batch = game_session_.run_frame(4U, 20000U);
+  // The frontend timer is nominally 10 ms; the session pacer enforces the
+  // selected frame limit without changing deterministic guest virtual time.
+  game_session_.pace_frame();
   const auto telemetry_now = std::chrono::steady_clock::now();
   bool telemetry_updated = false;
   if (telemetry_window_start_.time_since_epoch().count() == 0) telemetry_window_start_ = telemetry_now;
@@ -1028,7 +1031,8 @@ private:
   const auto& guest_frame = game_session_.core().gpu.framebuffer();
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
-   InvalidateRect(owner, nullptr, FALSE);
+   if (game_session_.should_present_frame())
+    InvalidateRect(owner, nullptr, FALSE);
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.gpu_command_fault) {
@@ -1114,6 +1118,12 @@ private:
   logging_enabled_ = saved.logging_enabled;
   osd_enabled_ = saved.osd_enabled;
   controller_mapping_ = saved.controller_mapping;
+  // Apply settings that already have concrete runtime consumers. These
+  // values are profile-scoped and take effect immediately while a title runs.
+  game_session_.set_cpu_clock_percent(static_cast<unsigned>(cpu_clock_percent_));
+  game_session_.set_cpu_cycle_skip(static_cast<unsigned>(cpu_cycle_skip_));
+  game_session_.configure_frame_pacing(frame_limiter_,
+      static_cast<unsigned>(target_fps_), static_cast<unsigned>(frame_skip_));
   if (game_session_.status() == machine::GameSession::Status::Running)
    game_session_.core().controller_mapping = controller_mapping_;
  }
