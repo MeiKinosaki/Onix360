@@ -1,4 +1,5 @@
 #include "onix360/ui/game_profile_store.hpp"
+#include "onix360/input/controller_mapping.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -21,8 +22,8 @@ int main() {
     first.cpu_cycle_skip = 1;
     first.frame_limiter = false;
     first.logging_enabled = true;
-    if (!first.controller_mapping.set(input::GameAction::Confirm,
-                                      {input::X, false, 45})) return EXIT_FAILURE;
+    if (!first.controller_mapping.set(onix360::input::GameAction::Confirm,
+                                      {onix360::input::X, false, 45})) return EXIT_FAILURE;
 
     Settings second;
     second.compatibility_profile = 2;
@@ -71,7 +72,7 @@ int main() {
     const auto& legacy = legacy_profiles.begin()->second;
     if (legacy.compatibility_profile != 2 || legacy.cpu_clock_percent != 100 ||
         legacy.target_fps != 60 || !legacy.frame_limiter ||
-        legacy.controller_mapping != input::ControllerMapping{}) return EXIT_FAILURE;
+        legacy.controller_mapping != onix360::input::ControllerMapping{}) return EXIT_FAILURE;
 
     Settings invalid;
     invalid.renderer = 99;
