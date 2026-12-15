@@ -1032,12 +1032,13 @@ private:
   const auto& guest_frame = game_session_.core().gpu.framebuffer();
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
-   const auto& frame_pixels = guest_frame.front_buffer();
-   const bool frame_cached = frame_presenter_.present(
-       guest_frame.width(), guest_frame.height(),
-       std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size()));
-   if (frame_cached && game_session_.should_present_frame())
-    InvalidateRect(owner, nullptr, FALSE);
+   if (game_session_.should_present_frame()) {
+    const auto& frame_pixels = guest_frame.front_buffer();
+    if (frame_presenter_.present(
+        guest_frame.width(), guest_frame.height(),
+        std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size())))
+     InvalidateRect(owner, nullptr, FALSE);
+   }
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.gpu_command_fault) {
