@@ -41,6 +41,7 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/ui/win32_frame_presenter.hpp"
 
 namespace onix360::ui {
 class Onix360Window {
@@ -1031,7 +1032,11 @@ private:
   const auto& guest_frame = game_session_.core().gpu.framebuffer();
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
-   if (game_session_.should_present_frame())
+   const auto& frame_pixels = guest_frame.front_buffer();
+   const bool frame_cached = frame_presenter_.present(
+       guest_frame.width(), guest_frame.height(),
+       std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size()));
+   if (frame_cached && game_session_.should_present_frame())
     InvalidateRect(owner, nullptr, FALSE);
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
@@ -1738,10 +1743,12 @@ private:
     const int target_height = static_cast<int>(
         static_cast<std::uint64_t>(guest_frame.height()) * target_width /
         guest_frame.width());
-    StretchDIBits(dc, 230, 125, target_width, target_height,
-        0, 0, static_cast<int>(guest_frame.width()),
-        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
-        DIB_RGB_COLORS, SRCCOPY);
+    if (!frame_presenter_.draw(dc, 230, 125, target_width, target_height)) {
+     StretchDIBits(dc, 230, 125, target_width, target_height,
+         0, 0, static_cast<int>(guest_frame.width()),
+         static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
+         DIB_RGB_COLORS, SRCCOPY);
+    }
    }
   }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
@@ -1783,6 +1790,7 @@ private:
  }
 
  machine::GameSession game_session_{};
+ Win32FramePresenter frame_presenter_{};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
