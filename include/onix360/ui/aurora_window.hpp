@@ -32,6 +32,7 @@
 #include "onix360/ui/slot_visual_state.hpp"
 #include "onix360/ui/slot_navigation.hpp"
 #include "onix360/ui/settings_store.hpp"
+#include "onix360/ui/game_profile_store.hpp"
 #include "onix360/ui/favorites_store.hpp"
 #include "onix360/library/cover_library.hpp"
 #include "onix360/ui/clock_display.hpp"
@@ -293,11 +294,11 @@ private:
          [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
      if (extension == L".xex") {
       const auto result = game_session_.start_xex(selected_game_path_);
-      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
+      if (result) { active_game_path_ = selected_game_path_; apply_active_game_profile(); select_game_state_directory(active_game_path_); }
       xex_message_ = result ? L"Sessao Xenon iniciada pelo XEX." : L"Falha ao iniciar o XEX selecionado.";
      } else if (extension == L".iso") {
       const auto result = game_session_.start_iso(selected_game_path_);
-      if (result) { active_game_path_ = selected_game_path_; select_game_state_directory(active_game_path_); }
+      if (result) { active_game_path_ = selected_game_path_; apply_active_game_profile(); select_game_state_directory(active_game_path_); }
       xex_message_ = result ? L"Sessao Xenon iniciada pela ISO." :
         L"Falha ao iniciar ISO: default.xex ausente, invalido ou formato nao suportado.";
      } else {
@@ -307,6 +308,7 @@ private:
       const auto result = game_session_.start_content(selected_game_path_);
       if (result) {
        active_game_path_ = selected_game_path_;
+       apply_active_game_profile();
        select_game_state_directory(active_game_path_);
        xex_message_ = L"Sessao Xenon iniciada pelo pacote selecionado.";
       } else {
@@ -780,6 +782,9 @@ private:
   state_slots_ = state::StateSlots(rom_root_.parent_path() / "saves" / "states");
   refresh_slots();
   settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
+  game_profiles_store_ = GameProfileStore(rom_root_.parent_path() / "configs" / "game_profiles.ini");
+  game_profiles_.clear();
+  (void)game_profiles_store_.load(game_profiles_);
   save_settings();
   refresh_library();
   selected_nav_ = 1;
@@ -819,6 +824,7 @@ private:
          bytes, selected / std::filesystem::path(boot.name));
      if (result) {
       active_game_path_ = selected;
+      apply_active_game_profile();
       select_game_state_directory(active_game_path_);
       emulation_status_ = L"ISO: default.xex carregado; sessao Xenon iniciada.";
       xex_message_ = emulation_status_;
@@ -853,6 +859,7 @@ private:
   const auto result = game_session_.start_xex(selected);
   if (result) {
    active_game_path_ = selected;
+   apply_active_game_profile();
    select_game_state_directory(active_game_path_);
    emulation_status_ = L"Sessao Xenon iniciada; executando lotes limitados.";
    xex_message_ = emulation_status_;
@@ -924,6 +931,7 @@ private:
   selected_nav_ = 1;
   if (result) {
    active_game_path_ = root;
+   apply_active_game_profile();
    select_game_state_directory(root);
    emulation_status_ = L"GOD extraido: default.xex localizado e sessao Xenon iniciada.";
    xex_message_ = emulation_status_;
@@ -976,6 +984,7 @@ private:
    const auto result = game_session_.start_xex(*extracted_xex);
    if (result) {
     active_game_path_ = path;
+    apply_active_game_profile();
     select_game_state_directory(active_game_path_);
     emulation_status_ = L"GOD/SVOD: default.xex extraido e sessao Xenon iniciada.";
     xex_message_ = emulation_status_;
@@ -990,6 +999,7 @@ private:
   const auto result = game_session_.start_stfs_package(path);
   if (result) {
    active_game_path_ = path;
+   apply_active_game_profile();
    select_game_state_directory(active_game_path_);
    emulation_status_ = L"STFS: default.xex passou pelo carregador e a sessao Xenon foi criada.";
    xex_message_ = emulation_status_;
@@ -1057,6 +1067,7 @@ private:
   // Stop the guest first so no further timer tick can execute against its RAM.
   game_session_.stop();
   active_game_path_.clear();
+  apply_settings(global_settings_);
   last_guest_present_count_ = 0;
   telemetry_instruction_count_ = 0;
   guest_instructions_per_second_ = 0;
@@ -1065,24 +1076,7 @@ private:
   xex_message_ = emulation_status_;
  }
 
- void load_settings() {
-  settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
-  Settings saved;
-  if (SettingsStore::load(settings_path_, saved)) {
-   compatibility_profile_ = saved.compatibility_profile;
-   performance_preset_ = saved.performance_preset;
-   renderer_ = saved.renderer;
-   cpu_mode_ = saved.cpu_mode;
-   controller_deadzone_ = saved.controller_deadzone;
-   audio_latency_ = saved.audio_latency;
-   resolution_scale_ = saved.resolution_scale;
-   vsync_ = saved.vsync;
-   logging_enabled_ = saved.logging_enabled;
-   osd_enabled_ = saved.osd_enabled;
-   controller_mapping_ = saved.controller_mapping;
-  }
- }
- void save_settings() const {
+ Settings current_settings() const {
   Settings saved;
   saved.compatibility_profile = compatibility_profile_;
   saved.performance_preset = performance_preset_;
@@ -1091,11 +1085,58 @@ private:
   saved.controller_deadzone = controller_deadzone_;
   saved.audio_latency = audio_latency_;
   saved.resolution_scale = resolution_scale_;
-  saved.vsync = vsync_;
+  saved.cpu_clock_percent = cpu_clock_percent_;
+  saved.target_fps = target_fps_;
+  saved.frame_skip = frame_skip_;
+  saved.cpu_cycle_skip = cpu_cycle_skip_;
+  saved.frame_limiter = frame_limiter_;
+  saved.vsync = vsync_ != 0;
   saved.logging_enabled = logging_enabled_;
   saved.osd_enabled = osd_enabled_;
   saved.controller_mapping = controller_mapping_;
-  (void)SettingsStore::save(settings_path_, saved);
+  return saved;
+ }
+ void apply_settings(const Settings& saved) {
+  if (!SettingsStore::valid(saved)) return;
+  compatibility_profile_ = saved.compatibility_profile;
+  performance_preset_ = saved.performance_preset;
+  renderer_ = saved.renderer;
+  cpu_mode_ = saved.cpu_mode;
+  controller_deadzone_ = saved.controller_deadzone;
+  audio_latency_ = saved.audio_latency;
+  resolution_scale_ = saved.resolution_scale;
+  cpu_clock_percent_ = saved.cpu_clock_percent;
+  target_fps_ = saved.target_fps;
+  frame_skip_ = saved.frame_skip;
+  cpu_cycle_skip_ = saved.cpu_cycle_skip;
+  frame_limiter_ = saved.frame_limiter;
+  vsync_ = saved.vsync ? 1 : 0;
+  logging_enabled_ = saved.logging_enabled;
+  osd_enabled_ = saved.osd_enabled;
+  controller_mapping_ = saved.controller_mapping;
+  if (game_session_.status() == machine::GameSession::Status::Running)
+   game_session_.core().controller_mapping = controller_mapping_;
+ }
+ void load_settings() {
+  settings_path_ = rom_root_.parent_path() / "configs" / "settings.ini";
+  game_profiles_store_ = GameProfileStore(rom_root_.parent_path() / "configs" / "game_profiles.ini");
+  Settings saved;
+  if (SettingsStore::load(settings_path_, saved)) apply_settings(saved);
+  global_settings_ = current_settings();
+  (void)game_profiles_store_.load(game_profiles_);
+ }
+ void save_settings() {
+  const auto saved = current_settings();
+  if (!active_game_path_.empty()) {
+   (void)GameProfileStore::set(game_profiles_, active_game_path_, saved);
+   (void)game_profiles_store_.save(game_profiles_);
+   return;
+  }
+  if (SettingsStore::save(settings_path_, saved)) global_settings_ = saved;
+ }
+ void apply_active_game_profile() {
+  if (active_game_path_.empty()) return;
+  apply_settings(GameProfileStore::resolve(game_profiles_, active_game_path_, global_settings_));
  }
 
  void adjust_setting(int direction) {
@@ -1779,6 +1820,14 @@ private:
  std::filesystem::path rom_root_;
  std::filesystem::path content_root_;
  std::filesystem::path settings_path_;
+ GameProfileStore game_profiles_store_{std::filesystem::path{}};
+ GameProfileStore::Profiles game_profiles_{};
+ Settings global_settings_{};
+ int cpu_clock_percent_ = 100;
+ int target_fps_ = 60;
+ int frame_skip_ = 0;
+ int cpu_cycle_skip_ = 0;
+ bool frame_limiter_ = true;
  std::vector<storage::GameFile> games_;
  std::vector<std::filesystem::path> usb_roots_;
  std::vector<storage::ContentEntry> content_entries_;
