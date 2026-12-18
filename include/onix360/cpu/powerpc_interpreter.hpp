@@ -747,6 +747,88 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         branch_taken = true;
         break;
     }
+    case 31: { // Common integer X-form arithmetic, logical, and shift instructions.
+        const std::uint64_t lhs = state.gpr[d.ra];
+        const std::uint64_t rhs = state.gpr[d.rb];
+        const std::uint32_t lhs32 = static_cast<std::uint32_t>(lhs);
+        const std::uint32_t rhs32 = static_cast<std::uint32_t>(rhs);
+        constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
+        switch (d.xo) {
+        case 266U: // add: 64-bit addition.
+            result = lhs + rhs;
+            writes_result = true;
+            break;
+        case 40U: // subf: RB - RA.
+            result = rhs - lhs;
+            writes_result = true;
+            break;
+        case 28U: // and
+            result = state.gpr[d.rt] & rhs;
+            destination = d.ra;
+            writes_result = true;
+            break;
+        case 60U: // andc
+            result = state.gpr[d.rt] & ~rhs;
+            destination = d.ra;
+            writes_result = true;
+            break;
+        case 444U: // or
+            result = state.gpr[d.rt] | rhs;
+            destination = d.ra;
+            writes_result = true;
+            break;
+        case 316U: // xor
+            result = state.gpr[d.rt] ^ rhs;
+            destination = d.ra;
+            writes_result = true;
+            break;
+        case 124U: // nor
+            result = ~(state.gpr[d.rt] | rhs);
+            destination = d.ra;
+            writes_result = true;
+            break;
+        case 26U: // cntlzw: count leading zero bits in a 32-bit word.
+            result = lhs32 == 0U ? 32U : static_cast<std::uint64_t>(
+                std::countl_zero(lhs32));
+            writes_result = true;
+            record_32bit = true;
+            break;
+        case 24U: // slw: shift left word; shift >= 32 yields zero.
+            result = (rhs & 0x20U) != 0U ? 0U
+                : static_cast<std::uint32_t>(lhs32 << (rhs32 & 0x1FU));
+            writes_result = true;
+            record_32bit = true;
+            break;
+        case 536U: // srw: logical right shift word.
+            result = (rhs & 0x20U) != 0U ? 0U : (lhs32 >> (rhs32 & 0x1FU));
+            writes_result = true;
+            record_32bit = true;
+            break;
+        case 792U: // sraw: arithmetic right shift word.
+        case 824U: { // srawi: arithmetic right shift by SH field.
+            const unsigned shift = d.xo == 824U
+                ? ((instruction >> 11U) & 0x1FU)
+                : static_cast<unsigned>(rhs32 & 0x3FU);
+            const auto signed_value = std::bit_cast<std::int32_t>(lhs32);
+            const bool negative = signed_value < 0;
+            const unsigned effective_shift = shift & 0x1FU;
+            const bool discarded_one = negative && effective_shift != 0U &&
+                (lhs32 & ((std::uint32_t{1} << effective_shift) - 1U)) != 0U;
+            const std::uint32_t shifted = shift >= 32U
+                ? (negative ? UINT32_MAX : 0U)
+                : static_cast<std::uint32_t>(signed_value >> effective_shift);
+            result = shifted;
+            state.xer = discarded_one ? (state.xer | xer_ca)
+                                      : (state.xer & ~xer_ca);
+            writes_result = true;
+            record_32bit = true;
+            break;
+        }
+        default:
+            return StepResult::UnsupportedInstruction;
+        }
+        break;
+    }
     case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55: { // lfs/lfd/stfs/stfd D-form.
         constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
         if ((state.msr & msr_fp) == 0U) return StepResult::FloatingPointUnavailable;
