@@ -6,9 +6,10 @@
 - **Histórico:** a antiga série v1.0.x foi encerrada e permanece abaixo apenas como registro histórico. A redefinição para v0.1b não apaga código, commits, testes ou marcos anteriores.
 - **Aceitação formal:** 0/67 critérios completos (última matriz formal consultada; atualizar após nova auditoria).
 - **Código implementado globalmente:** percentual não mensurado de forma confiável.
-- **Build/CI:** a CI do novo teste de imports virtuais e a redefinição de versão precisam ser verificadas no commit atual; não presumir aprovação.
-- **Compatibilidade comercial comprovada:** nenhum jogo (0 títulos).
-- **Nota:** build, testes e pacote portátil não comprovam boot ou gameplay comercial.
+- **Integração na main (18/12/2026):** PRs #35–#43 integrados por squash; os nove workflows de PR passaram em Windows x64 e Ubuntu.
+- **CI da main após integração:** execução #50339176386 iniciada e ainda aguardando resultado no momento desta atualização.
+- **Compatibilidade com jogos comprovada:** nenhum título com boot ou gameplay confirmado (0 títulos).
+- **Nota:** build, testes automatizados e pacote portátil não comprovam inicialização ou gameplay de jogos.
 
 ## Histórico técnico — antiga numeração v1.0.41b
 
@@ -19,7 +20,7 @@
 - O chamador ainda precisa fornecer destinos resolvidos para cada registro nativo. A conversão entre endereços/sequence nativos e PCs IR, especialmente após inserção dos desvios BOOL, não é automática; esta rota é um tradutor parcial, não decodificação integral do fluxo Xenos.
 - Commits: `e25f018216a5c3568bcc02619ec36e51259f9b3c` (tradutor) e `823f1b686c286ad83a1d5b24b46484eafe9365d3` (integração à sessão).
 - **Limites:** sem descoberta automática de destinos, sem semântica completa de direção/condição de hardware, sem tradução combinada com loops e ALLOC funcional, e sem acionamento automático a partir dos draws PM4.
-- **Validação atualizada após a integração na `main`:** GitHub Actions da `main`, commit `89a49446bee226f9844a2c00cbc26a08866babb2`, execução [#47993644123](https://github.com/MeiKinosaki/Onix360/actions/runs/47993644123) concluída com sucesso. Windows: Configure, Build, diagnóstico direto de integração Xenon, Test, geração e upload do pacote portátil passaram. Ubuntu: Configure, Build e Test passaram; etapas exclusivas do Windows foram ignoradas conforme esperado. Artefato `Onix360-Windows-x64-Portable` gerado (987.839 bytes; SHA-256 `665439a8edcbba497d3a76624d187cf8c3f4b3c7f7135a95614c794a2ba53a9e`). Esta CI valida compilação e testes automatizados, não boot ou gameplay de jogos comerciais; nenhum jogo comercial está comprovado em execução.
+- **Validação atualizada após a integração na `main`:** GitHub Actions da `main`, commit `89a49446bee226f9844a2c00cbc26a08866babb2`, execução [#47993644123](https://github.com/MeiKinosaki/Onix360/actions/runs/47993644123) concluída com sucesso. Windows: Configure, Build, diagnóstico direto de integração Xenon, Test, geração e upload do pacote portátil passaram. Ubuntu: Configure, Build e Test passaram; etapas exclusivas do Windows foram ignoradas conforme esperado. Artefato `Onix360-Windows-x64-Portable` gerado (987.839 bytes; SHA-256 `665439a8edcbba497d3a76624d187cf8c3f4b3c7f7135a95614c794a2ba53a9e`). Esta CI valida compilação e testes automatizados, não boot ou gameplay de jogos de Xbox 360; nenhum jogo de Xbox 360 está comprovado em execução.
 
 ## Marco v1.0.40b — saltos nativos incondicionais Xenos
 
@@ -28,8 +29,8 @@
 - Adicionada `GameSession::install_native_vertex_control_flow_with_resolved_transfers_from_guest_memory`, integrando o fluxo, ALU vetorial suportada, constantes BOOL guest e instalação no estágio vertex.
 - Alvos são verificados contra o tamanho do IR. A rotina falha em saltos/chamadas condicionais ou predicadas e em instruções ainda não suportadas.
 - Commits: `21a238a325443f748a2095d32021c1a559f4cd15` (tradutor) e `b5029f0aa8f46d0093528f6245ecc7dca74432b6` (integração).
-- **Limites:** conversão dos endereços nativos para PCs IR continua externa; não há resolução automática de sequência/fetch allocation, nem semântica completa de direção/condição de `COND_JUMP`, chamadas predicadas ou integração automática dos pacotes PM4. A versão não amplia a compatibilidade comercial comprovada.
-- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Limites:** conversão dos endereços nativos para PCs IR continua externa; não há resolução automática de sequência/fetch allocation, nem semântica completa de direção/condição de `COND_JUMP`, chamadas predicadas ou integração automática dos pacotes PM4. A versão não amplia a compatibilidade com jogos comprovada.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo de Xbox 360 comprovado em boot ou gameplay.
 
 ## Marco v1.0.39b — subrotinas nativas Xenos com destino resolvido
 
@@ -39,7 +40,7 @@
 - Adicionada `GameSession::install_native_vertex_control_flow_with_subroutines_from_guest_memory`, que traduz o fluxo e a ALU vetorial suportada, carrega BOOL guest e instala o programa no estágio vertex.
 - Commits: `5c623a32daedebe2f134a6693b055dcf3d9017ec` (tradutor) e `36a9309a7df4f1aa87253819e1ecd27ea883f401` (integração à sessão).
 - **Limites:** destinos ainda precisam ser resolvidos externamente; não há construção automática de subrotinas, conversão de endereços CF, pilha de hardware completa, chamadas condicionais, saltos nativos ou integração automática a draws PM4.
-- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo de Xbox 360 comprovado em boot ou gameplay.
 
 ## Marco v1.0.38b — integração de loops nativos Xenos à sessão
 
@@ -50,7 +51,7 @@
 - A instalação só ocorre após as etapas de tradução e leitura BOOL terem sucesso; programas condicionais/calls/jumps mistos continuam rejeitados nesta rota.
 - Commits: `96fa96e319dab6e35d0a56977e76f417ffe2280a` (tradutor de loops) e `326fc104df0c70d33381f3c6bf88e303dfeb4c12` (integração à sessão).
 - **Limites:** não há descoberta automática das contagens de loop nem da base BOOL; o subconjunto não cobre predicados, chamadas, retornos, saltos, ALLOC funcional ou a semântica completa de endereçamento/sequence do hardware. A tradução ainda não é acionada automaticamente por pacotes PM4 de jogos.
-- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil atualizado não confirmados. Nenhum jogo de Xbox 360 comprovado em boot ou gameplay.
 
 ## Marco v1.0.37b — tradução estrutural de loops nativos Xenos
 
@@ -61,7 +62,7 @@
 - Mantém `COND_EXEC`, chamadas, retornos e saltos condicionais rejeitados nesta rota, evitando achatamento incorreto.
 - Commit de código: `96fa96e319dab6e35d0a56977e76f417ffe2280a`.
 - **Limites:** ainda não há resolução automática da tabela nativa de constantes de loop, nem integração automática com os pacotes PM4/draw. A interpretação dos endereços/counts EXEC continua parcial.
-- **Validação:** não foram executados testes nem build; CI e pacote portátil não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Validação:** não foram executados testes nem build; CI e pacote portátil não confirmados. Nenhum jogo de Xbox 360 comprovado em boot ou gameplay.
 
 ## Marco v1.0.36b — tradução nativa inicial de EXEC/COND_EXEC para vertex shader
 
@@ -71,7 +72,7 @@
 - Corrigida a polaridade dos desvios condicionais: como o ramo IR salta sobre o bloco protegido, ele deve saltar quando a condição nativa não é satisfeita.
 - Commits de código: `791ce3c427707a930419bf991a53c5feb1668673` (tradutor), `f8aa040847a0428592f2d223c3b69b508e714050` (integração na sessão), `265b86395e4a798161f744a1c6ef8cf17052263b` (dependência explícita) e `7398e3b2448f58430d0c24d3c2707d13ed1efee6` (correção da polaridade).
 - **Limites:** `LOOP_START/END`, `COND_CALL`, `RETURN`, `COND_JUMP`, `ALLOC` com semântica de alocação e `predicate_clean` continuam sem tradução executável; `predicate_clean` é rejeitado. Os campos `address/count` são interpretados como intervalos de slots ALU no subconjunto atual, sem resolver todos os modos/semânticas de endereçamento do hardware. A base BOOL ainda é informada pelo chamador. Não equivale ao microcódigo Xenos completo.
-- **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados. Nenhum jogo de Xbox 360 comprovado em boot ou gameplay.
 
 ## Marco v1.0.35b — instalação de vertex control-flow com BOOL constants da memória guest
 
@@ -81,7 +82,7 @@
 - A operação falha sem instalar o programa se a sessão não estiver ativa ou se a leitura/tradução da memória falhar; o setter do processador mantém a validação dos limites de fluxo/ALU e dos registradores de entrada/saída.
 - Commit de código: `fbf86ee74e4460103f3844a41f858516ec480063`.
 - **Limite técnico:** `flow` e `alu` ainda precisam ser fornecidos como IR previamente traduzido. A rotina não decodifica o microcódigo nativo de controle Xenos, não descobre automaticamente a base BOOL e não é invocada automaticamente por pacotes PM4 de jogos.
-- **Validação:** nenhum teste ou build executado nesta rodada; CI e pacote portátil atualizado não confirmados. Nenhum jogo comercial comprovado em boot ou gameplay.
+- **Validação:** nenhum teste ou build executado nesta rodada; CI e pacote portátil atualizado não confirmados. Nenhum jogo de Xbox 360 comprovado em boot ou gameplay.
 
 ## Marco v1.0.34b — resolução de endereço virtual para constantes BOOL Xenos
 
@@ -91,12 +92,12 @@
 - A tradução usa o mapa de páginas/BAT de software já presente na sessão; não equivale à implementação completa da MMU Xenon nem à tradução via hashed page table.
 - Commit de código: `f986fc2c89f71ec3964295ecd828933e5731cedc`.
 - **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados.
-- **Limite:** a sessão agora oferece uma API de ponta a ponta para buscar BOOL constants a partir de VA guest, mas o processador Xenos ainda não chama essa API automaticamente durante a tradução/execução de shaders. A base nativa e a semântica de endereçamento BOOL ainda precisam ser decodificadas. Nenhum jogo comercial foi comprovado em boot ou gameplay.
+- **Limite:** a sessão agora oferece uma API de ponta a ponta para buscar BOOL constants a partir de VA guest, mas o processador Xenos ainda não chama essa API automaticamente durante a tradução/execução de shaders. A base nativa e a semântica de endereçamento BOOL ainda precisam ser decodificadas. Nenhum jogo de Xbox 360 foi comprovado em boot ou gameplay.
 
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.33b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.33b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos de Xbox 360.
 
 ## Marco v1.0.33b — ponte de constantes BOOL para a RAM física da sessão
 
@@ -107,12 +108,12 @@
 - A função recebe um **endereço físico** (offset da RAM), não um endereço virtual guest. A resolução de mapeamentos virtuais e a descoberta automática da base BOOL a partir do microcódigo Xenos ainda não estão implementadas.
 - Commits de código: `778d7e3f3f6c5c729333a249aa075f05fd40b405` (ponte inicial) e `39403153f35bcf8436b2859446ed021d37524eaa` (correção/robustez dos limites).
 - **Validação:** não foram executados testes nem build nesta rodada; CI e pacote portátil atualizado não confirmados.
-- **Limite:** integração direta à RAM física disponível por API, ainda sem ligação automática ao caminho de execução dos shaders/command processor. Nenhum jogo comercial foi comprovado em boot ou gameplay.
+- **Limite:** integração direta à RAM física disponível por API, ainda sem ligação automática ao caminho de execução dos shaders/command processor. Nenhum jogo de Xbox 360 foi comprovado em boot ou gameplay.
 
 
 **Windows Xbox 360 Emulator** — emulador experimental do Xbox 360 para Windows x64, com foco em computadores modestos.
 
-> **Versão em desenvolvimento:** v1.0.32b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos comerciais.
+> **Versão em desenvolvimento:** v1.0.32b (versão beta experimental; ainda não é uma versão estável). O projeto ainda não executa jogos de Xbox 360.
 >
 > **Marcos v0.7b validados em 24/11/2026:** testes de branches PowerPC `BCLR`/`BCCTR`, incluindo variantes com link, condições CR, destinos LR/CTR e semântica de CTR/LR passaram na CI #549 e #550. Isso valida apenas os testes do interpretador; não comprova boot de homebrew ou XEX comercial, assinatura RSA ou compatibilidade com jogos.
 
@@ -125,7 +126,7 @@
 - A atualização permanece transacional: qualquer entrada inválida preserva o banco BOOL anterior.
 - Commit: `c19cf54964598a71cdcb2446628109713ac8184e`.
 - **Validação pendente:** nenhum teste ou build executado nesta rodada; CI e pacote portátil não confirmados.
-- **Limite:** a API consome um snapshot fornecido pelo chamador; ainda não está conectada diretamente ao objeto de memória da sessão nem resolve automaticamente o endereço nativo BOOL a partir do microcódigo. Nenhum jogo comercial foi comprovado em execução.
+- **Limite:** a API consome um snapshot fornecido pelo chamador; ainda não está conectada diretamente ao objeto de memória da sessão nem resolve automaticamente o endereço nativo BOOL a partir do microcódigo. Nenhum jogo de Xbox 360 foi comprovado em execução.
 
 ## Marco v1.0.31b — carregamento validado da constante BOOL guest
 
@@ -136,7 +137,7 @@
 - O chamador ainda precisa resolver a base/endereço da constante BOOL nativa antes de invocar a rotina.
 - Commit: `ec9ae2364e7c67df6f0106980f530a98e4219d60`.
 - **Validação pendente:** nenhum teste ou build executado nesta rodada; CI e pacote portátil não confirmados.
-- **Limite:** isso conecta uma API segura de carga ao banco BOOL do shader, mas não implementa leitura do banco BOOL a partir da memória guest nem montagem automática dos blocos condicionais nativos. Nenhum jogo comercial foi comprovado em execução.
+- **Limite:** isso conecta uma API segura de carga ao banco BOOL do shader, mas não implementa leitura do banco BOOL a partir da memória guest nem montagem automática dos blocos condicionais nativos. Nenhum jogo de Xbox 360 foi comprovado em execução.
 
 ## Marco v1.0.30b — predicação BOOL nativa no executor de shaders
 
@@ -147,7 +148,7 @@
 - O destino é fornecido pelo montador de fluxo; esta mudança não presume que os campos nativos `address`/`count` sejam diretamente um índice IR.
 - Commits: `f3a07522352620f88b31b75d66b40a8e2be2298c` (executor BOOL) e `f489b90221c1db20f1e789b9befdd46e071904d5` (tradução do predicado).
 - **Validação pendente:** nenhum teste ou build executado nesta rodada; CI e pacote portátil não confirmados.
-- **Limite:** ainda falta montar o fluxo completo com resolução real dos blocos/endereços nativos, semântica de `predicate_clean` e integração de predicados com loops/chamadas. Nenhum jogo comercial foi comprovado em execução.
+- **Limite:** ainda falta montar o fluxo completo com resolução real dos blocos/endereços nativos, semântica de `predicate_clean` e integração de predicados com loops/chamadas. Nenhum jogo de Xbox 360 foi comprovado em execução.
 
 ## Marco v1.0.29b — tradução nativa parcial de EXEC/EXEC_END Xenos
 
@@ -157,7 +158,7 @@
 - `NOP` e metadados `ALLOC` podem ser ignorados no subconjunto atual; desvios condicionais, chamadas e loops são rejeitados deliberadamente, sem achatá-los em execução linear incorreta.
 - Commit de código: `a82c0e4d7a5361ad0b803c859aa158d106ee3880`.
 - **Validação pendente:** nenhum teste ou build foi executado nesta rodada; CI e pacote portátil não estão confirmados.
-- **Limite:** tradução nativa parcial, não decodificação/execução completa do ISA de controle Xenos. Predicação, semântica de loops/calls, alocação real de registradores e boot de jogos comerciais continuam sem comprovação.
+- **Limite:** tradução nativa parcial, não decodificação/execução completa do ISA de controle Xenos. Predicação, semântica de loops/calls, alocação real de registradores e boot de jogos de Xbox 360 continuam sem comprovação.
 
 ## Marco v1.0.28b — destino de saída dos loops no fluxo de shader Xenos
 
@@ -167,7 +168,7 @@
 - A mudança corrige a semântica de loops aninhados e blocos cujo destino de saída contém instruções após o marcador de fim.
 - Commit de código: `2e49a969e587d27ba3abad190fe3c373232f666d`.
 - **Validação pendente:** não foram executados testes nem build nesta rodada; CI e pacote portátil não estão confirmados.
-- **Limite:** continua sendo execução de fluxo IR previamente traduzido. Não implementa ainda a decodificação bruta de EXEC/COND_EXEC/LOOP nativos do microcódigo Xenos e não comprova boot de jogos comerciais.
+- **Limite:** continua sendo execução de fluxo IR previamente traduzido. Não implementa ainda a decodificação bruta de EXEC/COND_EXEC/LOOP nativos do microcódigo Xenos e não comprova boot de jogos de Xbox 360.
 
 ## Marco v1.0.27b — controle de fluxo conectado ao vertex shader Xenos
 
@@ -178,7 +179,7 @@
 - Cada vértice inicia com PC, pilha de chamadas e pilha de loops novos; constantes e bindings de textura do estado inicial são preservados.
 - Commits: `4f92edc0ef0bba29b27ebb0f67eea9bc206652b6` (integração do executor de fluxo), `82dd086845fe72c1c7e5ba2ee42be821f435dc76` (ponte de ALU nativa), `80180c8301a128d499d0058911289e0d24518580` (versão do executável).
 - **Validação pendente:** nenhum teste ou build foi executado nesta rodada; CI e pacote portátil não estão confirmados.
-- **Limites:** o cronograma de fluxo ainda precisa ser traduzido a partir das instruções nativas Xenos; a ponte atual recebe o cronograma IR já traduzido. Semântica detalhada de EXEC/COND_EXEC, predicação, BOOL constants, ALU escalar, alocação de temporários e export nativo ainda não está completa. Nenhum jogo comercial foi comprovado em boot ou gameplay.
+- **Limites:** o cronograma de fluxo ainda precisa ser traduzido a partir das instruções nativas Xenos; a ponte atual recebe o cronograma IR já traduzido. Semântica detalhada de EXEC/COND_EXEC, predicação, BOOL constants, ALU escalar, alocação de temporários e export nativo ainda não está completa. Nenhum jogo de Xbox 360 foi comprovado em boot ou gameplay.
 
 ## Marco v1.0.26b — execução contínua por quadro e vertex shader IR conectado
 
@@ -189,7 +190,7 @@
 - Foi conectado um caminho de carregamento para o subconjunto de ALU vetorial nativa já traduzível: slots de três DWORDs são decodificados e traduzidos para o IR antes de serem instalados no estágio de vértices.
 - Commits: `1ad745bf8d29f60778e8bf8e6d4e75d0e640cddf` (execução de vertex IR), `d8392653c1da912aa681c47b68fa12813d919206` (conexão da tradução ALU), `93d24c38e3fc3e4c575a83f3d000f4ae8ff1afa8` (quanta por quadro), `2caaf673c9317e12fc363736e48f41dfcd6f4bd5` (integração na janela) e `79539ff594bb62f68d8d6743c98e255d8c3e7b4f` (versão do executável).
 - **Validação pendente:** não foram executados testes nem compilação nesta rodada. CI, executável portátil e artefato de download não estão confirmados.
-- **Limites:** a tradução ainda cobre somente o subconjunto vetorial aceito pelo tradutor; controle de fluxo nativo, ALU escalar, predicação e vários modos de operandos permanecem incompletos. A execução por quadro amplia o trabalho por atualização, mas não garante que um título passe do boot. Nenhum jogo comercial foi comprovado em gameplay.
+- **Limites:** a tradução ainda cobre somente o subconjunto vetorial aceito pelo tradutor; controle de fluxo nativo, ALU escalar, predicação e vários modos de operandos permanecem incompletos. A execução por quadro amplia o trabalho por atualização, mas não garante que um título passe do boot. Nenhum jogo de Xbox 360 foi comprovado em gameplay.
 
 ## Marco v1.0.25b — clipping homogêneo de linhas no pipeline Xenos
 
@@ -199,7 +200,7 @@
 - O caminho de renderização de primitivas lineares agora aplica esse clipping antes da conversão para tela e da rasterização, em vez de descartar linhas que cruzam o plano do observador.
 - Commits: `ad8c9b10e8a203e1b1c4c5d42365f131ed66af18` (clipping) e `3220fa2308faff5b862c32a5cb0afd5665ab40a9` (integração no command processor).
 - **Validação pendente:** não foram executados testes manuais ou CI nesta rodada; build e pacote portátil não estão declarados como aprovados.
-- **Limite:** isso amplia o tratamento de primitivas lineares no renderer experimental. Não completa shaders Xenos, estados de rasterização, GPU integral ou boot de jogos comerciais.
+- **Limite:** isso amplia o tratamento de primitivas lineares no renderer experimental. Não completa shaders Xenos, estados de rasterização, GPU integral ou boot de jogos de Xbox 360.
 
 ## Marco v1.0.24b — validação do intervalo físico completo dos vertex streams
 
@@ -208,7 +209,7 @@
 - O cálculo do fim do buffer usa aritmética de 64 bits antes de qualquer fetch, prevenindo overflow de endereço no acesso aos atributos.
 - Commit: `526802e35d9b9d03c2970c7bdf7155db02fdb0d0`.
 - **Validação pendente:** CI deste commit ainda não confirmada; não há novo pacote portátil aprovado.
-- **Limite:** validação de intervalos do vertex stream não significa suporte geral aos shaders Xenos nem comprova execução de jogos comerciais.
+- **Limite:** validação de intervalos do vertex stream não significa suporte geral aos shaders Xenos nem comprova execução de jogos de Xbox 360.
 
 ## Marco v1.0.23b — validação do intervalo real de vertex fetch
 
@@ -218,7 +219,7 @@
 - Isso impede aceitar layouts em que o stride total parece caber, mas o atributo deslocado ou largo ultrapassa o buffer.
 - Commit: `fea449fe9357f6936d707fdd7b4d3b666a38a373`.
 - **Validação pendente:** não há CI concluída confirmada para este commit. Nenhum build, teste ou pacote portátil novo está declarado como aprovado.
-- **Limite:** validação do fetch não significa execução completa dos shaders nem compatibilidade de jogos comerciais.
+- **Limite:** validação do fetch não significa execução completa dos shaders nem compatibilidade de jogos de Xbox 360.
 
 ## Marco v1.0.22b — validação de intervalo DMA em DRAW_INDX
 
@@ -227,7 +228,7 @@
 - A validação evita que formatos com byte swap contornem a checagem de comprimento e causem leitura além do intervalo DMA declarado.
 - Commit: `854ba9c1bbf5ff7c55f8ebf4fc91b706883450de`.
 - **Validação pendente:** CI ainda não confirmada para este commit. Nenhum build, teste ou pacote portátil novo está declarado como aprovado.
-- **Limite:** isso endurece a decodificação de índices; não completa vertex fetch, shaders, rasterização geral nem comprova execução de jogos comerciais.
+- **Limite:** isso endurece a decodificação de índices; não completa vertex fetch, shaders, rasterização geral nem comprova execução de jogos de Xbox 360.
 
 ## Marco v1.0.21b — caminho de DRAW_INDX conectado ao ring buffer Xenos
 
@@ -237,7 +238,7 @@
 - Isso conecta a decodificação de índices DMA ao caminho de comandos enviados pelo jogo; não completa ainda vertex fetch, tradução integral de shaders, clipping ou rasterização nativa.
 - Commit: `38ddc457ee8c32a04e52ad4550e1b1a635e69302`.
 - **Validação pendente:** não há CI concluída confirmada para este commit. Não declarar build, testes ou pacote portátil validados.
-- **Limite:** nenhum jogo comercial foi comprovado iniciando ou alcançando gameplay.
+- **Limite:** nenhum jogo de Xbox 360 foi comprovado iniciando ou alcançando gameplay.
 
 ## Marco v1.0.20b — expiração de timers do scheduler com rollback seguro
 
@@ -247,7 +248,7 @@
 - Isso evita a transição parcial em que uma thread poderia ficar pronta sem notificação correspondente ao runtime. A mudança melhora a segurança de alocação do scheduler, não implementa preempção real nem relógio de hardware.
 - Commits: `2860808cc02ca88c29b5d1a337869bede16d0a67` e `56f78640fd7bcbe096ed116f138c1ba09a32feb4`.
 - **Validação pendente:** a CI destes commits ainda não foi confirmada. Não declarar build, testes ou pacote portátil aprovados até a execução correspondente terminar.
-- **Limite:** nenhuma execução de jogo comercial foi comprovada; o objetivo seguinte continua sendo avançar o primeiro boot real e a execução contínua.
+- **Limite:** nenhuma execução de jogo de Xbox 360 foi comprovada; o objetivo seguinte continua sendo avançar o primeiro boot real e a execução contínua.
 
 ## Marco v1.0.19b — registro de espera temporizada na sessão XEX
 
@@ -257,17 +258,17 @@
 - A espera relativa usa o scheduler convidado e pode bloquear/desbloquear threads pelo temporizador virtual. Prazos absolutos e temporização de parede continuam aproximados; não declarar equivalência temporal completa com o Xbox 360.
 - Commit de integração: `36d30e53c9563a21b360926cfb28c51e269d363b`.
 - CI #47894808233: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu; no Windows também passaram o diagnóstico de integração Xenon e a geração/upload do pacote portátil.
-- **Limite desta versão:** integração do import e pipeline validado não comprovam que um XEX comercial ultrapasse o boot, alcance gameplay ou funcione de ponta a ponta. Nenhum jogo comercial está confirmado como executável.
+- **Limite desta versão:** integração do import e pipeline validado não comprovam que um XEX comercial ultrapasse o boot, alcance gameplay ou funcione de ponta a ponta. Nenhum jogo de Xbox 360 está confirmado como executável.
 
 ## Marco v1.0.18b — diagnóstico de execução Xenon e imports XEX
 
-- Progresso registrado: **78%** (avanço de 77% para 78%, sem declarar compatibilidade comercial).
+- Progresso registrado: **78%** (avanço de 77% para 78%, sem declarar compatibilidade com jogos).
 - Commits: `749dc081`, `b1823da4`, `fe4dbe23`, `e10af178` e `ba5c4dbc`.
 - O núcleo Xenon expõe PC da instrução, opcode, endereço de falha e vetor de exceção no resultado de cada lote; os testes sintéticos verificam esses dados.
 - A interface apresenta os dados de falha para orientar a correção da instrução ou do serviço de kernel que interrompe a inicialização.
 - Falhas de resolução de imports XEX agora mostram biblioteca, ordinal e código do erro, quando identificados pelo loader.
 - CI do commit `ba5c4dbc922fb4bce5a986a7bcf8e839d3bf297f`: Configure/Build/Test aprovados em Windows e Ubuntu.
-- **Limite desta versão:** o marco valida instrumentação e diagnóstico, não a execução de jogos comerciais. O próximo objetivo é usar os diagnósticos para corrigir a primeira falha real de boot e alcançar a primeira tela de jogo.
+- **Limite desta versão:** o marco valida instrumentação e diagnóstico, não a execução de jogos de Xbox 360. O próximo objetivo é usar os diagnósticos para corrigir a primeira falha real de boot e alcançar a primeira tela de jogo.
 
 ## Validação complementar v1.0.17b — correção do reconhecimento de ISO Xbox clássico
 
@@ -275,7 +276,7 @@
 - Corrigida a chamada ao leitor XDVDFS: o caminho ISO é convertido explicitamente para `std::string`, conforme a assinatura da interface `IsoImage::open`.
 - CI #47091116000: Configure, Build e Test concluídos com sucesso em Windows e Ubuntu; no Windows também passaram o diagnóstico de integração Xenon e a geração/upload do ZIP portátil.
 - Artefato Windows: [Onix360-Windows-x64-Portable](https://github.com/MeiKinosaki/Onix360/actions/runs/47091116000/artifacts/15711285748); SHA-256: `8d16b11ae681f0acf402b4e7427accf708d71ed5eab4555d5806a3100ae2e324`.
-- Esta validação confirma a correção de compilação e os testes automatizados do commit. A inspeção XBE continua limitada ao reconhecimento do cabeçalho; não comprova carregamento/execução XBE, boot de jogos Xbox original ou compatibilidade comercial.
+- Esta validação confirma a correção de compilação e os testes automatizados do commit. A inspeção XBE continua limitada ao reconhecimento do cabeçalho; não comprova carregamento/execução XBE, boot de jogos Xbox original ou compatibilidade com jogos.
 - A versão permanece **v1.0.17b** e o progresso registrado permanece **77%**; esta é uma correção de build/integração, sem novo marco funcional independente.
 
 ## Marco v1.0.17b — Save State v6 com VSCR validado em Windows e Linux
@@ -296,7 +297,7 @@
 - CI #47038341332: Windows e Ubuntu concluíram Configure, Build e Test com sucesso.
 - Windows também concluiu o diagnóstico de integração Xenon e gerou/enviou o pacote portátil `Onix360-Windows-x64-Portable`.
 - Artefato #15686591950; SHA-256: `6846e47f4f8ad0bc43016614721b98bb68e77eb724b971ba9793c134a5d7e412`.
-- Esta promoção registra a validação multiplataforma do conjunto de testes VMX existente. Não significa cobertura completa de VMX/VMX128, não comprova FPU completa e não comprova boot de XEX ou jogos comerciais.
+- Esta promoção registra a validação multiplataforma do conjunto de testes VMX existente. Não significa cobertura completa de VMX/VMX128, não comprova FPU completa e não comprova boot de XEX ou jogos de Xbox 360.
 - Progresso global registrado: **76%**. O ponto adicional representa a validação automatizada do subconjunto VMX e do pacote Windows, não compatibilidade de jogos.
 
 ## Marco v1.0.15b — redução de memória temporária no loader XEX
@@ -327,7 +328,7 @@
 - Ubuntu: Configure, Build e CTest concluídos; **57/57 testes aprovados** (o teste específico do dispositivo Direct3D 11 só é executado no Windows).
 - O pacote `Onix360-Windows-x64-Portable.zip` foi gerado e publicado como artefato da execução #46919704472 (artefato #15625597757).
 - Os testes incluem recuperação de backup, rejeição de backup inválido, integridade dos slots, exclusão de backups associados e estados visuais dos slots.
-- Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos comerciais**.
+- Esta validação confirma compilação, testes automatizados e empacotamento portátil; **não comprova boot de XEX real nem execução/compatibilidade de jogos de Xbox 360**.
 - O progresso global permanece em **73%**: a validação estabiliza o subsistema, mas não transforma o snapshot parcial em save state integral nem adiciona execução de jogos.
 
 ## Frente permanente: estabilidade e redução de pressão de memória
@@ -363,7 +364,7 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 
 - Corrigido o rollback da espera de semáforo: se o scheduler não conseguir bloquear a thread convidada, a inscrição dessa thread na fila de espera é cancelada e o runtime retorna `InvalidObject`, evitando deixar uma espera órfã.
 - CI do commit `e89872f` concluída com sucesso em Windows e Ubuntu. No Windows passaram Configure, Build, diagnóstico de integração Xenon, Test e geração/upload do ZIP portátil; no Ubuntu passaram Configure, Build e Test (etapas específicas de Windows foram ignoradas).
-- Esta validação confirma compilação e testes automatizados do estado atual; não comprova boot de XEX nem execução de jogos comerciais.
+- Esta validação confirma compilação e testes automatizados do estado atual; não comprova boot de XEX nem execução de jogos de Xbox 360.
 
 ## Pesquisa da ABI de sincronização guest
 
@@ -383,7 +384,7 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - Progresso global registrado: **73%**.
 - O `XenonCore` registra o serviço convidado `XamInputGetState` e consulta o backend XInput durante a chamada do guest, usando o número de pacote nativo (`dwPacketNumber`) e gravando a estrutura no endereço convidado por meio do caminho de memória do núcleo.
 - CI dos commits `665e6ed` e `95923f6`: compilação, testes e pacote portátil Windows passaram; Ubuntu também compilou e passou nos testes.
-- Limite: isso valida o serviço em testes automatizados e sua integração no núcleo; não comprova leitura de controle físico durante um jogo comercial nem compatibilidade de jogos.
+- Limite: isso valida o serviço em testes automatizados e sua integração no núcleo; não comprova leitura de controle físico durante um jogo de Xbox 360 nem compatibilidade de jogos.
 
 ## Marco v1.0.11b
 
@@ -391,7 +392,7 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - O serviço XAM `XamInputGetState` agora recebe snapshots atualizados por uma interface de backend compatível com XInput, incluindo número de pacote (`dwPacketNumber`) e limpeza do estado quando o controle não responde.
 - Teste headless usa backend simulado para verificar atualização de snapshot; os testes também cobrem serialização big-endian de 16 bytes, tradução do endereço virtual, índice inválido e dispositivo desconectado.
 - CI dos commits de integração (`510752d`, `b3ce496`, `4fa33c2`, `a032a9e`) e correção de alinhamento (`7229477`) concluída com sucesso em Windows e Ubuntu.
-- Limite: a interface do dashboard já consulta XInput para navegação, mas o contexto XAM ainda não está conectado a uma sessão de execução de jogo; não comprova leitura de controle dentro de jogos nem compatibilidade comercial.
+- Limite: a interface do dashboard já consulta XInput para navegação, mas o contexto XAM ainda não está conectado a uma sessão de execução de jogo; não comprova leitura de controle dentro de jogos nem compatibilidade com jogos.
 
 ## Marco v1.0.10b
 
@@ -399,13 +400,13 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - Adicionada arbitragem explícita entre interrupção externa e interrupção do decrementer (DEC): a interrupção externa, vetor `0x500`, tem prioridade; a requisição DEC, vetor `0x900`, permanece pendente para atendimento posterior.
 - Teste sintético verifica a entrega externa primeiro e a entrega DEC após a limpeza da primeira exceção.
 - CI de implementação #46288745521 e CI dos testes #46288749644: build e testes passaram em Windows e Ubuntu; diagnóstico de integração Xenon passou no job Windows; pacote portátil Windows x64 foi gerado e enviado como artefato.
-- Limite: a arbitragem foi validada no método de estado e nos testes correspondentes; a integração automática com o loop principal da CPU ainda não está comprovada. Não comprova execução de jogos comerciais.
+- Limite: a arbitragem foi validada no método de estado e nos testes correspondentes; a integração automática com o loop principal da CPU ainda não está comprovada. Não comprova execução de jogos de Xbox 360.
 
 ## Marco v1.0.9b
 
 - Progresso global registrado: **70%**.
 - Versão promovida após confirmação de CI verde para os três commits de metadados da v1.0.8b: build e testes passaram em Windows e Ubuntu; diagnóstico de integração Xenon e pacote portátil Windows passaram no job Windows.
-- Esta promoção registra a versão do projeto; não representa uma nova funcionalidade de emulação nem comprova execução de jogos comerciais.
+- Esta promoção registra a versão do projeto; não representa uma nova funcionalidade de emulação nem comprova execução de jogos de Xbox 360.
 - A próxima evolução funcional deve ampliar a cobertura do interpretador PowerPC/Xenon com testes sintéticos e validação em CI.
 
 ## Marco v1.0.8b
@@ -415,7 +416,7 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - O pedido permanece pendente enquanto MSR[EE] está desabilitado e é entregue no vetor `0x900` quando habilitado, com salvamento do contexto em SRR0/SRR1.
 - Testes adicionais cobrem transição, entrega, retenção pendente e ausência de falso re-disparo.
 - CI #46221353497: build e testes passaram em Windows e Ubuntu; diagnóstico de integração Xenon passou no Windows; pacote portátil Windows x64 foi gerado e enviado como artefato.
-- Limite: validação de comportamento sintético do DEC; não comprova execução de jogos comerciais nem temporização integral do hardware Xenon.
+- Limite: validação de comportamento sintético do DEC; não comprova execução de jogos de Xbox 360 nem temporização integral do hardware Xenon.
 
 ## Marco v1.0.7b
 
@@ -424,7 +425,7 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - Foi adicionada a metadata de export XAM para `XamInputGetState` (ordinal `0x0191`) e um serviço convidado que valida índice/controlador e ponteiro de memória, serializa o estado de entrada em big-endian e grava o snapshot no espaço de memória convidado.
 - Testes cobrem a codificação do estado, registro/resolução do thunk e despacho da chamada guest, incluindo erros de controlador desconectado, índice inválido e endereço inválido.
 - CI #46220478694: build e testes passaram em Windows e Ubuntu; diagnóstico de integração Xenon passou no Windows; pacote portátil Windows x64 foi gerado e enviado como artefato.
-- Limite: isso valida o caminho sintético/headless e o pipeline, não comprova leitura de controle físico dentro de um jogo comercial nem execução de jogos.
+- Limite: isso valida o caminho sintético/headless e o pipeline, não comprova leitura de controle físico dentro de um jogo de Xbox 360 nem execução de jogos.
  
 ## Marco v1.0.6b
 
@@ -432,18 +433,18 @@ Critério de conclusão: cada melhoria deve ter medição antes/depois ou teste 
 - O XenonCore agora possui um snapshot de entrada de controle do host, com ações mapeadas, eixos analógicos normalizados, gatilhos e indicador de conexão.
 - A leitura limpa o snapshot quando o controle não está disponível; foi adicionado teste para esse cenário.
 - CI do commit `2b749f30ec4c0ed1eacfa2ea96282f7eaecb9f8d`: compilação e testes passaram em Windows e Ubuntu; o pacote portátil Windows x64 foi gerado e enviado como artefato.
-- Limite: o snapshot ainda não está ligado às imports da API XInput do kernel convidado. Portanto, não comprova controle dentro de jogos nem execução de jogos comerciais.
+- Limite: o snapshot ainda não está ligado às imports da API XInput do kernel convidado. Portanto, não comprova controle dentro de jogos nem execução de jogos de Xbox 360.
 - O marco v1.0.6b registra um avanço incremental de infraestrutura, não uma versão estável.
 
 ## Marco v1.0.5b
 
 - Marco v1.0.4b validado pela CI em Windows e Ubuntu, incluindo compilação, testes, diagnóstico de integração Xenon e geração do pacote portátil Windows x64.
 - Os testes corrigidos de zona morta do controle e a navegação analógica do dashboard foram validados.
-- Progresso global registrado: 66%; isso não comprova entrada de controle dentro de jogos, save state integral ou compatibilidade comercial.
+- Progresso global registrado: 66%; isso não comprova entrada de controle dentro de jogos, save state integral ou compatibilidade com jogos.
 
 - Incremento validado: integração do XInput ao dashboard, persistência e edição dos mapeamentos, navegação analógica e testes dos limites de zona morta.
 - A correção dos vetores de teste foi validada em Windows e Ubuntu; o pacote portátil Windows foi gerado na CI.
-- O avanço não comprova entrada de controle dentro de jogos, save state integral ou compatibilidade com jogos comerciais.
+- O avanço não comprova entrada de controle dentro de jogos, save state integral ou compatibilidade com jogos de Xbox 360.
 
 - A numeração de versões beta segue o formato `v1.0.5b`, `v1.0.6b`, `v1.0.7b` e assim sucessivamente.
 - Este marco é uma prévia de desenvolvimento, não uma declaração de estabilidade ou compatibilidade com jogos.
@@ -474,13 +475,13 @@ O projeto passa a incluir, além da emulação do Xbox 360, uma frente planejada
 3. GPU NVIDIA NV2A, comandos gráficos, shaders e memória de vídeo.
 4. Kernel do Xbox original, chamadas de sistema, threads, sincronização, APIs XAPI e serviços de sistema.
 5. Áudio, controles, armazenamento, mídia XDVDFS e inicialização/autenticação do executável.
-6. Testes separados para parsing XBE, inspeção de ISO/XDVDFS, boot de homebrew e, somente quando houver evidência, compatibilidade de jogos comerciais.
+6. Testes separados para parsing XBE, inspeção de ISO/XDVDFS, boot de homebrew e, somente quando houver evidência, compatibilidade de jogos de Xbox 360.
 
 ### Estado desta ampliação
 
 - **Planejado:** suporte a XBE, identificação de ISO por plataforma e emulação do hardware/kernel do Xbox original.
 - **Já existente no projeto:** núcleo experimental voltado ao Xbox 360, incluindo leitor/inspeção de XEX e leitores de mídia já documentados nas seções anteriores.
-- **Ainda não implementado nem validado por esta alteração:** carregamento/execução de XBE, emulação completa do Pentium III/NV2A/MCPX, boot de jogos do Xbox original e compatibilidade comercial.
+- **Ainda não implementado nem validado por esta alteração:** carregamento/execução de XBE, emulação completa do Pentium III/NV2A/MCPX, boot de jogos do Xbox original e compatibilidade com jogos.
 - Esta ampliação de escopo não altera a versão v1.0.17b nem o progresso registrado de 77%; esses números só mudam após implementação e validação técnica real.
 
 ## Biblioteca de jogos em unidades USB
