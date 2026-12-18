@@ -1595,6 +1595,28 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             break;
         }
+        if (d.xo == 983U) { // stfiwx: store FPR low word without conversion.
+            constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
+            if ((state.msr & msr_fp) == 0U)
+                return StepResult::FloatingPointUnavailable;
+            const std::uint64_t address = normalize_effective_address(
+                state, (d.ra == 0U ? 0U : state.gpr[d.ra]) + state.gpr[d.rb]);
+            if ((address & 3U) != 0U) {
+                if (fault_address) *fault_address = address;
+                return StepResult::AlignmentFault;
+            }
+            const auto word = static_cast<std::uint32_t>(state.fpr[d.rt]);
+            const std::array<std::uint8_t, 4> bytes{
+                static_cast<std::uint8_t>(word >> 24U),
+                static_cast<std::uint8_t>(word >> 16U),
+                static_cast<std::uint8_t>(word >> 8U),
+                static_cast<std::uint8_t>(word)};
+            if (!write_memory(address, bytes)) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            break;
+        }
         if (d.xo == 535U || d.xo == 567U || d.xo == 599U ||
             d.xo == 631U || d.xo == 663U || d.xo == 695U ||
             d.xo == 727U || d.xo == 759U) {
