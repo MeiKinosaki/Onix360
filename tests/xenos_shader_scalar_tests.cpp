@@ -78,5 +78,31 @@ int main() {
     const std::array<XenosShaderProgram::Instruction,1> invalid{scalar};
     check(!XenosShaderProgram::execute(invalid,state,0U,1U),
           "shader executor rejects invalid scalar component");
+    // Invalid translated programs fail atomically: earlier instructions in
+    // the same block must not publish register or scalar-PS changes.
+    state.registers[1] = {1.0F, 2.0F, 3.0F, 4.0F};
+    state.registers[2] = {5.0F, 6.0F, 7.0F, 8.0F};
+    state.registers[9] = {9.0F, 9.0F, 9.0F, 9.0F};
+    state.previous_scalar = 42.0F;
+    state.instruction_pointer = 17U;
+    state.instruction_budget = 100U;
+    XenosShaderProgram::Instruction first{};
+    first.opcode = XenosShaderProgram::Opcode::Add;
+    first.destination = 9U;
+    first.source_a = 1U;
+    first.source_b = 2U;
+    XenosShaderProgram::Instruction malformed{};
+    malformed.opcode = static_cast<XenosShaderProgram::Opcode>(0xFFU);
+    malformed.destination = 9U;
+    malformed.source_a = 1U;
+    malformed.source_b = 2U;
+    const std::array<XenosShaderProgram::Instruction,2> invalid_block{first,malformed};
+    check(!XenosShaderProgram::execute(invalid_block,state,0U,2U),
+          "shader executor rejects unsupported opcode in a later instruction");
+    check(state.registers[9] == XenosShaderProgram::Vec4{9.0F,9.0F,9.0F,9.0F} &&
+          close(state.previous_scalar,42.0F) &&
+          state.instruction_pointer == 17U && state.instruction_budget == 100U,
+          "failed shader block rolls back registers, scalar PS, PC and budget");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
