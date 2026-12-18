@@ -932,10 +932,24 @@ public:
                     return false;
             } else if (packet.type == Pm4PacketType::Type3 &&
                        packet.opcode == native_pm4_wait_reg_mem_opcode) {
-                bool matched = false;
-                const auto result =
-                    evaluate_wait_reg_mem(packet, read_dword, matched);
-                if (result != WaitResult::Satisfied || !matched) return false;
+                // WAIT_REG_MEM is a blocking command, not a one-shot
+                // comparison. Poll a bounded number of times so a guest wait
+                // can observe a condition that becomes true while the command
+                // processor is running, without allowing malformed streams to
+                // hang the emulator forever.
+                constexpr std::size_t wait_poll_limit = 65536U;
+                bool satisfied = false;
+                for (std::size_t poll = 0; poll < wait_poll_limit; ++poll) {
+                    bool matched = false;
+                    const auto result =
+                        evaluate_wait_reg_mem(packet, read_dword, matched);
+                    if (result == WaitResult::Error) return false;
+                    if (result == WaitResult::Satisfied && matched) {
+                        satisfied = true;
+                        break;
+                    }
+                }
+                if (!satisfied) return false;
             } else if (!execute_packet_with_memory(packet, read_dword)) {
                 return false;
             }
