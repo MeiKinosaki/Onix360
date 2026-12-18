@@ -41,6 +41,7 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/gpu/renderer_interface.hpp"
 
 namespace onix360::ui {
 class Onix360Window {
@@ -1722,8 +1723,25 @@ private:
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (game_session_.status() == machine::GameSession::Status::Running) {
    const auto& guest_frame = game_session_.core().gpu.framebuffer();
-   const auto& pixels = guest_frame.front_buffer();
-   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+   const auto& source_pixels = guest_frame.front_buffer();
+   if (!source_pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0 &&
+       guest_frame.width() <= 1920U && guest_frame.height() <= 1080U) {
+    if (ui_software_renderer_width_ != guest_frame.width() ||
+        ui_software_renderer_height_ != guest_frame.height()) {
+     if (ui_software_renderer_.initialize(guest_frame.width(), guest_frame.height())) {
+      ui_software_renderer_width_ = guest_frame.width();
+      ui_software_renderer_height_ = guest_frame.height();
+     } else {
+      ui_software_renderer_width_ = ui_software_renderer_height_ = 0U;
+     }
+    }
+    const bool uploaded = ui_software_renderer_width_ == guest_frame.width() &&
+        ui_software_renderer_height_ == guest_frame.height() &&
+        ui_software_renderer_.present({guest_frame.width(), guest_frame.height(),
+            std::span<const std::uint32_t>(source_pixels.data(), source_pixels.size())});
+    const auto pixels = uploaded ? ui_software_renderer_.front_buffer() :
+        std::span<const std::uint32_t>{};
+    if (!pixels.empty()) {
     BITMAPINFO bitmap{};
     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
@@ -1742,6 +1760,7 @@ private:
         0, 0, static_cast<int>(guest_frame.width()),
         static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
         DIB_RGB_COLORS, SRCCOPY);
+    }
    }
   }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
@@ -1783,6 +1802,9 @@ private:
  }
 
  machine::GameSession game_session_{};
+ gpu::SoftwareRendererBackend ui_software_renderer_{};
+ std::uint32_t ui_software_renderer_width_{};
+ std::uint32_t ui_software_renderer_height_{};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
