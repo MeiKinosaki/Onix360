@@ -503,6 +503,41 @@ int main() {
     }
     session.stop();
 
+    // Force a failure after GameSession has registered kernel exports and
+    // allocated guest RAM: the XEX import table references an unknown
+    // xboxkrnl ordinal. A subsequent valid launch on the same object must
+    // start from a clean per-title runtime rather than stale callbacks.
+    auto bad_import_pe = make_synthetic_xbox_pe(true);
+    put_be32(bad_import_pe, 0x240U, 0x00000124U);
+    put_be32(bad_import_pe, 0x244U, 0x01000124U);
+    const auto bad_import_xex =
+        make_synthetic_xex2_with_kernel_import(bad_import_pe);
+    machine::GameSession rollback_session;
+    const auto rollback_failure = rollback_session.start_xex_bytes(
+        bad_import_xex, "synthetic-unknown-kernel-import.xex");
+    if (rollback_failure.status != machine::GameSession::Status::LoadFailed ||
+        rollback_session.status() != machine::GameSession::Status::LoadFailed ||
+        !rollback_session.image_path().empty() ||
+        rollback_session.run_batch(1U).stop_reason != machine::RunResult::Paused) {
+        std::cerr << "Unknown XEX import did not leave GameSession safely stopped"
+                  << " status=" << static_cast<int>(rollback_failure.status)
+                  << " import_error=" << static_cast<int>(rollback_failure.diagnostics.import_error)
+                  << "\\n";
+        return EXIT_FAILURE;
+    }
+    const auto rollback_recovery = rollback_session.start_xex_bytes(
+        xex_bytes, "synthetic-recovery-after-import-failure.xex");
+    if (!rollback_recovery ||
+        rollback_session.status() != machine::GameSession::Status::Running ||
+        rollback_session.core().state.pc != 0x82001000U) {
+        std::cerr << "GameSession could not recover after a partial XEX bootstrap failure"
+                  << " status=" << static_cast<int>(rollback_recovery.status)
+                  << " failure_stage=" << static_cast<unsigned>(rollback_recovery.failure_stage)
+                  << "\\n";
+        return EXIT_FAILURE;
+    }
+    rollback_session.stop();
+
     // Full GameSession integration: parse the XEX import directory, resolve
     // the xboxkrnl ordinal, patch its guest thunk, execute sc 2, and return
     // through blr to the original title code. This remains a synthetic ABI
