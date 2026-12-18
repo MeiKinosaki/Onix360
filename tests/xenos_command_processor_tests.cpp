@@ -486,5 +486,52 @@ int main() {
     check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
           "rejects framebuffer snapshot with inconsistent pixel storage");
 
+    // A PM4 packet may straddle the physical end of the ring. The parser
+    // must wait for the complete packet before changing RPTR, then consume
+    // the packet using modulo ring addressing.
+    {
+        XenosCommandProcessor wrap_gpu;
+        constexpr std::uint32_t ring_base = 0x4000U;
+        constexpr std::uint32_t rptr_writeback = 0x5000U;
+        std::array<std::uint32_t, 8> ring{};
+        ring[6] = (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U);
+        ring[7] = 0x12345678U;
+        ring[0] = 0x9ABCDEF0U;
+        std::uint32_t written_rptr = UINT32_MAX;
+        const auto read_ring = [&](std::uint64_t address,
+                                   std::uint32_t& value) noexcept {
+            if (address < ring_base ||
+                address >= ring_base + ring.size() * 4U ||
+                ((address - ring_base) & 3U) != 0U) return false;
+            value = ring[(address - ring_base) / 4U];
+            return true;
+        };
+        const auto write_rptr = [&](std::uint32_t address,
+                                    std::uint32_t value) noexcept {
+            if (address != rptr_writeback) return false;
+            written_rptr = value;
+            return true;
+        };
+        check(wrap_gpu.write_register(XenosCommandProcessor::cp_rb_base_index,
+                                      ring_base) &&
+              wrap_gpu.write_register(XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+              wrap_gpu.write_register(XenosCommandProcessor::cp_rb_rptr_addr_index,
+                                      rptr_writeback) &&
+              wrap_gpu.write_register(XenosCommandProcessor::cp_rb_rptr_index, 6U) &&
+              wrap_gpu.write_register(XenosCommandProcessor::cp_rb_wptr_index, 0U),
+              "configures ring with a packet beginning at its final dword");
+        check(!wrap_gpu.process_ring_buffer(read_ring, write_rptr) &&
+              wrap_gpu.ring_buffer_read_pointer() == 6U &&
+              written_rptr == UINT32_MAX,
+              "incomplete wrapped PM4 packet leaves RPTR and writeback untouched");
+        check(wrap_gpu.write_register(XenosCommandProcessor::cp_rb_wptr_index, 2U),
+              "publishes remaining wrapped PM4 packet dwords");
+        check(wrap_gpu.process_ring_buffer(read_ring, write_rptr) &&
+              wrap_gpu.ring_buffer_read_pointer() == 1U &&
+              written_rptr == 1U,
+              "consumes complete PM4 NOP packet across ring boundary");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
