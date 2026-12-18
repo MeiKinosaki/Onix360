@@ -2505,9 +2505,25 @@ int main() {
         check(callbacks.read(callbacks.context, user_rw_ea, readback) &&
               readback == replacement,
               "user key can read PP=10 mapping");
-        s.segment_registers[0] = segment_translation_mask | vsid; // T=1 is direct-store.
+        // N=1 inhibits instruction fetch for this segment but does not
+        // revoke ordinary data access to a valid PTE mapping.
+        s.segment_registers[0] = segment_no_execute_mask | vsid;
+        check(!callbacks.fetch(callbacks.context, effective, fetched),
+              "hashed translation enforces segment N bit on instruction fetch");
+        check(callbacks.read(callbacks.context, effective, readback) &&
+              readback == replacement,
+              "segment N bit leaves ordinary data reads available");
+        s.segment_registers[0] = vsid;
+        check(callbacks.fetch(callbacks.context, effective, fetched),
+              "clearing segment N restores instruction fetch through HTAB");
+
+        // T=1 denotes direct-store addressing, which this hashed-page-table
+        // adapter does not implement; fail closed for both code and data.
+        s.segment_registers[0] = segment_translation_mask | vsid;
         check(!callbacks.fetch(callbacks.context, effective, fetched),
               "direct-store segment is rejected instead of treated as hashed-page translation");
+        check(!callbacks.read(callbacks.context, effective, readback),
+              "direct-store segment fails closed for ordinary data reads");
     }
 
     // Indexed segment-register operations select SR from EA[0:3] in RB.
