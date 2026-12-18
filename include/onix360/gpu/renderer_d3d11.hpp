@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <iterator>
 #include <wrl/client.h>
 
 namespace onix360::gpu {
