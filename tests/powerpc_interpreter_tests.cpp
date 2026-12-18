@@ -785,6 +785,14 @@ int main() {
     check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
               StepResult::AlignmentFault,
           "STFIWX rejects an unaligned effective address");
+    // With MSR[FP] clear, STFIWX must trap before touching guest memory.
+    s.msr &= ~(std::uint64_t{1} << 13U);
+    const auto stfiwx_before = indexed_fp_ram;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::FloatingPointUnavailable &&
+          indexed_fp_ram == stfiwx_before,
+          "STFIWX raises floating-point-unavailable without a memory write");
+    s.msr |= (std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
     s.fpr[2] = std::bit_cast<std::uint64_t>(6.25);
