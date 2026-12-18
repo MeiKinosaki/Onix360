@@ -84,7 +84,7 @@ Um teste de framebuffer sintético ou a seleção de um enum não comprova execu
 
 - A interface comum `IRendererBackend`, a fábrica e a política de seleção existem.
 - O renderer de software existe.
-- O código D3D11 cria dispositivo e textura off-screen; o próprio código ainda não implementa swapchain/apresentação na janela nem tradução de shaders Xenos.
+- O código D3D11 cria dispositivo e textura off-screen e agora também oferece um caminho separado de swapchain DXGI associado a um `HWND`, upload do framebuffer BGRA e `Present` com VSync opcional. O teste Windows cobre apresentação e `ResizeBuffers`; isso ainda não conecta o backend ao ciclo visual da interface principal nem implementa tradução de shaders Xenos.
 - D3D12 possui implementação inicial de dispositivo, fila direta, command list, fence e upload de frame para textura off-screen; swapchain e integração de shaders Xenos ainda estão pendentes e a build ainda precisa ser validada.
 - **Vulkan 1.2:** foi adicionado um backend inicial de upload off-screen. Ele cria instância/dispositivo, escolhe fila gráfica, aloca staging buffer e imagem RGBA8, envia cópia por command buffer e sincroniza com fence. Ainda não possui surface/swapchain, apresentação em janela, shader translation Xenos, readback/validação do conteúdo da imagem nem recuperação de device loss. O teste dedicado retorna skip quando não existe dispositivo Vulkan 1.2 acessível.
 - **OpenGL 4.6:** foi adicionado um backend inicial de upload para textura off-screen, exigindo um contexto Core 4.6 já corrente. Ainda não cria janela/contexto, não faz swap/present na tela, não implementa FBO/pipeline/shader translation Xenos nem recuperação de contexto. O teste dedicado retorna skip quando não há contexto 4.6 corrente.
