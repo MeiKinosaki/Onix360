@@ -85,5 +85,41 @@ int main() {
           "rejects non-power-of-two PTEG count");
     check(table.configure(0x100000, 1024, ram) == MemoryResult::OutOfRange,
           "rejects HTAB outside physical RAM");
+    check(table.configure(0x10000, 1024, ram) == MemoryResult::Ok,
+          "restores HTAB configuration for access-slot validation");
+    auto forged_slot = hit;
+    forged_slot.pte_address = 0x10000U + 1U;
+    check(table.mark_access(forged_slot, Access::Write, ram) ==
+              MemoryResult::Unmapped,
+          "rejects unaligned forged PTE slot");
+    forged_slot = hit;
+    forged_slot.pte_address = 0x20000U;
+    check(table.mark_access(forged_slot, Access::Write, ram) ==
+              MemoryResult::Unmapped,
+          "rejects PTE slot at the end of the configured HTAB");
+    forged_slot = hit;
+    forged_slot.pte_address = 0x0FFF8U;
+    check(table.mark_access(forged_slot, Access::Write, ram) ==
+              MemoryResult::Unmapped,
+          "rejects PTE slot before the configured HTAB");
+    // The original PTEG was deliberately overwritten above to force a
+    // secondary-hash insertion. Use a fresh, untouched PTEG for the positive
+    // R/C-bit update case instead of reusing the stale lookup result.
+    constexpr std::uint64_t fresh_ea = 0x34567000ULL;
+    std::uint32_t fresh_vsid = 0x654321U;
+    const auto primary_group_index = hash & 1023U;
+    const auto secondary_group_index = secondary_hash & 1023U;
+    while ((PowerPcHashedPageTable::page_hash(fresh_vsid, fresh_ea) & 1023U) ==
+               primary_group_index ||
+           (PowerPcHashedPageTable::page_hash(fresh_vsid, fresh_ea) & 1023U) ==
+               secondary_group_index) {
+        fresh_vsid = (fresh_vsid + 1U) & PowerPcHashedPageTable::vsid_mask;
+    }
+    check(table.insert(fresh_vsid, fresh_ea, 0xB000U, 2U, ram) == MemoryResult::Ok,
+          "inserts fresh PTE in untouched group for positive access-slot test");
+    const auto fresh_hit = table.lookup(fresh_vsid, fresh_ea, ram);
+    check(fresh_hit.result == MemoryResult::Ok &&
+          table.mark_access(fresh_hit, Access::Read, ram) == MemoryResult::Ok,
+          "accepts aligned PTE slot inside configured HTAB");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -133,8 +133,18 @@ public:
                                                 Access access,
                                                 PhysicalMemory& ram) const noexcept {
         if (!configured_ || entry.result != MemoryResult::Ok ||
-            entry.pte_address < base_ ||
-            entry.pte_address + pte_size > ram.size())
+            entry.pte_address < base_)
+            return MemoryResult::Unmapped;
+        constexpr std::size_t bytes_per_group = entries_per_group * pte_size;
+        const std::size_t table_bytes = groups_ * bytes_per_group;
+        const auto table_offset = entry.pte_address - base_;
+        // Lookup is a public value type, so callers can construct or mutate
+        // one. Only an aligned PTE slot wholly inside this configured HTAB
+        // may have its R/C bits updated.
+        if (table_offset >= table_bytes ||
+            (table_offset % pte_size) != 0U ||
+            entry.pte_address > ram.size() ||
+            pte_size > ram.size() - entry.pte_address)
             return MemoryResult::Unmapped;
         std::uint32_t pte1{};
         if (!read_word(ram, entry.pte_address + 4U, pte1))
