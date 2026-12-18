@@ -1324,6 +1324,33 @@ public:
                 return false;
             }
         }
+        // Preflight every referenced vertex before committing or rasterizing a
+        // draw. A bad index must not leave a partially rendered framebuffer.
+        if (vertex_layout_valid_ &&
+            (draw.triangles_available || draw.lines_available ||
+             draw.points_available)) {
+            const auto indices_in_range = [&](std::span<const std::uint32_t> values) noexcept {
+                for (const auto index : values) {
+                    for (std::size_t element = 0U;
+                         element < vertex_layout_.element_count; ++element) {
+                        const auto stream_index =
+                            vertex_layout_.elements[element].stream;
+                        if (stream_index >= vertex_layout_.streams.size() ||
+                            index >= vertex_layout_.streams[stream_index].vertex_count)
+                            return false;
+                    }
+                }
+                return true;
+            };
+            if ((draw.triangles_available &&
+                 !indices_in_range(draw.triangle_indices)) ||
+                (draw.lines_available &&
+                 !indices_in_range(draw.line_indices)) ||
+                (draw.points_available &&
+                 !indices_in_range(draw.point_indices)))
+                return false;
+        }
+
         last_draw_ = std::move(draw);
         ++draw_count_;
         // Once a title-specific fetch layout is decoded and installed, every
