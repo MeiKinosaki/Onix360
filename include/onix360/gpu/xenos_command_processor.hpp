@@ -141,6 +141,32 @@ public:
             color_input,texcoord_input,position_output,color_output,
             texcoord_output);
     }
+    // Load a native guest vertex shader as a single hardware program:
+    // decode its 96-bit ALU slots, translate native EXEC/conditional-EXEC
+    // control flow, and install both into the live vertex stage. This removes
+    // the requirement for callers to pre-build an intermediate flow schedule.
+    // The translator still rejects native control-flow forms whose hardware
+    // predicate/stack semantics are not represented by the current runtime.
+    [[nodiscard]] bool load_native_vertex_shader(
+        std::span<const std::uint32_t> native_control_dwords,
+        std::span<const std::uint32_t> native_alu_dwords,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        std::vector<XenosShaderProgram::Instruction> translated_alu;
+        if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+            native_alu_dwords,translated_alu))
+            return false;
+        std::vector<XenosShaderProgram::FlowInstruction> translated_flow;
+        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+            native_control_dwords,translated_alu.size(),translated_flow))
+            return false;
+        return set_vertex_control_flow_program(
+            translated_flow,translated_alu,initial_state,
+            position_input,color_input,texcoord_input,
+            position_output,color_output,texcoord_output);
+    }
     // Installs a control-flow IR program for the vertex stage. The ALU
     // stream is shared by EXEC nodes; each vertex starts with a fresh PC,
     // call stack and loop stack while retaining the supplied constant/texture
