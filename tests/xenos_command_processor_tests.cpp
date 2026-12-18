@@ -486,5 +486,31 @@ int main() {
     check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
           "rejects framebuffer snapshot with inconsistent pixel storage");
 
+    // The ring is addressed in the 32-bit guest physical address space.
+    // Reject a base/size pair that would make its final dwords wrap past 4 GiB.
+    {
+        XenosCommandProcessor overflow_gpu;
+        std::uint32_t read_calls = 0U;
+        std::uint32_t write_calls = 0U;
+        const auto read_never = [&](std::uint64_t, std::uint32_t&) noexcept {
+            ++read_calls;
+            return true;
+        };
+        const auto write_never = [&](std::uint32_t, std::uint32_t) noexcept {
+            ++write_calls;
+            return true;
+        };
+        check(overflow_gpu.write_register(XenosCommandProcessor::cp_rb_base_index,
+                                           0xFFFFF000U) &&
+              overflow_gpu.write_register(XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+              overflow_gpu.write_register(XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+              overflow_gpu.write_register(XenosCommandProcessor::cp_rb_wptr_index, 1U),
+              "configures ring whose eight-dword extent crosses 32-bit address limit");
+        check(!overflow_gpu.process_ring_buffer(read_never, write_never) &&
+              read_calls == 0U && write_calls == 0U &&
+              overflow_gpu.ring_buffer_read_pointer() == 0U,
+              "rejects ring address overflow before touching guest memory or RPTR");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
