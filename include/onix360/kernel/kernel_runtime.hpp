@@ -986,14 +986,15 @@ public:
     [[nodiscard]] bool register_guest_file_exports(
         std::uint16_t first_service, std::uint32_t first_thunk,
         memory::PhysicalMemory& ram) {
-        if (first_service > 0x7FFCU || first_thunk == 0 ||
+        if (first_service > 0x7FFBU || first_thunk == 0 ||
             (first_thunk & 3U) != 0 || thread_ram_ != &ram ||
             !thread_address_space_) return false;
-        const std::array<std::pair<std::uint16_t,std::uint16_t>,4> exports{{
+        const std::array<std::pair<std::uint16_t,std::uint16_t>,5> exports{{
             {0x00CFU, first_service}, // NtClose
             {0x00DFU, static_cast<std::uint16_t>(first_service + 1U)}, // NtOpenFile
             {0x00E8U, static_cast<std::uint16_t>(first_service + 2U)}, // NtQueryInformationFile
-            {0x00F0U, static_cast<std::uint16_t>(first_service + 3U)}}}; // NtReadFile
+            {0x00F0U, static_cast<std::uint16_t>(first_service + 3U)}, // NtReadFile
+            {0x00FFU, static_cast<std::uint16_t>(first_service + 4U)}}}; // NtWriteFile
         for (const auto& item : exports)
             if (services_.contains(item.second) || context_services_.contains(item.second) ||
                 imports_.has_export("xboxkrnl.exe", item.first)) return false;
@@ -1015,7 +1016,10 @@ public:
                 &KernelRuntime::guest_nt_query_information_file, this, ram) ||
             !register_context_function_export("xboxkrnl.exe", 0x00F0U,
                 exports[3].second, first_thunk + 0x30U,
-                &KernelRuntime::guest_nt_read_file, this, ram)) {
+                &KernelRuntime::guest_nt_read_file, this, ram) ||
+            !register_context_function_export("xboxkrnl.exe", 0x00FFU,
+                exports[4].second, first_thunk + 0x40U,
+                &KernelRuntime::guest_nt_write_file, this, ram)) {
             rollback();
             return false;
         }
@@ -1548,6 +1552,89 @@ private:
             state.gpr[3]=0xC000000DU; return;
         }
         state.gpr[3]=0U;
+    }
+
+    static void guest_nt_write_file(cpu::XenonThreadState& state, void* opaque) noexcept {
+        auto& self = *static_cast<KernelRuntime*>(opaque);
+        if (!self.thread_ram_ || !self.thread_address_space_) {
+            state.gpr[3] = 0xC0000001U;
+            return;
+        }
+        // NTAPI NtWriteFile(FileHandle, Event, ApcRoutine, ApcContext,
+        // IoStatusBlock, Buffer, Length, ByteOffset, Key). PPC r3-r11.
+        const auto handle = static_cast<std::uint32_t>(state.gpr[3]);
+        const auto iosb = static_cast<std::uint32_t>(state.gpr[7]);
+        const auto buffer = static_cast<std::uint32_t>(state.gpr[8]);
+        const auto length = static_cast<std::uint32_t>(state.gpr[9]);
+        const auto offset_ptr = static_cast<std::uint32_t>(state.gpr[10]);
+        auto& address_space = *self.thread_address_space_;
+        auto& ram = *self.thread_ram_;
+        if (!iosb || (!buffer && length) || length > 16U * 1024U * 1024U ||
+            !can_write_guest_bytes(iosb, 8U, address_space, ram)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        if (length != 0U) {
+            const auto readable = address_space.translate_range(
+                buffer, length, memory::Access::Read, ram);
+            if (readable.result != memory::MemoryResult::Ok &&
+                ram.check_access(buffer, length, memory::Access::Read) !=
+                    memory::MemoryResult::Ok) {
+                state.gpr[3] = 0xC000000DU;
+                return;
+            }
+        }
+        if (offset_ptr) {
+            std::array<std::uint8_t, 8> offset_bytes{};
+            if (!read_guest_bytes(offset_ptr, offset_bytes, address_space, ram)) {
+                state.gpr[3] = 0xC000000DU;
+                return;
+            }
+            std::uint64_t offset = 0;
+            for (const auto byte : offset_bytes)
+                offset = (offset << 8U) | byte;
+            if (offset > static_cast<std::uint64_t>(
+                    (std::numeric_limits<std::int64_t>::max)()) ||
+                !self.guest_files_.seek(handle, static_cast<std::int64_t>(offset),
+                    storage::GuestSeekOrigin::Begin)) {
+                state.gpr[3] = 0xC000000DU;
+                return;
+            }
+        }
+        std::vector<std::uint8_t> bytes;
+        try {
+            bytes.resize(length);
+        } catch (...) {
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        if (length != 0U &&
+            !read_guest_bytes(buffer, bytes, address_space, ram)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        std::optional<std::uint64_t> count;
+        try {
+            count = self.guest_files_.write(handle, bytes);
+        } catch (...) {
+            state.gpr[3] = 0xC0000017U;
+            return;
+        }
+        if (!count || *count > UINT32_MAX) {
+            state.gpr[3] = 0xC0000008U;
+            return;
+        }
+        const auto written = static_cast<std::uint32_t>(*count);
+        const std::array<std::uint8_t, 8> io{
+            0, 0, 0, 0, static_cast<std::uint8_t>(written >> 24U),
+            static_cast<std::uint8_t>(written >> 16U),
+            static_cast<std::uint8_t>(written >> 8U),
+            static_cast<std::uint8_t>(written)};
+        if (!write_guest_bytes(iosb, io, address_space, ram)) {
+            state.gpr[3] = 0xC000000DU;
+            return;
+        }
+        state.gpr[3] = 0U;
     }
 
     static void guest_nt_query_information_file(cpu::XenonThreadState& state, void* opaque) noexcept {
