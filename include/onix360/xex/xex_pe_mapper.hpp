@@ -192,9 +192,11 @@ public:
                 return fail(PeMapError::InvalidSectionTable);
             if (copy_size && layout == PeImageLayout::RawSections)
                 std::copy_n(image.begin() + raw_offset, copy_size, mapped.begin() + virtual_address);
+            const auto mapped_section_span = std::max(virtual_size, raw_size);
             const auto first_page = virtual_address / memory::PhysicalMemory::page_size;
-            const auto last_page = (virtual_address + std::max(virtual_size, 1u) - 1u) /
-                                   memory::PhysicalMemory::page_size;
+            const auto last_page = (virtual_address +
+                std::max(mapped_section_span, 1u) - 1u) /
+                memory::PhysicalMemory::page_size;
             std::uint8_t access = 0;
             if (characteristics & 0x40000000u)
                 access |= static_cast<std::uint8_t>(memory::Access::Read);
