@@ -17,6 +17,17 @@ public:
     Win32D3D11FramePresenter() = default;
     Win32D3D11FramePresenter(const Win32D3D11FramePresenter&) = delete;
     Win32D3D11FramePresenter& operator=(const Win32D3D11FramePresenter&) = delete;
+    ~Win32D3D11FramePresenter() { detach(); }
+
+    // Release the child HWND. The next present() must create a swapchain for
+    // the replacement window rather than reusing a DXGI chain bound to a
+    // destroyed HWND.
+    void detach() noexcept {
+        frame_ready_ = false;
+        swapchain_window_ = nullptr;
+        if (IsWindow(window_)) DestroyWindow(window_);
+        window_ = nullptr;
+    }
 
     [[nodiscard]] bool attach(HWND parent) {
         if (!IsWindow(parent)) {
@@ -24,6 +35,10 @@ public:
             return false;
         }
         if (IsWindow(window_)) return GetParent(window_) == parent;
+        // HWND values are recycled by Windows; never keep a stale handle after
+        // the child was destroyed outside this presenter.
+        window_ = nullptr;
+        frame_ready_ = false;
         window_ = CreateWindowExW(0, L"STATIC", L"",
             WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 1, 1,
             parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -37,11 +52,14 @@ public:
             frame_ready_ = false;
             return false;
         }
-        if (!renderer_.has_window_swapchain() &&
-            !renderer_.initialize_for_window(window_, frame.width, frame.height)) {
-            frame_ready_ = false;
-            ShowWindow(window_, SW_HIDE);
-            return false;
+        if (swapchain_window_ != window_ || !renderer_.has_window_swapchain()) {
+            if (!renderer_.initialize_for_window(window_, frame.width, frame.height)) {
+                frame_ready_ = false;
+                swapchain_window_ = nullptr;
+                ShowWindow(window_, SW_HIDE);
+                return false;
+            }
+            swapchain_window_ = window_;
         }
         if (!renderer_.present_window(frame, vsync)) {
             frame_ready_ = false;
@@ -86,6 +104,7 @@ private:
     }
 
     HWND window_{};
+    HWND swapchain_window_{};
     gpu::Direct3D11RendererBackend renderer_{};
     bool frame_ready_{false};
 };
