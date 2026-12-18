@@ -146,5 +146,24 @@ int main() {
                                   : std::nullopt;
  check(guest_read && *guest_read==4 && guest_file_read==guest_file_data,
        "kernel runtime exposes bounded guest file reads");
+ kernel::KernelRuntime file_snapshot_runtime;
+ check(file_snapshot_runtime.guest_file_system().mount_file(
+       "content/save.dat",guest_file_data),"mounts content for kernel file snapshot");
+ const auto snapshot_file_handle =
+       file_snapshot_runtime.guest_file_system().open("content/save.dat");
+ std::array<std::uint8_t,2> snapshot_file_prefix{};
+ check(snapshot_file_handle &&
+       file_snapshot_runtime.guest_file_system().read(
+           *snapshot_file_handle,snapshot_file_prefix)==2,
+       "advances guest file cursor before kernel snapshot");
+ const auto file_kernel_snapshot=file_snapshot_runtime.capture_snapshot();
+ check(file_snapshot_runtime.guest_file_system().close(*snapshot_file_handle) &&
+       file_snapshot_runtime.restore_snapshot(file_kernel_snapshot),
+       "kernel snapshot restores guest file handle table transactionally");
+ std::array<std::uint8_t,2> snapshot_file_suffix{};
+ check(file_snapshot_runtime.guest_file_system().read(
+           *snapshot_file_handle,snapshot_file_suffix)==2 &&
+       snapshot_file_suffix==std::array<std::uint8_t,2>{0xBE,0xEF},
+       "restored kernel file handle continues reading at saved offset");
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
