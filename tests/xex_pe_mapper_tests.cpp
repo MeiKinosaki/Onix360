@@ -82,6 +82,40 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // An entry point in a non-executable section must be rejected before
+    // any guest memory is changed, even when it is inside SizeOfImage.
+    {
+        auto non_executable_entry = pe;
+        put32(non_executable_entry, opt + 16, 0x2000);
+        put16(non_executable_entry, 0x86, 2);
+        put32(non_executable_entry, opt + 56, 0x3000);
+        const auto data_section = sh + 40;
+        non_executable_entry[data_section] = '.';
+        non_executable_entry[data_section + 1] = 'd';
+        non_executable_entry[data_section + 2] = 'a';
+        non_executable_entry[data_section + 3] = 't';
+        non_executable_entry[data_section + 4] = 'a';
+        put32(non_executable_entry, data_section + 8, 0x100);
+        put32(non_executable_entry, data_section + 12, 0x2000);
+        put32(non_executable_entry, data_section + 16, 0x100);
+        put32(non_executable_entry, data_section + 20, 0x300);
+        put32(non_executable_entry, data_section + 36, 0xC0000040);
+        onix360::memory::PhysicalMemory entry_ram(0x10000);
+        const std::array<std::uint8_t, 4> entry_sentinel{{0xE1, 0xE2, 0xE3, 0xE4}};
+        if (entry_ram.write(0x2000, entry_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto rejected_entry = onix360::xex::XexPeMapper::map(
+            non_executable_entry, entry_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> entry_after{};
+        if (rejected_entry ||
+            rejected_entry.error != onix360::xex::PeMapError::InvalidEntryPoint ||
+            entry_ram.read(0x2000, entry_after) != onix360::memory::MemoryResult::Ok ||
+            entry_after != entry_sentinel) {
+            std::cerr << "Non-executable PE entry point was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // HIGHLOW relocation is applied to the staged image before it is committed.
     auto reloc_pe = pe;
     put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
