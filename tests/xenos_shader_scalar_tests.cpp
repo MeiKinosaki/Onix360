@@ -74,6 +74,45 @@ int main() {
           close(state.registers[4][2],before),
           "RETAIN_PREV writes ps without modifying ps");
 
+
+    // Control-flow failures after an executed ALU instruction must roll back
+    // both shader state and the control-flow stack/program counter.
+    XenosShaderProgram::State flow_state_data{};
+    flow_state_data.registers[1] = {2.0F,3.0F,4.0F,5.0F};
+    flow_state_data.registers[2] = {7.0F,8.0F,9.0F,10.0F};
+    flow_state_data.registers[12] = {12.0F,12.0F,12.0F,12.0F};
+    XenosShaderProgram::Instruction flow_add{};
+    flow_add.opcode = XenosShaderProgram::Opcode::Add;
+    flow_add.destination = 12U;
+    flow_add.source_a = 1U;
+    flow_add.source_b = 2U;
+    const std::array<XenosShaderProgram::Instruction,1> flow_alu{flow_add};
+    XenosShaderProgram::FlowState flow_pc{};
+    const std::array<XenosShaderProgram::FlowInstruction,2> bad_flow{{
+        {XenosShaderProgram::FlowOpcode::Alu,0U,0U,0U,0U,0U,0U},
+        {static_cast<XenosShaderProgram::FlowOpcode>(0xFFU),0U,0U,0U,0U,0U,0U}
+    }};
+    check(!XenosShaderProgram::execute_control_flow(
+              bad_flow,flow_alu,flow_state_data,flow_pc,2U),
+          "control-flow executor rejects an invalid opcode after ALU work");
+    check(flow_state_data.registers[12] ==
+              XenosShaderProgram::Vec4{12.0F,12.0F,12.0F,12.0F} &&
+          flow_state_data.instruction_budget == 4096U &&
+          flow_pc.pc == 0U && flow_pc.budget == 65536U,
+          "invalid control flow rolls back ALU registers, shader budget and flow PC");
+
+    // A step-budget yield is intentionally committed so the caller can resume.
+    const std::array<XenosShaderProgram::FlowInstruction,3> yielding_flow{{
+        {XenosShaderProgram::FlowOpcode::Jump,1U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::Jump,2U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U}
+    }};
+    XenosShaderProgram::FlowState yielding_pc{};
+    check(!XenosShaderProgram::execute_control_flow(
+              yielding_flow,flow_alu,flow_state_data,yielding_pc,1U) &&
+          yielding_pc.pc == 1U && yielding_pc.budget == 65535U,
+          "control-flow budget exhaustion preserves resumable progress");
+
     scalar.scalar_component_a = 4U;
     const std::array<XenosShaderProgram::Instruction,1> invalid{scalar};
     check(!XenosShaderProgram::execute(invalid,state,0U,1U),
