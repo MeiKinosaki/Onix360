@@ -646,13 +646,16 @@ public:
         std::uint32_t vertex_count,
         std::uint32_t position_destination_register,
         std::uint32_t color_destination_register,
-        XenosVertexPipeline::Layout& output) const noexcept {
+        XenosVertexPipeline::Layout& output,
+        std::uint32_t texcoord_destination_register = 2U) const noexcept {
         if (shader_fetches.empty() || shader_fetches.size() > 16U ||
             vertex_count == 0U || position_destination_register >= 64U ||
-            color_destination_register >= 64U) return false;
+            color_destination_register >= 64U ||
+            texcoord_destination_register >= 64U) return false;
         XenosVertexPipeline::Layout layout{};
         std::uint16_t position_element = 0xFFFFU;
         std::uint16_t color_element = 0xFFFFU;
+        std::uint16_t texcoord_element = 0xFFFFU;
         std::uint32_t stream_index = 0U;
         for (const auto& words : shader_fetches) {
             XenosVertexPipeline::NativeVertexFetchInstruction instruction{};
@@ -698,6 +701,8 @@ public:
                 position_element = static_cast<std::uint16_t>(layout.element_count);
             if (instruction.destination_register == color_destination_register)
                 color_element = static_cast<std::uint16_t>(layout.element_count);
+            if (instruction.destination_register == texcoord_destination_register)
+                texcoord_element = static_cast<std::uint16_t>(layout.element_count);
             if (layout.element_count >= layout.elements.size()) return false;
             layout.elements[layout.element_count++] = element;
             ++stream_index;
@@ -706,6 +711,8 @@ public:
         layout.position_element = static_cast<std::uint8_t>(position_element);
         if (color_element != 0xFFFFU)
             layout.color_element = static_cast<std::uint8_t>(color_element);
+        if (texcoord_element != 0xFFFFU)
+            layout.texcoord_element = static_cast<std::uint8_t>(texcoord_element);
         if (!XenosVertexPipeline::valid(layout)) return false;
         output = layout;
         return true;
@@ -1376,19 +1383,58 @@ public:
                 return false;
             }
         }
+        // When a translated vertex shader and native VFETCH program are both
+        // installed, derive the active guest streams directly from the shader's
+        // fetch instructions and the maximum index in this PM4 draw. This removes
+        // the requirement for a frontend to separately manufacture a layout.
+        XenosVertexPipeline::Layout auto_vertex_layout{};
+        const XenosVertexPipeline::Layout* draw_layout =
+            vertex_layout_valid_ ? &vertex_layout_ : nullptr;
+        bool install_auto_vertex_layout = false;
+        if (draw_layout == nullptr &&
+            (vertex_program_enabled_ || vertex_control_flow_enabled_) &&
+            !native_fetch_program_.empty() && draw.indices_available &&
+            !draw.indices.empty()) {
+            std::vector<std::array<std::uint32_t,3>> vertex_fetches;
+            bool has_vertex_fetch = false;
+            std::uint32_t maximum_index = 0U;
+            try {
+                vertex_fetches.reserve(native_fetch_program_.size());
+                for (const auto& fetch : native_fetch_program_) {
+                    if (fetch.kind != XenosDecodedFetch::Kind::Vertex) continue;
+                    has_vertex_fetch = true;
+                    vertex_fetches.push_back(fetch.raw);
+                }
+                for (const auto index : draw.indices)
+                    maximum_index = (std::max)(maximum_index, index);
+            } catch (...) {
+                return false;
+            }
+            if (has_vertex_fetch) {
+                if (maximum_index == UINT32_MAX || vertex_fetches.empty() ||
+                    !build_vertex_layout_from_fetch(vertex_fetches,
+                        maximum_index + 1U, vertex_position_input_,
+                        vertex_color_input_, auto_vertex_layout,
+                        vertex_texcoord_input_))
+                    return false;
+                draw_layout = &auto_vertex_layout;
+                install_auto_vertex_layout = true;
+            }
+        }
+
         // Preflight every referenced vertex before committing or rasterizing a
         // draw. A bad index must not leave a partially rendered framebuffer.
-        if (vertex_layout_valid_ &&
+        if (draw_layout != nullptr &&
             (draw.triangles_available || draw.lines_available ||
              draw.points_available)) {
             const auto indices_in_range = [&](std::span<const std::uint32_t> values) noexcept {
                 for (const auto index : values) {
                     for (std::size_t element = 0U;
-                         element < vertex_layout_.element_count; ++element) {
+                         element < draw_layout->element_count; ++element) {
                         const auto stream_index =
-                            vertex_layout_.elements[element].stream;
-                        if (stream_index >= vertex_layout_.streams.size() ||
-                            index >= vertex_layout_.streams[stream_index].vertex_count)
+                            draw_layout->elements[element].stream;
+                        if (stream_index >= draw_layout->streams.size() ||
+                            index >= draw_layout->streams[stream_index].vertex_count)
                             return false;
                     }
                 }
@@ -1403,6 +1449,10 @@ public:
                 return false;
         }
 
+        if (install_auto_vertex_layout) {
+            vertex_layout_ = auto_vertex_layout;
+            vertex_layout_valid_ = true;
+        }
         last_draw_ = std::move(draw);
         ++draw_count_;
         // Once a title-specific fetch layout is decoded and installed, every

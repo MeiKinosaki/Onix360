@@ -352,6 +352,81 @@ int main() {
           preflight_gpu.draw_count() == preflight_draw_count,
           "rejects out-of-range indexed vertices before guest fetch or rasterization");
 
+    // Native VFETCH is now resolved from the PM4 fetch-constant register
+    // bank when an indexed draw arrives; no host-authored vertex layout is set.
+    XenosCommandProcessor automatic_fetch_gpu;
+    check(automatic_fetch_gpu.configure_framebuffer(640U, 480U),
+          "configures framebuffer for automatic native vertex fetch");
+    const std::array<XenosShaderProgram::Instruction,1> identity_vertex_shader{{
+        XenosShaderProgram::Instruction{}
+    }};
+    check(automatic_fetch_gpu.set_vertex_program(identity_vertex_shader,
+              XenosShaderProgram::State{}),
+          "installs pass-through vertex shader for automatic fetch test");
+    const std::array<std::uint32_t,3> native_vertex_fetch{
+        (1U << 19U), (57U << 16U), 3U
+    };
+    check(automatic_fetch_gpu.load_native_fetch_program(native_vertex_fetch),
+          "decodes native Xenos VFETCH instruction");
+    const std::array<std::uint32_t,2> vertex_fetch_constant{
+        (0x400U << 2U) | 3U, (9U << 2U)
+    };
+    Pm4PacketView fetch_constant_write{};
+    fetch_constant_write.type=Pm4PacketType::Type0;
+    fetch_constant_write.register_index=0x4800U;
+    fetch_constant_write.payload=vertex_fetch_constant;
+    fetch_constant_write.dword_count=3U;
+    check(automatic_fetch_gpu.execute_packet(fetch_constant_write),
+          "writes native vertex fetch constant through PM4 registers");
+    std::size_t automatic_vertex_read_count = 0U;
+    const auto read_vertex_buffer=[](void* context,std::uint32_t address,
+                                     std::uint32_t& value) noexcept {
+        static constexpr std::array<std::uint32_t,9> vertices{
+            0xBF4CCCCDU,0xBF4CCCCDU,0x3F000000U,
+             0x3F4CCCCDU,0xBF4CCCCDU,0x3F000000U,
+             0x00000000U,0x3F4CCCCDU,0x3F000000U
+        };
+        if(address<0x1000U || address>=0x1024U || (address&3U)!=0U)
+            return false;
+        ++*static_cast<std::size_t*>(context);
+        value=vertices[(address-0x1000U)/4U];
+        return true;
+    };
+    automatic_fetch_gpu.set_physical_read(read_vertex_buffer,
+                                          &automatic_vertex_read_count);
+    const std::array<std::uint32_t,4> automatic_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        (3U << 16U) | (2U << 6U) | 4U, 0U, 0U
+    };
+    const auto automatic_read_indices=[](std::uint64_t,
+                                         std::uint32_t&) noexcept { return false; };
+    // A descriptor one DWORD too short must reject the draw before reading
+    // guest vertices or incrementing the submitted-draw counter.
+    const std::array<std::uint32_t,2> undersized_vertex_fetch_constant{
+        (0x400U << 2U) | 3U, (8U << 2U)
+    };
+    fetch_constant_write.payload=undersized_vertex_fetch_constant;
+    check(automatic_fetch_gpu.execute_packet(fetch_constant_write),
+          "updates native vertex fetch constant to undersized buffer");
+    check(!automatic_fetch_gpu.execute_stream_with_memory(
+              automatic_draw,automatic_read_indices) &&
+          automatic_vertex_read_count==0U &&
+          automatic_fetch_gpu.draw_count()==0U,
+          "rejects undersized native vertex buffer before reads and draw commit");
+    fetch_constant_write.payload=vertex_fetch_constant;
+    check(automatic_fetch_gpu.execute_packet(fetch_constant_write),
+          "restores valid native vertex fetch constant");
+    check(automatic_fetch_gpu.execute_stream_with_memory(
+              automatic_draw,automatic_read_indices) &&
+          automatic_fetch_gpu.draw_count()==1U &&
+          automatic_vertex_read_count==9U,
+          "native indexed draw fetches all three vertices through VFETCH descriptors");
+    const auto automatic_pixels=automatic_fetch_gpu.framebuffer().pixels();
+    check(std::any_of(automatic_pixels.begin(),automatic_pixels.end(),
+              [](std::uint32_t pixel){return pixel!=0U;}),
+          "native VFETCH indexed draw reaches software framebuffer rasterization");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
