@@ -1620,6 +1620,11 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         if (d.xo == 535U || d.xo == 567U || d.xo == 599U ||
             d.xo == 631U || d.xo == 663U || d.xo == 695U ||
             d.xo == 727U || d.xo == 759U) {
+            // All indexed floating-point loads/stores are privileged by
+            // MSR[FP], just like their D-form and arithmetic counterparts.
+            constexpr std::uint64_t msr_fp = std::uint64_t{1} << 13U;
+            if ((state.msr & msr_fp) == 0U)
+                return StepResult::FloatingPointUnavailable;
             // Indexed floating-point transfers: LFSX/LFSUX/LFDX/LFDUX
             // and STFSX/STFSUX/STFDX/STFDUX.
             const bool single = d.xo == 535U || d.xo == 567U ||

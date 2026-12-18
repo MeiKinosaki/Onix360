@@ -795,6 +795,27 @@ int main() {
     s.msr |= (std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
+    s.fpr[2] = 0x1122334455667788ULL;
+    indexed_fp_ram.fill(0xA5U);
+    const auto indexed_fp_ram_before = indexed_fp_ram;
+    const auto indexed_fp_value_before = s.fpr[2];
+    check(execute(s, x_form(2U, 4U, 5U, 727U), indexed_fp_ram) ==
+              StepResult::FloatingPointUnavailable &&
+          indexed_fp_ram == indexed_fp_ram_before &&
+          s.fpr[2] == indexed_fp_value_before,
+          "STFDX traps with MSR[FP] clear without modifying memory or FPRs");
+    check(execute(s, x_form(2U, 4U, 5U, 599U), indexed_fp_ram) ==
+              StepResult::FloatingPointUnavailable &&
+          s.fpr[2] == indexed_fp_value_before,
+          "LFDX traps with MSR[FP] clear without modifying the destination FPR");
+    const auto indexed_fp_base_before = s.gpr[4];
+    check(execute(s, x_form(2U, 4U, 5U, 631U), indexed_fp_ram) ==
+              StepResult::FloatingPointUnavailable &&
+          s.gpr[4] == indexed_fp_base_before,
+          "LFDUX does not update RA when MSR[FP] is clear");
+    s.msr |= (std::uint64_t{1} << 13U);
+    s.gpr[4] = 8U;
+    s.gpr[5] = 8U;
     s.fpr[2] = std::bit_cast<std::uint64_t>(6.25);
     const std::uint32_t stfdx = x_form(2U, 4U, 5U, 727U);
     check(execute(s, stfdx, indexed_fp_ram) == StepResult::Executed &&
