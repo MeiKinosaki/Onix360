@@ -85,5 +85,26 @@ int main() {
           "rejects non-power-of-two PTEG count");
     check(table.configure(0x100000, 1024, ram) == MemoryResult::OutOfRange,
           "rejects HTAB outside physical RAM");
+    check(table.configure(0x10000, 1024, ram) == MemoryResult::Ok,
+          "restores HTAB configuration for access-slot validation");
+    auto forged_slot = hit;
+    forged_slot.pte_address = 0x10000U + 1U;
+    check(table.mark_access(forged_slot, Access::Write, ram) ==
+              MemoryResult::Unmapped,
+          "rejects unaligned forged PTE slot");
+    forged_slot = hit;
+    forged_slot.pte_address = 0x20000U;
+    check(table.mark_access(forged_slot, Access::Write, ram) ==
+              MemoryResult::Unmapped,
+          "rejects PTE slot at the end of the configured HTAB");
+    forged_slot = hit;
+    forged_slot.pte_address = 0x0FFF8U;
+    check(table.mark_access(forged_slot, Access::Write, ram) ==
+              MemoryResult::Unmapped,
+          "rejects PTE slot before the configured HTAB");
+    // A valid lookup entry remains eligible for R/C-bit updates.
+    hit = table.lookup(vsid, ea, ram);
+    check(table.mark_access(hit, Access::Read, ram) == MemoryResult::Ok,
+          "accepts aligned PTE slot inside configured HTAB");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
