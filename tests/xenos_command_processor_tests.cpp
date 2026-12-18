@@ -378,7 +378,8 @@ int main() {
     fetch_constant_write.dword_count=3U;
     check(automatic_fetch_gpu.execute_packet(fetch_constant_write),
           "writes native vertex fetch constant through PM4 registers");
-    const auto read_vertex_buffer=[](void*,std::uint32_t address,
+    std::size_t automatic_vertex_read_count = 0U;
+    const auto read_vertex_buffer=[](void* context,std::uint32_t address,
                                      std::uint32_t& value) noexcept {
         static constexpr std::array<std::uint32_t,9> vertices{
             0xBF4CCCCDU,0xBF4CCCCDU,0x3F000000U,
@@ -387,10 +388,12 @@ int main() {
         };
         if(address<0x1000U || address>=0x1024U || (address&3U)!=0U)
             return false;
+        ++*static_cast<std::size_t*>(context);
         value=vertices[(address-0x1000U)/4U];
         return true;
     };
-    automatic_fetch_gpu.set_physical_read(read_vertex_buffer,nullptr);
+    automatic_fetch_gpu.set_physical_read(read_vertex_buffer,
+                                          &automatic_vertex_read_count);
     const std::array<std::uint32_t,3> automatic_draw{
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
@@ -400,8 +403,13 @@ int main() {
                                          std::uint32_t&) noexcept { return false; };
     check(automatic_fetch_gpu.execute_stream_with_memory(
               automatic_draw,automatic_read_indices) &&
-          automatic_fetch_gpu.draw_count()==1U,
-          "native indexed draw derives fetch layout from VFETCH and fetch constants");
+          automatic_fetch_gpu.draw_count()==1U &&
+          automatic_vertex_read_count==9U,
+          "native indexed draw fetches all three vertices through VFETCH descriptors");
+    const auto automatic_pixels=automatic_fetch_gpu.framebuffer().pixels();
+    check(std::any_of(automatic_pixels.begin(),automatic_pixels.end(),
+              [](std::uint32_t pixel){return pixel!=0U;}),
+          "native VFETCH indexed draw reaches software framebuffer rasterization");
 
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
