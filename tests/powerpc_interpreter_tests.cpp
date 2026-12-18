@@ -156,6 +156,51 @@ int main() {
               StepResult::UnsupportedInstruction,
           "STD rejects reserved DS-form XO values");
 
+    // LMW/STMW transfer the selected GPR range as big-endian words.
+    {
+        std::array<std::uint8_t, 128> multiple_memory{};
+        for (std::size_t i = 0; i < multiple_memory.size(); ++i)
+            multiple_memory[i] = static_cast<std::uint8_t>(i);
+        s.reset(0x10D0U);
+        s.gpr[4] = 0U;
+        const auto d_form = [](unsigned opcode, unsigned rt, unsigned ra,
+                               unsigned displacement) {
+            return (opcode << 26U) | (rt << 21U) | (ra << 16U) |
+                   (displacement & 0xFFFFU);
+        };
+        check(execute(s, d_form(46U, 30U, 4U, 0U), multiple_memory) ==
+                  StepResult::Executed &&
+              s.gpr[30] == 0x00010203U && s.gpr[31] == 0x04050607U,
+              "LMW loads the selected GPRs from consecutive big-endian words");
+        s.reset(0x10D4U);
+        s.gpr[4] = 8U;
+        s.gpr[30] = 0x11223344U;
+        s.gpr[31] = 0xAABBCCDDU;
+        check(execute(s, d_form(47U, 30U, 4U, 0U), multiple_memory) ==
+                  StepResult::Executed &&
+              multiple_memory[8] == 0x11U && multiple_memory[11] == 0x44U &&
+              multiple_memory[12] == 0xAAU && multiple_memory[15] == 0xDDU,
+              "STMW stores consecutive GPRs as big-endian words");
+        std::array<std::uint8_t, 4> short_multiple{};
+        short_multiple.fill(0x5AU);
+        s.reset(0x10D8U);
+        s.gpr[4] = 0U;
+        s.gpr[30] = 0x11223344U;
+        s.gpr[31] = 0x55667788U;
+        const auto faulting_lmw = execute(s, d_form(46U, 30U, 4U, 0U),
+                                          short_multiple);
+        check(faulting_lmw == StepResult::MemoryFault &&
+              s.gpr[30] == 0x11223344U && s.gpr[31] == 0x55667788U,
+              "LMW memory fault leaves all destination GPRs unchanged");
+        s.reset(0x10DCU);
+        s.gpr[4] = 1U;
+        std::uint64_t multiple_fault_address = 0U;
+        check(execute(s, d_form(46U, 30U, 4U, 0U), multiple_memory,
+                      &multiple_fault_address) == StepResult::AlignmentFault &&
+              multiple_fault_address == 1U,
+              "LMW reports an alignment fault at its effective address");
+    }
+
     // Memory and instruction-stream ordering barriers must decode and retire.
     s.reset(0x10F0U);
     const std::uint32_t sync_full = (31U << 26U) | (598U << 1U);
