@@ -269,8 +269,22 @@ public:
                         const auto type = item >> 12;
                         const auto target = static_cast<std::uint64_t>(page_rva) + (item & 0x0FFFu);
                         if (type == 0) continue;
-                        if (type != 3 || target > mapped.size() || 4 > mapped.size() - target)
+                        if (type != 3)
                             return fail(PeMapError::UnsupportedRelocation);
+                        if (target > mapped.size() || 4 > mapped.size() - target)
+                            return fail(PeMapError::InvalidRelocations);
+                        // Relocation entries may only patch bytes owned by a mapped
+                        // section. SizeOfImage also contains headers, alignment gaps,
+                        // and zero-filled holes; accepting those targets can turn
+                        // malformed relocation metadata into writes to unrelated data.
+                        const auto target_end = target + 4U;
+                        const bool target_in_section = std::any_of(
+                            section_ranges.begin(), section_ranges.end(),
+                            [target, target_end](const auto& section) {
+                                return target >= section.first && target_end <= section.second;
+                            });
+                        if (!target_in_section)
+                            return fail(PeMapError::InvalidRelocations);
                         // The image machine is PowerPC big-endian. PE headers and relocation
                         // directory fields are little-endian, but relocated guest
                         // pointers inside the mapped image use target byte order.
