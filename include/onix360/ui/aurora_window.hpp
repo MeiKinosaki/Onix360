@@ -1038,8 +1038,10 @@ private:
     const gpu::RendererFrameView frame{
         guest_frame.width(), guest_frame.height(),
         std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size())};
-    const bool d3d11_presented = d3d11_frame_presenter_.present(
-        owner, frame, vsync_ != 0, !session_menu_open_);
+    // The D3D11 child window is above the parent HWND and would cover the
+    // GDI-drawn performance OSD. Keep the DIB path while the OSD is enabled.
+    const bool d3d11_presented = !osd_enabled_ && !session_menu_open_ &&
+        d3d11_frame_presenter_.present(owner, frame, vsync_ != 0, true);
     if (!d3d11_presented) {
      d3d11_frame_presenter_.set_visible(false);
      if (frame_presenter_.present(frame.width, frame.height, frame.rgba8))
@@ -1524,7 +1526,7 @@ private:
  void paint(HWND h) {
   d3d11_frame_presenter_.set_visible(
       game_session_.status() == machine::GameSession::Status::Running &&
-      !session_menu_open_);
+      !session_menu_open_ && !osd_enabled_);
   PAINTSTRUCT ps{};
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
