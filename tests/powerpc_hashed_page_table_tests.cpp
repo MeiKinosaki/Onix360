@@ -102,9 +102,24 @@ int main() {
     check(table.mark_access(forged_slot, Access::Write, ram) ==
               MemoryResult::Unmapped,
           "rejects PTE slot before the configured HTAB");
-    // A valid lookup entry remains eligible for R/C-bit updates.
-    hit = table.lookup(vsid, ea, ram);
-    check(table.mark_access(hit, Access::Read, ram) == MemoryResult::Ok,
+    // The original PTEG was deliberately overwritten above to force a
+    // secondary-hash insertion. Use a fresh, untouched PTEG for the positive
+    // R/C-bit update case instead of reusing the stale lookup result.
+    constexpr std::uint64_t fresh_ea = 0x34567000ULL;
+    std::uint32_t fresh_vsid = 0x654321U;
+    const auto primary_group_index = hash & 1023U;
+    const auto secondary_group_index = secondary_hash & 1023U;
+    while ((PowerPcHashedPageTable::page_hash(fresh_vsid, fresh_ea) & 1023U) ==
+               primary_group_index ||
+           (PowerPcHashedPageTable::page_hash(fresh_vsid, fresh_ea) & 1023U) ==
+               secondary_group_index) {
+        fresh_vsid = (fresh_vsid + 1U) & PowerPcHashedPageTable::vsid_mask;
+    }
+    check(table.insert(fresh_vsid, fresh_ea, 0xB000U, 2U, ram) == MemoryResult::Ok,
+          "inserts fresh PTE in untouched group for positive access-slot test");
+    const auto fresh_hit = table.lookup(fresh_vsid, fresh_ea, ram);
+    check(fresh_hit.result == MemoryResult::Ok &&
+          table.mark_access(fresh_hit, Access::Read, ram) == MemoryResult::Ok,
           "accepts aligned PTE slot inside configured HTAB");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
