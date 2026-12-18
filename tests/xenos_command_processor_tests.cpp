@@ -461,6 +461,28 @@ int main() {
               [](std::uint32_t pixel){return pixel != 0U;}),
           "auto-indexed VFETCH draw reaches software rasterization");
 
+    const std::array<std::uint32_t,2> auto_index_line_draw{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        (2U << 16U) | (2U << 6U) | 2U
+    };
+    check(auto_index_gpu.execute_stream_with_memory(
+              auto_index_line_draw, automatic_read_indices) &&
+          auto_index_gpu.draw_count() == 2U &&
+          auto_index_vertex_reads == 15U,
+          "auto-indexed VFETCH line list fetches only its two referenced vertices");
+
+    const std::array<std::uint32_t,2> auto_index_point_draw{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        (3U << 16U) | (2U << 6U) | 1U
+    };
+    check(auto_index_gpu.execute_stream_with_memory(
+              auto_index_point_draw, automatic_read_indices) &&
+          auto_index_gpu.draw_count() == 3U &&
+          auto_index_vertex_reads == 24U,
+          "auto-indexed VFETCH point list fetches all referenced vertices");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
