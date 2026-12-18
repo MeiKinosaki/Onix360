@@ -19,33 +19,49 @@ public:
     Win32D3D11FramePresenter& operator=(const Win32D3D11FramePresenter&) = delete;
 
     [[nodiscard]] bool attach(HWND parent) {
-        if (!IsWindow(parent)) return false;
+        if (!IsWindow(parent)) {
+            frame_ready_ = false;
+            return false;
+        }
         if (IsWindow(window_)) return GetParent(window_) == parent;
         window_ = CreateWindowExW(0, L"STATIC", L"",
             WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 1, 1,
             parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!window_) frame_ready_ = false;
         return window_ != nullptr;
     }
 
     [[nodiscard]] bool present(HWND parent, gpu::RendererFrameView frame,
                                bool vsync, bool visible = true) {
-        if (!attach(parent)) return false;
-        if (!renderer_.has_window_swapchain()) {
-            if (!renderer_.initialize_for_window(window_, frame.width, frame.height))
-                return false;
+        if (!attach(parent)) {
+            frame_ready_ = false;
+            return false;
         }
-        if (!renderer_.present_window(frame, vsync)) return false;
+        if (!renderer_.has_window_swapchain() &&
+            !renderer_.initialize_for_window(window_, frame.width, frame.height)) {
+            frame_ready_ = false;
+            ShowWindow(window_, SW_HIDE);
+            return false;
+        }
+        if (!renderer_.present_window(frame, vsync)) {
+            frame_ready_ = false;
+            ShowWindow(window_, SW_HIDE);
+            return false;
+        }
         position_for_frame(parent, frame.width, frame.height);
+        frame_ready_ = true;
         ShowWindow(window_, visible ? SW_SHOWNA : SW_HIDE);
         return true;
     }
 
+    // Do not reveal a stale or failed DXGI surface over the GDI/DIB fallback.
     void set_visible(bool visible) noexcept {
-        if (IsWindow(window_)) ShowWindow(window_, visible ? SW_SHOWNA : SW_HIDE);
+        if (IsWindow(window_))
+            ShowWindow(window_, visible && frame_ready_ ? SW_SHOWNA : SW_HIDE);
     }
 
     [[nodiscard]] bool active() const noexcept {
-        return renderer_.has_window_swapchain() && IsWindow(window_);
+        return frame_ready_ && renderer_.has_window_swapchain() && IsWindow(window_);
     }
 
 private:
@@ -65,12 +81,13 @@ private:
                 static_cast<std::uint64_t>(frame_width) * height / frame_height);
         }
         if (width <= 0 || height <= 0) return;
-        SetWindowPos(window_, HWND_TOP, 230, 125, width, height,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        // Visibility is controlled separately after a successful Present().
+        SetWindowPos(window_, HWND_TOP, 230, 125, width, height, SWP_NOACTIVATE);
     }
 
     HWND window_{};
     gpu::Direct3D11RendererBackend renderer_{};
+    bool frame_ready_{false};
 };
 
 } // namespace onix360::ui
