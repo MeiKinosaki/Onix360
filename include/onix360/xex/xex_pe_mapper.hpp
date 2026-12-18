@@ -15,7 +15,7 @@ namespace onix360::xex {
 
 enum class PeMapError : std::uint8_t {
     None, TooSmall, BadDosSignature, BadPeSignature, WrongMachine,
-    InvalidOptionalHeader, InvalidSectionTable, InvalidImageRange,
+    InvalidOptionalHeader, InvalidSectionTable, InvalidImageRange, InvalidEntryPoint,
     InvalidRelocations, UnsupportedRelocation, MemoryFailure, MissingRelocations
 };
 
@@ -174,6 +174,28 @@ public:
             }
             section_ranges.emplace_back(virtual_address, section_end);
         }
+
+        // The entry point must resolve to bytes in an executable PE section.
+        // Merely checking SizeOfImage allowed malformed images to jump into
+        // headers, gaps, or non-executable data after a successful map.
+        bool entry_point_is_executable = false;
+        for (std::uint16_t i = 0; i < section_count; ++i) {
+            const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
+            const auto virtual_size = le32(image, sh + 8);
+            const auto virtual_address = le32(image, sh + 12);
+            const auto raw_size = le32(image, sh + 16);
+            const auto span = std::max(virtual_size, raw_size);
+            const auto characteristics = le32(image, sh + 36);
+            if ((characteristics & 0x20000000u) != 0 &&
+                selected_entry_rva >= virtual_address &&
+                static_cast<std::uint64_t>(selected_entry_rva) <
+                    static_cast<std::uint64_t>(virtual_address) + span) {
+                entry_point_is_executable = true;
+                break;
+            }
+        }
+        if (!entry_point_is_executable)
+            return fail(PeMapError::InvalidEntryPoint);
 
         for (std::uint16_t i = 0; i < section_count; ++i) {
             const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
