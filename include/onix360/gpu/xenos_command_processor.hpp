@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <span>
 #include <array>
 #include <vector>
@@ -749,7 +750,7 @@ public:
     [[nodiscard]] bool render_last_draw() noexcept {
         if (!blend_state_supported_ || !vertex_layout_valid_ ||
             physical_read_ == nullptr) return false;
-        const auto fetch_vertex=[&](std::uint32_t index,
+        const auto decode_vertex=[&](std::uint32_t index,
                                     GuestVertex& guest,
                                     ClipVertex& clip) noexcept {
             if(!XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
@@ -783,6 +784,57 @@ public:
             }
             return XenosVertexPipeline::transform(vertex_layout_,guest,clip);
         };
+
+        // Resolve every unique vertex before touching the framebuffer. This
+        // both avoids refetching shared indices across adjacent primitives and
+        // makes guest-memory/shader failures deterministic before rasterization.
+        struct PreparedVertex {
+            std::uint32_t index;
+            GuestVertex guest;
+            ClipVertex clip;
+        };
+        std::vector<std::uint32_t> referenced_indices;
+        std::vector<PreparedVertex> prepared_vertices;
+        try {
+            if (last_draw_.triangles_available)
+                referenced_indices = last_draw_.triangle_indices;
+            else if (last_draw_.lines_available)
+                referenced_indices = last_draw_.line_indices;
+            else if (last_draw_.points_available)
+                referenced_indices = last_draw_.point_indices;
+            else
+                return false;
+            std::sort(referenced_indices.begin(), referenced_indices.end());
+            referenced_indices.erase(
+                std::unique(referenced_indices.begin(), referenced_indices.end()),
+                referenced_indices.end());
+            prepared_vertices.reserve(referenced_indices.size());
+            for (const auto index : referenced_indices) {
+                PreparedVertex prepared{};
+                prepared.index = index;
+                if (!decode_vertex(index, prepared.guest, prepared.clip))
+                    return false;
+                prepared_vertices.push_back(std::move(prepared));
+            }
+        } catch (...) {
+            return false;
+        }
+
+        const auto fetch_vertex=[&](std::uint32_t index,
+                                    GuestVertex& guest,
+                                    ClipVertex& clip) noexcept {
+            const auto found = std::lower_bound(
+                prepared_vertices.begin(), prepared_vertices.end(), index,
+                [](const PreparedVertex& vertex, std::uint32_t value) {
+                    return vertex.index < value;
+                });
+            if (found == prepared_vertices.end() || found->index != index)
+                return false;
+            guest = found->guest;
+            clip = found->clip;
+            return true;
+        };
+
         if (last_draw_.triangles_available) {
             for (std::size_t i=0;i+2U<last_draw_.triangle_indices.size();i+=3U) {
                 GuestVertex guest[3]{};
