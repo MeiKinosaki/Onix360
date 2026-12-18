@@ -1,3 +1,14 @@
+# Atualização de integração — 18/12/2026
+
+- PRs #35–#43 integrados à `main` por squash: correção do campo de shift Xenon; execução transacional de ALU e control-flow Xenos; `STFIWX`; callback de leitura de `WAIT_REG_MEM`; validação de slots HTAB; proteção MSR[FP] para transferências FP indexadas; guardas de overflow do espaço de endereços; regressões de proteção de segmentos e direct-store.
+- Cada PR teve CI de Windows e Ubuntu concluída com sucesso antes da integração.
+- Commit de integração final na `main`: `b05a501eee4c2fca5f29d203289a95c1a77add64`.
+- CI pós-merge da `main`: execução #50339176386 estava `queued` na última consulta. A validação pós-merge e a geração do pacote atualizado continuam pendentes.
+- A versão permanece `v0.1b`; nenhum critério da matriz é marcado como aceito apenas pela integração desses PRs. A aceitação formal permanece 0/67 até auditoria específica.
+- Nenhum boot ou gameplay de jogo de Xbox 360 foi comprovado por esta rodada.
+
+---
+
 # Matriz de implementação e validação — Onix360
 
 Este documento transforma o escopo geral do emulador em critérios verificáveis. Ele é um plano de engenharia vivo, não uma declaração de que os subsistemas estejam completos.
@@ -12,7 +23,7 @@ Cada item deve ser acompanhado separadamente como:
 - **Execução real:** comportamento observado com executável/imagem real, registrando hash, formato, logs e resultado.
 - **Compatibilidade:** título testado, versão/região, mídia, configuração, resultado e limitações.
 
-Não converter testes sintéticos em alegações de boot comercial. Não declarar porcentagem ou versão maior sem marco funcional novo e evidência. Nenhum teste deve depender de ROM/jogo comercial distribuído pelo repositório.
+Não converter testes sintéticos em alegações de boot de jogo. Não declarar porcentagem ou versão maior sem marco funcional novo e evidência. Nenhum teste deve depender de ROM/jogo de Xbox 360 distribuído pelo repositório.
 
 ## Estado auditado em 08/12/2026
 
@@ -22,7 +33,7 @@ Não converter testes sintéticos em alegações de boot comercial. Não declara
 - Windows x64: configuração e build aprovadas; diagnóstico de integração Xenon aprovado; 65 testes aprovados, com 1 teste OpenGL 4.6 ignorado pelo ambiente; ZIP portátil criado e enviado.
 - Ubuntu: build e etapa de testes concluídas com sucesso. O job não executa empacotamento Windows.
 - Artefato Windows: `Onix360-Windows-x64-Portable`, ID `16192729555`, tamanho 990.081 bytes, SHA-256 `9997e4aea5a513b3b76829fb25bbaa644e3f9101924f0365f776ff570b5aca75`.
-- A CI comprova somente build, testes automatizados e empacotamento no commit indicado. Não comprova execução ou gameplay de jogos comerciais.
+- A CI comprova somente build, testes automatizados e empacotamento no commit indicado. Não comprova execução ou gameplay de jogos de Xbox 360.
 - A aceitação formal permanece **0/67 critérios aceitos (0%)**.
 - Percentual global de código implementado permanece **não mensurado**; quantidade de arquivos, commits e testes não serve como substituto.
 - Jogos comerciais inicializados e comprovados: **0**.
@@ -132,7 +143,7 @@ A partir desta auditoria, o relatório separa: (1) código revisado, (2) build p
 - [ ] CI Windows e Linux em cada alteração relevante.
 - [ ] Testes automatizados por subsistema e testes de integração cruzada.
 - [ ] Corpus autorizado de XEX, ISO, GOD e STFS.
-- [ ] Testes de jogos comerciais reais, registrados título a título e sem generalizar resultados.
+- [ ] Testes de jogos de Xbox 360 reais, registrados título a título e sem generalizar resultados.
 - [ ] Testes de sessão longa, troca de jogos, salvar/carregar e recuperação de falhas.
 - [ ] Benchmarks de CPU/GPU/RAM e compatibilidade por versão/região.
 - [ ] Validar ZIP portátil final em instalação limpa do Windows x64.
@@ -142,7 +153,7 @@ A partir desta auditoria, o relatório separa: (1) código revisado, (2) build p
 ## Bloqueios conhecidos que impedem declarar 100%
 
 - A ISA PowerPC/FPU/VMX128 ainda não possui cobertura completa demonstrada.
-- A execução de jogos comerciais não está comprovada.
+- A execução de jogos de Xbox 360 não está comprovada.
 - Imports e APIs do kernel permanecem incompletos; metadados cadastrados não equivalem a handlers funcionais.
 - GPU Xenos e backends gráficos ainda são parciais.
 - Áudio, dispositivos e integração de entrada em jogo precisam de validação real.
@@ -153,7 +164,7 @@ A partir desta auditoria, o relatório separa: (1) código revisado, (2) build p
 
 ## Política de promoção
 
-Manter a versão atual até existir um incremento funcional identificado, implementado, coberto por testes e validado pela CI. O progresso global só deve subir quando a evidência justificar o avanço. O PR #1 já foi integrado em 08/12/2026. Não declarar compatibilidade comercial sem evidência por título.
+Manter a versão atual até existir um incremento funcional identificado, implementado, coberto por testes e validado pela CI. O progresso global só deve subir quando a evidência justificar o avanço. O PR #1 já foi integrado em 08/12/2026. Não declarar compatibilidade com jogos sem evidência por título.
 
 
 ## Protocolo reforçado de aceitação (obrigatório para os 67 critérios)
@@ -165,7 +176,7 @@ Esta seção prevalece sobre qualquer formulação mais permissiva acima. O rigo
 - **Parcial:** existe código, mas falta parte da semântica ou do escopo.
 - **Implementado, não validado:** código revisado existe, mas não passou por todas as portas abaixo.
 - **Build validado:** compilou no ambiente declarado; isso não prova comportamento correto.
-- **Teste validado:** testes específicos passaram; isso não prova equivalência completa nem compatibilidade comercial.
+- **Teste validado:** testes específicos passaram; isso não prova equivalência completa nem compatibilidade com jogos.
 - **Aceito:** todas as portas obrigatórias do critério foram satisfeitas e as evidências estão anexadas.
 - **Bloqueado:** depende de subsistema, ferramenta, hardware ou referência ainda indisponível.
 
@@ -210,7 +221,7 @@ Um critério só recebe [x] quando todas as portas gerais e específicas aplicá
 
 Toda alteração de status deve registrar: ID do critério, evidência, commit, workflow/run e jobs, comandos, ambiente, hashes, resultados, limitações e responsável pela revisão. Evidência expirada ou invalidada por regressão reabre o critério. A auditoria deve ser refeita após mudanças que afetem o comportamento.
 
-**Contagem atual preservada:** 0/67 critérios aceitos. O código global continua sem percentual mensurado; jogos comerciais comprovados continuam em 0. Este protocolo aumenta a exigência de prova e não representa implementação adicional.
+**Contagem atual preservada:** 0/67 critérios aceitos. O código global continua sem percentual mensurado; jogos de Xbox 360 comprovados continuam em 0. Este protocolo aumenta a exigência de prova e não representa implementação adicional.
 
 
 ## Registro de implementação — controle de disponibilidade da FPU Xenon
