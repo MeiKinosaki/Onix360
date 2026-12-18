@@ -1561,19 +1561,36 @@ private:
         const auto size=self.guest_files_.file_size(h);
         if (!size || !iosb || !out) { state.gpr[3]=0xC0000008U; return; }
         std::vector<std::uint8_t> info;
-        if (cls==5U) {
+        if (cls==14U) {
+            // FILE_POSITION_INFORMATION (0x0E): LARGE_INTEGER CurrentByteOffset.
+            const auto position=self.guest_files_.file_position(h);
+            if (!position) { state.gpr[3]=0xC0000008U; return; }
+            info.resize(8U);
+            for (unsigned i=0;i<8U;++i)
+                info[i]=static_cast<std::uint8_t>(*position>>(56U-i*8U));
+        } else if (cls==5U) {
             info.assign(24U,0U);
             for(unsigned i=0;i<8U;++i) { info[i]=static_cast<std::uint8_t>(*size>>(56U-i*8U)); info[8U+i]=info[i]; }
             info[19]=1U;
         } else if (cls==4U) info.assign(40U,0U);
         else { state.gpr[3]=0xC0000003U; return; }
-        if (cap<info.size() || !write_guest_bytes(out,info,*self.thread_address_space_,*self.thread_ram_)) {
-            state.gpr[3]=0xC0000023U; return;
-        }
         const auto n=static_cast<std::uint32_t>(info.size());
         const std::array<std::uint8_t,8> io{0,0,0,0,static_cast<std::uint8_t>(n>>24U),
             static_cast<std::uint8_t>(n>>16U),static_cast<std::uint8_t>(n>>8U),static_cast<std::uint8_t>(n)};
-        if (!write_guest_bytes(iosb,io,*self.thread_address_space_,*self.thread_ram_)) { state.gpr[3]=0xC000000DU; return; }
+        // Validate both output ranges before publishing either result.
+        if (cap<info.size()) {
+            if (can_write_guest_bytes(iosb,io.size(),*self.thread_address_space_,*self.thread_ram_))
+                (void)write_guest_bytes(iosb,io,*self.thread_address_space_,*self.thread_ram_);
+            state.gpr[3]=0xC0000023U; return;
+        }
+        if (!can_write_guest_bytes(out,info.size(),*self.thread_address_space_,*self.thread_ram_) ||
+            !can_write_guest_bytes(iosb,io.size(),*self.thread_address_space_,*self.thread_ram_)) {
+            state.gpr[3]=0xC000000DU; return;
+        }
+        if (!write_guest_bytes(out,info,*self.thread_address_space_,*self.thread_ram_) ||
+            !write_guest_bytes(iosb,io,*self.thread_address_space_,*self.thread_ram_)) {
+            state.gpr[3]=0xC000000DU; return;
+        }
         state.gpr[3]=0U;
     }
 

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,10 @@ int main() {
     const auto read = fs.read(*read_handle, first);
     check(read && *read == 3 && first == std::array<std::uint8_t,3>{1,2,3},
           "reads bounded bytes and advances file cursor");
+    check(fs.file_position(*read_handle)==3U,
+          "reports current byte offset for an open guest file");
+    check(!fs.file_position(0xFFFFFFFFU),
+          "rejects position query for an unknown guest handle");
     check(fs.seek(*read_handle,-2,GuestSeekOrigin::End),
           "seeks relative to end without signed overflow");
     std::array<std::uint8_t,4> tail{};
@@ -93,6 +98,8 @@ int main() {
           "reads final bytes and reports short read at EOF");
     check(!fs.write(*read_handle,initial),
           "read-only handle rejects writes");
+    check(fs.file_position(*read_handle)==5U,
+          "reports cursor after short read at end of file");
     check(fs.close(*read_handle) && !fs.close(*read_handle),
           "closes handle exactly once");
 
@@ -109,6 +116,18 @@ int main() {
           "readback observes guest file modifications");
     check(!fs.seek(*write_handle,-10,GuestSeekOrigin::Begin),
           "rejects seek before beginning of file");
+    check(!fs.seek(*write_handle,0,static_cast<GuestSeekOrigin>(0xFF)),
+          "rejects invalid guest seek origin values");
+    check(fs.seek(*write_handle,(std::numeric_limits<std::int64_t>::max)(),
+                  GuestSeekOrigin::Begin) &&
+          fs.file_position(*write_handle)==
+              static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()),
+          "supports representable large absolute file offsets");
+    check(!fs.seek(*write_handle,1,GuestSeekOrigin::Current),
+          "rejects cursor addition that overflows signed file-offset range");
+    check(!fs.seek(*write_handle,(std::numeric_limits<std::int64_t>::min)(),
+                   GuestSeekOrigin::Begin),
+          "rejects minimum signed offset without negation overflow");
     check(fs.seek(*write_handle,100,GuestSeekOrigin::Begin) &&
           fs.read(*write_handle,updated)==0,
           "read after seeking beyond EOF safely returns zero bytes");
