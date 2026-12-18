@@ -1022,8 +1022,13 @@ public:
         const auto base = ring_buffer_base();
         auto read_index = ring_buffer_read_pointer();
         const auto write_index = ring_buffer_write_pointer();
+        constexpr std::uint64_t guest_address_space_size =
+            std::uint64_t{1} << 32U;
+        const auto ring_bytes = static_cast<std::uint64_t>(size_dwords) * 4U;
         if (base == 0U || size_dwords < 8U ||
-            read_index >= size_dwords || write_index >= size_dwords)
+            read_index >= size_dwords || write_index >= size_dwords ||
+            static_cast<std::uint64_t>(base) + ring_bytes >
+                guest_address_space_size)
             return false;
 
         std::size_t packets_processed = 0;
