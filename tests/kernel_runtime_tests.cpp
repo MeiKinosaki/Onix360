@@ -140,6 +140,47 @@ int main() {
        "ExFreePool removes tag accounting and restores heap integrity");
  check(runtime.guest_file_system().mount_file("content/default.xex",guest_file_data),
        "kernel runtime mounts frontend-provided guest content");
+ // Exercise the guest NT file-write ABI through a real SC 2 thunk.
+ memory::PhysicalMemory file_ram(0x10000);
+ memory::AddressSpace file_as;
+ check(file_as.map_page(0x1000,0x1000,7U)==memory::MemoryResult::Ok &&
+       file_as.map_page(0x2000,0x2000,7U)==memory::MemoryResult::Ok,
+       "maps guest code and data pages for file-write service");
+ kernel::KernelHeap file_heap(file_ram,0x3000,0x1000);
+ kernel::KernelRuntime file_runtime;
+ check(file_runtime.register_kernel_thread_exports(
+       file_heap,40,41,0x1100,0x1200,file_ram,file_as),
+       "binds guest memory context through kernel thread exports");
+ check(file_runtime.register_guest_file_exports(42,0x1300,file_ram),
+       "registers NtClose/NtOpenFile/NtQueryInformationFile/NtReadFile/NtWriteFile");
+ const std::array<std::uint8_t,4> original_file{0x10,0x20,0x30,0x40};
+ check(file_runtime.guest_file_system().mount_file("content/save.bin",original_file),
+       "mounts writable save content");
+ const auto write_handle=file_runtime.guest_file_system().open(
+       "content/save.bin",storage::GuestFileMode::ReadWrite);
+ const std::array<std::uint8_t,3> payload{0xAA,0xBB,0xCC};
+ check(write_handle && file_ram.write(0x2100,payload)==memory::MemoryResult::Ok,
+       "prepares guest write buffer and file handle");
+ cpu::XenonThreadState write_state{};
+ write_state.gpr[0]=46; // first_service + 4 => NtWriteFile
+ write_state.gpr[3]=*write_handle;
+ write_state.gpr[7]=0x2000; // IO_STATUS_BLOCK
+ write_state.gpr[8]=0x2100; // Buffer
+ write_state.gpr[9]=payload.size();
+ write_state.gpr[10]=0; // use synchronous file cursor
+ check(file_runtime.dispatch(write_state) && write_state.gpr[3]==0,
+       "NtWriteFile writes guest buffer through registered kernel service");
+ std::array<std::uint8_t,8> write_iosb{};
+ check(file_ram.read(0x2000,write_iosb)==memory::MemoryResult::Ok &&
+       write_iosb==std::array<std::uint8_t,8>{0,0,0,0,0,0,0,3},
+       "NtWriteFile reports success and exact byte count in IO_STATUS_BLOCK");
+ check(file_runtime.guest_file_system().seek(*write_handle,0,
+       storage::GuestSeekOrigin::Begin),"rewinds written file for verification");
+ std::array<std::uint8_t,4> written_file{};
+ const auto written_count=file_runtime.guest_file_system().read(*write_handle,written_file);
+ check(written_count && *written_count==4 &&
+       written_file==std::array<std::uint8_t,4>{0xAA,0xBB,0xCC,0x40},
+       "NtWriteFile overwrites bytes without truncating remaining file content");
  const auto guest_file=runtime.guest_file_system().open("CONTENT/DEFAULT.XEX");
  std::array<std::uint8_t,4> guest_file_read{};
  const auto guest_read=guest_file ? runtime.guest_file_system().read(*guest_file,guest_file_read)
