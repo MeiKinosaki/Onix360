@@ -2168,14 +2168,18 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         case 27: { // sld: shift left doubleword; RB[5:6] force zero
-            const unsigned shift = static_cast<unsigned>(state.gpr[d.rb] & 0x7FU);
+            const std::uint64_t shift_source = state.gpr[d.rb];
+            const unsigned shift = (shift_source >> 6U) != 0U
+                ? 64U : static_cast<unsigned>(shift_source & 0x3FU);
             result = shift >= 64U ? 0U : (state.gpr[d.rt] << shift);
             destination = d.ra;
             writes_result = true;
             break;
         }
         case 539: { // srd: logical shift right doubleword
-            const unsigned shift = static_cast<unsigned>(state.gpr[d.rb] & 0x7FU);
+            const std::uint64_t shift_source = state.gpr[d.rb];
+            const unsigned shift = (shift_source >> 6U) != 0U
+                ? 64U : static_cast<unsigned>(shift_source & 0x3FU);
             result = shift >= 64U ? 0U : (state.gpr[d.rt] >> shift);
             destination = d.ra;
             writes_result = true;
@@ -2183,7 +2187,9 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         }
         case 794: { // srad: arithmetic shift right doubleword
             const std::uint64_t value = state.gpr[d.rt];
-            const unsigned shift = static_cast<unsigned>(state.gpr[d.rb] & 0x7FU);
+            const std::uint64_t shift_source = state.gpr[d.rb];
+            const unsigned shift = (shift_source >> 6U) != 0U
+                ? 64U : static_cast<unsigned>(shift_source & 0x3FU);
             const bool negative = (value >> 63U) != 0;
             bool shifted_out_one = false;
             if (shift == 0U) {
