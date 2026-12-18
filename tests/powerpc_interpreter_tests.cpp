@@ -967,6 +967,19 @@ int main() {
     check(execute(s, x_form(1, 8, 2, 794)) == StepResult::Executed, "SRAD handles shift >= 64");
     check(s.gpr[8] == UINT64_MAX && (s.xer & xer_ca) == 0,
           "SRAD saturates sign and only sets CA for discarded one bits");
+    s.gpr[1] = 0x8000000000000001ULL;
+    s.gpr[2] = 128U; // A nonzero bit above RB[58:63] is not a shift count of zero.
+    check(execute(s, x_form(1, 9, 2, 27)) == StepResult::Executed &&
+          s.gpr[9] == 0U,
+          "SLD returns zero when shift-register bits above the six-bit count are set");
+    check(execute(s, x_form(1, 10, 2, 539)) == StepResult::Executed &&
+          s.gpr[10] == 0U,
+          "SRD returns zero when shift-register bits above the six-bit count are set");
+    s.xer &= ~xer_ca;
+    check(execute(s, x_form(1, 11, 2, 794)) == StepResult::Executed &&
+          s.gpr[11] == UINT64_MAX && (s.xer & xer_ca) != 0U,
+          "SRAD sign-fills and sets CA for a negative operand when shift-register high bits are set");
+
 
     s.gpr[13] = 20;
     s.gpr[14] = 22;
