@@ -41,6 +41,12 @@ int main() {
  mmu.unmap_bat(0);
  check(mmu.translate(0x81234,Access::Read,ram).result==MemoryResult::Unmapped,
        "unmaps BAT-style block");
+ check(mmu.map_bat(0,0xFFFFFFFFFFFE0000ULL,0x40000ULL,
+       AddressSpace::minimum_bat_size,3U)==MemoryResult::OutOfRange,
+       "rejects BAT virtual window whose exclusive end overflows");
+ check(mmu.map_bat(0,0x80000ULL,0xFFFFFFFFFFFE0000ULL,
+       AddressSpace::minimum_bat_size,3U)==MemoryResult::OutOfRange,
+       "rejects BAT physical window whose exclusive end overflows");
  mmu.unmap_page(0x1000);
  check(mmu.translate(0x1234,Access::Read,ram).result==MemoryResult::Unmapped,"unmap invalidates");
  check(mmu.map_page(0x1000,0x5000,3)==MemoryResult::Ok,"remaps page");
@@ -61,6 +67,8 @@ int main() {
        old_permissions==0U &&
        mmu.translate(0x1234,Access::Write,ram).result==MemoryResult::Ok,
        "restores read-write access after no-access protection");
+ check(!mmu.protect_range(0xFFFFFFFFFFFFF000ULL,AddressSpace::page_size,1U,old_permissions),
+       "rejects protection range whose exclusive end overflows");
  auto snapshot = mmu.capture_snapshot();
  AddressSpace restored_mmu;
  check(restored_mmu.restore_snapshot(snapshot), "restores address-space snapshot");
