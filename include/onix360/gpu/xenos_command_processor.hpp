@@ -1174,6 +1174,15 @@ public:
             if (byte_length > UINT32_MAX) return false;
             draw.index_byte_length = static_cast<std::uint32_t>(byte_length);
 
+            // Xenos index DMA addresses are 32-bit guest addresses. Reject a
+            // range that wraps the guest address space before issuing any read.
+            constexpr std::uint64_t guest_address_space_size =
+                std::uint64_t{1} << 32U;
+            const auto dma_end_address =
+                static_cast<std::uint64_t>(draw.index_address) + byte_length;
+            if (dma_end_address > guest_address_space_size)
+                return false;
+
             const auto requested_index_bytes =
                 static_cast<std::uint64_t>(draw.index_count) * index_size_bytes;
             const auto required_dma_words =
