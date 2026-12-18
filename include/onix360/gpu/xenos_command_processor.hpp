@@ -1161,9 +1161,12 @@ public:
         const auto memory_space = (wait_info & 0x10U) != 0U;
         std::uint32_t value = 0U;
         if (memory_space) {
-            if (!physical_read_) return WaitResult::Error;
+            // WAIT_REG_MEM reads through the same guest-memory view supplied
+            // for this command stream. Requiring a separately installed
+            // PhysicalRead callback made otherwise valid stream readers fail
+            // and could observe a different memory domain than IB/DMA reads.
             const auto aligned_address = poll_address & ~0x3U;
-            if (!physical_read_(physical_read_context_, aligned_address, value))
+            if (!read_dword(static_cast<std::uint64_t>(aligned_address), value))
                 return WaitResult::Error;
             // Xenos encodes the GPU memory endian mode in address[1:0].
             std::uint32_t converted = 0U;
