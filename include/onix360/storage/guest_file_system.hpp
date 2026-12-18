@@ -27,6 +27,65 @@ public:
 
     static constexpr std::size_t maximum_mounted_files = 4096U;
 
+    struct OpenFileSnapshot {
+        std::uint32_t handle{};
+        std::string path;
+        std::uint64_t position{};
+        GuestFileMode mode{GuestFileMode::ReadOnly};
+        bool directory{};
+    };
+    struct Snapshot {
+        std::uint32_t next_handle{1U};
+        std::vector<OpenFileSnapshot> open_files;
+    };
+
+    [[nodiscard]] Snapshot capture_snapshot() const {
+        Snapshot snapshot;
+        snapshot.next_handle = next_handle_;
+        snapshot.open_files.reserve(open_files_.size());
+        for (const auto& [handle, file] : open_files_)
+            snapshot.open_files.push_back(
+                {handle, file.path, file.position, file.mode, file.directory});
+        return snapshot;
+    }
+
+    // Restore only transient handles/cursors. Mounted files and reader
+    // callbacks belong to the frontend and remain mounted across a state load.
+    // Validate the complete handle table before replacing the live table.
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (snapshot.next_handle == 0U ||
+            snapshot.open_files.size() > maximum_mounted_files * 16U)
+            return false;
+        std::map<std::uint32_t, OpenFile> restored;
+        std::uint32_t largest_handle = 0U;
+        try {
+            for (const auto& source : snapshot.open_files) {
+                const auto normalized = normalize(source.path);
+                if (source.handle == 0U || !normalized ||
+                    *normalized != source.path ||
+                    (source.mode != GuestFileMode::ReadOnly &&
+                     source.mode != GuestFileMode::ReadWrite))
+                    return false;
+                const bool is_dir = is_directory(source.path);
+                const bool is_file = files_.contains(source.path) ||
+                                     readers_.contains(source.path);
+                if (source.directory != is_dir ||
+                    (source.directory ? !is_dir : !is_file) ||
+                    !restored.emplace(source.handle,
+                        OpenFile{source.path, source.position,
+                                 source.mode, source.directory}).second)
+                    return false;
+                largest_handle = (std::max)(largest_handle, source.handle);
+            }
+        } catch (...) {
+            return false;
+        }
+        if (snapshot.next_handle <= largest_handle) return false;
+        open_files_.swap(restored);
+        next_handle_ = snapshot.next_handle;
+        return true;
+    }
+
     [[nodiscard]] bool create_directory(std::string_view path) {
         const auto normalized = normalize(path);
         if (!normalized || files_.contains(*normalized) || readers_.contains(*normalized))
