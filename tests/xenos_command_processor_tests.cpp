@@ -486,5 +486,43 @@ int main() {
     check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
           "rejects framebuffer snapshot with inconsistent pixel storage");
 
+    // WAIT_REG_MEM memory-space polling must use the same reader supplied
+    // to execute_stream, rather than requiring an unrelated callback channel.
+    XenosCommandProcessor wait_gpu;
+    const std::array<std::uint32_t, 6> wait_equal{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x1000U, 0xA5A55A5AU, 0xFFFFFFFFU, 0U
+    };
+    std::uint32_t wait_reads = 0U;
+    const auto stream_memory_reader = [&wait_reads](std::uint64_t address,
+                                                     std::uint32_t& value) noexcept {
+        ++wait_reads;
+        if (address != 0x1000U) return false;
+        value = 0xA5A55A5AU;
+        return true;
+    };
+    check(wait_gpu.execute_stream(wait_equal, stream_memory_reader) &&
+          wait_reads == 1U,
+          "WAIT_REG_MEM memory poll uses execute_stream reader");
+    const std::array<std::uint32_t, 6> wait_mismatch{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x1000U, 0x11223344U, 0xFFFFFFFFU, 0U
+    };
+    wait_reads = 0U;
+    check(!wait_gpu.execute_stream(wait_mismatch, stream_memory_reader) &&
+          wait_reads == 1U,
+          "WAIT_REG_MEM rejects a comparison that is not yet satisfied");
+    const std::array<std::uint32_t, 6> wait_bad_address{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x2000U, 0xA5A55A5AU, 0xFFFFFFFFU, 0U
+    };
+    wait_reads = 0U;
+    check(!wait_gpu.execute_stream(wait_bad_address, stream_memory_reader) &&
+          wait_reads == 1U,
+          "WAIT_REG_MEM propagates guest memory read faults");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
