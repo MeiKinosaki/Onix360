@@ -19,7 +19,7 @@ struct ExportMetadata {
     ExportMetadataKind kind;
 };
 
-inline constexpr std::array<ExportMetadata, 39> kKnownExportMetadata{{
+inline constexpr std::array<ExportMetadata, 40> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0001, "DbgBreakPoint", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0002, "DbgBreakPointWithStatus", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0003, "DbgPrint", ExportMetadataKind::Function},
@@ -59,6 +59,7 @@ inline constexpr std::array<ExportMetadata, 39> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x00DF, "NtOpenFile", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00E8, "NtQueryInformationFile", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00F0, "NtReadFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00FF, "NtWriteFile", ExportMetadataKind::Function},
 }};
 
 [[nodiscard]] constexpr char export_ascii_lower(char ch) noexcept {
