@@ -486,5 +486,66 @@ int main() {
     check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
           "rejects framebuffer snapshot with inconsistent pixel storage");
 
+    // Native ring-buffer WAIT_REG_MEM must yield without consuming the
+    // packet, then resume and advance RPTR when guest memory satisfies it.
+    {
+        gpu::XenosCommandProcessor ring_gpu;
+        constexpr std::uint32_t ring_base = 0x1000U;
+        constexpr std::uint32_t poll_address = 0x2000U;
+        constexpr std::uint32_t rptr_writeback = 0x3000U;
+        std::array<std::uint32_t, 8> ring_words{};
+        ring_words[0] = (3U << 30U) | (4U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U);
+        ring_words[1] = 0x13U; // memory space + equality comparison
+        ring_words[2] = poll_address;
+        ring_words[3] = 0x0AU;
+        ring_words[4] = 0xFFU;
+        ring_words[5] = 0U;
+        std::uint32_t poll_value = 0U;
+        std::uint32_t writeback_value = UINT32_MAX;
+        const auto read_ring_word = [&](std::uint64_t address,
+                                        std::uint32_t& value) noexcept {
+            if (address >= ring_base &&
+                address < ring_base + ring_words.size() * 4U &&
+                ((address - ring_base) & 3U) == 0U) {
+                value = ring_words[(address - ring_base) / 4U];
+                return true;
+            }
+            return false;
+        };
+        const auto read_poll_word = [](void* context, std::uint32_t address,
+                                       std::uint32_t& value) noexcept {
+            if (address != poll_address) return false;
+            value = *static_cast<std::uint32_t*>(context);
+            return true;
+        };
+        const auto write_rptr = [&](std::uint32_t address,
+                                    std::uint32_t value) noexcept {
+            if (address != rptr_writeback) return false;
+            writeback_value = value;
+            return true;
+        };
+        check(ring_gpu.write_register(gpu::XenosCommandProcessor::cp_rb_base_index,
+                                      ring_base) &&
+              ring_gpu.write_register(gpu::XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+              ring_gpu.write_register(gpu::XenosCommandProcessor::cp_rb_rptr_addr_index,
+                                      rptr_writeback) &&
+              ring_gpu.write_register(gpu::XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+              ring_gpu.write_register(gpu::XenosCommandProcessor::cp_rb_wptr_index, 6U),
+              "configures an eight-dword native PM4 ring buffer");
+        ring_gpu.set_physical_read(read_poll_word, &poll_value);
+        check(ring_gpu.process_ring_buffer(read_ring_word, write_rptr) &&
+              ring_gpu.wait_pending() &&
+              ring_gpu.ring_buffer_read_pointer() == 0U &&
+              writeback_value == 0U,
+              "unsatisfied ring WAIT_REG_MEM yields and preserves RPTR");
+        poll_value = 0x0AU;
+        check(ring_gpu.process_ring_buffer(read_ring_word, write_rptr) &&
+              !ring_gpu.wait_pending() &&
+              ring_gpu.ring_buffer_read_pointer() == 6U &&
+              writeback_value == 6U,
+              "ring WAIT_REG_MEM resumes and commits RPTR after condition matches");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
