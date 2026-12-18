@@ -762,6 +762,8 @@ int main() {
     // Indexed Xenon floating-point transfers use X-form XO decoding.
     std::array<std::uint8_t, 64> indexed_fp_ram{};
     s.reset(0x10F0U);
+    // STFIWX is a floating-point instruction and requires MSR[FP] enabled.
+    s.msr |= (std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
     s.fpr[7] = 0x1122334455667788ULL;
