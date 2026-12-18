@@ -2969,6 +2969,53 @@ int main() {
               "STSWX memory fault preserves guest memory and XER[BC]");
     }
 
+    // Integer X-form instructions used heavily by PPC game code.
+    {
+        s.reset(0x6700U);
+        s.gpr[4] = 0xFFFFFFFF00000001ULL;
+        s.gpr[5] = 2U;
+        check(execute(s, x_form(6U,4U,5U,266U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0xFFFFFFFF00000003ULL,
+              "X-form ADD performs 64-bit addition");
+
+        s.reset(0x6704U);
+        s.gpr[4] = 9U; s.gpr[5] = 4U;
+        check(execute(s, x_form(6U,4U,5U,40U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0xFFFFFFFFFFFFFFFBULL,
+              "X-form SUBF computes RB minus RA");
+
+        s.reset(0x6708U);
+        s.gpr[4] = 0xF0F0U; s.gpr[5] = 0x0FF0U;
+        check(execute(s, x_form(6U,4U,5U,28U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0x00F0U,
+              "X-form AND writes the selected destination register");
+
+        s.reset(0x670CU);
+        s.gpr[4] = 0x00000000U; s.gpr[5] = 0x80000000U;
+        check(execute(s, x_form(6U,4U,5U,26U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0U,
+              "CNTLZW counts all leading zeros in zero word");
+
+        s.reset(0x6710U);
+        s.gpr[4] = 0x00000001U; s.gpr[5] = 32U;
+        check(execute(s, x_form(6U,4U,5U,24U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0U,
+              "SLW returns zero when shift amount is at least 32");
+
+        s.reset(0x6714U);
+        s.gpr[4] = 0x80000001U; s.gpr[5] = 1U;
+        check(execute(s, x_form(6U,4U,5U,792U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0xFFFFFFFFC0000000ULL &&
+              (s.xer & (std::uint64_t{1} << 29U)) != 0U,
+              "SRAW sign-extends and sets CA when discarded bits are one");
+
+        s.reset(0x6718U);
+        s.gpr[4] = 0x80000000U;
+        check(execute(s, x_form(6U,4U,0U,824U), {}) == StepResult::Executed &&
+              s.gpr[6] == 0xFFFFFFFF80000000ULL,
+              "SRAWI with zero shift sign-extends the source word");
+    }
+
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
