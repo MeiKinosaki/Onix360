@@ -427,7 +427,7 @@ private:
         // DefaultStackSize cannot inherit the previous title's setting.
         constexpr std::uint32_t fallback_guest_stack_size = 64U * 1024U;
         if (!kernel_runtime_.set_default_guest_stack_size(fallback_guest_stack_size)) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
@@ -453,7 +453,7 @@ private:
             kernel_heap_ = std::make_unique<kernel::KernelHeap>(
                 *ram_, kKernelHeapBase, kKernelHeapSize);
         } catch (...) {
-            ram_.reset();
+            stop();
             status_ = Status::LoadFailed;
             result.status = status_;
             return result;
@@ -523,9 +523,9 @@ private:
             result.failure_stage = 23U;
         }
         if (result.failure_stage != 0U) {
-            kernel_runtime_ = kernel::KernelRuntime{};
-            kernel_heap_.reset();
-            ram_.reset();
+            // A partially registered export can retain references to guest RAM
+            // and the heap. Tear down the entire session graph as one unit.
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
@@ -537,7 +537,7 @@ private:
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
             &result.diagnostics);
         if (!validated) {
-            ram_.reset();
+            stop();
             status_ = Status::LoadFailed;
             result.status = status_;
             result.load_error = result.diagnostics.error;
@@ -563,7 +563,7 @@ private:
         if (validated->has_default_stack_size() &&
             !kernel_runtime_.set_default_guest_stack_size(
                 validated->default_stack_size())) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
@@ -577,7 +577,7 @@ private:
             // The loader committed import patches and the page table together.
             core_.mmu_enabled = true;
         } else if (core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
@@ -586,7 +586,7 @@ private:
         result.failure_stage = 28U;
         result.launch_result = core_.start_xex(*validated, *ram_);
         if (result.launch_result != LaunchResult::Started) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
