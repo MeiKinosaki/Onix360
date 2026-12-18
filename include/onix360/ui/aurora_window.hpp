@@ -41,6 +41,8 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/ui/win32_frame_presenter.hpp"
+#include "onix360/ui/win32_d3d11_frame_presenter.hpp"
 
 namespace onix360::ui {
 class Onix360Window {
@@ -1031,8 +1033,21 @@ private:
   const auto& guest_frame = game_session_.core().gpu.framebuffer();
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
-   if (game_session_.should_present_frame())
-    InvalidateRect(owner, nullptr, FALSE);
+   if (game_session_.should_present_frame()) {
+    const auto& frame_pixels = guest_frame.front_buffer();
+    const gpu::RendererFrameView frame{
+        guest_frame.width(), guest_frame.height(),
+        std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size())};
+    // The D3D11 child window is above the parent HWND and would cover the
+    // GDI-drawn performance OSD. Keep the DIB path while the OSD is enabled.
+    const bool d3d11_presented = !osd_enabled_ && !session_menu_open_ &&
+        d3d11_frame_presenter_.present(owner, frame, vsync_ != 0, true);
+    if (!d3d11_presented) {
+     d3d11_frame_presenter_.set_visible(false);
+     if (frame_presenter_.present(frame.width, frame.height, frame.rgba8))
+      InvalidateRect(owner, nullptr, FALSE);
+    }
+   }
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.gpu_command_fault) {
@@ -1509,6 +1524,9 @@ private:
  }
 
  void paint(HWND h) {
+  d3d11_frame_presenter_.set_visible(
+      game_session_.status() == machine::GameSession::Status::Running &&
+      !session_menu_open_ && !osd_enabled_);
   PAINTSTRUCT ps{};
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
@@ -1738,10 +1756,12 @@ private:
     const int target_height = static_cast<int>(
         static_cast<std::uint64_t>(guest_frame.height()) * target_width /
         guest_frame.width());
-    StretchDIBits(dc, 230, 125, target_width, target_height,
-        0, 0, static_cast<int>(guest_frame.width()),
-        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
-        DIB_RGB_COLORS, SRCCOPY);
+    if (!frame_presenter_.draw(dc, 230, 125, target_width, target_height)) {
+     StretchDIBits(dc, 230, 125, target_width, target_height,
+         0, 0, static_cast<int>(guest_frame.width()),
+         static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
+         DIB_RGB_COLORS, SRCCOPY);
+    }
    }
   }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
@@ -1783,6 +1803,8 @@ private:
  }
 
  machine::GameSession game_session_{};
+ Win32FramePresenter frame_presenter_{};
+ Win32D3D11FramePresenter d3d11_frame_presenter_{};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
