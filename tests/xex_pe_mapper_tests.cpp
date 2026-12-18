@@ -233,6 +233,36 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Raw section bytes may extend beyond VirtualSize because PE file
+    // alignment can make SizeOfRawData larger. Every mapped raw byte must
+    // receive the section's permissions, not only the VirtualSize prefix.
+    {
+        auto raw_tail_pe = pe;
+        raw_tail_pe.resize(0x1400, 0);
+        put32(raw_tail_pe, opt + 56, 0x3000);
+        put32(raw_tail_pe, sh + 8, 0x100);   // VirtualSize
+        put32(raw_tail_pe, sh + 16, 0x1200); // SizeOfRawData crosses RVA 0x2000
+        put32(raw_tail_pe, sh + 20, 0x200);
+        std::fill(raw_tail_pe.begin() + 0x200, raw_tail_pe.begin() + 0x1400, 0x5A);
+        onix360::memory::PhysicalMemory raw_tail_ram(0x10000);
+        const auto raw_tail_result = onix360::xex::XexPeMapper::map(
+            raw_tail_pe, raw_tail_ram, 0x2000, 0x82000000);
+        const std::array<std::uint8_t, 1> raw_tail_write{{0xA5}};
+        std::array<std::uint8_t, 1> raw_tail_read{};
+        std::uint32_t raw_tail_instruction = 0;
+        if (!raw_tail_result ||
+            raw_tail_ram.write(0x4100, raw_tail_write) !=
+                onix360::memory::MemoryResult::Ok ||
+            raw_tail_ram.read(0x4100, raw_tail_read) !=
+                onix360::memory::MemoryResult::Ok ||
+            raw_tail_read[0] != 0xA5 ||
+            raw_tail_ram.fetch_u32(0x4100, raw_tail_instruction) ==
+                onix360::memory::MemoryResult::Ok) {
+            std::cerr << "PE raw section tail did not retain section page permissions\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Connect mapper-emitted guest virtual pages to the software MMU and
     // verify that virtual translation preserves section-level R/W/X policy.
     onix360::memory::AddressSpace section_mmu;
