@@ -272,6 +272,19 @@ public:
 
     [[nodiscard]] static bool execute(std::span<const Instruction> code,
         State& state,std::uint32_t entry,std::uint32_t count) noexcept {
+        // A malformed translated program must not leave half-applied register,
+        // export, kill, or scalar-PS state behind. Execute against a snapshot
+        // and publish it only after the entire requested block succeeds.
+        struct StateTransaction {
+            State& target;
+            State snapshot;
+            bool committed{false};
+            explicit StateTransaction(State& value) noexcept
+                : target(value), snapshot(value) {}
+            ~StateTransaction() noexcept {
+                if (!committed) target = snapshot;
+            }
+        } transaction(state);
         if(code.empty()||entry>=code.size()||count==0U||
            count>state.instruction_budget||count>65536U)return false;
         std::uint32_t pc=entry;
@@ -392,6 +405,7 @@ public:
         }
         state.instruction_pointer=pc;
         state.instruction_budget-=count;
+        transaction.committed=true;
         return true;
     }
 };
