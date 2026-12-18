@@ -537,7 +537,10 @@ private:
             crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
             &result.diagnostics);
         if (!validated) {
-            ram_.reset();
+            // The loader may have touched import metadata while the runtime
+            // still owns references into this title's RAM. Tear down the
+            // complete per-title graph before returning.
+            stop();
             status_ = Status::LoadFailed;
             result.status = status_;
             result.load_error = result.diagnostics.error;
@@ -563,7 +566,7 @@ private:
         if (validated->has_default_stack_size() &&
             !kernel_runtime_.set_default_guest_stack_size(
                 validated->default_stack_size())) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
@@ -577,7 +580,7 @@ private:
             // The loader committed import patches and the page table together.
             core_.mmu_enabled = true;
         } else if (core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
@@ -586,7 +589,7 @@ private:
         result.failure_stage = 28U;
         result.launch_result = core_.start_xex(*validated, *ram_);
         if (result.launch_result != LaunchResult::Started) {
-            ram_.reset();
+            stop();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
