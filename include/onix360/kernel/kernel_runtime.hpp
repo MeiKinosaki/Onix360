@@ -256,12 +256,14 @@ public:
         std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects;
         std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters;
         std::set<std::uint32_t> critical_sections;
+        storage::GuestFileSystem::Snapshot guest_files;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
                         synchronization_.capture_snapshot(), guest_event_objects_,
-                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_};
+                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_,
+                        guest_files_.capture_snapshot()};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -314,8 +316,15 @@ public:
             for (const auto waiter : waiters)
                 if (!validate_waiter(waiter, false)) return false;
         }
+        storage::GuestFileSystem restored_guest_files;
+        try { restored_guest_files = guest_files_; }
+        catch (...) { return false; }
+        if (!restored_guest_files.restore_snapshot(snapshot.guest_files))
+            return false;
+
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
+        guest_files_ = std::move(restored_guest_files);
         guest_event_objects_ = snapshot.guest_event_objects;
         guest_semaphore_objects_ = snapshot.guest_semaphore_objects;
         critical_section_waiters_ = snapshot.critical_section_waiters;
