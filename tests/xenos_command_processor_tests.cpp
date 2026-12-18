@@ -427,6 +427,40 @@ int main() {
               [](std::uint32_t pixel){return pixel!=0U;}),
           "native VFETCH indexed draw reaches software framebuffer rasterization");
 
+    // Auto-indexed DRAW_INDX_2 uses the same native VFETCH descriptor path,
+    // but must synthesize indices and never request an index DMA read.
+    XenosCommandProcessor auto_index_gpu;
+    check(auto_index_gpu.configure_framebuffer(64U, 64U),
+          "configures framebuffer for auto-indexed native fetch");
+    check(auto_index_gpu.set_vertex_program(identity_vertex_shader,
+              XenosShaderProgram::State{}),
+          "installs pass-through shader for auto-indexed native fetch");
+    check(auto_index_gpu.load_native_fetch_program(native_vertex_fetch),
+          "loads native VFETCH program for auto-indexed draw");
+    Pm4PacketView auto_fetch_constant_write{};
+    auto_fetch_constant_write.type = Pm4PacketType::Type0;
+    auto_fetch_constant_write.register_index = 0x4800U;
+    auto_fetch_constant_write.payload = vertex_fetch_constant;
+    auto_fetch_constant_write.dword_count = 3U;
+    check(auto_index_gpu.execute_packet(auto_fetch_constant_write),
+          "writes fetch constant for auto-indexed native draw");
+    std::size_t auto_index_vertex_reads = 0U;
+    auto_index_gpu.set_physical_read(read_vertex_buffer, &auto_index_vertex_reads);
+    const std::array<std::uint32_t,2> auto_index_draw{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        (3U << 16U) | (2U << 6U) | 4U
+    };
+    check(auto_index_gpu.execute_stream_with_memory(
+              auto_index_draw, automatic_read_indices) &&
+          auto_index_gpu.draw_count() == 1U &&
+          auto_index_vertex_reads == 9U,
+          "auto-indexed native draw fetches three vertices without index DMA");
+    const auto auto_index_pixels = auto_index_gpu.framebuffer().pixels();
+    check(std::any_of(auto_index_pixels.begin(), auto_index_pixels.end(),
+              [](std::uint32_t pixel){return pixel != 0U;}),
+          "auto-indexed VFETCH draw reaches software rasterization");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
