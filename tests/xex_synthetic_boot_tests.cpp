@@ -673,6 +673,79 @@ int main() {
     }
     vm_call_session.stop();
 
+    // Vertical integration: the guest Xenon instructions themselves write
+    // a PM4 stream to guest RAM, program the Xenos CP ring through MMIO, and
+    // ring the write-pointer doorbell. GameSession must consume that stream
+    // through the same CPU/MMIO/ring path used while a title is running.
+    auto ring_pe = make_synthetic_xbox_pe();
+    constexpr std::size_t ring_raw = 0x200U;
+    constexpr std::array<std::uint32_t, 19> ring_guest_code{
+        0x3CC07FC8U, // lis r6, 0x7fc8 (Xenos MMIO base)
+        0x3CE00001U, // lis r7, 1 (ring physical base = 0x10000)
+        0x39000002U, // li r8, 2 (8-DWORD ring)
+        0x39200000U, // li r9, 0 (read pointer)
+        0x3D40C000U, // lis r10, 0xc000
+        0x614AF100U, // ori r10, r10, 0xf100 (PM4 clear header)
+        0x3D60FF33U, // lis r11, 0xff33
+        0x616B6699U, // ori r11, r11, 0x6699 (clear color)
+        0x3D800001U, // lis r12, 1 (ring address = 0x10000)
+        0x916C0000U, // stw r10, 0(r12)
+        0x916C0004U, // stw r11, 4(r12)
+        0x3D40C000U, // lis r10, 0xc000
+        0x614AF200U, // ori r10, r10, 0xf200 (PM4 present header)
+        0x39200000U, // li r9, 0
+        0x916C0008U, // stw r10, 8(r12)
+        0x912C000CU, // stw r9, 12(r12)
+        0x90E60700U, // stw r7, 0x700(r6): CP_RB_BASE
+        0x91060704U, // stw r8, 0x704(r6): CP_RB_CNTL
+        0x91260710U, // stw r9, 0x710(r6): CP_RB_RPTR
+        // The write-pointer doorbell is issued below after setting r7=4.
+        // This instruction is replaced by the final doorbell sequence.
+    };
+    for (std::size_t i = 0; i < ring_guest_code.size(); ++i)
+        put_be32(ring_pe, ring_raw + i * 4U, ring_guest_code[i]);
+    // Replace the last placeholder with the write-pointer setup and append a
+    // stable self-branch so the test can inspect the rendered framebuffer.
+    put_be32(ring_pe, ring_raw + 18U * 4U, 0x38E00004U); // li r7, 4
+    constexpr std::array<std::uint32_t, 2> ring_doorbell_tail{
+        0x90E60714U, // stw r7, 0x714(r6): CP_RB_WPTR, processes PM4 ring
+        0x48000000U  // b . (keep the guest alive for inspection)
+    };
+    for (std::size_t i = 0; i < ring_doorbell_tail.size(); ++i)
+        put_be32(ring_pe, ring_raw + (19U + i) * 4U, ring_doorbell_tail[i]);
+    const auto ring_xex = make_synthetic_xex2(ring_pe);
+    machine::GameSession ring_session;
+    const auto ring_start = ring_session.start_xex_bytes(
+        ring_xex, "synthetic-xenon-to-xenos-ring.xex");
+    if (!ring_start || ring_session.status() != machine::GameSession::Status::Running) {
+        std::cerr << "Guest-to-Xenos ring integration XEX failed to launch\\n";
+        return EXIT_FAILURE;
+    }
+    const auto ring_batch = ring_session.run_batch(64U);
+    const auto& ring_fb = ring_session.core().gpu.framebuffer();
+    if (ring_batch.instructions_executed < 20U ||
+        ring_batch.gpu_command_fault ||
+        ring_session.status() != machine::GameSession::Status::Running ||
+        ring_session.core().gpu.ring_buffer_base() != 0x10000U ||
+        ring_session.core().gpu.ring_buffer_read_pointer() != 4U ||
+        ring_session.core().gpu.ring_buffer_write_pointer() != 4U ||
+        ring_fb.present_count() != 1U ||
+        ring_fb.pixels().empty() ||
+        ring_fb.pixels().front() != 0xFF336699U) {
+        std::cerr << "Guest Xenon code did not program/submit the Xenos PM4 ring"
+                  << " executed=" << ring_batch.instructions_executed
+                  << " gpu_fault=" << ring_batch.gpu_command_fault
+                  << " status=" << static_cast<int>(ring_session.status())
+                  << " ring_base=0x" << std::hex
+                  << ring_session.core().gpu.ring_buffer_base()
+                  << " rptr=" << ring_session.core().gpu.ring_buffer_read_pointer()
+                  << " wptr=" << ring_session.core().gpu.ring_buffer_write_pointer()
+                  << " pixel=0x" << (ring_fb.pixels().empty() ? 0U : ring_fb.pixels().front())
+                  << std::dec << " presents=" << ring_fb.present_count() << "\\n";
+        return EXIT_FAILURE;
+    }
+    ring_session.stop();
+
     std::cout << "Onix360 synthetic XEX2-to-bounded-Xenon-batches test passed\n";
     return EXIT_SUCCESS;
 }
