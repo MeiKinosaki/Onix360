@@ -646,13 +646,16 @@ public:
         std::uint32_t vertex_count,
         std::uint32_t position_destination_register,
         std::uint32_t color_destination_register,
-        XenosVertexPipeline::Layout& output) const noexcept {
+        XenosVertexPipeline::Layout& output,
+        std::uint32_t texcoord_destination_register = 2U) const noexcept {
         if (shader_fetches.empty() || shader_fetches.size() > 16U ||
             vertex_count == 0U || position_destination_register >= 64U ||
-            color_destination_register >= 64U) return false;
+            color_destination_register >= 64U ||
+            texcoord_destination_register >= 64U) return false;
         XenosVertexPipeline::Layout layout{};
         std::uint16_t position_element = 0xFFFFU;
         std::uint16_t color_element = 0xFFFFU;
+        std::uint16_t texcoord_element = 0xFFFFU;
         std::uint32_t stream_index = 0U;
         for (const auto& words : shader_fetches) {
             XenosVertexPipeline::NativeVertexFetchInstruction instruction{};
@@ -698,6 +701,8 @@ public:
                 position_element = static_cast<std::uint16_t>(layout.element_count);
             if (instruction.destination_register == color_destination_register)
                 color_element = static_cast<std::uint16_t>(layout.element_count);
+            if (instruction.destination_register == texcoord_destination_register)
+                texcoord_element = static_cast<std::uint16_t>(layout.element_count);
             if (layout.element_count >= layout.elements.size()) return false;
             layout.elements[layout.element_count++] = element;
             ++stream_index;
@@ -706,6 +711,8 @@ public:
         layout.position_element = static_cast<std::uint8_t>(position_element);
         if (color_element != 0xFFFFU)
             layout.color_element = static_cast<std::uint8_t>(color_element);
+        if (texcoord_element != 0xFFFFU)
+            layout.texcoord_element = static_cast<std::uint8_t>(texcoord_element);
         if (!XenosVertexPipeline::valid(layout)) return false;
         output = layout;
         return true;
@@ -1407,7 +1414,8 @@ public:
                 if (maximum_index == UINT32_MAX || vertex_fetches.empty() ||
                     !build_vertex_layout_from_fetch(vertex_fetches,
                         maximum_index + 1U, vertex_position_input_,
-                        vertex_color_input_, auto_vertex_layout))
+                        vertex_color_input_, auto_vertex_layout,
+                        vertex_texcoord_input_))
                     return false;
                 draw_layout = &auto_vertex_layout;
                 install_auto_vertex_layout = true;
