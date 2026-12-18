@@ -70,6 +70,8 @@ public:
                 (bat.size & (bat.size - 1U)) != 0U ||
                 (bat.virtual_base & (bat.size - 1U)) != 0U ||
                 (bat.physical_base & (bat.size - 1U)) != 0U ||
+                bat.size > std::numeric_limits<std::uint64_t>::max() - bat.virtual_base ||
+                bat.size > std::numeric_limits<std::uint64_t>::max() - bat.physical_base ||
                 (bat.permissions & 7U) == 0U || (bat.permissions & ~7U) != 0U)
                 return false;
         }
@@ -103,8 +105,10 @@ public:
                                      std::uint8_t& old_permissions) noexcept {
         if (length == 0 || (virtual_base & (page_size - 1U)) != 0U ||
             (length & (page_size - 1U)) != 0U || (permissions & ~7U) != 0U ||
-            length - 1U > std::numeric_limits<std::uint64_t>::max() - virtual_base)
+            length > std::numeric_limits<std::uint64_t>::max() - virtual_base)
             return false;
+        // Keep the exclusive end representable; a range ending one byte past
+        // UINT64_MAX cannot be compared safely with other mapped windows.
         const auto end = virtual_base + length;
         for (const auto& bat : bats_) {
             if (bat.valid && virtual_base < bat.virtual_base + bat.size &&
@@ -235,6 +239,9 @@ public:
             (size & (size - 1U)) != 0U || (va & (size - 1U)) != 0U ||
             (pa & (size - 1U)) != 0U)
             return MemoryResult::AlignmentFault;
+        if (size > std::numeric_limits<std::uint64_t>::max() - va ||
+            size > std::numeric_limits<std::uint64_t>::max() - pa)
+            return MemoryResult::OutOfRange;
         if ((permissions & ~7U) != 0)
             return MemoryResult::PermissionDenied;
         bats_[index] = {va, pa, size, permissions, true};
