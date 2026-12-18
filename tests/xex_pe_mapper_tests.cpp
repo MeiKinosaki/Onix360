@@ -251,13 +251,13 @@ int main() {
         std::array<std::uint8_t, 1> raw_tail_read{};
         std::uint32_t raw_tail_instruction = 0;
         if (!raw_tail_result ||
-            raw_tail_ram.write(0x4100, raw_tail_write) !=
-                onix360::memory::MemoryResult::Ok ||
             raw_tail_ram.read(0x4100, raw_tail_read) !=
                 onix360::memory::MemoryResult::Ok ||
-            raw_tail_read[0] != 0xA5 ||
-            raw_tail_ram.fetch_u32(0x4100, raw_tail_instruction) ==
-                onix360::memory::MemoryResult::Ok) {
+            raw_tail_read[0] != 0x5A ||
+            raw_tail_ram.fetch_u32(0x4100, raw_tail_instruction) !=
+                onix360::memory::MemoryResult::Ok ||
+            raw_tail_ram.write(0x4100, raw_tail_write) !=
+                onix360::memory::MemoryResult::PermissionDenied) {
             std::cerr << "PE raw section tail did not retain section page permissions\\n";
             return EXIT_FAILURE;
         }
