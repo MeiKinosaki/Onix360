@@ -202,6 +202,9 @@ public:
         if (it == open_files_.end()) return false;
         const auto size = size_of(it->second.path);
         if (!size) return false;
+        if (origin != GuestSeekOrigin::Begin &&
+            origin != GuestSeekOrigin::Current &&
+            origin != GuestSeekOrigin::End) return false;
         std::uint64_t base = 0;
         if (origin == GuestSeekOrigin::Current) base = it->second.position;
         else if (origin == GuestSeekOrigin::End) base = *size;
@@ -224,6 +227,12 @@ public:
         const auto it = open_files_.find(handle);
         if (it == open_files_.end() || it->second.directory) return std::nullopt;
         return size_of(it->second.path);
+    }
+    [[nodiscard]] std::optional<std::uint64_t> file_position(
+        std::uint32_t handle) const noexcept {
+        const auto it = open_files_.find(handle);
+        if (it == open_files_.end() || it->second.directory) return std::nullopt;
+        return it->second.position;
     }
     [[nodiscard]] std::size_t mounted_file_count() const noexcept { return files_.size() + readers_.size(); }
     [[nodiscard]] std::size_t open_handle_count() const noexcept { return open_files_.size(); }
