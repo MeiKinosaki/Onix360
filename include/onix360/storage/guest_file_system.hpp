@@ -214,7 +214,9 @@ public:
             it->second.position = base - magnitude;
         } else {
             const auto positive = static_cast<std::uint64_t>(offset);
-            if (positive > (std::numeric_limits<std::uint64_t>::max)() - base) return false;
+            constexpr auto max_file_offset =
+                static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
+            if (base > max_file_offset || positive > max_file_offset - base) return false;
             it->second.position = base + positive;
         }
         return true;
