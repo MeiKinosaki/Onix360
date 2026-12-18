@@ -486,5 +486,57 @@ int main() {
     check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
           "rejects framebuffer snapshot with inconsistent pixel storage");
 
+    // Native WAIT_REG_MEM polls guest memory until its masked comparison
+    // succeeds. The backing-memory callback models a value updated by another
+    // device while the command processor is waiting.
+    {
+        struct WaitMemory {
+            std::uint32_t reads{};
+            std::uint32_t value{};
+        } wait_memory;
+        XenosCommandProcessor wait_gpu;
+        wait_gpu.set_physical_read(
+            [](void* context, std::uint32_t address,
+               std::uint32_t& value) noexcept {
+                auto& memory = *static_cast<WaitMemory*>(context);
+                if (address != 0x2000U) return false;
+                ++memory.reads;
+                if (memory.reads >= 3U) memory.value = 0x0000ABCDU;
+                value = memory.value;
+                return true;
+            }, &wait_memory);
+        const std::array<std::uint32_t, 6> wait_stream{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x2000U, 0x0000ABCDU, 0x0000FFFFU, 0U
+        };
+        check(wait_gpu.execute_stream(wait_stream,
+                  [](std::uint64_t, std::uint32_t&) noexcept { return false; }) &&
+              wait_memory.reads == 3U,
+              "WAIT_REG_MEM polls memory until the masked equality condition is satisfied");
+    }
+    {
+        struct WaitMemory { std::uint32_t reads{}; } wait_memory;
+        XenosCommandProcessor wait_gpu;
+        wait_gpu.set_physical_read(
+            [](void* context, std::uint32_t address,
+               std::uint32_t& value) noexcept {
+                auto& memory = *static_cast<WaitMemory*>(context);
+                if (address != 0x2000U) return false;
+                ++memory.reads;
+                value = 0U;
+                return true;
+            }, &wait_memory);
+        const std::array<std::uint32_t, 6> wait_stream{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x2000U, 0x00000001U, 0x00000001U, 0U
+        };
+        check(!wait_gpu.execute_stream(wait_stream,
+                  [](std::uint64_t, std::uint32_t&) noexcept { return false; }) &&
+              wait_memory.reads == 65536U,
+              "WAIT_REG_MEM times out after its bounded poll budget when condition never matches");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
