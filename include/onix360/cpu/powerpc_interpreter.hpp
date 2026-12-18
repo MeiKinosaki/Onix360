@@ -439,6 +439,53 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         if (update) { update_base = true; updated_address = address; }
         break;
     }
+    case 46: case 47: { // LMW/STMW: load/store consecutive GPRs in big-endian word order.
+        const bool load_multiple = d.primary_opcode == 46U;
+        const std::uint64_t base = d.ra == 0U ? 0U : state.gpr[d.ra];
+        const std::uint64_t address = normalize_effective_address(
+            state, base + static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(d.immediate)));
+        const std::size_t register_count = 32U - d.rt;
+        const std::size_t byte_count = register_count * sizeof(std::uint32_t);
+        if ((address & 3U) != 0U) {
+            if (fault_address) *fault_address = address;
+            return StepResult::AlignmentFault;
+        }
+        std::array<std::uint8_t, 128> bytes{};
+        if (load_multiple) {
+            // Read the complete range before changing any GPR, so a fault
+            // cannot leave a partially loaded register file.
+            if (!read_memory(address,
+                    std::span<std::uint8_t>(bytes.data(), byte_count))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+            for (std::size_t i = 0; i < register_count; ++i) {
+                const auto offset = i * 4U;
+                state.gpr[static_cast<std::size_t>(d.rt) + i] =
+                    (static_cast<std::uint32_t>(bytes[offset]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[offset + 1U]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[offset + 2U]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[offset + 3U]);
+            }
+        } else {
+            for (std::size_t i = 0; i < register_count; ++i) {
+                const auto value = static_cast<std::uint32_t>(
+                    state.gpr[static_cast<std::size_t>(d.rt) + i]);
+                const auto offset = i * 4U;
+                bytes[offset] = static_cast<std::uint8_t>(value >> 24U);
+                bytes[offset + 1U] = static_cast<std::uint8_t>(value >> 16U);
+                bytes[offset + 2U] = static_cast<std::uint8_t>(value >> 8U);
+                bytes[offset + 3U] = static_cast<std::uint8_t>(value);
+            }
+            if (!write_memory(address,
+                    std::span<const std::uint8_t>(bytes.data(), byte_count))) {
+                if (fault_address) *fault_address = address;
+                return StepResult::MemoryFault;
+            }
+        }
+        break;
+    }
     case 58: case 62: { // DS-form doubleword loads/stores and sign-extending LWA.
         const unsigned form = instruction & 3U;
         const bool load = d.primary_opcode == 58U;
