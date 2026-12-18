@@ -762,6 +762,37 @@ int main() {
     // Indexed Xenon floating-point transfers use X-form XO decoding.
     std::array<std::uint8_t, 64> indexed_fp_ram{};
     s.reset(0x10F0U);
+    // STFIWX is a floating-point instruction and requires MSR[FP] enabled.
+    s.msr |= (std::uint64_t{1} << 13U);
+    s.gpr[4] = 8U;
+    s.gpr[5] = 8U;
+    s.fpr[7] = 0x1122334455667788ULL;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::Executed && indexed_fp_ram[16] == 0x55U &&
+              indexed_fp_ram[17] == 0x66U && indexed_fp_ram[18] == 0x77U &&
+              indexed_fp_ram[19] == 0x88U,
+          "STFIWX stores the low FPR word without floating-point conversion");
+    s.gpr[4] = 0U;
+    s.gpr[5] = 20U;
+    s.fpr[7] = 0xA1B2C3D4E5F60718ULL;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::Executed && indexed_fp_ram[20] == 0xE5U &&
+              indexed_fp_ram[21] == 0xF6U && indexed_fp_ram[22] == 0x07U &&
+              indexed_fp_ram[23] == 0x18U,
+          "STFIWX uses RB alone when RA is r0");
+    s.gpr[4] = 8U;
+    s.gpr[5] = 9U;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::AlignmentFault,
+          "STFIWX rejects an unaligned effective address");
+    // With MSR[FP] clear, STFIWX must trap before touching guest memory.
+    s.msr &= ~(std::uint64_t{1} << 13U);
+    const auto stfiwx_before = indexed_fp_ram;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::FloatingPointUnavailable &&
+          indexed_fp_ram == stfiwx_before,
+          "STFIWX raises floating-point-unavailable without a memory write");
+    s.msr |= (std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
     s.fpr[2] = std::bit_cast<std::uint64_t>(6.25);
