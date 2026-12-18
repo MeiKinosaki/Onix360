@@ -34,11 +34,16 @@ public:
             frame_ready_ = false;
             return false;
         }
-        if (IsWindow(window_)) return GetParent(window_) == parent;
-        // HWND values are recycled by Windows; never keep a stale handle after
-        // the child was destroyed outside this presenter.
-        window_ = nullptr;
-        frame_ready_ = false;
+        if (IsWindow(window_)) {
+            if (GetParent(window_) == parent) return true;
+            // A caller may recreate the top-level window while keeping this
+            // presenter object alive. Tear down the old child/swapchain first.
+            detach();
+        } else {
+            window_ = nullptr;
+            frame_ready_ = false;
+            swapchain_window_ = nullptr;
+        }
         window_ = CreateWindowExW(0, L"STATIC", L"",
             WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 1, 1,
             parent, nullptr, GetModuleHandleW(nullptr), nullptr);
