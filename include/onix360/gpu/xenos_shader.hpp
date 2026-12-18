@@ -143,6 +143,25 @@ public:
         std::span<const FlowInstruction> flow,
         std::span<const Instruction> alu, State& state,
         FlowState& flow_state, std::uint32_t maximum_steps=65536U) noexcept {
+        // Invalid translated control flow must not partially mutate shader
+        // registers or the call/loop stacks. Budget exhaustion is different:
+        // it is a resumable yield, so progress is committed in that case.
+        struct FlowTransaction {
+            State& state_target;
+            FlowState& flow_target;
+            State state_snapshot;
+            FlowState flow_snapshot;
+            bool committed{false};
+            FlowTransaction(State& state_value, FlowState& flow_value) noexcept
+                : state_target(state_value), flow_target(flow_value),
+                  state_snapshot(state_value), flow_snapshot(flow_value) {}
+            ~FlowTransaction() noexcept {
+                if (!committed) {
+                    state_target = state_snapshot;
+                    flow_target = flow_snapshot;
+                }
+            }
+        } transaction(state, flow_state);
         if(flow.empty()||maximum_steps==0U||maximum_steps>1048576U||
            flow_state.pc>=flow.size()||flow_state.ended)return false;
         const auto budget=(std::min)(maximum_steps,flow_state.budget);
@@ -218,12 +237,14 @@ public:
             case FlowOpcode::End:
                 flow_state.ended=true;
                 flow_state.budget-=step+1U;
+                transaction.committed=true;
                 return true;
             default:return false;
             }
             if(flow_state.pc>=flow.size())return false;
         }
         flow_state.budget-=budget;
+        transaction.committed=true; // resumable budget yield, not malformed code.
         return false;
     }
 
