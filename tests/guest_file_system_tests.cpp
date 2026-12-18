@@ -116,5 +116,23 @@ int main() {
           "reports file size and open handle count");
     check(!fs.open("../../escape",GuestFileMode::ReadWrite),
           "rejects traversal path during open");
+    const auto resume_handle = fs.open("game/content/data.bin");
+    std::array<std::uint8_t,2> resume_prefix{};
+    check(resume_handle && fs.read(*resume_handle, resume_prefix) == 2 &&
+          resume_prefix == std::array<std::uint8_t,2>{1,9},
+          "prepares a guest file cursor for snapshot restoration");
+    const auto fs_snapshot = fs.capture_snapshot();
+    check(fs.close(*resume_handle) && fs.restore_snapshot(fs_snapshot),
+          "restores open guest file handles and their cursor state");
+    std::array<std::uint8_t,3> resume_suffix{};
+    check(fs.read(*resume_handle, resume_suffix) == 3 &&
+          resume_suffix == std::array<std::uint8_t,3>{8,4,5},
+          "restored guest file handle resumes at its saved byte offset");
+    auto invalid_fs_snapshot = fs_snapshot;
+    invalid_fs_snapshot.next_handle = 1U;
+    const auto handle_count_before_invalid = fs.open_handle_count();
+    check(!fs.restore_snapshot(invalid_fs_snapshot) &&
+          fs.open_handle_count() == handle_count_before_invalid,
+          "rejects invalid handle snapshot without changing live handles");
     return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
