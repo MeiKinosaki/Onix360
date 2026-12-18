@@ -490,17 +490,22 @@ private:
         ReadDword reader, void* context) noexcept {
         if (address > UINT32_MAX || bytes.empty() || bytes.size() > 16U)
             return false;
+        std::uint32_t cached_address = 0U;
+        std::uint32_t cached_word = 0U;
+        bool cache_valid = false;
         for (std::size_t i = 0; i < bytes.size(); ++i) {
             const auto current = address + i;
             if (current > UINT32_MAX) return false;
-            std::uint32_t word = 0;
             const auto aligned = static_cast<std::uint32_t>(current & ~3ULL);
-            if (!reader(context, aligned, word)) return false;
-            std::uint32_t transformed = 0U;
-            if (!apply_xenos_endian(word, endian, transformed)) return false;
-            word = transformed;
+            if (!cache_valid || aligned != cached_address) {
+                std::uint32_t word = 0U;
+                if (!reader(context, aligned, word)) return false;
+                if (!apply_xenos_endian(word, endian, cached_word)) return false;
+                cached_address = aligned;
+                cache_valid = true;
+            }
             const auto shift = 24U - static_cast<unsigned>(current & 3ULL) * 8U;
-            bytes[i] = static_cast<std::uint8_t>(word >> shift);
+            bytes[i] = static_cast<std::uint8_t>(cached_word >> shift);
         }
         return true;
     }
