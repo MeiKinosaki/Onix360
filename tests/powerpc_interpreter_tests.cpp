@@ -764,6 +764,27 @@ int main() {
     s.reset(0x10F0U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
+    s.fpr[7] = 0x1122334455667788ULL;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::Executed && indexed_fp_ram[16] == 0x55U &&
+              indexed_fp_ram[17] == 0x66U && indexed_fp_ram[18] == 0x77U &&
+              indexed_fp_ram[19] == 0x88U,
+          "STFIWX stores the low FPR word without floating-point conversion");
+    s.gpr[4] = 0U;
+    s.gpr[5] = 20U;
+    s.fpr[7] = 0xA1B2C3D4E5F60718ULL;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::Executed && indexed_fp_ram[20] == 0xE5U &&
+              indexed_fp_ram[21] == 0xF6U && indexed_fp_ram[22] == 0x07U &&
+              indexed_fp_ram[23] == 0x18U,
+          "STFIWX uses RB alone when RA is r0");
+    s.gpr[4] = 8U;
+    s.gpr[5] = 9U;
+    check(execute(s, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+              StepResult::AlignmentFault,
+          "STFIWX rejects an unaligned effective address");
+    s.gpr[4] = 8U;
+    s.gpr[5] = 8U;
     s.fpr[2] = std::bit_cast<std::uint64_t>(6.25);
     const std::uint32_t stfdx = x_form(2U, 4U, 5U, 727U);
     check(execute(s, stfdx, indexed_fp_ram) == StepResult::Executed &&
