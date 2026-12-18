@@ -163,6 +163,29 @@ int main() {
         }
     }
 
+    // HIGHLOW relocation targets must belong to a mapped section, not merely
+    // fall somewhere inside SizeOfImage (headers and alignment gaps are invalid).
+    {
+        auto header_target_pe = reloc_pe;
+        put32(header_target_pe, 0x300, 0x0000); // relocation page containing headers
+        put16(header_target_pe, 0x308, 0x3200); // HIGHLOW at RVA 0x0200, outside sections
+        onix360::memory::PhysicalMemory header_target_ram(0x10000);
+        const std::array<std::uint8_t, 4> header_target_sentinel{{0x71, 0x72, 0x73, 0x74}};
+        if (header_target_ram.write(0x2000, header_target_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto header_target = onix360::xex::XexPeMapper::map(
+            header_target_pe, header_target_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> header_target_after{};
+        if (header_target ||
+            header_target.error != onix360::xex::PeMapError::InvalidRelocations ||
+            header_target_ram.read(0x2000, header_target_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            header_target_after != header_target_sentinel) {
+            std::cerr << "Relocation targeting PE headers/gaps was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Unknown relocation types are rejected and must not commit the staged PE.
     auto unsupported_reloc_pe = reloc_pe;
     put16(unsupported_reloc_pe, 0x308, 0x5020);
