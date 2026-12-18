@@ -42,6 +42,7 @@
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
 #include "onix360/ui/win32_frame_presenter.hpp"
+#include "onix360/ui/win32_d3d11_frame_presenter.hpp"
 
 namespace onix360::ui {
 class Onix360Window {
@@ -1034,10 +1035,16 @@ private:
    last_guest_present_count_ = guest_frame.present_count();
    if (game_session_.should_present_frame()) {
     const auto& frame_pixels = guest_frame.front_buffer();
-    if (frame_presenter_.present(
+    const gpu::RendererFrameView frame{
         guest_frame.width(), guest_frame.height(),
-        std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size())))
-     InvalidateRect(owner, nullptr, FALSE);
+        std::span<const std::uint32_t>(frame_pixels.data(), frame_pixels.size())};
+    const bool d3d11_presented = d3d11_frame_presenter_.present(
+        owner, frame, vsync_ != 0, !session_menu_open_);
+    if (!d3d11_presented) {
+     d3d11_frame_presenter_.set_visible(false);
+     if (frame_presenter_.present(frame.width, frame.height, frame.rgba8))
+      InvalidateRect(owner, nullptr, FALSE);
+    }
    }
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
@@ -1515,6 +1522,9 @@ private:
  }
 
  void paint(HWND h) {
+  d3d11_frame_presenter_.set_visible(
+      game_session_.status() == machine::GameSession::Status::Running &&
+      !session_menu_open_);
   PAINTSTRUCT ps{};
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
@@ -1792,6 +1802,7 @@ private:
 
  machine::GameSession game_session_{};
  Win32FramePresenter frame_presenter_{};
+ Win32D3D11FramePresenter d3d11_frame_presenter_{};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
