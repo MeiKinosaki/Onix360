@@ -792,7 +792,8 @@ int main() {
               StepResult::FloatingPointUnavailable &&
           indexed_fp_ram == stfiwx_before,
           "STFIWX raises floating-point-unavailable without a memory write");
-    s.msr |= (std::uint64_t{1} << 13U);
+    // Keep FP disabled for the indexed-transfer exception assertions below.
+    s.msr &= ~(std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
     s.fpr[2] = 0x1122334455667788ULL;
