@@ -310,6 +310,48 @@ int main() {
           indexed_gpu.draw_count() == draw_count_before_wrapped_dma,
           "rejects guest index DMA address-space wrap before memory access");
 
+    // Invalid guest indices are rejected before vertex fetch/rasterization.
+    XenosCommandProcessor preflight_gpu;
+    XenosVertexPipeline::Layout preflight_layout{};
+    preflight_layout.element_count = 1U;
+    preflight_layout.position_element = 0U;
+    preflight_layout.elements[0] = VertexElement{
+        0U, 0U, VertexElementFormat::Float32x4};
+    preflight_layout.streams[0] = VertexStream{0x1000U, 16U, 2U, 0U};
+    check(preflight_gpu.configure_framebuffer(8U, 8U) &&
+          preflight_gpu.configure_vertex_layout(preflight_layout),
+          "configures bounded vertex stream for indexed draw preflight");
+    std::uint32_t vertex_reads = 0U;
+    const auto count_vertex_reads = [](void* context, std::uint32_t,
+                                       std::uint32_t& value) noexcept {
+        auto* count = static_cast<std::uint32_t*>(context);
+        ++*count;
+        value = 0U;
+        return true;
+    };
+    preflight_gpu.set_physical_read(count_vertex_reads, &vertex_reads);
+    const std::array<std::uint32_t, 2> invalid_vertex_indices{
+        0x00000001U, 0x00020000U};
+    const auto read_invalid_vertex_indices = [&invalid_vertex_indices](
+        std::uint64_t address, std::uint32_t& value) noexcept {
+        if ((address & 3U) != 0U || address / 4U >= invalid_vertex_indices.size())
+            return false;
+        value = invalid_vertex_indices[static_cast<std::size_t>(address / 4U)];
+        return true;
+    };
+    const std::uint32_t preflight_initiator =
+        (3U << 16U) | (0U << 11U) | (0U << 6U) | 4U;
+    const std::array<std::uint32_t, 4> invalid_vertex_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        preflight_initiator, 0U, 2U};
+    const auto preflight_draw_count = preflight_gpu.draw_count();
+    check(!preflight_gpu.execute_stream(invalid_vertex_draw,
+                                        read_invalid_vertex_indices) &&
+          vertex_reads == 0U &&
+          preflight_gpu.draw_count() == preflight_draw_count,
+          "rejects out-of-range indexed vertices before guest fetch or rasterization");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
