@@ -291,6 +291,25 @@ int main() {
           indexed_gpu.draw_count() == draw_count_before_bad_packet,
           "rejects indexed draw whose DMA range cannot hold requested indices");
 
+    // A DMA span may not wrap the 32-bit guest physical address space.
+    // The callback must not be invoked for an invalid range.
+    std::uint32_t wrapped_dma_reads = 0U;
+    const auto wrapped_dma_reader = [&wrapped_dma_reads](
+        std::uint64_t, std::uint32_t&) noexcept {
+        ++wrapped_dma_reads;
+        return true;
+    };
+    const std::array<std::uint32_t, 4> wrapped_dma_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        (1U << 16U) | (1U << 11U) | 1U,
+        0xFFFFFFFCU, 2U};
+    const auto draw_count_before_wrapped_dma = indexed_gpu.draw_count();
+    check(!indexed_gpu.execute_stream(wrapped_dma_draw, wrapped_dma_reader) &&
+          wrapped_dma_reads == 0U &&
+          indexed_gpu.draw_count() == draw_count_before_wrapped_dma,
+          "rejects guest index DMA address-space wrap before memory access");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
