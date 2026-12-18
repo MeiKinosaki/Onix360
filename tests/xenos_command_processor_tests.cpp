@@ -401,6 +401,22 @@ int main() {
     };
     const auto automatic_read_indices=[](std::uint64_t,
                                          std::uint32_t&) noexcept { return false; };
+    // A descriptor one DWORD too short must reject the draw before reading
+    // guest vertices or incrementing the submitted-draw counter.
+    const std::array<std::uint32_t,2> undersized_vertex_fetch_constant{
+        (0x400U << 2U) | 3U, (8U << 2U)
+    };
+    fetch_constant_write.payload=undersized_vertex_fetch_constant;
+    check(automatic_fetch_gpu.execute_packet(fetch_constant_write),
+          "updates native vertex fetch constant to undersized buffer");
+    check(!automatic_fetch_gpu.execute_stream_with_memory(
+              automatic_draw,automatic_read_indices) &&
+          automatic_vertex_read_count==0U &&
+          automatic_fetch_gpu.draw_count()==0U,
+          "rejects undersized native vertex buffer before reads and draw commit");
+    fetch_constant_write.payload=vertex_fetch_constant;
+    check(automatic_fetch_gpu.execute_packet(fetch_constant_write),
+          "restores valid native vertex fetch constant");
     check(automatic_fetch_gpu.execute_stream_with_memory(
               automatic_draw,automatic_read_indices) &&
           automatic_fetch_gpu.draw_count()==1U &&
