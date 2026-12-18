@@ -394,7 +394,7 @@ int main() {
     };
     automatic_fetch_gpu.set_physical_read(read_vertex_buffer,
                                           &automatic_vertex_read_count);
-    const std::array<std::uint32_t,3> automatic_draw{
+    const std::array<std::uint32_t,4> automatic_draw{
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
         (3U << 16U) | (2U << 6U) | 4U, 0U, 0U
