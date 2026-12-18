@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,16 @@ int main() {
           "rejects seek before beginning of file");
     check(!fs.seek(*write_handle,0,static_cast<GuestSeekOrigin>(0xFF)),
           "rejects invalid guest seek origin values");
+    check(fs.seek(*write_handle,(std::numeric_limits<std::int64_t>::max)(),
+                  GuestSeekOrigin::Begin) &&
+          fs.file_position(*write_handle)==
+              static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()),
+          "supports representable large absolute file offsets");
+    check(!fs.seek(*write_handle,1,GuestSeekOrigin::Current),
+          "rejects cursor addition that overflows signed file-offset range");
+    check(!fs.seek(*write_handle,(std::numeric_limits<std::int64_t>::min)(),
+                   GuestSeekOrigin::Begin),
+          "rejects minimum signed offset without negation overflow");
     check(fs.seek(*write_handle,100,GuestSeekOrigin::Begin) &&
           fs.read(*write_handle,updated)==0,
           "read after seeking beyond EOF safely returns zero bytes");
