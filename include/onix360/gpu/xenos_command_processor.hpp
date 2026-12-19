@@ -109,6 +109,7 @@ public:
         try { vertex_program_.assign(program.begin(),program.end()); }
         catch (...) { return false; }
         vertex_state_=initial_state;
+        sync_vertex_constants(vertex_state_);
         vertex_state_.instruction_budget=4096U;
         vertex_position_input_=position_input;
         vertex_color_input_=color_input;
@@ -191,6 +192,7 @@ public:
             return false;
         }
         vertex_state_=initial_state;
+        sync_vertex_constants(vertex_state_);
         vertex_state_.instruction_budget=65536U;
         vertex_position_input_=position_input;
         vertex_color_input_=color_input;
@@ -1615,6 +1617,15 @@ public:
             return false;
         return write_register(packet.register_index, packet.payload[0]) &&
                write_register(packet.register_index2, packet.payload[1]);
+    }
+
+    void sync_vertex_constants(XenosShaderProgram::State& state) const noexcept {
+        for (std::uint32_t constant = 0; constant < 256U; ++constant) {
+            const auto base = static_cast<std::uint16_t>(0x4000U + constant * 4U);
+            for (std::uint32_t component = 0; component < 4U; ++component)
+                state.constants[constant][component] =
+                    std::bit_cast<float>(registers_[base + component]);
+        }
     }
 
     [[nodiscard]] bool write_register(std::uint16_t index,
