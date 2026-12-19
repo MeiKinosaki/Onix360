@@ -67,6 +67,40 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    struct ConstantDmaMemory {
+        std::array<std::uint32_t, 4> words{
+            0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
+        std::uint32_t reads{0U};
+    } constant_dma_memory{};
+    const auto read_constant_dma = [](void* context, std::uint32_t address,
+                                      std::uint32_t& value) noexcept {
+        auto* memory = static_cast<ConstantDmaMemory*>(context);
+        if ((address & 3U) != 0U || address < 0x1000U ||
+            address >= 0x1010U) return false;
+        value = memory->words[(address - 0x1000U) / 4U];
+        ++memory->reads;
+        return true;
+    };
+    processor.set_physical_read(read_constant_dma, &constant_dma_memory);
+    const std::array<std::uint32_t, 4> load_alu_constants{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_load_alu_constant_opcode << 8U),
+        0x1000U, 0U, 4U};
+    check(processor.execute_stream(load_alu_constants) &&
+          constant_dma_memory.reads == 4U &&
+          processor.register_value(0x4000U) == 0x3F800000U &&
+          processor.register_value(0x4001U) == 0x40000000U &&
+          processor.register_value(0x4002U) == 0x40400000U &&
+          processor.register_value(0x4003U) == 0x40800000U,
+          "PM4_LOAD_ALU_CONSTANT DMA copies guest float4 into Xenos ALU bank");
+    constant_dma_memory.reads = 0U;
+    const std::array<std::uint32_t, 4> failed_load_alu_constants{
+        load_alu_constants[0], 0x100CU, 0U, 2U};
+    const auto before_failed_dma = processor.register_value(0x4003U);
+    check(!processor.execute_stream(failed_load_alu_constants) &&
+          constant_dma_memory.reads == 1U &&
+          processor.register_value(0x4003U) == before_failed_dma,
+          "failed PM4_LOAD_ALU_CONSTANT DMA does not partially commit registers");
     // Native PM4 writes must be reflected in the shader-visible ALU/BOOL
     // constant banks and retained by GPU snapshots.
     const std::array<std::uint32_t, 4> alu_constant_words{
