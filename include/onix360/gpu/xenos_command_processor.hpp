@@ -58,6 +58,7 @@ public:
     static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
     static constexpr std::uint8_t native_pm4_set_constant_opcode = 0x2DU;
     static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
+    static constexpr std::uint8_t native_pm4_load_alu_constant_opcode = 0x2FU;
     static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
     static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
     static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
@@ -254,6 +255,8 @@ public:
             return execute_set_constant(packet, false);
         if (packet.opcode == native_pm4_set_constant2_opcode)
             return execute_set_constant(packet, true);
+        if (packet.opcode == native_pm4_load_alu_constant_opcode)
+            return execute_load_alu_constant(packet);
         if (packet.opcode == native_pm4_mem_write_opcode)
             return execute_mem_write(packet);
         if (packet.opcode == native_pm4_event_write_shd_opcode)
@@ -1590,6 +1593,53 @@ public:
         for (std::size_t i = 0; i < value_count; ++i)
             if (!write_register(static_cast<std::uint16_t>(index + i),
                                 packet.payload[i + 1U]))
+                return false;
+        return true;
+    }
+
+    // PM4_LOAD_ALU_CONSTANT copies a bounded DWORD range from guest
+    // physical memory into one of the Xenos constant/register banks. Read the
+    // entire source first so a failed DMA cannot leave partially updated GPU
+    // state. The address field is bus-masked exactly as in Xenia's CP path.
+    [[nodiscard]] bool execute_load_alu_constant(
+        const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U || physical_read_ == nullptr)
+            return false;
+        const std::uint32_t source =
+            packet.payload[0] & 0x3FFFFFFFU;
+        const std::uint32_t offset_type = packet.payload[1];
+        const std::uint32_t count = packet.payload[2] & 0x0FFFU;
+        if ((source & 3U) != 0U || count == 0U)
+            return false;
+
+        std::uint32_t destination = offset_type & 0x7FFU;
+        switch ((offset_type >> 16U) & 0xFFU) {
+            case 0U: destination += 0x4000U; break; // ALU constants
+            case 1U: destination += 0x4800U; break; // Fetch constants
+            case 2U: destination += 0x4900U; break; // Boolean constants
+            case 3U: destination += 0x4908U; break; // Loop constants
+            case 4U: destination += 0x2000U; break; // Registers
+            default: return false;
+        }
+        if (destination >= registers_.size() ||
+            count > registers_.size() - destination ||
+            static_cast<std::uint64_t>(source) +
+                static_cast<std::uint64_t>(count) * 4U >
+                (std::uint64_t{1} << 32U))
+            return false;
+
+        std::vector<std::uint32_t> values;
+        try { values.resize(count); }
+        catch (...) { return false; }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto address = source + i * 4U;
+            if (!physical_read_(physical_read_context_, address, values[i]))
+                return false;
+        }
+        for (std::uint32_t i = 0; i < count; ++i)
+            if (!write_register(static_cast<std::uint16_t>(destination + i),
+                                values[i]))
                 return false;
         return true;
     }
