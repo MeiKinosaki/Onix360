@@ -908,6 +908,92 @@ public:
             texcoord_input, position_output, color_output, texcoord_output);
     }
 
+    // Read native Xenos shader microcode from the guest virtual address space
+    // and install the supported vertex shader directly into the live GPU.
+    // Xenos instruction words are fetched as big-endian guest DWORDs. This
+    // removes the need for a frontend to copy/decode guest shader streams.
+    // Unsupported control-flow/ALU forms still fail closed in the native
+    // decoders; this is not a claim of complete Xenos ISA coverage.
+    [[nodiscard]] bool install_native_vertex_shader_from_guest_memory(
+        std::uint64_t control_guest_virtual_address,
+        std::uint32_t control_dword_count,
+        std::uint64_t alu_guest_virtual_address,
+        std::uint32_t alu_dword_count,
+        const gpu::XenosShaderProgram::State& initial_state,
+        std::uint64_t bool_guest_virtual_address,
+        std::uint32_t first_bool_constant,
+        std::uint32_t bool_constant_count,
+        std::uint8_t position_input = 0U,
+        std::uint8_t color_input = 1U,
+        std::uint8_t texcoord_input = 2U,
+        std::uint8_t position_output = 0U,
+        std::uint8_t color_output = 1U,
+        std::uint8_t texcoord_output = 2U) {
+        if (status_ != Status::Running || !ram_ ||
+            (control_guest_virtual_address & 3U) != 0U ||
+            (alu_guest_virtual_address & 3U) != 0U ||
+            control_dword_count == 0U || control_dword_count % 3U != 0U ||
+            control_dword_count > 32768U * 3U ||
+            alu_dword_count == 0U || alu_dword_count % 3U != 0U ||
+            alu_dword_count > 65536U * 3U ||
+            bool_constant_count == 0U || bool_constant_count > 256U)
+            return false;
+
+        const auto read_native_dwords = [this](
+            std::uint64_t guest_address, std::uint32_t dword_count,
+            std::vector<std::uint32_t>& output) -> bool {
+            const auto byte_count =
+                static_cast<std::uint64_t>(dword_count) * sizeof(std::uint32_t);
+            if (guest_address >
+                (std::numeric_limits<std::uint64_t>::max)() - byte_count)
+                return false;
+            const auto translated = core_.address_space.translate_range(
+                guest_address, static_cast<std::size_t>(byte_count),
+                memory::Access::Read, *ram_);
+            if (translated.result != memory::MemoryResult::Ok)
+                return false;
+
+            std::vector<std::uint8_t> bytes;
+            try {
+                bytes.resize(static_cast<std::size_t>(byte_count));
+                output.resize(dword_count);
+            } catch (...) {
+                return false;
+            }
+            if (ram_->read(translated.physical_address, bytes,
+                    memory::Access::Read) != memory::MemoryResult::Ok)
+                return false;
+            for (std::size_t i = 0; i < output.size(); ++i) {
+                const auto offset = i * 4U;
+                output[i] =
+                    (static_cast<std::uint32_t>(bytes[offset]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[offset + 1U]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[offset + 2U]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[offset + 3U]);
+            }
+            return true;
+        };
+
+        std::vector<std::uint32_t> native_control;
+        std::vector<std::uint32_t> native_alu;
+        if (!read_native_dwords(control_guest_virtual_address,
+                control_dword_count, native_control) ||
+            !read_native_dwords(alu_guest_virtual_address,
+                alu_dword_count, native_alu))
+            return false;
+
+        auto shader_state = initial_state;
+        if (!load_shader_bool_constants_from_guest_address(
+                shader_state, bool_guest_virtual_address,
+                first_bool_constant, bool_constant_count))
+            return false;
+
+        return core_.gpu.load_native_vertex_shader(
+            native_control, native_alu, shader_state,
+            position_input, color_input, texcoord_input,
+            position_output, color_output, texcoord_output);
+    }
+
     // Install a native EXEC/LOOP vertex program. Loop iteration counts
     // are resolved by the caller from the title's loop-constant state; this
     // method deliberately does not infer undocumented constant-bank layout.
