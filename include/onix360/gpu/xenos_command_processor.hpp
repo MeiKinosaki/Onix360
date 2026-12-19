@@ -1621,6 +1621,18 @@ public:
                                       std::uint32_t value) noexcept {
         if (index >= registers_.size()) return false;
         registers_[index] = value;
+        // Keep the live vertex constant bank coherent with PM4 register writes.
+        // Xenos ALU constants occupy four consecutive DWORD registers per
+        // float4, beginning at 0x4000. Updating on every write means shaders
+        // observe constants programmed after shader installation and before
+        // the draw, rather than a stale caller-provided snapshot.
+        if (index >= 0x4000U && index < 0x4400U) {
+            const auto relative = static_cast<std::uint32_t>(index - 0x4000U);
+            const auto constant_index = relative / 4U;
+            const auto component = relative % 4U;
+            vertex_state_.constants[constant_index][component] =
+                std::bit_cast<float>(value);
+        }
         // RB_BLENDCONTROL0 (Xenos register 0x2201). Decode the common
         // straight-alpha source-over mode; unsupported equations are retained
         // in the register bank but never silently approximated as this mode.
