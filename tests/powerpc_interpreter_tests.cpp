@@ -760,6 +760,9 @@ int main() {
           "FSUB infinity minus infinity records sticky FX and VX");
 
     // Indexed Xenon floating-point transfers use X-form XO decoding.
+    // STFIWX above ran with FP enabled; clear it again so the unavailable
+    // exception checks below exercise the architectural MSR[FP]=0 path.
+    s.msr &= ~(std::uint64_t{1} << 13U);
     std::array<std::uint8_t, 64> indexed_fp_ram{};
     s.reset(0x10F0U);
     // STFIWX is a floating-point instruction and requires MSR[FP] enabled.
