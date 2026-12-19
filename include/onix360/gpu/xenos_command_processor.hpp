@@ -58,6 +58,9 @@ public:
     static constexpr std::uint8_t native_pm4_nop_opcode = 0x10U;
     static constexpr std::uint8_t native_pm4_set_constant_opcode = 0x2DU;
     static constexpr std::uint8_t native_pm4_set_constant2_opcode = 0x55U;
+    static constexpr std::uint8_t native_pm4_load_alu_constant_opcode = 0x2FU;
+    static constexpr std::uint8_t native_pm4_im_load_opcode = 0x27U;
+    static constexpr std::uint8_t native_pm4_im_load_immediate_opcode = 0x2BU;
     static constexpr std::uint8_t native_pm4_reg_rmw_opcode = 0x21U;
     static constexpr std::uint8_t native_pm4_mem_write_opcode = 0x3DU;
     static constexpr std::uint8_t native_pm4_wait_reg_mem_opcode = 0x3CU;
@@ -109,6 +112,7 @@ public:
         try { vertex_program_.assign(program.begin(),program.end()); }
         catch (...) { return false; }
         vertex_state_=initial_state;
+        sync_vertex_constants(vertex_state_);
         vertex_state_.instruction_budget=4096U;
         vertex_position_input_=position_input;
         vertex_color_input_=color_input;
@@ -116,12 +120,21 @@ public:
         vertex_position_output_=position_output;
         vertex_color_output_=color_output;
         vertex_texcoord_output_=texcoord_output;
+        // The two vertex execution modes are mutually exclusive. Replacing
+        // a control-flow shader with a linear program must not leave the old
+        // flow schedule selected by the draw path.
+        vertex_flow_program_.clear();
+        vertex_alu_program_.clear();
+        vertex_control_flow_enabled_=false;
         vertex_program_enabled_=true;
         return true;
     }
     void clear_vertex_program() noexcept {
         vertex_program_.clear();
+        vertex_flow_program_.clear();
+        vertex_alu_program_.clear();
         vertex_program_enabled_=false;
+        vertex_control_flow_enabled_=false;
         vertex_state_=XenosShaderProgram::State{};
     }
     // End-to-end entry point for the supported native Xenos ALU subset:
@@ -140,6 +153,115 @@ public:
         return set_vertex_program(translated,initial_state,position_input,
             color_input,texcoord_input,position_output,color_output,
             texcoord_output);
+    }
+    // Load a native guest vertex shader as a single hardware program:
+    // decode its 96-bit ALU slots, translate native EXEC/conditional-EXEC
+    // control flow, and install both into the live vertex stage. This removes
+    // the requirement for callers to pre-build an intermediate flow schedule.
+    // The translator still rejects native control-flow forms whose hardware
+    // predicate/stack semantics are not represented by the current runtime.
+    [[nodiscard]] bool load_native_vertex_shader(
+        std::span<const std::uint32_t> native_control_dwords,
+        std::span<const std::uint32_t> native_alu_dwords,
+        const XenosShaderProgram::State& initial_state,
+        std::uint8_t position_input=0U, std::uint8_t color_input=1U,
+        std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
+        std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        std::vector<XenosShaderProgram::Instruction> translated_alu;
+        if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+            native_alu_dwords,translated_alu))
+            return false;
+        std::vector<XenosShaderProgram::FlowInstruction> translated_flow;
+        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+            native_control_dwords,translated_alu.size(),translated_flow))
+            return false;
+        return set_vertex_control_flow_program(
+            translated_flow,translated_alu,initial_state,
+            position_input,color_input,texcoord_input,
+            position_output,color_output,texcoord_output);
+    }
+    // Decode a complete PM4-loaded vertex microcode image. Xenos stores
+    // paired control-flow records in three-DWORD slots at the beginning of
+    // instruction memory; EXEC addresses then select ALU slots in that same
+    // image. Only ALU slots actually referenced by supported EXEC records are
+    // translated, so control-flow words are never mis-decoded as ALU.
+    [[nodiscard]] bool load_native_vertex_shader(
+        std::span<const std::uint32_t> shader_dwords,
+        const XenosShaderProgram::State& initial_state) {
+        if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
+           shader_dwords.size()/3U>32768U)
+            return false;
+        const auto slot_count=shader_dwords.size()/3U;
+        std::size_t control_flow_slots=slot_count;
+        for(std::size_t slot=0;slot<slot_count;++slot){
+            const auto base=slot*3U;
+            const auto first_opcode=(shader_dwords[base+1U]>>12U)&0xFU;
+            if(first_opcode==static_cast<std::uint32_t>(
+                    XenosControlFlowOpcode::Exec)||
+               first_opcode==static_cast<std::uint32_t>(
+                    XenosControlFlowOpcode::ExecEnd)){
+                const auto address=shader_dwords[base]&0xFFFU;
+                control_flow_slots=(std::min)(control_flow_slots,
+                    static_cast<std::size_t>(address));
+            }
+            const auto second_opcode=shader_dwords[base+2U]>>28U;
+            if(second_opcode==static_cast<std::uint32_t>(
+                    XenosControlFlowOpcode::Exec)||
+               second_opcode==static_cast<std::uint32_t>(
+                    XenosControlFlowOpcode::ExecEnd)){
+                const auto address=(shader_dwords[base+1U]>>16U)&0xFFFU;
+                control_flow_slots=(std::min)(control_flow_slots,
+                    static_cast<std::size_t>(address));
+            }
+        }
+        if(control_flow_slots==0U||control_flow_slots>=slot_count)
+            return false;
+        const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
+        std::vector<XenosNativeControlFlow> native_control;
+        if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream(
+            control_dwords,native_control))
+            return false;
+        // EXEC sequence bits identify ALU (0) versus fetch (1) for each
+        // operation. The current vertex runtime translates ALU slots only;
+        // reject mixed/fetch programs instead of treating fetch triples as ALU.
+        for(const auto& operation:native_control){
+            const bool executes =
+                operation.opcode==XenosControlFlowOpcode::Exec||
+                operation.opcode==XenosControlFlowOpcode::ExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExec||
+                operation.opcode==XenosControlFlowOpcode::CondExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExecPred||
+                operation.opcode==XenosControlFlowOpcode::CondExecPredEnd;
+            if(executes&&(operation.sequence&0x555U)!=0U)
+                return false;
+        }
+        std::vector<XenosShaderProgram::FlowInstruction> flow;
+        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+            control_dwords,slot_count,flow))
+            return false;
+        std::vector<XenosShaderProgram::Instruction> alu;
+        std::vector<bool> translated_slots;
+        try {
+            alu.resize(slot_count);
+            translated_slots.resize(slot_count,false);
+        } catch (...) {
+            return false;
+        }
+        for(const auto& operation:flow){
+            if(operation.opcode!=XenosShaderProgram::FlowOpcode::Alu)
+                continue;
+            const auto index=static_cast<std::size_t>(operation.alu_index);
+            if(index>=slot_count)return false;
+            if(translated_slots[index])continue;
+            std::vector<XenosShaderProgram::Instruction> decoded;
+            const auto slot=shader_dwords.subspan(index*3U,3U);
+            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(slot,decoded)||
+               decoded.size()!=1U)
+                return false;
+            alu[index]=decoded[0];
+            translated_slots[index]=true;
+        }
+        return set_vertex_control_flow_program(flow,alu,initial_state);
     }
     // Installs a control-flow IR program for the vertex stage. The ALU
     // stream is shared by EXEC nodes; each vertex starts with a fresh PC,
@@ -165,6 +287,7 @@ public:
             return false;
         }
         vertex_state_=initial_state;
+        sync_vertex_constants(vertex_state_);
         vertex_state_.instruction_budget=65536U;
         vertex_position_input_=position_input;
         vertex_color_input_=color_input;
@@ -172,15 +295,17 @@ public:
         vertex_position_output_=position_output;
         vertex_color_output_=color_output;
         vertex_texcoord_output_=texcoord_output;
+        vertex_program_.clear();
         vertex_program_enabled_=false;
         vertex_control_flow_enabled_=true;
-        vertex_program_.clear();
         return true;
     }
     void clear_vertex_control_flow_program() noexcept {
         vertex_flow_program_.clear();
         vertex_alu_program_.clear();
+        vertex_program_.clear();
         vertex_control_flow_enabled_=false;
+        vertex_program_enabled_=false;
         vertex_state_=XenosShaderProgram::State{};
     }
     // Convenience bridge: retain an already translated control-flow
@@ -226,6 +351,10 @@ public:
             return execute_set_constant(packet, false);
         if (packet.opcode == native_pm4_set_constant2_opcode)
             return execute_set_constant(packet, true);
+        if (packet.opcode == native_pm4_load_alu_constant_opcode)
+            return execute_load_alu_constant(packet);
+        if (packet.opcode == native_pm4_im_load_immediate_opcode)
+            return execute_load_shader_immediate(packet);
         if (packet.opcode == native_pm4_mem_write_opcode)
             return execute_mem_write(packet);
         if (packet.opcode == native_pm4_event_write_shd_opcode)
@@ -371,11 +500,14 @@ public:
         bool vertex_layout_valid{false};
         std::uint64_t draw_count{0};
         bool blend_state_supported{true};
+        std::array<bool, 1024> alu_constant_written{};
+        std::array<bool, 8> bool_constant_written{};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
                         last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
-                        blend_state_supported_};
+                        blend_state_supported_, alu_constant_written_,
+                        bool_constant_written_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
@@ -407,6 +539,8 @@ public:
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
         blend_state_supported_ = snapshot.blend_state_supported;
+        alu_constant_written_ = snapshot.alu_constant_written;
+        bool_constant_written_ = snapshot.bool_constant_written;
         return true;
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
@@ -1194,6 +1328,9 @@ public:
     [[nodiscard]] bool execute_packet_with_memory(
         const Pm4PacketView& packet, ReadDword&& read_dword) noexcept {
         if (packet.type == Pm4PacketType::Type3 &&
+            packet.opcode == native_pm4_im_load_opcode)
+            return execute_load_shader(packet, read_dword);
+        if (packet.type == Pm4PacketType::Type3 &&
             (packet.opcode == native_pm4_draw_indx_opcode ||
              packet.opcode == native_pm4_draw_indx_2_opcode))
             return execute_draw_packet(packet, read_dword);
@@ -1561,6 +1698,99 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool execute_load_shader_immediate(
+        const Pm4PacketView& packet) {
+        if(packet.type!=Pm4PacketType::Type3||packet.predicate||
+           packet.payload.size()<3U)
+            return false;
+        const auto shader_type=packet.payload[0];
+        const auto start_size=packet.payload[1];
+        const auto start=start_size>>16U;
+        const auto size_dwords=start_size&0xFFFFU;
+        if(shader_type!=0U||start!=0U||size_dwords==0U||
+           size_dwords%3U!=0U||size_dwords>packet.payload.size()-2U)
+            return false;
+        return load_native_vertex_shader(
+            packet.payload.subspan(2U,size_dwords),
+            XenosShaderProgram::State{});
+    }
+
+    template<typename ReadDword>
+    [[nodiscard]] bool execute_load_shader(
+        const Pm4PacketView& packet,ReadDword&& read_dword) {
+        if(packet.type!=Pm4PacketType::Type3||packet.predicate||
+           packet.payload.size()!=2U)
+            return false;
+        const auto address_type=packet.payload[0];
+        const auto shader_type=address_type&0x3U;
+        const auto address=address_type&~0x3U;
+        const auto start_size=packet.payload[1];
+        const auto start=start_size>>16U;
+        const auto size_dwords=start_size&0xFFFFU;
+        if(shader_type!=0U||start!=0U||size_dwords==0U||
+           size_dwords%3U!=0U||(address&3U)!=0U)
+            return false;
+        const auto end=static_cast<std::uint64_t>(address)+
+            static_cast<std::uint64_t>(size_dwords)*sizeof(std::uint32_t);
+        if(end>(std::uint64_t{1}<<32U))return false;
+        std::vector<std::uint32_t> shader;
+        try { shader.resize(size_dwords); }
+        catch (...) { return false; }
+        for(std::uint32_t i=0;i<size_dwords;++i){
+            if(!read_dword(static_cast<std::uint64_t>(address)+
+                    static_cast<std::uint64_t>(i)*4U,shader[i]))
+                return false;
+        }
+        return load_native_vertex_shader(shader,XenosShaderProgram::State{});
+    }
+
+    // PM4_LOAD_ALU_CONSTANT copies a bounded DWORD range from guest
+    // physical memory into one of the Xenos constant/register banks. Read the
+    // entire source first so a failed DMA cannot leave partially updated GPU
+    // state. The address field is bus-masked exactly as in Xenia's CP path.
+    [[nodiscard]] bool execute_load_alu_constant(
+        const Pm4PacketView& packet) noexcept {
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            packet.payload.size() != 3U || physical_read_ == nullptr)
+            return false;
+        const std::uint32_t source =
+            packet.payload[0] & 0x3FFFFFFFU;
+        const std::uint32_t offset_type = packet.payload[1];
+        const std::uint32_t count = packet.payload[2] & 0x0FFFU;
+        if ((source & 3U) != 0U || count == 0U)
+            return false;
+
+        std::uint32_t destination = offset_type & 0x7FFU;
+        switch ((offset_type >> 16U) & 0xFFU) {
+            case 0U: destination += 0x4000U; break; // ALU constants
+            case 1U: destination += 0x4800U; break; // Fetch constants
+            case 2U: destination += 0x4900U; break; // Boolean constants
+            case 3U: destination += 0x4908U; break; // Loop constants
+            case 4U: destination += 0x2000U; break; // Registers
+            default: return false;
+        }
+        if (destination >= registers_.size() ||
+            count > registers_.size() - destination ||
+            static_cast<std::uint64_t>(source) +
+                static_cast<std::uint64_t>(count) * 4U >
+                (std::uint64_t{1} << 32U))
+            return false;
+
+        std::vector<std::uint32_t> values;
+        try { values.resize(count); }
+        catch (...) { return false; }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto address = source + i * 4U;
+            if (!physical_read_(physical_read_context_, address, values[i]))
+                return false;
+        }
+        for (std::uint32_t i = 0; i < count; ++i)
+            if (!write_register(static_cast<std::uint16_t>(destination + i),
+                                values[i]))
+                return false;
+        return true;
+    }
+
     [[nodiscard]] bool execute_type0(const Pm4PacketView& packet) noexcept {
         if (packet.type != Pm4PacketType::Type0 || packet.predicate ||
             packet.dword_count != packet.payload.size() + 1U ||
@@ -1591,10 +1821,49 @@ public:
                write_register(packet.register_index2, packet.payload[1]);
     }
 
+    void sync_vertex_constants(XenosShaderProgram::State& state) const noexcept {
+        for (std::uint32_t constant = 0; constant < 256U; ++constant) {
+            const auto base = static_cast<std::uint16_t>(0x4000U + constant * 4U);
+            for (std::uint32_t component = 0; component < 4U; ++component) {
+                const auto slot = constant * 4U + component;
+                if (alu_constant_written_[slot])
+                    state.constants[constant][component] =
+                        std::bit_cast<float>(registers_[base + component]);
+            }
+        }
+        for (std::uint32_t word = 0; word < 8U; ++word) {
+            if (!bool_constant_written_[word]) continue;
+            const auto bits = registers_[0x4900U + word];
+            for (std::uint32_t bit = 0; bit < 32U; ++bit)
+                state.bool_constants[word * 32U + bit] =
+                    ((bits >> bit) & 1U) != 0U;
+        }
+    }
+
     [[nodiscard]] bool write_register(std::uint16_t index,
                                       std::uint32_t value) noexcept {
         if (index >= registers_.size()) return false;
         registers_[index] = value;
+        // Keep the live vertex constant bank coherent with PM4 register writes.
+        // Xenos ALU constants occupy four consecutive DWORD registers per
+        // float4, beginning at 0x4000. Updating on every write means shaders
+        // observe constants programmed after shader installation and before
+        // the draw, rather than a stale caller-provided snapshot.
+        if (index >= 0x4000U && index < 0x4400U) {
+            const auto relative = static_cast<std::uint32_t>(index - 0x4000U);
+            const auto constant_index = relative / 4U;
+            const auto component = relative % 4U;
+            vertex_state_.constants[constant_index][component] =
+                std::bit_cast<float>(value);
+            alu_constant_written_[relative] = true;
+        }
+        if (index >= 0x4900U && index < 0x4908U) {
+            const auto word = static_cast<std::uint32_t>(index - 0x4900U);
+            for (std::uint32_t bit = 0; bit < 32U; ++bit)
+                vertex_state_.bool_constants[word * 32U + bit] =
+                    ((value >> bit) & 1U) != 0U;
+            bool_constant_written_[word] = true;
+        }
         // RB_BLENDCONTROL0 (Xenos register 0x2201). Decode the common
         // straight-alpha source-over mode; unsupported equations are retained
         // in the register bank but never silently approximated as this mode.
@@ -1768,6 +2037,8 @@ private:
     void* physical_read_context_{nullptr};
     bool wait_pending_{false};
     bool blend_state_supported_{true};
+    std::array<bool, 1024> alu_constant_written_{};
+    std::array<bool, 8> bool_constant_written_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
     XenosShaderProgram::State fragment_state_{};

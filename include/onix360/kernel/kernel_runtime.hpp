@@ -1347,25 +1347,32 @@ private:
             state.gpr[3] = 0xC0000008U;
             return;
         }
-        std::uint32_t previous = 0;
-        if (state.gpr[5] != 0U &&
-            !self.read_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous)) {
+        const auto previous_count = self.synchronization_.semaphore_count(found->second);
+        if (!previous_count) {
+            state.gpr[3] = 0xC0000008U;
+            return;
+        }
+        const auto previous_count_output = static_cast<std::uint32_t>(state.gpr[5]);
+        if (previous_count_output != 0U &&
+            (!self.thread_ram_ || !self.thread_address_space_ ||
+             !can_write_guest_bytes(previous_count_output, 4U,
+                 *self.thread_address_space_, *self.thread_ram_))) {
             state.gpr[3] = 0xC0000005U;
             return;
         }
-        if (state.gpr[5] != 0U &&
-            !self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]),
-                previous + adjustment)) {
-            state.gpr[3] = 0xC0000005U;
-            return;
-        }
+        // KeReleaseSemaphore returns the count before the release. Do not
+        // derive it from the caller's output buffer or publish it before the
+        // semaphore operation succeeds.
         if (!self.release_guest_semaphore(found->second, adjustment)) {
-            if (state.gpr[5] != 0U)
-                (void)self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous);
             state.gpr[3] = 0xC000000DU;
             return;
         }
-        state.gpr[3] = previous;
+        if (previous_count_output != 0U &&
+            !self.write_guest_u32(previous_count_output, *previous_count)) {
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        state.gpr[3] = *previous_count;
     }
 
     [[nodiscard]] static std::optional<std::uint32_t>
