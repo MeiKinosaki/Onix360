@@ -435,6 +435,12 @@ int main() {
     check(automatic_fetch_gpu.set_vertex_program(identity_vertex_shader,
               XenosShaderProgram::State{}),
           "replaces control-flow program with pass-through vertex shader");
+    check(automatic_fetch_gpu.set_vertex_control_flow_program(
+              invalid_old_flow, placeholder_alu, XenosShaderProgram::State{}),
+          "replaces linear vertex program with control-flow program");
+    check(automatic_fetch_gpu.set_vertex_program(identity_vertex_shader,
+              XenosShaderProgram::State{}),
+          "replaces control-flow program a second time without stale flow state");
     const std::array<std::uint32_t,3> native_vertex_fetch{
         (1U << 19U), (57U << 16U), 3U
     };
