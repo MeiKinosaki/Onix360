@@ -422,9 +422,19 @@ int main() {
     const std::array<XenosShaderProgram::Instruction,1> identity_vertex_shader{{
         XenosShaderProgram::Instruction{}
     }};
+    const std::array<XenosShaderProgram::FlowInstruction,1> invalid_old_flow{{
+        XenosShaderProgram::FlowInstruction{
+            XenosShaderProgram::FlowOpcode::Jump, 999U}
+    }};
+    const std::array<XenosShaderProgram::Instruction,1> placeholder_alu{{
+        XenosShaderProgram::Instruction{}
+    }};
+    check(automatic_fetch_gpu.set_vertex_control_flow_program(
+              invalid_old_flow, placeholder_alu, XenosShaderProgram::State{}),
+          "installs prior control-flow vertex program before shader replacement");
     check(automatic_fetch_gpu.set_vertex_program(identity_vertex_shader,
               XenosShaderProgram::State{}),
-          "installs pass-through vertex shader for automatic fetch test");
+          "replaces control-flow program with pass-through vertex shader");
     const std::array<std::uint32_t,3> native_vertex_fetch{
         (1U << 19U), (57U << 16U), 3U
     };
