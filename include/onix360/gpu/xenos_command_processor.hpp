@@ -399,11 +399,12 @@ public:
         bool vertex_layout_valid{false};
         std::uint64_t draw_count{0};
         bool blend_state_supported{true};
+        std::array<bool, 1024> alu_constant_written{};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
                         last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
-                        blend_state_supported_};
+                        blend_state_supported_, alu_constant_written_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
@@ -435,6 +436,7 @@ public:
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
         blend_state_supported_ = snapshot.blend_state_supported;
+        alu_constant_written_ = snapshot.alu_constant_written;
         return true;
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
@@ -1622,9 +1624,12 @@ public:
     void sync_vertex_constants(XenosShaderProgram::State& state) const noexcept {
         for (std::uint32_t constant = 0; constant < 256U; ++constant) {
             const auto base = static_cast<std::uint16_t>(0x4000U + constant * 4U);
-            for (std::uint32_t component = 0; component < 4U; ++component)
-                state.constants[constant][component] =
-                    std::bit_cast<float>(registers_[base + component]);
+            for (std::uint32_t component = 0; component < 4U; ++component) {
+                const auto slot = constant * 4U + component;
+                if (alu_constant_written_[slot])
+                    state.constants[constant][component] =
+                        std::bit_cast<float>(registers_[base + component]);
+            }
         }
     }
 
@@ -1643,6 +1648,7 @@ public:
             const auto component = relative % 4U;
             vertex_state_.constants[constant_index][component] =
                 std::bit_cast<float>(value);
+            alu_constant_written_[relative] = true;
         }
         // RB_BLENDCONTROL0 (Xenos register 0x2201). Decode the common
         // straight-alpha source-over mode; unsupported equations are retained
@@ -1817,6 +1823,7 @@ private:
     void* physical_read_context_{nullptr};
     bool wait_pending_{false};
     bool blend_state_supported_{true};
+    std::array<bool, 1024> alu_constant_written_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
     XenosShaderProgram::State fragment_state_{};
