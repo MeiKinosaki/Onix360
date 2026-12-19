@@ -67,6 +67,34 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    // Native PM4 writes must be reflected in the shader-visible ALU/BOOL
+    // constant banks and retained by GPU snapshots.
+    const std::array<std::uint32_t, 4> alu_constant_words{
+        std::bit_cast<std::uint32_t>(1.25F),
+        std::bit_cast<std::uint32_t>(-2.5F),
+        std::bit_cast<std::uint32_t>(3.75F),
+        std::bit_cast<std::uint32_t>(4.0F)};
+    Pm4PacketView alu_constant_write{
+        Pm4PacketType::Type0, 0, 0x4000U, false,
+        alu_constant_words, alu_constant_words.size() + 1U};
+    check(processor.execute_type0(alu_constant_write),
+          "writes native ALU float4 constant registers");
+    const auto alu_constant_snapshot = processor.capture_snapshot();
+    check(alu_constant_snapshot.alu_constant_written[0] &&
+          alu_constant_snapshot.alu_constant_written[1] &&
+          alu_constant_snapshot.alu_constant_written[2] &&
+          alu_constant_snapshot.alu_constant_written[3],
+          "tracks all components of a written ALU constant");
+    const std::array<std::uint32_t, 1> bool_constant_word{0x80000005U};
+    Pm4PacketView bool_constant_write{
+        Pm4PacketType::Type0, 0, 0x4900U, false,
+        bool_constant_word, 2U};
+    check(processor.execute_type0(bool_constant_write),
+          "writes packed native BOOL constant register");
+    const auto bool_constant_snapshot = processor.capture_snapshot();
+    check(bool_constant_snapshot.bool_constant_written[0] &&
+          bool_constant_snapshot.registers[0x4900U] == 0x80000005U,
+          "tracks packed BOOL constants for vertex shader synchronization");
     const std::array<std::uint32_t, 2> wait_for_idle_stream{
         (3U << 30U) | (XenosCommandProcessor::native_pm4_wait_for_idle_opcode << 8U),
         0x00000000U
