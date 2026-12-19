@@ -118,12 +118,21 @@ public:
         vertex_position_output_=position_output;
         vertex_color_output_=color_output;
         vertex_texcoord_output_=texcoord_output;
+        // The two vertex execution modes are mutually exclusive. Replacing
+        // a control-flow shader with a linear program must not leave the old
+        // flow schedule selected by the draw path.
+        vertex_flow_program_.clear();
+        vertex_alu_program_.clear();
+        vertex_control_flow_enabled_=false;
         vertex_program_enabled_=true;
         return true;
     }
     void clear_vertex_program() noexcept {
         vertex_program_.clear();
+        vertex_flow_program_.clear();
+        vertex_alu_program_.clear();
         vertex_program_enabled_=false;
+        vertex_control_flow_enabled_=false;
         vertex_state_=XenosShaderProgram::State{};
     }
     // End-to-end entry point for the supported native Xenos ALU subset:
@@ -201,15 +210,17 @@ public:
         vertex_position_output_=position_output;
         vertex_color_output_=color_output;
         vertex_texcoord_output_=texcoord_output;
+        vertex_program_.clear();
         vertex_program_enabled_=false;
         vertex_control_flow_enabled_=true;
-        vertex_program_.clear();
         return true;
     }
     void clear_vertex_control_flow_program() noexcept {
         vertex_flow_program_.clear();
         vertex_alu_program_.clear();
+        vertex_program_.clear();
         vertex_control_flow_enabled_=false;
+        vertex_program_enabled_=false;
         vertex_state_=XenosShaderProgram::State{};
     }
     // Convenience bridge: retain an already translated control-flow
