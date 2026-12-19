@@ -400,11 +400,13 @@ public:
         std::uint64_t draw_count{0};
         bool blend_state_supported{true};
         std::array<bool, 1024> alu_constant_written{};
+        std::array<bool, 8> bool_constant_written{};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
                         last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
-                        blend_state_supported_, alu_constant_written_};
+                        blend_state_supported_, alu_constant_written_,
+                        bool_constant_written_};
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
@@ -437,6 +439,7 @@ public:
         draw_count_ = snapshot.draw_count;
         blend_state_supported_ = snapshot.blend_state_supported;
         alu_constant_written_ = snapshot.alu_constant_written;
+        bool_constant_written_ = snapshot.bool_constant_written;
         return true;
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
@@ -1631,6 +1634,13 @@ public:
                         std::bit_cast<float>(registers_[base + component]);
             }
         }
+        for (std::uint32_t word = 0; word < 8U; ++word) {
+            if (!bool_constant_written_[word]) continue;
+            const auto bits = registers_[0x4900U + word];
+            for (std::uint32_t bit = 0; bit < 32U; ++bit)
+                state.bool_constants[word * 32U + bit] =
+                    ((bits >> bit) & 1U) != 0U;
+        }
     }
 
     [[nodiscard]] bool write_register(std::uint16_t index,
@@ -1649,6 +1659,13 @@ public:
             vertex_state_.constants[constant_index][component] =
                 std::bit_cast<float>(value);
             alu_constant_written_[relative] = true;
+        }
+        if (index >= 0x4900U && index < 0x4908U) {
+            const auto word = static_cast<std::uint32_t>(index - 0x4900U);
+            for (std::uint32_t bit = 0; bit < 32U; ++bit)
+                vertex_state_.bool_constants[word * 32U + bit] =
+                    ((value >> bit) & 1U) != 0U;
+            bool_constant_written_[word] = true;
         }
         // RB_BLENDCONTROL0 (Xenos register 0x2201). Decode the common
         // straight-alpha source-over mode; unsupported equations are retained
@@ -1824,6 +1841,7 @@ private:
     bool wait_pending_{false};
     bool blend_state_supported_{true};
     std::array<bool, 1024> alu_constant_written_{};
+    std::array<bool, 8> bool_constant_written_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
     XenosShaderProgram::State fragment_state_{};
