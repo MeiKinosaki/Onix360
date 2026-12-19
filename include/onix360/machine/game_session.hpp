@@ -936,7 +936,8 @@ public:
             control_dword_count > 32768U * 3U ||
             alu_dword_count == 0U || alu_dword_count % 3U != 0U ||
             alu_dword_count > 65536U * 3U ||
-            bool_constant_count == 0U || bool_constant_count > 256U)
+            bool_constant_count > 256U ||
+            (bool_constant_count != 0U && (bool_guest_virtual_address & 3U) != 0U))
             return false;
 
         const auto read_native_dwords = [this](
@@ -983,7 +984,8 @@ public:
             return false;
 
         auto shader_state = initial_state;
-        if (!load_shader_bool_constants_from_guest_address(
+        if (bool_constant_count != 0U &&
+            !load_shader_bool_constants_from_guest_address(
                 shader_state, bool_guest_virtual_address,
                 first_bool_constant, bool_constant_count))
             return false;
