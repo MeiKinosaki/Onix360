@@ -217,6 +217,24 @@ public:
         if(control_flow_slots==0U||control_flow_slots>=slot_count)
             return false;
         const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
+        std::vector<XenosNativeControlFlow> native_control;
+        if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream(
+            control_dwords,native_control))
+            return false;
+        // EXEC sequence bits identify ALU (0) versus fetch (1) for each
+        // operation. The current vertex runtime translates ALU slots only;
+        // reject mixed/fetch programs instead of treating fetch triples as ALU.
+        for(const auto& operation:native_control){
+            const bool executes =
+                operation.opcode==XenosControlFlowOpcode::Exec||
+                operation.opcode==XenosControlFlowOpcode::ExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExec||
+                operation.opcode==XenosControlFlowOpcode::CondExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExecPred||
+                operation.opcode==XenosControlFlowOpcode::CondExecPredEnd;
+            if(executes&&(operation.sequence&0x555U)!=0U)
+                return false;
+        }
         std::vector<XenosShaderProgram::FlowInstruction> flow;
         if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
             control_dwords,slot_count,flow))
