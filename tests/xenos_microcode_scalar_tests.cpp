@@ -104,6 +104,19 @@ int main() {
               slot_state.registers[6][2]==1.0F,
           "shader executor applies both co-issued ALU operations");
 
+    const std::array<std::uint32_t,3> native_fetch_slot{
+        (1U << 19U), (57U << 16U), 3U
+    };
+    std::vector<XenosDecodedFetch> reusable_fetch;
+    check(XenosMicrocodeFetchDecoder::decode_fetch_stream_reusing(
+              native_fetch_slot,reusable_fetch)&&reusable_fetch.size()==1U,
+          "decodes native fetch into reusable caller-owned storage");
+    const auto* retained_fetch_storage=reusable_fetch.data();
+    check(XenosMicrocodeFetchDecoder::decode_fetch_stream_reusing(
+              native_fetch_slot,reusable_fetch)&&reusable_fetch.size()==1U&&
+              reusable_fetch.data()==retained_fetch_storage,
+          "repeated fetch decoding retains caller-owned vector storage");
+
     auto unsupported_slot=coissued_slot;
     unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
         (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
