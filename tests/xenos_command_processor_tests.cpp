@@ -132,7 +132,7 @@ int main() {
     const bool validated_fetch_ok=XenosVertexPipeline::valid(validated_layout)&&
         XenosVertexPipeline::fetch_validated(
             validated_layout,0U,read_vertex_word,
-            const_cast<std::array<float,4>*>(&vertex_words),validated_fetch);
+            &vertex_words,validated_fetch);
     check(checked_fetch_ok&&validated_fetch_ok&&
           checked_fetch.position==validated_fetch.position&&
           checked_fetch.has_position==validated_fetch.has_position,
@@ -148,6 +148,41 @@ int main() {
           checked_transform.z==validated_transform.z&&
           checked_transform.w==validated_transform.w,
           "validated vertex transform matches the checked public transform path");
+
+    const std::array<ClipVertex,3> inside_triangle{{
+        ClipVertex{-0.5F,-0.5F,0.25F,1.0F},
+        ClipVertex{ 0.5F,-0.5F,0.25F,1.0F},
+        ClipVertex{ 0.0F, 0.5F,0.25F,1.0F}}};
+    std::array<ClipVertex,9> clipped_triangle{};
+    std::size_t clipped_triangle_count=99U;
+    check(XenosVertexPipeline::clip_triangle(
+              inside_triangle,clipped_triangle,clipped_triangle_count)&&
+          clipped_triangle_count==3U&&
+          clipped_triangle[0].x==inside_triangle[0].x&&
+          clipped_triangle[1].y==inside_triangle[1].y&&
+          clipped_triangle[2].z==inside_triangle[2].z,
+          "trivially accepts an inside triangle without changing vertices");
+    const std::array<ClipVertex,3> outside_triangle{{
+        ClipVertex{2.0F,0.0F,0.5F,1.0F},
+        ClipVertex{3.0F,0.5F,0.5F,1.0F},
+        ClipVertex{2.5F,-0.5F,0.5F,1.0F}}};
+    clipped_triangle_count=99U;
+    check(XenosVertexPipeline::clip_triangle(
+              outside_triangle,clipped_triangle,clipped_triangle_count)&&
+          clipped_triangle_count==0U,
+          "trivially rejects a triangle outside a common clip plane");
+    ClipVertex line_a{},line_b{},line_out_a{},line_out_b{};
+    bool line_visible=false;
+    check(XenosVertexPipeline::clip_line(
+              inside_triangle[0],inside_triangle[1],
+              line_out_a,line_out_b,line_visible)&&line_visible&&
+          line_out_a.x==inside_triangle[0].x&&
+          line_out_b.y==inside_triangle[1].y,
+          "trivially accepts an inside line without interpolation");
+    check(XenosVertexPipeline::clip_line(
+              outside_triangle[0],outside_triangle[1],
+              line_out_a,line_out_b,line_visible)&&!line_visible,
+          "trivially rejects a line outside a common clip plane");
 
     // The CP interrupt register map and basic mask/status/ack behavior are
     // covered here using public Yamato field definitions and driver patterns;
