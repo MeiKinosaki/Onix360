@@ -451,3 +451,21 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This only cleans scratch-buffer state. It does not roll back architectural
   effects from commands already dispatched before a later nested failure.
   Build, test execution and CI remain pending.
+
+
+### PM4 ring-buffer staging cleanup after dispatch
+
+- The ring-buffer packet scratch vector now clears its logical size after a
+  complete packet has been evaluated and dispatched, including indirect-buffer
+  dispatch and an unsatisfied non-blocking WAIT_REG_MEM packet. Its capacity is
+  retained for the next packet.
+- Error returns from WAIT evaluation and indirect-buffer execution also clear
+  the ring packet staging size. The existing partial-read and packet-decode
+  cleanup remains unchanged.
+- Clearing occurs only after the packet payload is no longer consumed by the
+  command processor or its callbacks. WAIT packets that are not yet satisfied
+  still leave the guest RPTR on the same packet, preserving retry semantics.
+- Added a regression assertion that successful ring processing returns the
+  vector-backed logical-byte accounting to its pre-staging baseline while
+  keeping reserved capacity. Build, test execution, CI and runtime allocation
+  measurements remain unverified.
