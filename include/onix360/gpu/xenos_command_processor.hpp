@@ -237,21 +237,9 @@ public:
         // only through the highest slot actually executed, not the full
         // declared microcode image (which may contain unused trailing slots).
         std::size_t required_instruction_count=0U;
-        for(const auto& operation:native_control){
-            const bool executes=operation.opcode==XenosControlFlowOpcode::Exec||
-                operation.opcode==XenosControlFlowOpcode::ExecEnd||
-                operation.opcode==XenosControlFlowOpcode::CondExec||
-                operation.opcode==XenosControlFlowOpcode::CondExecEnd||
-                operation.opcode==XenosControlFlowOpcode::CondExecPred||
-                operation.opcode==XenosControlFlowOpcode::CondExecPredEnd;
-            if(!executes)continue;
-            const auto count=static_cast<std::size_t>(operation.count)+1U;
-            if(count>6U||operation.address>slot_count||
-               count>slot_count-operation.address)return false;
-            required_instruction_count=(std::max)(required_instruction_count,
-                static_cast<std::size_t>(operation.address)+count);
-        }
-        if(required_instruction_count==0U)return false;
+        if(!required_pixel_instruction_slots(native_control,slot_count,
+                                             required_instruction_count))
+            return false;
         try {
             instructions.resize(required_instruction_count);
         } catch (...) {
