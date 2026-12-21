@@ -117,6 +117,25 @@ int main() {
               reusable_fetch.data()==retained_fetch_storage,
           "repeated fetch decoding retains caller-owned vector storage");
 
+    const std::array<std::uint32_t,3> native_control_nops{0U,0U,0U};
+    std::vector<XenosNativeControlFlow> reusable_control;
+    check(XenosMicrocodeFetchDecoder::decode_control_flow_stream_reusing(
+              native_control_nops,reusable_control)&&reusable_control.size()==2U,
+          "decodes native control flow into reusable caller-owned storage");
+    const auto* retained_control_storage=reusable_control.data();
+    check(XenosMicrocodeFetchDecoder::decode_control_flow_stream_reusing(
+              native_control_nops,reusable_control)&&reusable_control.size()==2U&&
+              reusable_control.data()==retained_control_storage,
+          "repeated control-flow decoding retains caller-owned vector storage");
+    const std::array<std::uint32_t,3> invalid_native_control{
+        0U,0U,0xF0000000U
+    };
+    const auto prior_control_size=reusable_control.size();
+    check(!XenosMicrocodeFetchDecoder::decode_control_flow_stream_reusing(
+              invalid_native_control,reusable_control)&&
+              reusable_control.size()<=prior_control_size,
+          "reusable control-flow decoder reports malformed opcodes");
+
     auto unsupported_slot=coissued_slot;
     unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
         (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
