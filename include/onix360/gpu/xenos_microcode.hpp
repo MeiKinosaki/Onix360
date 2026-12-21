@@ -49,6 +49,35 @@ struct XenosNativeControlFlow {
     bool direction{}, repeat{};
     std::uint8_t addressing_mode{}, alloc_type{}, alloc_size{};
 };
+
+// Return the smallest slot-indexed ALU/fetch table that can address every
+// instruction executed by the supported pixel control-flow records. The
+// guest slot index is preserved; unused trailing image slots need no storage.
+[[nodiscard]] inline bool required_pixel_instruction_slots(
+    std::span<const XenosNativeControlFlow> control,
+    std::size_t slot_count, std::size_t& required) noexcept {
+    required = 0U;
+    if (slot_count == 0U || slot_count > 65536U) return false;
+    for (const auto& operation : control) {
+        const bool executes =
+            operation.opcode == XenosControlFlowOpcode::Exec ||
+            operation.opcode == XenosControlFlowOpcode::ExecEnd ||
+            operation.opcode == XenosControlFlowOpcode::CondExec ||
+            operation.opcode == XenosControlFlowOpcode::CondExecEnd ||
+            operation.opcode == XenosControlFlowOpcode::CondExecPred ||
+            operation.opcode == XenosControlFlowOpcode::CondExecPredEnd;
+        if (!executes) continue;
+        const auto count = static_cast<std::size_t>(operation.count) + 1U;
+        if (count > 6U || operation.address > slot_count ||
+            count > slot_count - operation.address) {
+            required = 0U;
+            return false;
+        }
+        required = (std::max)(required,
+            static_cast<std::size_t>(operation.address) + count);
+    }
+    return required != 0U;
+}
 struct XenosNativeAlu {
     std::uint8_t vector_opcode{}, scalar_opcode{};
     std::uint8_t vector_destination{}, scalar_destination{};
