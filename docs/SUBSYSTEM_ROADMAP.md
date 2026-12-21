@@ -243,6 +243,8 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 
 **Base existente:** parser PM4 limitado, command processor, framebuffer por software, pipeline de vértices, texturas, ALU e subconjuntos de control-flow nativo, buffers temporários reutilizáveis e limites de memória.
 
+**Rasterização interpolada (21/12/2026):** o setup de arestas por linha mantém a convenção top-left também no caminho de triângulos interpolados. As três arestas são avaliadas diretamente antes da normalização dos pesos, evitando que o cálculo `1-w0-w1` altere a propriedade de borda compartilhada. Foi acrescentado teste com dois triângulos interpolados adjacentes, verificando propriedade única da diagonal e cobertura interna. Testes escritos; build/execução ainda não confirmados.
+
 **Próximas entregas:**
 1. Fortalecer testes de buffers indiretos aninhados e pressão agregada de staging.
 2. Fechar semântica PM4 de forma opcode a opcode, distinguindo comandos nativos de extensões Onix360.
