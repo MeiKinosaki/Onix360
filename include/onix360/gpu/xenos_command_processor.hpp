@@ -1603,8 +1603,9 @@ public:
     }
 
     // Command-processor interrupt register indices cross-checked against
-    // Xenia's Xenos register table. These are index declarations only;
-    // source bits and write/ack semantics are intentionally not guessed.
+    // Xenia's Xenos register table; field positions and basic mask/status/ack
+    // behavior are cross-checked against public Yamato definitions and drivers.
+    // Exact Xenos source-generation conditions remain to be validated.
     static constexpr std::uint16_t cp_int_cntl_index = 0x01F2U;
     static constexpr std::uint16_t cp_int_status_index = 0x01F3U;
     static constexpr std::uint16_t cp_int_ack_index = 0x01F4U;
