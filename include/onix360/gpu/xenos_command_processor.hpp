@@ -436,10 +436,10 @@ public:
     [[nodiscard]] bool load_native_vertex_alu_program(
         std::span<const std::uint32_t> native_alu_dwords,
         const XenosShaderProgram::State& initial_state,
-        const ShaderScratchGuard scratch_guard(*this);
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        const ShaderScratchGuard scratch_guard(*this);
         if(native_alu_dwords.empty()||
            native_alu_dwords.size()>maximum_native_shader_dwords||
            native_alu_dwords.size()%3U!=0U)return false;
@@ -460,11 +460,11 @@ public:
     [[nodiscard]] bool load_native_vertex_shader(
         std::span<const std::uint32_t> native_control_dwords,
         std::span<const std::uint32_t> native_alu_dwords,
-        const ShaderScratchGuard scratch_guard(*this);
         const XenosShaderProgram::State& initial_state,
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        const ShaderScratchGuard scratch_guard(*this);
         if(native_control_dwords.empty()||
            native_control_dwords.size()>maximum_native_shader_dwords||
            native_control_dwords.size()%3U!=0U||
