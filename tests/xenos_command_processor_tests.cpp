@@ -167,6 +167,39 @@ int main() {
     check(indirect_after_second.reserved_bytes ==
               indirect_after_first.reserved_bytes,
           "reuses indirect-buffer staging capacity on subsequent submissions");
+    struct FailingIndirectMemory {
+        std::uint32_t reads{0U};
+    } failing_indirect_memory{};
+    XenosCommandProcessor failing_indirect_processor;
+    const auto fail_second_indirect_read = [](void* context,
+                                               std::uint32_t address,
+                                               std::uint32_t& value) noexcept {
+        auto* memory = static_cast<FailingIndirectMemory*>(context);
+        if (address != 0x3000U && address != 0x3004U) return false;
+        if (memory->reads++ != 0U) return false;
+        value = (3U << 30U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U);
+        return true;
+    };
+    failing_indirect_processor.set_physical_read(
+        fail_second_indirect_read, &failing_indirect_memory);
+    const std::array<std::uint32_t, 3> failing_indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x3000U, 2U};
+    const auto failing_indirect_before =
+        failing_indirect_processor.memory_usage();
+    check(!failing_indirect_processor.execute_stream(
+              failing_indirect_submission),
+          "rejects indirect buffer when a later guest-memory read fails");
+    const auto failing_indirect_after =
+        failing_indirect_processor.memory_usage();
+    check(failing_indirect_after.used_bytes ==
+              failing_indirect_before.used_bytes &&
+          failing_indirect_after.reserved_bytes >=
+              failing_indirect_before.reserved_bytes + 2U * sizeof(std::uint32_t),
+          "failed indirect staging clears logical size but retains reusable capacity");
+
     check(indirect_after_second.reserved_bytes <=
               indirect_before.reserved_bytes + 4U * 1024U * 1024U,
           "keeps aggregate retained indirect staging within its 4 MiB budget");
