@@ -131,6 +131,18 @@ int main(){
        1.0F,1.0F,1.0F,nullptr,nullptr,nullptr,nullptr,nullptr,
        &test_fragment_depth),
        "native fragment depth callback shades triangle pixels");
+ onix360::gpu::XenosFramebuffer edge_setup_regression;
+ check(edge_setup_regression.resize(8,8),
+       "initializes incremental triangle-edge regression target");
+ const std::array<float,3> edge_a{1.0F,1.0F,0.25F},
+                           edge_b{6.0F,1.0F,0.25F},
+                           edge_c{1.0F,6.0F,0.25F};
+ const std::array<float,4> edge_color{0.25F,0.5F,0.75F,1.0F};
+ check(edge_setup_regression.draw_triangle_interpolated(
+       edge_a,edge_b,edge_c,edge_color,edge_color,edge_color),
+       "rasterizes triangle using row-hoisted edge setup");
+ check(edge_setup_regression.pixels()[2U*8U+2U]==0xFF4080BFU,
+       "row-hoisted edge setup preserves an interior pixel color");
  const std::array<float,3> farther_point{4.0F,4.0F,0.6F};
  const auto pixel_before_depth_reject=
        fragment_primitives.pixels()[4U*8U+4U];
