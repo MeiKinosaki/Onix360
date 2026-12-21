@@ -1336,12 +1336,13 @@ public:
     }
     [[nodiscard]] bool render_last_draw() noexcept {
         if (!blend_state_supported_ || !vertex_layout_valid_ ||
-            physical_read_ == nullptr) return false;
+            physical_read_ == nullptr ||
+            !XenosVertexPipeline::valid(vertex_layout_)) return false;
         const auto decode_vertex=[&](std::uint32_t index,
                                     GuestVertex& guest,
                                     ClipVertex& clip) noexcept {
-            if(!XenosVertexPipeline::fetch(vertex_layout_,index,physical_read_,
-                    physical_read_context_,guest)) return false;
+            if(!XenosVertexPipeline::fetch_validated(vertex_layout_,index,
+                    physical_read_,physical_read_context_,guest)) return false;
             if(vertex_program_enabled_||vertex_control_flow_enabled_){
                 auto state=vertex_state_;
                 state.registers[vertex_position_input_]=guest.position;
@@ -1370,7 +1371,8 @@ public:
                 guest.has_color=true;
                 guest.has_texcoord=true;
             }
-            return XenosVertexPipeline::transform(vertex_layout_,guest,clip);
+            return XenosVertexPipeline::transform_validated(
+                vertex_layout_,guest,clip);
         };
 
         // Resolve every unique vertex before touching the framebuffer. This
