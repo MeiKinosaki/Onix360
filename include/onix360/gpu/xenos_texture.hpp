@@ -126,6 +126,39 @@ public:
         return true;
     }
 
+    // Configure a single-level Xenos tiled block-compressed texture.
+    // Coordinates passed to the address function are 4x4 compression blocks,
+    // not pixels; storage_pitch_blocks is the hardware-aligned block pitch.
+    [[nodiscard]] bool configure_xenos_tiled_compressed(
+        Format format, std::uint32_t address, std::uint32_t width,
+        std::uint32_t height, std::uint32_t storage_pitch_blocks,
+        ReadDword reader, void* context) noexcept {
+        const std::uint32_t block_bytes =
+            format==Format::DXT1 ? 8U :
+            ((format==Format::DXT3||format==Format::DXT5) ? 16U : 0U);
+        if(block_bytes==0U||reader==nullptr||width==0U||height==0U||
+           width>8192U||height>8192U||storage_pitch_blocks==0U||
+           (storage_pitch_blocks&31U)!=0U||
+           storage_pitch_blocks>16384U||
+           (storage_pitch_blocks < ((width+3U)/4U)))
+            return false;
+        const std::uint64_t storage_rows_blocks=
+            (static_cast<std::uint64_t>((height+3U)/4U)+31U)&
+                ~std::uint64_t{31U};
+        const std::uint64_t extent=
+            static_cast<std::uint64_t>(storage_pitch_blocks)*
+            storage_rows_blocks*block_bytes;
+        if(storage_rows_blocks>16384U||
+           static_cast<std::uint64_t>(address)+extent>0x100000000ULL)
+            return false;
+        format_=format;
+        levels_[0]=Level{address,width,height,
+            storage_pitch_blocks*block_bytes};
+        level_count_=1U;reader_=reader;context_=context;
+        tiled_morton_=false;tiled_xenos_=true;configured_=true;
+        return true;
+    }
+
     // Configure a single-level native Xenos 2D tiled texture. The storage
     // pitch and height are rounded to the hardware 32x32-block footprint.
     [[nodiscard]] bool configure_xenos_tiled(Format format,
@@ -255,9 +288,17 @@ private:
     }
     [[nodiscard]] bool read_dxt1_pixel(const Level& level,std::uint32_t x,
         std::uint32_t y,std::array<float,4>& out) const noexcept {
-        const std::uint64_t block_address=static_cast<std::uint64_t>(level.address)+
-            static_cast<std::uint64_t>(y/4U)*level.pitch+
-            static_cast<std::uint64_t>(x/4U)*8U;
+        std::uint64_t block_address{};
+        if(tiled_xenos_){
+            std::uint64_t offset{};
+            if(!xenos_tiled_offset_2d(x/4U,y/4U,level.pitch/8U,8U,offset))
+                return false;
+            block_address=static_cast<std::uint64_t>(level.address)+offset;
+        }else{
+            block_address=static_cast<std::uint64_t>(level.address)+
+                static_cast<std::uint64_t>(y/4U)*level.pitch+
+                static_cast<std::uint64_t>(x/4U)*8U;
+        }
         std::array<std::uint8_t,8> block{};
         for(std::uint32_t i=0;i<8U;++i){
             const auto current=block_address+i;
@@ -300,9 +341,17 @@ private:
     }
     [[nodiscard]] bool read_dxt35_pixel(const Level& level,std::uint32_t x,
         std::uint32_t y,std::array<float,4>& out) const noexcept {
-        const std::uint64_t block_address=static_cast<std::uint64_t>(level.address)+
-            static_cast<std::uint64_t>(y/4U)*level.pitch+
-            static_cast<std::uint64_t>(x/4U)*16U;
+        std::uint64_t block_address{};
+        if(tiled_xenos_){
+            std::uint64_t offset{};
+            if(!xenos_tiled_offset_2d(x/4U,y/4U,level.pitch/16U,16U,offset))
+                return false;
+            block_address=static_cast<std::uint64_t>(level.address)+offset;
+        }else{
+            block_address=static_cast<std::uint64_t>(level.address)+
+                static_cast<std::uint64_t>(y/4U)*level.pitch+
+                static_cast<std::uint64_t>(x/4U)*16U;
+        }
         std::array<std::uint8_t,16> block{};
         for(std::uint32_t i=0;i<16U;++i){
             const auto current=block_address+i;
