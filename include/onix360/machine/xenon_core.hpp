@@ -359,6 +359,10 @@ struct XenonCore {
                         static_cast<std::uint32_t>(bytes[3]);
                 return true;
             }, &ram);
+        gpu.set_interrupt_request(
+            +[](void* opaque) noexcept {
+                static_cast<XenonCore*>(opaque)->state.request_external_interrupt();
+            }, this);
     }
 
     [[nodiscard]] bool process_gpu_ring_buffer(
