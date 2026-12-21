@@ -1295,7 +1295,15 @@ public:
                 kDrawScratchBudgetBytes / sizeof(std::uint32_t))
                 return false;
             referenced_indices.assign(source_indices->begin(), source_indices->end());
-            std::sort(referenced_indices.begin(), referenced_indices.end());
+            // Indexed submissions commonly arrive already ordered (for
+            // example, sequential vertex streams). Preserve that order while
+            // avoiding an O(n log n) sort when it is already monotonic.
+            // The unique pass is still required because repeated indices are
+            // legal and must be decoded only once.
+            if (!std::is_sorted(referenced_indices.begin(),
+                                referenced_indices.end())) {
+                std::sort(referenced_indices.begin(), referenced_indices.end());
+            }
             referenced_indices.erase(
                 std::unique(referenced_indices.begin(), referenced_indices.end()),
                 referenced_indices.end());
