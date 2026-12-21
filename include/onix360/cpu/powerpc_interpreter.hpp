@@ -7,7 +7,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <limits>
@@ -2731,34 +2730,6 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
 }
 
  
-// Execute a bounded batch of guest instructions without allocating temporary
-// storage. The batch stops at the first fault, unsupported instruction, or
-// asynchronous interrupt so the machine scheduler can regain control promptly.
-struct InstructionBatchResult {
-    std::size_t instructions_executed{};
-    StepResult stop_reason{StepResult::Executed};
-    bool budget_exhausted{};
-};
-
-[[nodiscard]] inline InstructionBatchResult execute_instruction_budget(
-    XenonThreadState& state, const MemoryAccess& bus,
-    std::size_t instruction_budget) noexcept {
-    InstructionBatchResult result{};
-    if (instruction_budget == 0U) {
-        result.budget_exhausted = true;
-        return result;
-    }
-    while (result.instructions_executed < instruction_budget) {
-        const auto step = fetch_and_execute_with_exception_delivery(state, bus);
-        if (step != StepResult::Executed) {
-            result.stop_reason = step;
-            return result;
-        }
-        ++result.instructions_executed;
-    }
-    result.budget_exhausted = true;
-    return result;
-}
 
 
 } // namespace onix360::cpu
