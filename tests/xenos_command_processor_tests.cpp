@@ -207,20 +207,6 @@ int main() {
     // covered here using public Yamato field definitions and driver patterns;
     // this is not yet hardware validation of Xenos event-source generation.
     XenosCommandProcessor irq_register_gpu;
-    const auto irq_register_roundtrip = [&](std::uint16_t index,
-                                             std::uint32_t value) {
-        const auto address = XenosCommandProcessor::mmio_base +
-            static_cast<std::uint32_t>(index) * 4U;
-        const std::array<std::uint8_t, 4> bytes{
-            static_cast<std::uint8_t>(value >> 24U),
-            static_cast<std::uint8_t>(value >> 16U),
-            static_cast<std::uint8_t>(value >> 8U),
-            static_cast<std::uint8_t>(value)};
-        std::array<std::uint8_t, 4> readback{};
-        return irq_register_gpu.write_mmio(address, bytes) &&
-               irq_register_gpu.read_mmio(address, readback) &&
-               readback == bytes;
-    };
     const auto irq_read_register = [&](std::uint16_t index) {
         const auto address = XenosCommandProcessor::mmio_base +
             static_cast<std::uint32_t>(index) * 4U;
@@ -259,8 +245,15 @@ int main() {
     check(irq_write_register(XenosCommandProcessor::cp_int_ack_index,
                              XenosCommandProcessor::cp_int_rb_bit) &&
           irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U &&
-          !irq_register_gpu.interrupt_pending(),
-          "CP_INT_ACK clears selected status and drops the cleared interrupt latch");
+          irq_register_gpu.interrupt_pending(),
+          "CP_INT_ACK clears GPU source status without clearing Xenon's external IRQ latch");
+    XenosCommandProcessor irq_mask_late_gpu;
+    check(irq_mask_late_gpu.raise_cp_interrupt(
+              XenosCommandProcessor::cp_int_ib1_bit) &&
+          !irq_mask_late_gpu.interrupt_pending() &&
+          irq_read_register(XenosCommandProcessor::cp_int_status_index) ==
+              XenosCommandProcessor::cp_int_status_index * 0U,
+          "masked CP source remains recorded without requesting an IRQ");
 
     const auto irq_partial_write_preserves_lanes =
         [&](std::uint16_t index, std::uint32_t initial,
@@ -301,7 +294,7 @@ int main() {
                   static_cast<std::uint32_t>(XenosCommandProcessor::cp_int_ack_index) * 4U,
               rb_ack_byte) &&
           irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U,
-          "CP_INT_ACK partial-byte write acknowledges the selected source");
+          "CP_INT_ACK partial-byte write acknowledges the selected GPU source");
 
     struct PhysicalWriteProbe {
         std::uint32_t writes{0U};
