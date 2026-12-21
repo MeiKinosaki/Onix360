@@ -2290,11 +2290,16 @@ public:
         // until every source DWORD has been read successfully.
         auto& values = alu_constant_scratch_;
         try { values.resize(count); }
-        catch (...) { values.clear(); return false; }
+        catch (...) {
+            values.clear();
+            (void)trim_idle_scratch(values, 64U * 1024U);
+            return false;
+        }
         for (std::uint32_t i = 0; i < count; ++i) {
             const auto address = source + i * 4U;
             if (!physical_read_(physical_read_context_, address, values[i])) {
                 values.clear();
+                (void)trim_idle_scratch(values, 64U * 1024U);
                 return false;
             }
         }
@@ -2302,9 +2307,11 @@ public:
             if (!write_register(static_cast<std::uint16_t>(destination + i),
                                 values[i])) {
                 values.clear();
+                (void)trim_idle_scratch(values, 64U * 1024U);
                 return false;
             }
         values.clear();
+        (void)trim_idle_scratch(values, 64U * 1024U);
         return true;
     }
 
