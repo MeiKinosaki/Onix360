@@ -602,5 +602,19 @@ int main() {
           wait_reads == 1U,
           "WAIT_REG_MEM propagates guest memory read faults");
 
+    // Oversized primary command streams must be rejected before decoding.
+    std::vector<std::uint32_t> oversized_stream(
+        XenosCommandProcessor::maximum_command_stream_dwords + 1U, 0x80000000U);
+    XenosCommandProcessor bounded_stream_gpu;
+    check(!bounded_stream_gpu.execute_stream(oversized_stream),
+          "rejects primary PM4 stream above the 4 MiB input budget");
+    const auto unused_memory_reader = [](void*, std::uint64_t,
+                                         std::uint32_t&) { return false; };
+    check(!bounded_stream_gpu.execute_stream_with_memory(
+              oversized_stream, unused_memory_reader),
+          "rejects memory-aware PM4 stream above the 4 MiB input budget");
+    check(bounded_stream_gpu.execute_stream(std::span<const std::uint32_t>{}),
+          "accepts an empty bounded PM4 stream");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
