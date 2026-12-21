@@ -248,6 +248,10 @@ int main() {
           irq_register_gpu.interrupt_pending(),
           "CP_INT_ACK clears GPU source status without clearing Xenon's external IRQ latch");
     XenosCommandProcessor irq_multi_source_gpu;
+    const auto multi_status_address = XenosCommandProcessor::mmio_base +
+        static_cast<std::uint32_t>(
+            XenosCommandProcessor::cp_int_status_index) * 4U;
+    std::array<std::uint8_t, 4> multi_status_bytes{};
     check(irq_multi_source_gpu.write_register(
               XenosCommandProcessor::cp_int_cntl_index,
               XenosCommandProcessor::cp_int_rb_bit |
@@ -259,8 +263,8 @@ int main() {
               XenosCommandProcessor::cp_int_ack_index,
               XenosCommandProcessor::cp_int_rb_bit) &&
           irq_multi_source_gpu.read_mmio(
-              late_status_address, late_status_bytes) &&
-          late_status_bytes[0] == 0x40U &&
+              multi_status_address, multi_status_bytes) &&
+          multi_status_bytes[0] == 0x40U &&
           irq_multi_source_gpu.interrupt_pending(),
           "CP_INT_ACK clears only selected source when multiple CP causes are pending");
     XenosCommandProcessor irq_mask_late_gpu;
