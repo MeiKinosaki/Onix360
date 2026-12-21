@@ -136,6 +136,28 @@ int main() {
           !timeout_race_scheduler.current_id(),
           "cancelled timeout cannot spuriously wake a subsequently blocked thread");
 
+    // Object/event wakeups use the caller-supplied NT status and must
+    // cancel the timeout only after the thread is safely queued as Ready.
+    kernel::KernelThreadScheduler object_wake_scheduler(1U);
+    cpu::XenonThreadState object_wake_context{}, object_wake_live{};
+    object_wake_context.reset(0x6100U);
+    const auto object_wake_thread =
+        object_wake_scheduler.adopt_current(object_wake_context);
+    check(object_wake_thread &&
+          object_wake_scheduler.block_current_until(object_wake_live, 20U),
+          "blocks a thread for an object wait with a timeout");
+    check(object_wake_scheduler.wake_timed_or_blocked(
+              *object_wake_thread, 0x00000000U) &&
+          object_wake_scheduler.find(*object_wake_thread)->status ==
+              kernel::ThreadStatus::Ready &&
+          object_wake_scheduler.find(*object_wake_thread)->context.gpr[3] == 0U &&
+          !object_wake_scheduler.next_timer_deadline(),
+          "successful object wake publishes status and removes its stale timer");
+    check(object_wake_scheduler.schedule(object_wake_live) &&
+          object_wake_scheduler.current_id() == object_wake_thread &&
+          object_wake_live.gpr[3] == 0U,
+          "scheduled object-woken thread observes the success status");
+
     // Failed ExCreateThread publication must be able to remove a child
     // before it is dispatched, without disturbing the running parent.
     kernel::KernelThreadScheduler rollback_scheduler(2);
