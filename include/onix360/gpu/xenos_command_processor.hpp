@@ -619,6 +619,23 @@ public:
                         blend_state_supported_, alu_constant_written_,
                         bool_constant_written_};
     }
+    [[nodiscard]] bool capture_snapshot(Snapshot& destination) const noexcept {
+        if (!framebuffer_.capture_snapshot(destination.framebuffer)) return false;
+        try {
+            destination.registers = registers_;
+            destination.last_draw = last_draw_;
+        } catch (...) {
+            return false;
+        }
+        destination.wait_pending = wait_pending_;
+        destination.vertex_layout = vertex_layout_;
+        destination.vertex_layout_valid = vertex_layout_valid_;
+        destination.draw_count = draw_count_;
+        destination.blend_state_supported = blend_state_supported_;
+        destination.alu_constant_written = alu_constant_written_;
+        destination.bool_constant_written = bool_constant_written_;
+        return true;
+    }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
             snapshot.last_draw.indices.size() > 65535U ||
@@ -632,8 +649,7 @@ public:
             (snapshot.last_draw.triangles_available &&
              (snapshot.last_draw.triangle_indices.size() % 3U) != 0U))
             return false;
-        XenosFramebuffer validated_framebuffer;
-        if (!validated_framebuffer.restore_snapshot(snapshot.framebuffer))
+        if (!XenosFramebuffer::valid_snapshot(snapshot.framebuffer))
             return false;
         if (snapshot.vertex_layout_valid &&
             !XenosVertexPipeline::valid(snapshot.vertex_layout))
