@@ -719,3 +719,25 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   actual memory use. The counters still exclude allocator overhead, object
   padding and total process resident memory. Compilation, test execution, CI,
   benchmarks and gameplay remain unverified.
+
+
+### Bounded retention for idle PM4 staging buffers
+
+- Added a reusable `trim_idle_scratch` helper that releases vector capacity only
+  when the buffer is logically empty and its retained element storage exceeds
+  the caller's byte ceiling. A nonempty buffer is never modified.
+- PM4 shader-image staging is now cleared after translation completes and keeps
+  at most 256 KiB of idle vector capacity. Failed guest reads and failed staging
+  resizes also clear and apply the same retention policy.
+- PM4 ALU-constant DMA staging keeps at most 64 KiB of idle capacity after
+  success, source-read failure, destination-write failure, or resize failure.
+  The transactional register update behavior is unchanged.
+- Added direct helper tests for capacity below/at the byte threshold, capacity
+  above the threshold, and a nonempty buffer whose capacity exceeds the limit.
+- Installed shader programs and shader-translation scratch buffers are not
+  passed to this trimming policy: active program storage must remain live, and
+  translation scratch lifetime spans several early-return paths that require a
+  separate lifecycle audit before safe eviction can be added.
+- These are source-level changes. Compilation, test execution, CI, RSS/peak
+  memory measurements, and gameplay remain unverified. The limits apply only
+  to the two idle staging vectors above, not to total process memory.
