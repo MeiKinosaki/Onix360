@@ -243,14 +243,18 @@ int main() {
         (3U << 30U) | (1U << 16U) |
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x4000U, 4U};
+    const auto nested_retry_before_usage = nested_retry_processor.memory_usage();
     check(!nested_retry_processor.execute_stream(nested_retry_submission) &&
           nested_retry_memory.reads == 5U,
           "nested child read fault rejects submission after staging parent");
     const auto nested_retry_failed_usage =
         nested_retry_processor.memory_usage();
     check(nested_retry_failed_usage.used_bytes ==
-              nested_retry_processor.memory_usage().used_bytes,
-          "nested read failure leaves staging logical sizes cleared");
+              nested_retry_before_usage.used_bytes &&
+          nested_retry_failed_usage.reserved_bytes >=
+              nested_retry_before_usage.reserved_bytes +
+                  2U * sizeof(std::uint32_t),
+          "nested read failure clears logical staging sizes and retains both buffers");
     check(nested_retry_processor.execute_stream(nested_retry_submission) &&
           nested_retry_memory.reads == 10U,
           "nested indirect submission succeeds after transient child read fault");
