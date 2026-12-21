@@ -677,3 +677,18 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   No new test was added specifically to count object moves, and no runtime
   speedup or allocation reduction is claimed without measurement.
   Compilation, test execution and CI remain unverified.
+
+### Single-pass ordered-index detection and adjacent duplicate compaction
+
+- Replaced the separate sortedness scan and duplicate-removal pass with one
+  forward pass that detects inversions while compacting adjacent duplicate
+  indices in place.
+- Already ordered input now completes index preparation in that pass. For
+  unordered input, only the compacted prefix is sorted, followed by a final
+  unique pass to remove duplicates that were separated in the original list.
+- The source draw indices remain untouched; the scratch list still becomes
+  sorted and unique before vertex preparation, preserving binary-search lookup
+  and the primitive's original index order during rasterization.
+- No additional scratch buffer or hash table is introduced. This changes CPU
+  work, not the existing 4 MiB logical draw budget. Compilation, execution,
+  benchmarks, CI and gameplay remain unverified.
