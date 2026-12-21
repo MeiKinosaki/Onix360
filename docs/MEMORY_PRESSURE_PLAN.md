@@ -111,3 +111,20 @@ for the latest commit (no pull-request workflow run was returned for it).
 No measured reduction in memory interruptions, peak memory, stalls or crashes
 is claimed. Next steps are to run the memory and GPU tests, add allocation/failure
 instrumentation, and then apply bounded budgets to shader/texture caches.
+
+
+## Bounded Xenos draw preparation
+
+- The Xenos command processor now applies a 4 MiB per-draw logical scratch
+  budget before preparing unique vertices. It rejects an oversized source
+  index list before copying it, then checks the combined index and decoded
+  vertex payload before reserving the prepared-vertex array.
+- This is a safety bound on requested working-set payload, not a measurement
+  of allocator capacity or total process RAM. It does not cap persistent
+  draw-submission vectors, shader programs, texture bindings, or framebuffer
+  storage; those require separate budgets.
+- Oversized draws fail closed before vertex decoding and framebuffer
+  rasterization. The existing scratch vectors are cleared and reused for
+  subsequent draws; no global scratch storage is introduced.
+- Build, test execution, and low-memory stress measurements remain pending
+  until CI or a local test run provides evidence.
