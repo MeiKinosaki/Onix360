@@ -36,6 +36,33 @@ struct Pm4PacketView {
     std::uint16_t register_index2{}; // Xenos Type-1 second register index.
 };
 
+// Sort and deduplicate guest vertex indices in place. Returns whether the
+// original sequence was already nondecreasing; this lets ordered draws avoid
+// a sort while preserving one canonical lookup order for all draws.
+[[nodiscard]] inline bool prepare_sorted_unique_vertex_indices(
+    std::vector<std::uint32_t>& indices) noexcept {
+    bool indices_are_sorted = true;
+    std::size_t unique_prefix_size = 0U;
+    for (std::size_t read = 0U; read < indices.size(); ++read) {
+        const auto index = indices[read];
+        if (read != 0U && index < indices[read - 1U])
+            indices_are_sorted = false;
+        if (unique_prefix_size == 0U ||
+            indices[unique_prefix_size - 1U] != index) {
+            indices[unique_prefix_size++] = index;
+        }
+    }
+    if (indices_are_sorted) {
+        indices.resize(unique_prefix_size);
+    } else {
+        auto unique_end = indices.begin() +
+            static_cast<std::ptrdiff_t>(unique_prefix_size);
+        std::sort(indices.begin(), unique_end);
+        indices.erase(std::unique(indices.begin(), unique_end), indices.end());
+    }
+    return indices_are_sorted;
+}
+
 class XenosCommandProcessor {
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
@@ -1296,31 +1323,9 @@ public:
                 kDrawScratchBudgetBytes / sizeof(std::uint32_t))
                 return false;
             referenced_indices.assign(source_indices->begin(), source_indices->end());
-            // Detect monotonic order and compact adjacent duplicates in one
-            // pass. Ordered submissions are ready after this pass; unordered
-            // submissions sort only the compacted prefix, then remove any
-            // duplicates that were not adjacent in the original sequence.
-            bool indices_are_sorted = true;
-            std::size_t unique_prefix_size = 0U;
-            for (std::size_t read = 0U; read < referenced_indices.size(); ++read) {
-                const auto index = referenced_indices[read];
-                if (read != 0U && index < referenced_indices[read - 1U])
-                    indices_are_sorted = false;
-                if (unique_prefix_size == 0U ||
-                    referenced_indices[unique_prefix_size - 1U] != index) {
-                    referenced_indices[unique_prefix_size++] = index;
-                }
-            }
-            if (indices_are_sorted) {
-                referenced_indices.resize(unique_prefix_size);
-            } else {
-                auto unique_end = referenced_indices.begin() +
-                    static_cast<std::ptrdiff_t>(unique_prefix_size);
-                std::sort(referenced_indices.begin(), unique_end);
-                referenced_indices.erase(
-                    std::unique(referenced_indices.begin(), unique_end),
-                    referenced_indices.end());
-            }
+            // Canonicalize the reusable lookup list without changing the
+            // primitive's source index order.
+            (void)prepare_sorted_unique_vertex_indices(referenced_indices);
             const auto index_bytes = referenced_indices.size() * sizeof(std::uint32_t);
             const auto remaining_bytes = kDrawScratchBudgetBytes - index_bytes;
             if (referenced_indices.size() >
