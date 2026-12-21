@@ -42,34 +42,34 @@ int main() {
         !gpu.write_register(base+2U, 1U | (1U << 13U)) ||
         !gpu.write_register(base+3U, 0U) ||
         !gpu.write_register(base+4U, 0U) ||
-        !gpu.write_register(base+5U, 1U << 9U)) return EXIT_FAILURE;
+        !gpu.write_register(base+5U, 1U << 9U)) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Native TextureFetch opcode=1, fetch-constant index=3, 2D dimension=1.
     const std::array<std::uint32_t,3> native_fetch{
         1U | (fetch_constant << 20U),
         (1U << 12U) | (1U << 14U), 1U << 14U};
-    if (!gpu.load_native_fetch_program(native_fetch)) return EXIT_FAILURE;
+    if (!gpu.load_native_fetch_program(native_fetch)) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
     XenosTexture::Sampler sampler{};
     sampler.min_filter = XenosTexture::Filter::Nearest;
     sampler.mag_filter = XenosTexture::Filter::Nearest;
     if (!gpu.bind_native_texture_fetch(0U, 2U, sampler,
-            &GuestMemory::read, &memory)) return EXIT_FAILURE;
+            &GuestMemory::read, &memory)) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     std::array<float,4> sampled{};
     if (!gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled) ||
         !near(sampled[0],1.0F) || !near(sampled[1],0.0F) ||
         !near(sampled[2],0.0F) || !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
     if (!gpu.sample_bound_texture(2U, 0.75F, 0.75F, 0.0F, sampled) ||
         !near(sampled[0],1.0F) || !near(sampled[1],1.0F) ||
         !near(sampled[2],1.0F) || !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
     // Native fetch instruction requested linear min/mag filtering even
     // though the fallback sampler passed by the caller was nearest.
     if (!gpu.sample_bound_texture(2U, 0.5F, 0.5F, 0.0F, sampled) ||
         !near(sampled[0],0.5F) || !near(sampled[1],0.5F) ||
         !near(sampled[2],0.5F) || !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // A 32-texel pitch for RGBA8 is only 128 bytes and violates the
     // Xenos 256-byte linear-row requirement. Reject it and preserve binding.
@@ -77,12 +77,12 @@ int main() {
         gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory) ||
         !gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled))
-        return EXIT_FAILURE;
-    if (!gpu.write_register(base, 2U | (2U << 22U))) return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
+    if (!gpu.write_register(base, 2U | (2U << 22U))) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Endian mode 2 reverses each fetched DWORD before texel lane decoding.
     if (!gpu.write_register(base+1U, 6U | (2U << 6U) | (1U << 12U)))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
     memory.words[0] = 0x11223344U;
     if (!gpu.bind_native_texture_fetch(0U, 3U, sampler,
             &GuestMemory::read, &memory) ||
@@ -91,7 +91,7 @@ int main() {
         !near(sampled[1],0x33/255.0F) ||
         !near(sampled[2],0x22/255.0F) ||
         !near(sampled[3],0x11/255.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Separate mip allocation: base image is page 1, mip chain page 2.
     // Use a 4x4 base image so two mip levels expose the exact subresource
@@ -116,7 +116,7 @@ int main() {
         !near(sampled[1],0xBB/255.0F) ||
         !near(sampled[2],0xCC/255.0F) ||
         !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
     // NPOT base dimensions (6x4): sampling levels must be 3x2 then
     // 1x1, while the separately allocated mip storage retains the padded
     // 32x32 block footprint. The selected center texel in mip 1 is (1,1).
@@ -138,7 +138,7 @@ int main() {
         !near(sampled[1],0xCD/255.0F) ||
         !near(sampled[2],0xEF/255.0F) ||
         !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // A nonzero mip address equal to the base address uses an aliased
     // Xenos allocation mode that this separate-allocation path does not
@@ -151,14 +151,14 @@ int main() {
         !near(sampled[0],0x12/255.0F) ||
         !near(sampled[1],0x34/255.0F) ||
         !near(sampled[2],0x56/255.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Restore a single-level descriptor before malformed-layout checks.
     if (!gpu.write_register(base+2U, 1U | (1U << 13U)) ||
         !gpu.write_register(base+4U, 0U) ||
         !gpu.write_register(base+5U, 1U << 9U) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
-            &GuestMemory::read, &memory)) return EXIT_FAILURE;
+            &GuestMemory::read, &memory)) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Native linear BC1/DXT1 fetch constant: format 18, 4x4 texture.
     // One 8-byte block contains red/green RGB565 endpoints and selectors 0/1.
@@ -178,7 +178,7 @@ int main() {
         !gpu.sample_bound_texture(2U, 0.375F, 0.125F, 0.0F, sampled) ||
         !near(sampled[0],0.0F) || !near(sampled[1],1.0F) ||
         !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Native linear BC3/DXT3 fetch constant: format 19, 4x4 texture,
     // 256-byte row pitch. The 16-byte block contains opaque alpha and
@@ -201,7 +201,7 @@ int main() {
         !gpu.sample_bound_texture(2U, 0.375F, 0.125F, 0.0F, sampled) ||
         !near(sampled[0],0.0F) || !near(sampled[1],1.0F) ||
         !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Native linear BC3/DXT5 fetch constant: verify the alpha endpoint
     // indices are preserved through descriptor binding and shader sampling.
@@ -216,7 +216,7 @@ int main() {
         !near(sampled[0],1.0F) || !near(sampled[3],1.0F) ||
         !gpu.sample_bound_texture(2U, 0.375F, 0.125F, 0.0F, sampled) ||
         !near(sampled[1],1.0F) || !near(sampled[3],0.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Native tiled BC1/BC2/BC3 descriptors use fetch pitch in 32-texel
     // units. Convert it to 32 compressed blocks (4 descriptor pitch units)
@@ -237,7 +237,7 @@ int main() {
         !near(sampled[0],1.0F) || !near(sampled[1],0.0F) ||
         !gpu.sample_bound_texture(2U, 0.25390625F, 0.125F, 0.0F, sampled) ||
         !near(sampled[0],1.0F) || !near(sampled[1],0.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // BC2 and BC3 use 16-byte blocks; the same tiled block coordinate
     // therefore resolves to +64 bytes for block x=8.
@@ -262,29 +262,29 @@ int main() {
         !gpu.sample_bound_texture(2U, 0.25390625F, 0.125F, 0.0F, sampled) ||
         !near(sampled[0],1.0F) || !near(sampled[1],0.0F) ||
         !near(sampled[3],1.0F))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Tiled BC mip chains remain unsupported and must fail closed.
     if (!gpu.write_register(base+4U, 1U << 6U) ||
         gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory))
-        return EXIT_FAILURE;
-    if (!gpu.write_register(base+4U, 0U)) return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
+    if (!gpu.write_register(base+4U, 0U)) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Unsupported tiled descriptors with an insufficient block pitch are
     // rejected without corrupting the previously configured texture binding.
     if (!gpu.write_register(base, 2U | (2U << 22U) | (1U << 31U)) ||
         gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     // Unsupported tiled descriptors must be rejected without corrupting the
     // already configured binding in another shader slot.
     if (!gpu.write_register(base, 2U | (1U << 22U) | (1U << 31U)) ||
         gpu.bind_native_texture_fetch(0U, 2U, sampler,
-            &GuestMemory::read, &memory)) return EXIT_FAILURE;
+            &GuestMemory::read, &memory)) do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
     if (!gpu.sample_bound_texture(2U, 0.25F, 0.25F, 0.0F, sampled))
-        return EXIT_FAILURE;
+        do { std::cerr << "FAIL at line " << __LINE__ << '\\n'; return EXIT_FAILURE; } while (false);
 
     std::cout << "Native Xenos texture fetch binding integration passed.\n";
     return EXIT_SUCCESS;
