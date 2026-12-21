@@ -294,3 +294,15 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   allocations. A host-memory pressure alert remains pending until an actual
   resource owner/cache exists and can report owned capacity.
 - Build, tests, CI and runtime measurements remain unverified.
+
+
+### Bounded control-flow IR reservation
+
+- Native control-flow translation now caps its initial reusable IR-vector
+  reservation at 65,536 flow instructions, matching the existing maximum
+  accepted flow-program size. Large but valid decoded control streams no
+  longer trigger an initial reservation proportional to eight times every
+  decoded control record.
+- This bounds the initial capacity request for these translation paths; it
+  does not by itself cap all subsequent vector growth or prove lower runtime
+  memory use. Build, tests, CI and allocation measurements remain pending.
