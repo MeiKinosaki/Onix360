@@ -567,6 +567,19 @@ int main() {
               std::vector<std::uint32_t>{1U, 2U, 3U},
           "decodes DRAW_INDX visualization token and indexed payload");
 
+    // The command processor alternates the active and staging submissions.
+    // After the first repeated-size warm-up, another identical draw must not
+    // increase the combined retained vector capacity.
+    check(indexed_gpu.execute_stream(draw_indx, read_index_memory),
+          "reuses DRAW_INDX staging submission on repeated draw");
+    const auto warmed_draw_usage = indexed_gpu.memory_usage();
+    check(indexed_gpu.execute_stream(draw_indx, read_index_memory) &&
+          indexed_gpu.memory_usage().reserved_bytes ==
+              warmed_draw_usage.reserved_bytes &&
+          indexed_gpu.last_draw().indices ==
+              std::vector<std::uint32_t>{1U, 2U, 3U},
+          "repeated DRAW_INDX retains staging capacity and index semantics");
+
     auto indexed_snapshot = indexed_gpu.capture_snapshot();
     XenosCommandProcessor indexed_restored;
     check(indexed_restored.restore_snapshot(indexed_snapshot) &&
