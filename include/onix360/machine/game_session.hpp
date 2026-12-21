@@ -95,12 +95,12 @@ public:
     }
 
     [[nodiscard]] StartResult start_xex_bytes(
-        const std::vector<std::uint8_t>& bytes,
+        std::vector<std::uint8_t> bytes,
         const std::filesystem::path& source_label = {}) {
         xex::FullXexImage image{};
         StartResult result{};
         result.load_error = xex::XexImageLoader::read_complete_bytes(
-            bytes, image, &result.diagnostics);
+            std::move(bytes), image, &result.diagnostics);
         if (result.load_error != xex::LoadError::None) {
             stop();
             status_ = Status::LoadFailed;
@@ -255,7 +255,7 @@ public:
             result.load_error = xex::LoadError::HeaderReadFailure;
             return result;
         }
-        return start_xex_bytes(bytes, path);
+        return start_xex_bytes(std::move(bytes), path);
     }
 
     // Launch either an extracted GOD tree or the native Xbox 360 layout:
@@ -313,7 +313,7 @@ public:
             result.status = status_;
             return result;
         }
-        result = start_xex_bytes(executable, package_header);
+        result = start_xex_bytes(std::move(executable), package_header);
         if (!result) return result;
 
         // Mount the complete title tree before the frontend can dispatch the
