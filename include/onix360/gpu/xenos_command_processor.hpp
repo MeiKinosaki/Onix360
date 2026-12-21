@@ -383,12 +383,18 @@ public:
             return false;
         }
         const auto& flow=vertex_flow_translation_scratch_;
-        std::vector<XenosShaderProgram::Instruction> alu;
-        std::vector<bool> translated_slots;
+        // Retain the sparse ALU table and its decoded-slot marks on the
+        // command processor. The previous implementation allocated two local
+        // vectors per shader load and another temporary vector for every
+        // referenced ALU slot.
+        auto& alu=vertex_alu_translation_scratch_;
+        auto& translated_slots=vertex_alu_translated_slots_scratch_;
         try {
             alu.resize(slot_count);
-            translated_slots.resize(slot_count,false);
+            translated_slots.assign(slot_count,0U);
         } catch (...) {
+            alu.clear();
+            translated_slots.clear();
             return false;
         }
         for(const auto& operation:flow){
@@ -396,14 +402,19 @@ public:
                 continue;
             const auto index=static_cast<std::size_t>(operation.alu_index);
             if(index>=slot_count)return false;
-            if(translated_slots[index])continue;
-            std::vector<XenosShaderProgram::Instruction> decoded;
+            if(translated_slots[index]!=0U)continue;
             const auto slot=shader_dwords.subspan(index*3U,3U);
-            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(slot,decoded)||
-               decoded.size()!=1U)
+            try {
+                if(!XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
+                    slot,native_alu_translation_scratch_)||
+                   native_alu_translation_scratch_.size()!=1U)
+                    return false;
+            } catch (...) {
+                native_alu_translation_scratch_.clear();
                 return false;
-            alu[index]=decoded[0];
-            translated_slots[index]=true;
+            }
+            alu[index]=native_alu_translation_scratch_[0];
+            translated_slots[index]=1U;
         }
         return set_vertex_control_flow_program(flow,alu,initial_state);
     }
@@ -2303,6 +2314,8 @@ private:
     std::vector<XenosNativeControlFlow> native_control_translation_scratch_{};
     std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_translation_scratch_{};
     std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_translation_scratch_{};
+    std::vector<XenosShaderProgram::Instruction> vertex_alu_translation_scratch_{};
+    std::vector<std::uint8_t> vertex_alu_translated_slots_scratch_{};
     std::vector<XenosShaderProgram::Instruction> fragment_instruction_translation_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_decode_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
