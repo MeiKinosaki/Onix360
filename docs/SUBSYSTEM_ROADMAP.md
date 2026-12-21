@@ -83,6 +83,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   substitui testes de integração. Build e execução da suíte permanecem sem
   confirmação.
 
+### GPU Xenos / MMU — submissão do stream primário
+
+- Adicionado teste de integração para confirmar que o buffer PM4 primário
+  submetido pela CPU é lido pelo endereço virtual do convidado através da MMU.
+- O teste também cobre rejeição quando a página permite escrita, mas não leitura.
+- Os callbacks de DMA usados por indirect buffers e pelo ring buffer continuam
+  sendo endereços físicos de dispositivo; não devem receber tradução da MMU da
+  CPU automaticamente. Essa distinção evita tratar endereços físicos de DMA como
+  endereços efetivos PowerPC.
+- Testes foram adicionados, mas a execução e o build ainda não estão confirmados.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
