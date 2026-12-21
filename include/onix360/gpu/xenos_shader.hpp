@@ -33,6 +33,7 @@ public:
         std::array<std::uint8_t,4> swizzle_c{0,1,2,3};
         bool negate_a{false}, negate_b{false}, saturate{false};
         std::uint8_t write_mask{0x0F};
+        bool export_color{false}, export_depth{false};
         // Optional co-issued scalar ALU operation. Operand register/component
         // resolution is explicit in the IR; native decoding must populate it
         // only for operand forms it has fully resolved.
@@ -459,6 +460,18 @@ public:
             }
             for(float value:result)if(!std::isfinite(value))return false;
             if(ins.saturate)for(float& value:result)value=std::clamp(value,0.0F,1.0F);
+            if(ins.export_color){
+                auto exported=state.exported_color;
+                for(unsigned component=0;component<4U;++component)
+                    if((ins.write_mask&(1U<<component))!=0U)
+                        exported[component]=result[component];
+                state.exported_color=exported;
+                state.has_color_export=true;
+            }
+            if(ins.export_depth&&(ins.write_mask&1U)!=0U){
+                state.exported_depth=result[0];
+                state.has_depth_export=true;
+            }
             if(ins.has_scalar_alu){
                 auto scalar_destination=state.registers[ins.scalar_destination];
                 if(!XenosScalarAlu::execute(
