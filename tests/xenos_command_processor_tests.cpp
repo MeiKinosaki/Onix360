@@ -266,6 +266,62 @@ int main() {
               nested_retry_failed_usage.used_bytes,
           "nested retry reuses retained staging without stale logical contents");
 
+    // The implementation allows eight indirect recursion levels (0..7)
+    // and rejects a ninth before attempting to fetch that level.
+    struct IndirectDepthMemory {
+        std::array<std::array<std::uint32_t, 3>, 9> levels{};
+        std::uint32_t reads{0U};
+        std::size_t level_count{0U};
+    };
+    const auto make_indirect_depth_memory = [](std::size_t levels) {
+        IndirectDepthMemory memory{};
+        memory.level_count = levels;
+        for (std::size_t i = 0U; i < levels; ++i) {
+            if (i + 1U < levels) {
+                memory.levels[i][0] = (3U << 30U) | (1U << 16U) |
+                    (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
+                memory.levels[i][1] = 0x4000U +
+                    static_cast<std::uint32_t>(i + 1U) * 0x100U;
+                memory.levels[i][2] = 1U;
+            } else {
+                memory.levels[i][0] = 0x80000000U;
+            }
+        }
+        return memory;
+    };
+    const auto read_indirect_depth = [](void* context, std::uint32_t address,
+                                        std::uint32_t& value) noexcept {
+        auto* memory = static_cast<IndirectDepthMemory*>(context);
+        if (address < 0x4000U) return false;
+        const auto offset = address - 0x4000U;
+        const auto level = static_cast<std::size_t>(offset / 0x100U);
+        const auto word = static_cast<std::size_t>((offset % 0x100U) / 4U);
+        if ((address & 3U) != 0U || level >= memory->level_count ||
+            word >= (level + 1U == memory->level_count ? 1U : 3U))
+            return false;
+        ++memory->reads;
+        value = memory->levels[level][word];
+        return true;
+    };
+    auto eight_level_memory = make_indirect_depth_memory(8U);
+    XenosCommandProcessor eight_level_processor;
+    eight_level_processor.set_physical_read(read_indirect_depth,
+                                             &eight_level_memory);
+    const std::array<std::uint32_t, 3> depth_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x4000U, 3U};
+    check(eight_level_processor.execute_stream(depth_submission) &&
+          eight_level_memory.reads == 22U,
+          "accepts the maximum eight nested indirect-buffer levels");
+    auto nine_level_memory = make_indirect_depth_memory(9U);
+    XenosCommandProcessor nine_level_processor;
+    nine_level_processor.set_physical_read(read_indirect_depth,
+                                            &nine_level_memory);
+    check(!nine_level_processor.execute_stream(depth_submission) &&
+          nine_level_memory.reads == 24U,
+          "rejects a ninth indirect-buffer level before reading it");
+
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
