@@ -47,6 +47,19 @@ struct GuestControllerInput {
 };
 
 struct XenonCore {
+    struct PerformanceCounters {
+        std::uint64_t step_calls{};
+        std::uint64_t guest_data_reads{};
+        std::uint64_t guest_data_writes{};
+        std::uint64_t guest_instruction_fetches{};
+        std::uint64_t mmu_translation_requests{};
+    };
+    PerformanceCounters performance_counters{};
+
+    void reset_performance_counters() noexcept {
+        performance_counters = {};
+    }
+
     cpu::XenonThreadState state{};
     // Last guest instruction/fault telemetry for retail-title boot diagnosis.
     std::uint64_t last_instruction_pc{0};
@@ -589,6 +602,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        ++core.performance_counters.guest_data_reads;
         if (xenos_mmio_access(core, guest_address, output)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
@@ -597,6 +611,7 @@ struct XenonCore {
         if (!core.mmu_enabled && !core.hashed_mmu_enabled)
             return ram.read(guest_address, output, memory::Access::Read) ==
                 memory::MemoryResult::Ok;
+        ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
             core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
         const auto callbacks = bus.callbacks();
@@ -609,6 +624,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        ++core.performance_counters.guest_data_writes;
         if (xenos_mmio_write(core, guest_address, input)) {
             constexpr std::uint64_t write_pointer_address =
                 static_cast<std::uint64_t>(gpu::XenosCommandProcessor::mmio_base) +
@@ -623,6 +639,7 @@ struct XenonCore {
             return ram.write(alias_address, input) == memory::MemoryResult::Ok;
         if (!core.mmu_enabled && !core.hashed_mmu_enabled)
             return ram.write(guest_address, input) == memory::MemoryResult::Ok;
+        ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
             core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
         const auto callbacks = bus.callbacks();
@@ -635,6 +652,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        ++core.performance_counters.guest_instruction_fetches;
         if (xenos_mmio_access(core, guest_address, output)) return true;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address)
@@ -643,6 +661,7 @@ struct XenonCore {
         if (!core.mmu_enabled && !core.hashed_mmu_enabled)
             return ram.read(guest_address, output, memory::Access::Execute) ==
                 memory::MemoryResult::Ok;
+        ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
             core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
         const auto callbacks = bus.callbacks();
@@ -743,6 +762,7 @@ struct XenonCore {
     }
 
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
+        ++performance_counters.step_calls;
         if (execution_paused) return RunResult::Paused;
         // A guest WAIT_REG_MEM must be polled while the CPU continues running:
         // the condition may be changed by ordinary guest stores, not only by
