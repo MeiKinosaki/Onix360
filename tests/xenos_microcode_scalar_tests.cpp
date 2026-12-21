@@ -136,6 +136,23 @@ int main() {
               reusable_control.size()<=prior_control_size,
           "reusable control-flow decoder reports malformed opcodes");
 
+    const std::array<std::uint32_t,3> native_pixel_exec_end{
+        0U,static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)<<12U,0U
+    };
+    std::vector<XenosNativeControlFlow> reusable_pixel_control;
+    std::vector<XenosShaderProgram::FlowInstruction> reusable_pixel_flow;
+    check(XenosMicrocodeFetchDecoder::translate_pixel_control_flow_reusing(
+              native_pixel_exec_end,2U,reusable_pixel_control,reusable_pixel_flow)&&
+              reusable_pixel_control.size()==2U&&reusable_pixel_flow.size()==2U,
+          "translates pixel control flow using caller-owned scratch buffers");
+    const auto* retained_pixel_control=reusable_pixel_control.data();
+    const auto* retained_pixel_flow=reusable_pixel_flow.data();
+    check(XenosMicrocodeFetchDecoder::translate_pixel_control_flow_reusing(
+              native_pixel_exec_end,2U,reusable_pixel_control,reusable_pixel_flow)&&
+              reusable_pixel_control.data()==retained_pixel_control&&
+              reusable_pixel_flow.data()==retained_pixel_flow,
+          "repeated pixel control-flow translation retains both vector buffers");
+
     auto unsupported_slot=coissued_slot;
     unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
         (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
