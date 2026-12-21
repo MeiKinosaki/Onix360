@@ -146,7 +146,16 @@ public:
     [[nodiscard]] static bool fetch(const Layout& layout, std::uint32_t index,
                                     ReadDword reader, void* context,
                                     GuestVertex& output) noexcept {
-        if (!valid(layout) || reader == nullptr) return false;
+        if (!valid(layout)) return false;
+        return fetch_validated(layout,index,reader,context,output);
+    }
+
+    // Caller must validate the immutable layout before processing a batch.
+    // Keeps per-vertex fetch work free of repeated whole-layout validation.
+    [[nodiscard]] static bool fetch_validated(
+        const Layout& layout,std::uint32_t index,ReadDword reader,
+        void* context,GuestVertex& output) noexcept {
+        if (reader == nullptr) return false;
         GuestVertex vertex{};
         for (std::size_t i = 0; i < layout.element_count; ++i) {
             const auto& element = layout.elements[i];
@@ -178,7 +187,15 @@ public:
     [[nodiscard]] static bool transform(const Layout& layout,
                                         const GuestVertex& input,
                                         ClipVertex& output) noexcept {
-        if (!valid(layout) || !input.has_position) return false;
+        if (!valid(layout)) return false;
+        return transform_validated(layout,input,output);
+    }
+
+    // Caller must validate the immutable layout before processing a batch.
+    [[nodiscard]] static bool transform_validated(
+        const Layout& layout,const GuestVertex& input,
+        ClipVertex& output) noexcept {
+        if (!input.has_position) return false;
         const auto& p = input.position;
         ClipVertex result{};
         result.x = layout.position_matrix[0]*p[0] + layout.position_matrix[1]*p[1] +
