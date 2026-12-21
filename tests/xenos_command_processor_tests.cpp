@@ -1063,8 +1063,14 @@ int main() {
     const std::array<std::uint32_t,3> native_vertex_fetch{
         (1U << 19U), (57U << 16U), 3U
     };
+    const auto fetch_memory_before = automatic_fetch_gpu.memory_usage();
     check(automatic_fetch_gpu.load_native_fetch_program(native_vertex_fetch),
           "decodes native Xenos VFETCH instruction");
+    const auto fetch_memory_after = automatic_fetch_gpu.memory_usage();
+    check(automatic_fetch_gpu.native_fetch_program().size() == 1U &&
+          fetch_memory_after.used_bytes == fetch_memory_before.used_bytes +
+              sizeof(XenosDecodedFetch),
+          "retains the installed fetch program but clears decoded fetch scratch");
     const std::array<std::uint32_t,2> vertex_fetch_constant{
         (0x400U << 2U) | 3U, (9U << 2U)
     };
