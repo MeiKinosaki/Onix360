@@ -99,6 +99,16 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A malformed 64-bit PC must not alias a valid 32-bit import thunk
+    // through narrowing conversion, nor execute the registered service.
+    cpu::XenonThreadState rejected_pc_state{};
+    rejected_pc_state.gpr[3] = 0x1234U;
+    if (runtime.dispatch_import_thunk(0x1'82000120ULL, rejected_pc_state) ||
+        rejected_pc_state.gpr[3] != 0x1234U) {
+        std::cerr << "Out-of-range import thunk PC aliased a valid kernel export\\n";
+        return EXIT_FAILURE;
+    }
+
     constexpr std::uint64_t caller_return_address = 0x82000200U;
     core.state.reset(0x82000100U);
     core.state.lr = caller_return_address;
