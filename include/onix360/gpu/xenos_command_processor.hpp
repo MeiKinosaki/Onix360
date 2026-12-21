@@ -153,10 +153,9 @@ public:
         if(control_flow_slots==0U||control_flow_slots>=slot_count)return false;
         const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
         try {
-            if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream_reusing(
-                control_dwords,native_control_translation_scratch_))return false;
-            if(!XenosMicrocodeFetchDecoder::translate_pixel_control_flow(
-                control_dwords,slot_count,fragment_flow_translation_scratch_))return false;
+            if(!XenosMicrocodeFetchDecoder::translate_pixel_control_flow_reusing(
+                control_dwords,slot_count,native_control_translation_scratch_,
+                fragment_flow_translation_scratch_))return false;
             fragment_instruction_translation_scratch_.assign(
                 slot_count,XenosShaderProgram::Instruction{});
         } catch (...) {
