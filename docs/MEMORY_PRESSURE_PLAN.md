@@ -419,3 +419,21 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This is a narrow failure-path hardening change; no runtime allocation or
   memory-pressure improvement is claimed until measured. Build and tests
   remain pending.
+
+
+### Aggregate retained PM4 indirect-buffer capacity
+
+- Added a global retained-capacity ceiling of 1,048,576 DWORDs (4 MiB) across
+  all eight recursion-level staging vectors. This is distinct from the
+  existing per-submission aggregate read limit: one bounds retained host
+  staging capacity, the other bounds guest DWORD traffic for a submission.
+- Before a level grows, stale deeper-level buffers are evicted if needed.
+  Active ancestor buffers are preserved; if their retained capacity plus the
+  requested level cannot fit, the new indirect buffer is rejected safely.
+- The current level reserves only when its existing capacity is insufficient.
+  The aggregate capacity is checked after reserve; an implementation-specific
+  over-allocation that exceeds the ceiling is discarded and the submission
+  fails closed.
+- Added a regression assertion for the aggregate retained DWORD ceiling.
+  Compilation, execution, CI and memory-pressure measurements remain
+  unverified; this is a source-level bound, not a measured RSS limit.
