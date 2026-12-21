@@ -104,6 +104,7 @@ public:
         Access access = Access::Read) const noexcept {
         const auto check = validate(address, output.size(), access);
         if (check != MemoryResult::Ok) return check;
+        if (output.empty()) return MemoryResult::Ok;
         std::copy_n(bytes_.begin() + static_cast<std::size_t>(address),
                     output.size(), output.begin());
         return MemoryResult::Ok;
@@ -113,6 +114,7 @@ public:
         std::uint64_t address, std::span<const std::uint8_t> input) noexcept {
         const auto check = validate(address, input.size(), Access::Write);
         if (check != MemoryResult::Ok) return check;
+        if (input.empty()) return MemoryResult::Ok;
         std::copy(input.begin(), input.end(),
                   bytes_.begin() + static_cast<std::size_t>(address));
         return MemoryResult::Ok;
