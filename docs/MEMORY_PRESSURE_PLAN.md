@@ -212,3 +212,20 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   These are code-level allocation-reuse checks, not runtime allocation or
   performance measurements. Build, test execution, and CI remain unverified.
 
+### Reusable vertex and pixel control-flow translation
+
+- Added reusable translation entry points for pixel EXEC scheduling and
+  vertex predicate/EXEC scheduling. Both decode into caller-owned native
+  control-flow storage and emit flow IR into caller-owned output storage.
+- The native pixel-shader loader now uses the reusable translator directly,
+  avoiding a separate duplicate decode before flow translation.
+- The complete native vertex-shader loader now retains its decoded control
+  records and translated flow IR across reloads; its predicate translator
+  also reuses both vectors rather than allocating local native/IR vectors.
+- Added repeated-call tests that check stable backing storage for both native
+  control-flow records and translated flow instructions.
+- These checks establish capacity reuse for the tested inputs only. They do
+  not establish lower peak memory, lower allocation counts for every input,
+  runtime speedups, or compatibility with commercial games. Build, test
+  execution, and CI remain unverified.
+
