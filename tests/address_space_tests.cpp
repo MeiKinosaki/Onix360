@@ -123,5 +123,17 @@ int main() {
        !owned.has_page_mapping(0x30000000ULL) &&
        !owned.has_page_mapping(0x30001000ULL),
        "exact unmap removes only verified owned pages");
+ // BAT permissions are a three-bit mask; zero is a valid PAGE_NOACCESS mapping.
+ AddressSpace no_access_bat;
+ check(no_access_bat.map_bat(0,0x100000ULL,0x200000ULL,
+       AddressSpace::minimum_bat_size,0U)==MemoryResult::Ok,
+       "allows a no-access BAT mapping");
+ const auto no_access_snapshot=no_access_bat.capture_snapshot();
+ AddressSpace no_access_restored;
+ check(no_access_restored.restore_snapshot(no_access_snapshot),
+       "restores a valid no-access BAT snapshot");
+ check(no_access_restored.translate(0x100000ULL,Access::Read,ram).result==
+       MemoryResult::PermissionDenied,
+       "preserves no-access BAT permissions after snapshot restore");
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
