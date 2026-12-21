@@ -172,9 +172,9 @@ int main() {
  check(cached.restore_snapshot(replacement_snapshot) &&
        cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
        "snapshot restore invalidates cached page translations");
- check(cached.map_bat(0U,0x1000U,0xA000U,AddressSpace::minimum_bat_size,3U)==
+ check(cached.map_bat(0U,0x00000U,0xA0000U,AddressSpace::minimum_bat_size,3U)==
            MemoryResult::Ok &&
-       cached.translate(0x1234U,Access::Read,ram).physical_address==0xA234U,
+       cached.translate(0x1234U,Access::Read,ram).physical_address==0xA1234U,
        "BAT mapping takes precedence over a warmed software page-cache entry");
  cached.unmap_bat(0U);
  check(cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
