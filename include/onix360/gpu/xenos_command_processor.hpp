@@ -48,6 +48,9 @@ public:
         std::size_t used_bytes{};
         std::size_t reserved_bytes{};
         std::size_t buffer_count{};
+        // Guest texture footprint is tracked separately from host allocations.
+        std::uint64_t guest_texture_bytes{};
+        std::size_t configured_texture_count{};
         [[nodiscard]] std::size_t retained_slack_bytes() const noexcept {
             return reserved_bytes >= used_bytes ? reserved_bytes - used_bytes : 0U;
         }
@@ -91,6 +94,13 @@ public:
         saturating_add(usage.used_bytes, framebuffer_usage.used_bytes);
         saturating_add(usage.reserved_bytes, framebuffer_usage.reserved_bytes);
         usage.buffer_count += framebuffer_usage.buffer_count;
+        for (const auto& texture : texture_bindings_) {
+            const auto bytes = texture.guest_storage_bytes();
+            usage.guest_texture_bytes =
+                bytes > UINT64_MAX - usage.guest_texture_bytes
+                    ? UINT64_MAX : usage.guest_texture_bytes + bytes;
+            if (texture.configured()) ++usage.configured_texture_count;
+        }
         return usage;
     }
     void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
