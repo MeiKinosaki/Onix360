@@ -85,6 +85,41 @@ int main() {
               4U * sizeof(std::uint32_t) + 4U * sizeof(float) &&
           framebuffer_memory_usage.buffer_count >= 23U,
           "includes framebuffer color and depth buffers in GPU memory accounting");
+    XenosCommandProcessor fragment_reuse_processor;
+    using FragmentFlow = XenosShaderProgram::FlowInstruction;
+    using FragmentInstruction = XenosShaderProgram::Instruction;
+    std::vector<FragmentFlow> reusable_fragment_flow(1U);
+    reusable_fragment_flow[0].opcode=XenosShaderProgram::FlowOpcode::End;
+    std::vector<FragmentInstruction> reusable_fragment_alu(1U);
+    reusable_fragment_alu[0].opcode=XenosShaderProgram::Opcode::Mov;
+    const auto* incoming_fragment_flow=reusable_fragment_flow.data();
+    const auto* incoming_fragment_alu=reusable_fragment_alu.data();
+    check(fragment_reuse_processor.install_fragment_control_flow_program_reusing(
+              reusable_fragment_flow,reusable_fragment_alu,
+              XenosShaderProgram::State{})&&
+          reusable_fragment_flow.empty()&&reusable_fragment_alu.empty()&&
+          fragment_reuse_processor.memory_usage().used_bytes>=
+              0x8000U*sizeof(std::uint32_t),
+          "installs completed fragment buffers by ownership transfer");
+    reusable_fragment_flow.resize(1U);
+    reusable_fragment_alu.resize(1U);
+    const auto* second_fragment_flow=reusable_fragment_flow.data();
+    const auto* second_fragment_alu=reusable_fragment_alu.data();
+    check(fragment_reuse_processor.install_fragment_control_flow_program_reusing(
+              reusable_fragment_flow,reusable_fragment_alu,
+              XenosShaderProgram::State{})&&
+          reusable_fragment_flow.data()==second_fragment_flow&&
+          reusable_fragment_alu.data()==second_fragment_alu,
+          "repeated fragment installation recycles the previous active buffers");
+    const auto invalid_fragment_flow_size=reusable_fragment_flow.size();
+    reusable_fragment_flow.clear();
+    check(!fragment_reuse_processor.install_fragment_control_flow_program_reusing(
+              reusable_fragment_flow,reusable_fragment_alu,
+              XenosShaderProgram::State{})&&
+          reusable_fragment_alu.size()==1U,
+          "failed fragment installation leaves active program storage untouched");
+    reusable_fragment_flow.resize(invalid_fragment_flow_size);
+
     XenosCommandProcessor texture_memory_processor;
     const auto read_texture_memory = [](void*, std::uint32_t,
                                         std::uint32_t& value) noexcept {
