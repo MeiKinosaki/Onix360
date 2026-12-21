@@ -595,3 +595,18 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This exercises inactive-buffer eviction with a large deterministic request;
   it does not simulate allocator failure or system-wide memory exhaustion.
   Compilation, execution, and CI remain unverified.
+
+### Avoid repeated guest-vertex copies during rasterization
+
+- The prepared-vertex lookup now returns a pointer to the sorted reusable
+  prepared record instead of copying both its guest-space and clip-space
+  structures for every primitive index.
+- Triangle assembly copies only the clip-space values required by clipping;
+  line and point paths read the prepared clip-space record by const reference.
+  Vertex fetch, shader execution, transform, index order, clipping and raster
+  operations remain unchanged.
+- This removes redundant structure copies for shared and repeated indices.
+  It does not reduce the number of unique vertex fetches or shader executions,
+  and no runtime speedup or memory reduction is claimed without measurement.
+  Existing automatic native-VFETCH regression coverage remains in place;
+  compilation, test execution and CI are unverified.
