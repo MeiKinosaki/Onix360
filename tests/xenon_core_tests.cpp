@@ -572,6 +572,28 @@ int main() {
           integrated_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
           "GPU command buffer clears and presents framebuffer");
 
+    // CPU-submitted primary command buffers are guest virtual accesses and
+    // must pass through the active MMU before the GPU parses their DWORDs.
+    machine::XenonCore translated_gpu_core;
+    check(translated_gpu_core.map_guest_page(0x9000U, 0x800U,
+              static_cast<std::uint8_t>(memory::Access::Read)) ==
+              memory::MemoryResult::Ok,
+          "map virtual primary GPU command buffer to physical backing");
+    check(data_ram.write(0x800U, gpu_bytes) == memory::MemoryResult::Ok &&
+          translated_gpu_core.execute_gpu_command_buffer(
+              data_ram, 0x9000U, gpu_words.size()),
+          "primary GPU command submission reads through guest MMU translation");
+    check(translated_gpu_core.gpu.framebuffer().front_buffer().size() == 16U &&
+          translated_gpu_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
+          "translated primary command buffer reaches Xenos packet execution");
+    machine::XenonCore denied_gpu_core;
+    check(denied_gpu_core.map_guest_page(0x9000U, 0x800U,
+              static_cast<std::uint8_t>(memory::Access::Write)) ==
+              memory::MemoryResult::Ok &&
+          !denied_gpu_core.execute_gpu_command_buffer(
+              data_ram, 0x9000U, gpu_words.size()),
+          "primary GPU command submission respects guest MMU read permissions");
+
     std::cerr << "CHECKPOINT 13\n";
     // CPU machine owns the audio producer queue; device output remains explicit.
     check(integrated_core.submit_audio_pcm16({321, -321, 123, -123}) &&
