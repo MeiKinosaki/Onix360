@@ -1,7 +1,8 @@
 # Onix360 platform-porting matrix
 
 This document tracks ports of the **Xbox 360 emulator itself**. It does not add
-other console emulators to Onix360.
+other console emulators to Onix360. The PlayStation 2 is not a target for this
+project.
 
 ## Status policy
 
@@ -32,7 +33,6 @@ A successful compile is not evidence of game compatibility.
 | Android | ARM64 / NDK | Planned; requires Android lifecycle, input, audio, storage and graphics integration |
 | iOS / iPadOS | ARM64 / Apple toolchain | Planned; requires Apple platform integration and signing/distribution workflow |
 | PlayStation 3 | Cell / PPU, RSX, PS3 homebrew SDK | Experimental research target only; no port claimed |
-| PlayStation 2 | Emotion Engine / MIPS, GS, PS2 homebrew SDK | Experimental research target only; no port claimed |
 
 ## Shared-core boundaries
 
@@ -68,16 +68,6 @@ to the Xbox 360 Xenon and Xenos. Translating guest CPU and GPU workloads on the
 PS3 is a major performance and compatibility challenge. A booting homebrew
 binary would not imply that commercial Xbox 360 games run.
 
-### PlayStation 2
-
-The port would need a separate MIPS/Emotion Engine build, GS rendering path,
-PS2 controller and memory-card/storage integration, and substantial reductions
-or redesigns for memory use, threading and graphics resources. The PS2 is far
-below the Xbox 360 in CPU, memory and GPU capabilities. This target is therefore
-a research/experimental port; playable Xbox 360 games must not be promised.
-The first meaningful milestone is a minimal PS2 homebrew executable that
-demonstrates the shared code can be adapted and built, not a game-running claim.
-
 ## Immediate engineering sequence
 
 1. Audit and remove direct host-API dependencies from shared emulator code.
@@ -87,7 +77,7 @@ demonstrates the shared code can be adapted and built, not a game-running claim.
 4. Add independent CI cross-compilation jobs only when the required toolchains
    and dependencies are available.
 5. Bring up ARM64 desktop targets before mobile and console targets.
-6. Treat Android/iOS and each console as separate platform ports with their own
+6. Treat Android/iOS and the PS3 as separate platform ports with their own
    tests, artifacts and release status.
 
 ## Current verified scope
