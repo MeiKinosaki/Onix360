@@ -153,6 +153,18 @@ int main() {
     check(hashed_core.step(hashed_ram) == machine::RunResult::Executed &&
           hashed_core.state.gpr[3] == 42 && hashed_core.state.pc == guest_ea + 4U,
           "XenonCore fetch and execute uses segment VSID and HTAB PTE");
+
+    const auto hashed_access_counters = hashed_core.performance_counters;
+    check(hashed_access_counters.step_calls == 1U &&
+          hashed_access_counters.guest_instruction_fetches == 1U &&
+          hashed_access_counters.mmu_translation_requests == 1U &&
+          hashed_access_counters.guest_data_reads == 0U &&
+          hashed_access_counters.guest_data_writes == 0U,
+          "CPU counters distinguish instruction fetches from MMU translation requests");
+    hashed_core.reset_performance_counters();
+    check(hashed_core.performance_counters.step_calls == 0U &&
+          hashed_core.performance_counters.mmu_translation_requests == 0U,
+          "CPU performance counters reset without allocating storage");
     const auto hashed_pte = hashed_core.hashed_page_table.lookup(
         guest_vsid, guest_ea, hashed_ram);
     std::array<std::uint8_t,4> hashed_pte1{};
