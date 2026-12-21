@@ -771,7 +771,8 @@ public:
             : aligned_pitch_texels*XenosTexture::bytes_per_pixel(format);
         // Xenos linear texture rows require 256-byte alignment. Preserve
         // the guest-authored stride rather than silently widening it.
-        if(pitch==0U||pitch>UINT32_MAX||(pitch&0xFFU)!=0U)return false;
+        if(pitch==0U||pitch>UINT32_MAX||
+           (!descriptor.tiled&&(pitch&0xFFU)!=0U))return false;
         // Build off to the side so a malformed descriptor cannot leave a
         // half-configured binding or overwrite a previously working texture.
         if(descriptor.endian>3U)return false;
@@ -782,13 +783,6 @@ public:
             reader,memory_context,descriptor.endian};
         XenosTexture candidate;
         if(descriptor.tiled){
-            // The current Xenos macro-tile address helper is texel-based;
-            // compressed block tiling has different address rules. Reject
-            // BC formats here until their block-tiled layout is implemented.
-            if(block_compressed){
-                texture_read_contexts_[shader_slot]=previous_context;
-                return false;
-            }
             // Native macro-tiled 2D is supported for a single base level.
             // Tiled mip chains and packed tails have separate address rules
             // and remain fail-closed until their subresource offsets are wired.
@@ -796,12 +790,20 @@ public:
                 texture_read_contexts_[shader_slot]=previous_context;
                 return false;
             }
-            const std::uint32_t storage_pitch=descriptor.pitch_blocks*32U;
-            if(!candidate.configure_xenos_tiled(format,
-                static_cast<std::uint32_t>(descriptor.byte_address()),
-                descriptor.width,descriptor.height,storage_pitch,
-                &XenosCommandProcessor::read_texture_word_with_endian,
-                &texture_read_contexts_[shader_slot])){
+            const bool configured=block_compressed
+                ? candidate.configure_xenos_tiled_compressed(format,
+                    static_cast<std::uint32_t>(descriptor.byte_address()),
+                    descriptor.width,descriptor.height,
+                    descriptor.pitch_blocks*8U,
+                    &XenosCommandProcessor::read_texture_word_with_endian,
+                    &texture_read_contexts_[shader_slot])
+                : candidate.configure_xenos_tiled(format,
+                    static_cast<std::uint32_t>(descriptor.byte_address()),
+                    descriptor.width,descriptor.height,
+                    descriptor.pitch_blocks*32U,
+                    &XenosCommandProcessor::read_texture_word_with_endian,
+                    &texture_read_contexts_[shader_slot]);
+            if(!configured){
                 texture_read_contexts_[shader_slot]=previous_context;
                 return false;
             }
