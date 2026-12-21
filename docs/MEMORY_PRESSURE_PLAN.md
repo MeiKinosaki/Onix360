@@ -277,3 +277,20 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   and not a peak/high-water counter.
 - Test source has been updated, but compilation, test execution, CI, and
   runtime measurements remain unverified.
+
+
+### Xenos texture guest-footprint accounting
+
+- `XenosTexture::guest_storage_bytes()` reports the byte footprint addressed
+  by its configured mip levels, including the padded row footprint for native
+  Xenos tiled textures. Arithmetic saturates at the 64-bit maximum.
+- This value is explicitly a **guest-memory footprint**, not host RAM usage:
+  the current texture object keeps a fixed-size descriptor array and reads
+  texels through the guest-memory callback. It owns no decoded pixel vector or
+  texture cache to include in host allocation totals.
+- No texture-cache owner or decoded texture allocation was found in the
+  inspected command-processor path, so this change does not fabricate a host
+  texture-memory counter or add an alert that cannot be connected to real
+  allocations. A host-memory pressure alert remains pending until an actual
+  resource owner/cache exists and can report owned capacity.
+- Build, tests, CI and runtime measurements remain unverified.
