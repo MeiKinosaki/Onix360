@@ -2114,8 +2114,12 @@ public:
         catch (...) { shader.clear(); return false; }
         for(std::uint32_t i=0;i<size_dwords;++i){
             if(!read_dword(static_cast<std::uint64_t>(address)+
-                    static_cast<std::uint64_t>(i)*4U,shader[i]))
+                    static_cast<std::uint64_t>(i)*4U,shader[i])){
+                // Do not expose a partially staged shader as a logical
+                // pending image. Keep capacity for a later complete retry.
+                shader.clear();
                 return false;
+            }
         }
         const XenosShaderProgram::State initial_state{};
         return shader_type==0U
