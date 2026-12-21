@@ -841,3 +841,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Added regressions for trivial triangle/line accept and reject cases. These
   tests are committed but have not been executed. No benchmark, build, CI or
   gameplay validation has been recorded; performance impact remains unmeasured.
+
+### Reuse viewport transform across a draw
+
+- Added `ScreenTransform`, built once after draw-entry layout validation.
+  It stores viewport origin/extent as floats and the depth range, avoiding
+  repeated layout validation and repeated integer-to-float conversions for
+  every clipped triangle vertex, line endpoint and point.
+- The precomputed overload retains the original perspective divide and
+  screen-coordinate arithmetic order. The original layout-based `to_screen`
+  remains as a checked wrapper for other callers.
+- `render_last_draw()` now reuses one transform for all primitives in
+  that draw. Clipping, reciprocal-W values passed to rasterization, primitive
+  ordering and interpolation are unchanged.
+- Added an exact-equality regression between checked and precomputed viewport
+  conversion. The test is committed but not executed. No build, benchmark,
+  CI or gameplay validation is recorded; measured speedup is unknown.
