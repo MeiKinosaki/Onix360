@@ -1103,7 +1103,8 @@ public:
                         tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w,
                         &tri[0].texcoord,&tri[1].texcoord,&tri[2].texcoord,
                         (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
-                        (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr))
+                        (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr,
+                        (fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment_depth:nullptr))
                         return false;
                 }
             }
@@ -1128,7 +1129,8 @@ public:
                     1.0F/clipped_a.w,1.0F/clipped_b.w,
                     &clipped_a.texcoord,&clipped_b.texcoord,
                     (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
-                    (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr)) return false;
+                    (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr,
+                        (fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment_depth:nullptr)) return false;
             }
             return true;
         }
@@ -1144,7 +1146,8 @@ public:
                    !framebuffer_.draw_point_interpolated(
                        screen,clip.color,clip.texcoord,
                        (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
-                       (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr)) return false;
+                       (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr,
+                        (fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment_depth:nullptr)) return false;
             }
             return true;
         }
@@ -2169,6 +2172,22 @@ private:
     std::array<XenosTexture,16> texture_bindings_{};
     std::array<XenosTexture::ReadDword,16> texture_readers_{};
     std::array<void*,16> texture_contexts_{};
+    static bool shade_fragment_depth(void* context,
+        const std::array<float,4>& color,const std::array<float,4>& uv,
+        float depth,std::array<float,4>& output,float& output_depth) noexcept {
+        auto* self=static_cast<XenosCommandProcessor*>(context);
+        if(self==nullptr||!self->fragment_control_flow_enabled_)return false;
+        auto state=self->fragment_state_;
+        XenosShaderProgram::FragmentInput input{};
+        input.color=color;input.texcoord=uv;input.depth=depth;
+        XenosShaderProgram::FragmentOutput result{};
+        if(!XenosShaderProgram::execute_fragment_control_flow(
+            self->fragment_flow_program_,self->fragment_alu_program_,
+            input,state,result)||result.discard)return false;
+        output=result.color;
+        output_depth=result.depth;
+        return true;
+    }
     static bool shade_fragment(void* context,const std::array<float,4>& color,
         const std::array<float,4>& uv,float depth,
         std::array<float,4>& output) noexcept {
