@@ -229,3 +229,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   runtime speedups, or compatibility with commercial games. Build, test
   execution, and CI remain unverified.
 
+
+### Reusable vertex ALU table during native shader loading
+
+- The complete native vertex-shader loader now keeps its translated ALU table
+  and per-slot decoded marks in command-processor-owned vectors. Repeated
+  shader loads can reuse their retained capacity instead of creating local
+  vectors for the table and marks.
+- Each referenced 96-bit ALU slot is translated through the existing reusable
+  one-slot translator scratch; the former per-slot temporary instruction
+  vector is removed.
+- The active vertex program is still installed only after the complete load
+  succeeds. Scratch ownership remains per command processor and does not make
+  concurrent loads on one instance safe.
+- This is a source-level reduction in temporary vector creation. Allocation
+  counts, peak RAM, build, tests, CI, and runtime performance have not yet
+  been measured or validated.
