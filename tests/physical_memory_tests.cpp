@@ -67,16 +67,19 @@ int main() {
     PhysicalMemory::Snapshot reusable_snapshot;
     ram.capture_snapshot(reusable_snapshot);
     const auto* snapshot_storage = reusable_snapshot.bytes.data();
-    ram.raw_bytes()[0x101] = 0xBBU;
+    const std::array<std::uint8_t,1> snapshot_patch{0xBBU};
+    check(ram.write_backing(0x101U, snapshot_patch) == MemoryResult::Ok,
+          "tracked backing write prepares snapshot reuse test");
     ram.capture_snapshot(reusable_snapshot);
     check(reusable_snapshot.bytes.data() == snapshot_storage,
           "repeated snapshot capture reuses caller-owned byte storage");
     check(reusable_snapshot.bytes[0x101] == 0xBBU,
           "reused snapshot buffer receives the latest guest memory contents");
-    const auto generation_before_raw_mutation = ram.write_generation();
-    ram.raw_bytes()[0x100] = 0xAAU;
-    check(ram.write_generation() == generation_before_raw_mutation,
-          "mutable raw byte access explicitly bypasses tracked write generation");
+    const auto generation_before_backing_patch = ram.write_generation();
+    const std::array<std::uint8_t,1> tracked_patch{0xAAU};
+    check(ram.write_backing(0x100U, tracked_patch) == MemoryResult::Ok &&
+          ram.write_generation() == generation_before_backing_patch + 1U,
+          "privileged backing patch is included in tracked write generation");
     check(ram.set_page_permissions(PhysicalMemory::page_size,
           PhysicalMemory::page_size,
           static_cast<std::uint8_t>(Access::Read)) == MemoryResult::Ok,
