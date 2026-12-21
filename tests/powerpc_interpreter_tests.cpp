@@ -704,8 +704,9 @@ int main() {
           "FMR copies FRA using the full XO field");
 
     s.fpr[1] = std::bit_cast<std::uint64_t>(12.5);
+    s.fpr[31] = std::bit_cast<std::uint64_t>(-99.0); // FRA is reserved for FCTIW.
     const std::uint32_t fctiw = (63U << 26U) | (15U << 21U) |
-        (1U << 16U) | (14U << 1U);
+        (31U << 16U) | (1U << 11U) | (14U << 1U);
     s.fpscr = 0U;
     check(execute(s, fctiw) == StepResult::Executed &&
           s.fpr[15] == 0xFFF800000000000CULL,
@@ -719,8 +720,9 @@ int main() {
           s.fpr[15] == 0xFFF800000000000CULL,
           "FCTIW honors FPSCR round-toward-negative mode");
     s.fpr[1] = std::bit_cast<std::uint64_t>(-123.875);
+    s.fpr[31] = std::bit_cast<std::uint64_t>(99.0); // FRA must not be read.
     const std::uint32_t fctiwz = (63U << 26U) | (14U << 21U) |
-        (1U << 16U) | (15U << 1U);
+        (31U << 16U) | (1U << 11U) | (15U << 1U);
     check(execute(s, fctiwz) == StepResult::Executed,
           "FCTIWZ executes");
     check(s.fpr[14] == 0xFFF80000FFFFFF85ULL,
