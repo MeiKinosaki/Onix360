@@ -167,6 +167,46 @@ int main() {
     check(indirect_after_second.reserved_bytes ==
               indirect_after_first.reserved_bytes,
           "reuses indirect-buffer staging capacity on subsequent submissions");
+    // A parent indirect stream contains a child indirect call followed
+    // by another packet. The child uses a separate recursion-level buffer;
+    // the trailing parent packet proves the parent cursor/data survived it.
+    struct NestedIndirectMemory {
+        std::array<std::uint32_t, 4> parent{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x5000U, 1U, 0x80000000U};
+        std::uint32_t reads{0U};
+    } nested_indirect_memory{};
+    XenosCommandProcessor nested_indirect_processor;
+    const auto read_nested_indirect = [](void* context, std::uint32_t address,
+                                         std::uint32_t& value) noexcept {
+        auto* memory = static_cast<NestedIndirectMemory*>(context);
+        ++memory->reads;
+        if (address >= 0x4000U && address < 0x4010U) {
+            value = memory->parent[(address - 0x4000U) / 4U];
+            return true;
+        }
+        if (address == 0x5000U) {
+            value = 0x80000000U;
+            return true;
+        }
+        return false;
+    };
+    nested_indirect_processor.set_physical_read(
+        read_nested_indirect, &nested_indirect_memory);
+    const std::array<std::uint32_t, 3> nested_indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x4000U, 4U};
+    check(nested_indirect_processor.execute_stream(nested_indirect_submission) &&
+          nested_indirect_memory.reads == 5U,
+          "executes nested indirect buffers and resumes the parent stream afterward");
+    const auto nested_indirect_usage =
+        nested_indirect_processor.memory_usage();
+    check(nested_indirect_usage.reserved_bytes >=
+              nested_indirect_usage.used_bytes + 2U * sizeof(std::uint32_t),
+          "retains separate parent and child indirect staging allocations");
+
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
