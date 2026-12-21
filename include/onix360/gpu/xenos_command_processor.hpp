@@ -86,14 +86,12 @@ public:
         try {
             fragment_program_.assign(program.begin(),program.end());
         } catch (...) { return false; }
+        fragment_flow_program_.clear();
+        fragment_alu_program_.clear();
+        fragment_control_flow_enabled_=false;
         fragment_state_=initial_state;
         fragment_program_enabled_=true;
         return true;
-    }
-    void clear_fragment_program() noexcept {
-        fragment_program_.clear();
-        fragment_program_enabled_=false;
-        fragment_state_=XenosShaderProgram::State{};
     }
     // Installs the native pixel-stage control-flow and ALU tables.
     // Each fragment receives fresh flow stacks while sharing the immutable
