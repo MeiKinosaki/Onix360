@@ -749,22 +749,29 @@ public:
         case 6U: format=XenosTexture::Format::RGBA8;break;
         case 8U: case 9U: case 2U: format=XenosTexture::Format::R8;break;
         case 10U: format=XenosTexture::Format::RG8;break;
+        case 18U: format=XenosTexture::Format::DXT1;break;
+        case 19U: format=XenosTexture::Format::DXT3;break;
+        case 20U: format=XenosTexture::Format::DXT5;break;
         default:return false;
         }
-        const auto bytes_per_pixel=XenosTexture::bytes_per_pixel(format);
-        // Xenos dword_0.pitch is a base row pitch in texels divided by 32,
-        // not a byte count. Linear texture rows are laid out in 32-texel
-        // blocks; the supported formats here all have 1x1 texel blocks.
-        const std::uint64_t pitch_texels =
-            static_cast<std::uint64_t>(descriptor.pitch_blocks) * 32U;
-        const std::uint64_t aligned_pitch_texels =
-            (pitch_texels + 31U) & ~std::uint64_t{31U};
+        const bool block_compressed=format==XenosTexture::Format::DXT1||
+            format==XenosTexture::Format::DXT3||
+            format==XenosTexture::Format::DXT5;
+        // Fetch-constant pitch is measured in 32-texel blocks. BC formats
+        // store 4x4 texel blocks, so convert the texel pitch to compressed
+        // block rows before multiplying by bytes per block.
+        const std::uint64_t pitch_texels=
+            static_cast<std::uint64_t>(descriptor.pitch_blocks)*32U;
+        const std::uint64_t aligned_pitch_texels=
+            (pitch_texels+31U)&~std::uint64_t{31U};
         if(aligned_pitch_texels<descriptor.width)return false;
-        const std::uint64_t pitch=aligned_pitch_texels*bytes_per_pixel;
-        // Xenos linear texture block rows require 256-byte alignment. The
-        // guest pitch field is expected to have been authored accordingly;
-        // do not silently widen it because that changes guest row addressing.
-        if(pitch>UINT32_MAX||(pitch&0xFFU)!=0U)return false;
+        const std::uint64_t pitch=block_compressed
+            ? (aligned_pitch_texels/4U)*
+                (format==XenosTexture::Format::DXT1?8U:16U)
+            : aligned_pitch_texels*XenosTexture::bytes_per_pixel(format);
+        // Xenos linear texture rows require 256-byte alignment. Preserve
+        // the guest-authored stride rather than silently widening it.
+        if(pitch==0U||pitch>UINT32_MAX||(pitch&0xFFU)!=0U)return false;
         // Build off to the side so a malformed descriptor cannot leave a
         // half-configured binding or overwrite a previously working texture.
         if(descriptor.endian>3U)return false;
@@ -775,6 +782,13 @@ public:
             reader,memory_context,descriptor.endian};
         XenosTexture candidate;
         if(descriptor.tiled){
+            // The current Xenos macro-tile address helper is texel-based;
+            // compressed block tiling has different address rules. Reject
+            // BC formats here until their block-tiled layout is implemented.
+            if(block_compressed){
+                texture_read_contexts_[shader_slot]=previous_context;
+                return false;
+            }
             // Native macro-tiled 2D is supported for a single base level.
             // Tiled mip chains and packed tails have separate address rules
             // and remain fail-closed until their subresource offsets are wired.
@@ -813,6 +827,13 @@ public:
         // (mipmapped allocation with a lower LOD clamp) and is not implemented
         // by this separate-allocation path. Reject it instead of silently
         // exposing only the base level.
+        if(block_compressed&&descriptor.mip_max!=0U){
+            // BC mip subresources need format-specific block extents and
+            // allocation alignment. Keep the native binding fail-closed
+            // rather than interpreting compressed levels as texel rows.
+            texture_read_contexts_[shader_slot]=previous_context;
+            return false;
+        }
         if(descriptor.mip_max>0U && descriptor.mip_address!=0U &&
            descriptor.mip_address==descriptor.base_address) {
             texture_read_contexts_[shader_slot]=previous_context;
