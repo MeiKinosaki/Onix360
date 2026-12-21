@@ -51,6 +51,16 @@ static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElement
 static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::UNorm10_10_10_2) == 4U);
 static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElementFormat::SNorm10_10_10_2) == 4U);
 
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_rb_bit == 0x80000000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_ib1_bit == 0x40000000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_ib2_bit == 0x20000000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_ib_error_bit == 0x08000000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_protected_mode_error_bit == 0x02000000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_opcode_error_bit == 0x00800000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_t0_packet_in_ib_bit == 0x00400000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_software_bit == 0x00001000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_defined_bits == 0xEAE01000U);
+
 int main() {
     using namespace onix360::gpu;
     std::vector<std::uint32_t> small_idle_scratch;
