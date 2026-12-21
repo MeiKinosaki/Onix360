@@ -149,7 +149,10 @@ public:
         bool (*fragment)(void*,const std::array<float,4>&,
                          const std::array<float,4>&,float,
                          std::array<float,4>&) noexcept=nullptr,
-        void* fragment_context=nullptr) noexcept {
+        void* fragment_context=nullptr,
+        bool (*fragment_depth)(void*,const std::array<float,4>&,
+            const std::array<float,4>&,float,std::array<float,4>&,
+            float&) noexcept=nullptr) noexcept {
         if (pixels_.empty() || depth_buffer_.size() != pixels_.size())
             return false;
         const auto finite_vertex=[](const auto& v) noexcept {
@@ -224,8 +227,14 @@ public:
                     uv[k]=(w0*(*t0)[k]*iw0+w1*(*t1)[k]*iw1+
                            w2*(*t2)[k]*iw2)/reciprocal_w;
                 }
-                if(!fragment(fragment_context,interpolated_color,uv,depth,shaded))
-                    continue;
+                float output_depth=depth;
+                const bool fragment_ok=fragment_depth!=nullptr
+                    ? fragment_depth(fragment_context,interpolated_color,uv,
+                        depth,shaded,output_depth)
+                    : fragment(fragment_context,interpolated_color,uv,depth,shaded);
+                if(!fragment_ok)continue;
+                if(!std::isfinite(output_depth)||output_depth<0.0F||
+                   output_depth>1.0F)return false;
                 for(std::size_t k=0;k<4U;++k){
                     if(!std::isfinite(shaded[k]))return false;
                     shaded[k]=std::clamp(shaded[k],0.0F,1.0F);
@@ -247,7 +256,7 @@ public:
                         blend(src_blue,dst&255U);
                 }else pixels_[offset]=(src_alpha<<24U)|(src_red<<16U)|
                     (src_green<<8U)|src_blue;
-                depth_buffer_[offset]=depth;
+                depth_buffer_[offset]=output_depth;
                 continue;
             }
             const std::uint32_t src_alpha=channel(3);
@@ -282,7 +291,10 @@ public:
         bool (*fragment)(void*,const std::array<float,4>&,
                          const std::array<float,4>&,float,
                          std::array<float,4>&) noexcept=nullptr,
-        void* fragment_context=nullptr) noexcept {
+        void* fragment_context=nullptr,
+        bool (*fragment_depth)(void*,const std::array<float,4>&,
+            const std::array<float,4>&,float,std::array<float,4>&,
+            float&) noexcept=nullptr) noexcept {
         if (pixels_.empty() || !std::isfinite(p[0]) || !std::isfinite(p[1]) ||
             !std::isfinite(p[2]) || p[0] < 0.0F || p[1] < 0.0F ||
             p[0] >= static_cast<float>(width_) ||
@@ -296,7 +308,14 @@ public:
         if(fragment!=nullptr){
             // A false shader result means fragment discard; it must not write
             // color or depth. Shader-produced non-finite values are errors.
-            if(!fragment(fragment_context,color,texcoord,p[2],shaded))return true;
+            float output_depth=p[2];
+            const bool fragment_ok=fragment_depth!=nullptr
+                ? fragment_depth(fragment_context,color,texcoord,p[2],shaded,
+                    output_depth)
+                : fragment(fragment_context,color,texcoord,p[2],shaded);
+            if(!fragment_ok)return true;
+            if(!std::isfinite(output_depth)||output_depth<0.0F||
+               output_depth>1.0F)return false;
             for(float& component:shaded){
                 if(!std::isfinite(component))return false;
                 component=std::clamp(component,0.0F,1.0F);
@@ -323,7 +342,8 @@ public:
                 blend(r,(dst>>16U)&255U)<<16U |
                 blend(g,(dst>>8U)&255U)<<8U | blend(b,dst&255U);
         }else pixels_[offset]=(a<<24U)|(r<<16U)|(g<<8U)|b;
-        depth_buffer_[offset]=p[2];
+        depth_buffer_[offset]=fragment!=nullptr&&fragment_depth==nullptr
+            ?p[2]:output_depth;
         return true;
     }
 
@@ -337,7 +357,10 @@ public:
         bool (*fragment)(void*,const std::array<float,4>&,
                          const std::array<float,4>&,float,
                          std::array<float,4>&) noexcept=nullptr,
-        void* fragment_context=nullptr) noexcept {
+        void* fragment_context=nullptr,
+        bool (*fragment_depth)(void*,const std::array<float,4>&,
+            const std::array<float,4>&,float,std::array<float,4>&,
+            float&) noexcept=nullptr) noexcept {
         if (pixels_.empty() || !std::isfinite(inv_wa) ||
             !std::isfinite(inv_wb) || inv_wa<=0.0F || inv_wb<=0.0F)
             return false;
@@ -364,7 +387,7 @@ public:
             }
             const std::array<float,3> point{x,y,z};
             if(!draw_point_interpolated(point,color,uv,fragment,
-                                        fragment_context)) return false;
+                                        fragment_context,fragment_depth)) return false;
         }
         return true;
     }
