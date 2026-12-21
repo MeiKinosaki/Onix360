@@ -100,6 +100,14 @@ public:
             ++usage.buffer_count;
         };
         add(registers_);
+        // The active submission is retained independently from the staging
+        // submission. Account for all of its vectors as well: indexed draws
+        // can keep substantial primitive-assembly storage alive after submit.
+        add(last_draw_.indices);
+        add(last_draw_.triangle_indices);
+        add(last_draw_.line_indices);
+        add(last_draw_.point_indices);
+        add(last_draw_.adjacency_indices);
         add(draw_submission_scratch_.indices);
         add(draw_submission_scratch_.triangle_indices);
         add(draw_submission_scratch_.line_indices);
