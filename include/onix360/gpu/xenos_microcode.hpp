@@ -760,10 +760,19 @@ public:
     [[nodiscard]] static bool translate_alu_stream(
         std::span<const std::uint32_t> dwords,
         std::vector<XenosShaderProgram::Instruction>& output) {
+        std::vector<XenosShaderProgram::Instruction> translated;
+        if(!translate_alu_stream_reusing(dwords,translated))return false;
+        output=std::move(translated);
+        return true;
+    }
+
+    [[nodiscard]] static bool translate_alu_stream_reusing(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosShaderProgram::Instruction>& output) {
         if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>65536U)
             return false;
-        std::vector<XenosShaderProgram::Instruction> translated;
-        translated.reserve(dwords.size()/3U);
+        output.clear();
+        output.reserve(dwords.size()/3U);
         for(std::size_t i=0;i<dwords.size();i+=3U){
             XenosNativeAlu native{};
             if(!decode_alu({dwords[i],dwords[i+1U],dwords[i+2U]},native))
@@ -799,9 +808,8 @@ public:
                     instruction=scalar;
                 }
             }
-            translated.push_back(instruction);
+            output.push_back(instruction);
         }
-        output=std::move(translated);
         return true;
     }
 
@@ -990,18 +998,26 @@ public:
     [[nodiscard]] static bool decode_fetch_stream(
         std::span<const std::uint32_t> dwords,
         std::vector<XenosDecodedFetch>& output) {
+        std::vector<XenosDecodedFetch> decoded;
+        if(!decode_fetch_stream_reusing(dwords,decoded))return false;
+        output=std::move(decoded);
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_fetch_stream_reusing(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosDecodedFetch>& output) {
         if(dwords.empty() || dwords.size()%3U!=0U || dwords.size()/3U>65536U)
             return false;
-        std::vector<XenosDecodedFetch> decoded;
-        decoded.reserve(dwords.size()/3U);
+        output.clear();
+        output.reserve(dwords.size()/3U);
         for(std::size_t i=0;i<dwords.size();i+=3U){
             const std::array<std::uint32_t,3> words{
                 dwords[i],dwords[i+1U],dwords[i+2U]};
             XenosDecodedFetch instruction{};
             if(!decode_fetch(words,instruction))return false;
-            decoded.push_back(instruction);
+            output.push_back(instruction);
         }
-        output=std::move(decoded);
         return true;
     }
 private:
