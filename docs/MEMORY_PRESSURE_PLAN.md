@@ -825,3 +825,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   Guest memory reads, element decoding, shader execution, matrix transform,
   clipping and rasterization are unchanged. No build, test execution, CI,
   benchmark or gameplay validation has yet measured the performance effect.
+
+### Trivial homogeneous clipping fast paths
+
+- Triangle clipping now computes six-plane outcodes while performing its
+  existing finite-coordinate validation. If all three vertices are outside
+  the same plane, it returns a successful empty result; if all are inside,
+  it copies the original three vertices directly and skips polygon clipping.
+- Line clipping uses the same outcode test after its existing full vertex and
+  attribute finite checks. Fully outside lines are rejected immediately;
+  fully inside lines copy their endpoints without interpolation.
+- Triangles and lines crossing one or more planes still use the original
+  clipping/interpolation algorithm. Draw order, polygon fan order, clip-plane
+  comparisons, and interpolation arithmetic are unchanged on that path.
+- Added regressions for trivial triangle/line accept and reject cases. These
+  tests are committed but have not been executed. No benchmark, build, CI or
+  gameplay validation has been recorded; performance impact remains unmeasured.
