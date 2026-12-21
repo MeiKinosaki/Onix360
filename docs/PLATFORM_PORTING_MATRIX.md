@@ -44,6 +44,7 @@ Keep Xbox 360 emulation logic independent from host operating-system APIs:
 - audio mixing and guest audio decoding;
 - controller-independent guest input state;
 - save-state serialization and game metadata.
+- bounded host-memory allocation, cache budgets, resource reuse and low-memory recovery.
 
 Host-specific implementations should be selected behind narrow interfaces:
 
