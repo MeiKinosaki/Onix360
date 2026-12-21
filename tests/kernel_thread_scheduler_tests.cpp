@@ -112,6 +112,30 @@ int main() {
           restored.thread_count() == before_invalid_restore.threads.size(),
           "oversized scheduler snapshot leaves live scheduler unchanged");
 
+    // A synchronization wake must cancel its old timeout; otherwise that
+    // stale deadline can spuriously wake the same thread after it blocks again.
+    kernel::KernelThreadScheduler timeout_race_scheduler(1U);
+    cpu::XenonThreadState timeout_context{}, timeout_live{};
+    timeout_context.reset(0x6000U);
+    const auto timeout_thread =
+        timeout_race_scheduler.adopt_current(timeout_context);
+    check(timeout_thread &&
+          timeout_race_scheduler.block_current_until(timeout_live, 10U),
+          "blocks current thread with a timed wait");
+    check(timeout_race_scheduler.unblock(*timeout_thread) &&
+          timeout_race_scheduler.schedule(timeout_live) &&
+          timeout_race_scheduler.current_id() == timeout_thread,
+          "synchronization wake cancels pending timed wait");
+    check(timeout_race_scheduler.block_current(timeout_live),
+          "re-blocks thread without a timeout");
+    const auto stale_timeout_wake =
+        timeout_race_scheduler.advance_guest_instructions(3200U);
+    check(stale_timeout_wake.empty() &&
+          timeout_race_scheduler.find(*timeout_thread)->status ==
+              kernel::ThreadStatus::Blocked &&
+          !timeout_race_scheduler.current_id(),
+          "cancelled timeout cannot spuriously wake a subsequently blocked thread");
+
     // Failed ExCreateThread publication must be able to remove a child
     // before it is dispatched, without disturbing the running parent.
     kernel::KernelThreadScheduler rollback_scheduler(2);
