@@ -80,6 +80,7 @@ public:
         add(draw_submission_scratch_.adjacency_indices);
         add(referenced_indices_scratch_);
         add(prepared_vertices_scratch_);
+        add(vertex_fetch_constants_scratch_);
         add(ring_scratch_);
         for (const auto& buffer : indirect_buffer_scratch_) add(buffer);
         add(shader_load_scratch_);
@@ -1948,7 +1949,8 @@ public:
             (vertex_program_enabled_ || vertex_control_flow_enabled_) &&
             !native_fetch_program_.empty() && draw.indices_available &&
             !draw.indices.empty()) {
-            std::vector<std::array<std::uint32_t,3>> vertex_fetches;
+            auto& vertex_fetches = vertex_fetch_constants_scratch_;
+            vertex_fetches.clear();
             bool has_vertex_fetch = false;
             std::uint32_t maximum_index = 0U;
             try {
@@ -1961,6 +1963,7 @@ public:
                 for (const auto index : draw.indices)
                     maximum_index = (std::max)(maximum_index, index);
             } catch (...) {
+                vertex_fetches.clear();
                 return false;
             }
             if (has_vertex_fetch) {
@@ -2533,6 +2536,7 @@ private:
     DrawSubmission draw_submission_scratch_{};
     std::vector<std::uint32_t> referenced_indices_scratch_{};
     std::vector<PreparedVertex> prepared_vertices_scratch_{};
+    std::vector<std::array<std::uint32_t,3>> vertex_fetch_constants_scratch_{};
     XenosVertexPipeline::Layout vertex_layout_{};
     bool vertex_layout_valid_{false};
     std::uint64_t draw_count_{0};
