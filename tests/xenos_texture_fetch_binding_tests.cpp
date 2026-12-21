@@ -168,7 +168,9 @@ int main() {
         std::cerr << "BC1 linear fetch failed: " << stage << '\n';
         return EXIT_FAILURE;
     };
-    if (!gpu.write_register(base, 2U | (2U << 22U)) ||
+    // BC1 stores 8 bytes per 4x4 block: four 32-texel pitch blocks
+    // are required to satisfy the 256-byte linear-row alignment.
+    if (!gpu.write_register(base, 2U | (4U << 22U)) ||
         !gpu.write_register(base+1U, 18U | (1U << 12U)) ||
         !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
         !gpu.write_register(base+3U, 0U) ||
