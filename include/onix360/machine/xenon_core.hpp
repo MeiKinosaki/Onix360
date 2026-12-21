@@ -835,6 +835,15 @@ struct XenonCore {
             last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x700U);
             return RunResult::ExceptionTaken;
+        case cpu::StepResult::FloatingPointUnavailable:
+            last_stop_reason = RunResult::ExceptionTaken;
+            state.raise_exception(0x800U);
+            return RunResult::ExceptionTaken;
+        case cpu::StepResult::InterruptDelivered:
+            // The interpreter's single-step API can report an already-delivered
+            // asynchronous interrupt; the core must not reinterpret it as an
+            // unsupported opcode.
+            return RunResult::ExceptionTaken;
         }
         return RunResult::UnsupportedInstruction;
     }
