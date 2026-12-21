@@ -128,3 +128,16 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   subsequent draws; no global scratch storage is introduced.
 - Build, test execution, and low-memory stress measurements remain pending
   until CI or a local test run provides evidence.
+
+
+## Primary PM4 stream budget
+
+- Both host-owned and guest-memory-aware primary PM4 stream entry points now
+  reject inputs larger than 1,048,576 DWORDs (4 MiB) before decoding.
+- This complements the existing per-packet bound (16,385 DWORDs), ring
+  packet scratch reuse, indirect-buffer aggregate budget (1,048,576 DWORDs),
+  and indirect nesting-depth limit (8).
+- The limit bounds the input span accepted by one stream execution; it does
+  not claim ownership of, or account for, memory allocated by the caller.
+- Tests cover rejection by both entry points and acceptance of an empty
+  stream. Build and test execution remain pending CI evidence.
