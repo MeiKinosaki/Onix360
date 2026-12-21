@@ -40,6 +40,21 @@ public:
         bool configured{};
     };
 
+    // Diagnostic counters for the HTAB walk. They count PTE slots and
+    // 32-bit words read by lookup; they are not cycle-accurate timings.
+    struct LookupCounters {
+        std::uint64_t lookups{};
+        std::uint64_t groups_scanned{};
+        std::uint64_t pte_slots_examined{};
+        std::uint64_t pte_words_read{};
+    };
+
+    [[nodiscard]] LookupCounters lookup_counters() const noexcept {
+        return lookup_counters_;
+    }
+
+    void reset_lookup_counters() const noexcept { lookup_counters_ = {}; }
+
     [[nodiscard]] Snapshot capture_snapshot() const noexcept {
         return {base_, groups_, configured_};
     }
@@ -121,6 +136,7 @@ public:
     [[nodiscard]] Lookup lookup(std::uint32_t vsid,
                                 std::uint64_t effective_address,
                                 const PhysicalMemory& ram) const noexcept {
+        ++lookup_counters_.lookups;
         if (!configured_) return {MemoryResult::Unmapped};
         const auto primary = page_hash(vsid, effective_address);
         auto found = lookup_group(primary, false, vsid, effective_address, ram);
@@ -224,11 +240,14 @@ private:
     [[nodiscard]] Lookup lookup_group(
         std::uint32_t hash, bool secondary, std::uint32_t vsid,
         std::uint64_t ea, const PhysicalMemory& ram) const noexcept {
+        ++lookup_counters_.groups_scanned;
         const auto first = group_address(hash);
         const auto expected = make_pte0(vsid, ea, secondary);
         for (std::size_t i = 0; i < entries_per_group; ++i) {
             const auto pte = first + i * pte_size;
+            ++lookup_counters_.pte_slots_examined;
             std::uint32_t pte0{}, pte1{};
+            lookup_counters_.pte_words_read += 2U;
             if (!read_word(ram, pte, pte0) ||
                 !read_word(ram, pte + 4U, pte1))
                 return {MemoryResult::OutOfRange};
@@ -250,6 +269,7 @@ private:
     std::uint32_t base_{};
     std::size_t groups_{};
     bool configured_{};
+    mutable LookupCounters lookup_counters_{};
 };
 
 } // namespace onix360::memory
