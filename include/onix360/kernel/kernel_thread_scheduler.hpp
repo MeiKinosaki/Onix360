@@ -67,6 +67,7 @@ public:
     // Validate the complete scheduler graph before replacing live state.
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.next_id == 0 || snapshot.capacity > maximum_capacity ||
+            snapshot.cycle_remainder >= 320U ||
             snapshot.threads.size() > snapshot.capacity ||
             snapshot.ready_order.size() > snapshot.threads.size())
             return false;
@@ -121,7 +122,7 @@ public:
         ready_.swap(restored_ready);
         timed_waiters_.swap(restored_timers);
         virtual_time_100ns_ = snapshot.virtual_time_100ns;
-        cycle_remainder_ = snapshot.cycle_remainder % 320U;
+        cycle_remainder_ = snapshot.cycle_remainder;
         current_ = snapshot.current;
         return true;
     }
