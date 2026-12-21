@@ -21,6 +21,10 @@ public:
     static constexpr std::uint64_t minimum_bat_size = 128U * 1024U;
     static constexpr std::uint64_t maximum_bat_size = 256U * 1024U * 1024U;
     struct Translation { MemoryResult result{MemoryResult::Unmapped}; std::uint64_t physical_address{}; };
+    struct TranslationCacheStats {
+        std::uint64_t hits{};
+        std::uint64_t misses{};
+    };
     struct PageMapping { std::uint64_t virtual_address{}; std::uint64_t physical_address{}; std::uint8_t permissions{}; };
     struct BatMapping { std::uint64_t virtual_base{}, physical_base{}, size{};
         std::uint8_t permissions{}; bool valid{}; };
@@ -76,6 +80,7 @@ public:
                 return false;
         }
         entries_.swap(restored_entries);
+        invalidate_translation_cache();
         for (std::size_t i = 0; i < bats_.size(); ++i) {
             const auto& source = snapshot.bats[i];
             bats_[i] = {source.virtual_base, source.physical_base, source.size,
@@ -90,10 +95,13 @@ public:
         if ((permissions & ~7U) != 0) return MemoryResult::PermissionDenied;
         const auto vpn = va / page_size;
         for (auto& e : entries_) if (e.vpn == vpn) {
-            e = {vpn, pa / page_size, permissions}; return MemoryResult::Ok;
+            e = {vpn, pa / page_size, permissions};
+            invalidate_translation_cache();
+            return MemoryResult::Ok;
         }
         try { entries_.push_back({vpn, pa / page_size, permissions}); }
         catch (...) { return MemoryResult::OutOfRange; }
+        invalidate_translation_cache();
         return MemoryResult::Ok;
     }
 
@@ -131,6 +139,7 @@ public:
         }
         old_permissions = targets.front()->permissions;
         for (auto* entry : targets) entry->permissions = permissions;
+        invalidate_translation_cache();
         return true;
     }
 
@@ -201,6 +210,7 @@ public:
             entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
                 [vpn](const Entry& entry) { return entry.vpn == vpn; }), entries_.end());
         }
+        invalidate_translation_cache();
         return true;
     }
 
@@ -250,20 +260,33 @@ public:
         if ((permissions & ~7U) != 0)
             return MemoryResult::PermissionDenied;
         bats_[index] = {va, pa, size, permissions, true};
+        invalidate_translation_cache();
         return MemoryResult::Ok;
     }
     void unmap_bat(std::size_t index) noexcept {
-        if (index < bats_.size()) bats_[index].valid = false;
+        if (index < bats_.size() && bats_[index].valid) {
+            bats_[index].valid = false;
+            invalidate_translation_cache();
+        }
     }
     void unmap_page(std::uint64_t va) noexcept {
         if (va & (page_size - 1U)) return;
         const auto vpn = va / page_size;
         entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
             [vpn](const Entry& e) { return e.vpn == vpn; }), entries_.end());
+        invalidate_translation_cache();
     }
     void flush() noexcept {
         // A TLB invalidation must not erase persistent BAT register mappings.
         entries_.clear();
+        invalidate_translation_cache();
+    }
+
+    [[nodiscard]] TranslationCacheStats translation_cache_stats() const noexcept {
+        return translation_cache_stats_;
+    }
+    void reset_translation_cache_stats() const noexcept {
+        translation_cache_stats_ = {};
     }
     [[nodiscard]] Translation translate(std::uint64_t va, Access access,
                                         const PhysicalMemory& physical) const noexcept {
@@ -301,10 +324,7 @@ public:
             const auto chunk = std::min<std::size_t>(
                 remaining, static_cast<std::size_t>(page_size - offset));
             const auto vpn = current_va / page_size;
-            const Entry* mapped = nullptr;
-            for (const auto& e : entries_) {
-                if (e.vpn == vpn) { mapped = &e; break; }
-            }
+            const CacheEntry* mapped = find_cached_entry(vpn);
             if (!mapped) return {MemoryResult::Unmapped, 0};
             if ((mapped->permissions & static_cast<std::uint8_t>(access)) == 0)
                 return {MemoryResult::PermissionDenied, 0};
@@ -327,9 +347,33 @@ public:
     }
 private:
     struct Entry { std::uint64_t vpn{}, ppn{}; std::uint8_t permissions{}; };
+    struct CacheEntry { std::uint64_t vpn{}, ppn{}; std::uint8_t permissions{}; bool valid{}; };
     struct BatEntry { std::uint64_t virtual_base{}, physical_base{}, size{};
         std::uint8_t permissions{}; bool valid{}; };
+
+    [[nodiscard]] const CacheEntry* find_cached_entry(std::uint64_t vpn) const noexcept {
+        auto& slot = translation_cache_[static_cast<std::size_t>(vpn % tlb_entries)];
+        if (slot.valid && slot.vpn == vpn) {
+            ++translation_cache_stats_.hits;
+            return &slot;
+        }
+        ++translation_cache_stats_.misses;
+        slot.valid = false;
+        for (const auto& entry : entries_) {
+            if (entry.vpn != vpn) continue;
+            slot = {entry.vpn, entry.ppn, entry.permissions, true};
+            return &slot;
+        }
+        return nullptr;
+    }
+
+    void invalidate_translation_cache() const noexcept {
+        for (auto& entry : translation_cache_) entry.valid = false;
+    }
+
     std::vector<Entry> entries_{};
     std::array<BatEntry, bat_entries> bats_{};
+    mutable std::array<CacheEntry, tlb_entries> translation_cache_{};
+    mutable TranslationCacheStats translation_cache_stats_{};
 };
 } // namespace onix360::memory
