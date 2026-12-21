@@ -84,6 +84,7 @@ public:
         add(ring_scratch_);
         for (const auto& buffer : indirect_buffer_scratch_) add(buffer);
         add(shader_load_scratch_);
+        add(alu_constant_scratch_);
         add(native_alu_translation_scratch_);
         add(native_control_translation_scratch_);
         add(fragment_flow_translation_scratch_);
@@ -2243,18 +2244,26 @@ public:
                 (std::uint64_t{1} << 32U))
             return false;
 
-        std::vector<std::uint32_t> values;
+        // Reuse per-device staging storage for repeated constant DMA.
+        // Keep register updates transactional: no destination is changed
+        // until every source DWORD has been read successfully.
+        auto& values = alu_constant_scratch_;
         try { values.resize(count); }
-        catch (...) { return false; }
+        catch (...) { values.clear(); return false; }
         for (std::uint32_t i = 0; i < count; ++i) {
             const auto address = source + i * 4U;
-            if (!physical_read_(physical_read_context_, address, values[i]))
+            if (!physical_read_(physical_read_context_, address, values[i])) {
+                values.clear();
                 return false;
+            }
         }
         for (std::uint32_t i = 0; i < count; ++i)
             if (!write_register(static_cast<std::uint16_t>(destination + i),
-                                values[i]))
+                                values[i])) {
+                values.clear();
                 return false;
+            }
+        values.clear();
         return true;
     }
 
@@ -2582,6 +2591,7 @@ private:
     // One bounded/reused staging allocation per supported nesting level.
     std::array<std::vector<std::uint32_t>, 8> indirect_buffer_scratch_{};
     std::vector<std::uint32_t> shader_load_scratch_{};
+    std::vector<std::uint32_t> alu_constant_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
     void* physical_writeback_context_{nullptr};
     PhysicalRead physical_read_{nullptr};
