@@ -600,7 +600,7 @@ public:
     // Parses an XEX already extracted from a mounted game-disc image.
     // The caller owns the bounded byte buffer; no temporary host file is needed.
     [[nodiscard]] static LoadError read_complete_bytes(
-        const std::vector<std::uint8_t>& bytes, FullXexImage& output,
+        std::vector<std::uint8_t> bytes, FullXexImage& output,
         LoadDiagnostics* diagnostics_out = nullptr) {
         LoadDiagnostics local{};
         auto& diagnostics = diagnostics_out ? *diagnostics_out : local;
@@ -613,7 +613,7 @@ public:
             return fail(LoadError::InvalidFileSize);
         diagnostics.file_size = bytes.size();
         FullXexImage parsed{};
-        parsed.bytes = bytes;
+        parsed.bytes = std::move(bytes);
         diagnostics.header_result = parse_header(
             parsed.bytes, parsed.header, parsed.bytes.size());
         if (diagnostics.header_result != ParseResult::Ok)
