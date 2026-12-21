@@ -164,5 +164,20 @@ int main() {
  cached.flush();
  check(cached.translate(0x1234U,Access::Read,ram).result==MemoryResult::Unmapped,
        "software TLB flush invalidates cached and backing page mappings");
+ check(cached.map_page(0x1000U,0x5000U,3U)==MemoryResult::Ok &&
+       cached.translate(0x1234U,Access::Read,ram).physical_address==0x5234U,
+       "warms cache before address-space snapshot restore");
+ auto replacement_snapshot=cached.capture_snapshot();
+ replacement_snapshot.pages[0].physical_address=0x9000U;
+ check(cached.restore_snapshot(replacement_snapshot) &&
+       cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
+       "snapshot restore invalidates cached page translations");
+ check(cached.map_bat(0U,0x1000U,0xA000U,AddressSpace::minimum_bat_size,3U)==
+           MemoryResult::Ok &&
+       cached.translate(0x1234U,Access::Read,ram).physical_address==0xA234U,
+       "BAT mapping takes precedence over a warmed software page-cache entry");
+ cached.unmap_bat(0U);
+ check(cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
+       "removing BAT mapping restores the current software page translation");
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
