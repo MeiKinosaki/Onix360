@@ -127,6 +127,43 @@ int main() {
                                  0x00000001U),
           "CP_INT_ACK index resolves through the Xenos MMIO aperture");
 
+    const auto irq_partial_write_preserves_lanes =
+        [&](std::uint16_t index, std::uint32_t initial,
+            std::uint32_t expected, std::uint8_t byte_offset,
+            std::uint8_t replacement) {
+            const auto address = XenosCommandProcessor::mmio_base +
+                static_cast<std::uint32_t>(index) * 4U;
+            const std::array<std::uint8_t, 4> initial_bytes{
+                static_cast<std::uint8_t>(initial >> 24U),
+                static_cast<std::uint8_t>(initial >> 16U),
+                static_cast<std::uint8_t>(initial >> 8U),
+                static_cast<std::uint8_t>(initial)};
+            const std::array<std::uint8_t, 1> replacement_byte{replacement};
+            std::array<std::uint8_t, 4> readback{};
+            const auto expected_bytes = std::array<std::uint8_t, 4>{
+                static_cast<std::uint8_t>(expected >> 24U),
+                static_cast<std::uint8_t>(expected >> 16U),
+                static_cast<std::uint8_t>(expected >> 8U),
+                static_cast<std::uint8_t>(expected)};
+            return irq_register_gpu.write_mmio(address, initial_bytes) &&
+                   irq_register_gpu.write_mmio(
+                       address + byte_offset, replacement_byte) &&
+                   irq_register_gpu.read_mmio(address, readback) &&
+                   readback == expected_bytes;
+        };
+    check(irq_partial_write_preserves_lanes(
+              XenosCommandProcessor::cp_int_cntl_index, 0x11223344U,
+              0x11AA3344U, 1U, 0xAAU),
+          "CP_INT_CNTL byte-lane MMIO write preserves untouched bytes");
+    check(irq_partial_write_preserves_lanes(
+              XenosCommandProcessor::cp_int_status_index, 0x55667788U,
+              0x556677BBU, 3U, 0xBBU),
+          "CP_INT_STATUS byte-lane MMIO write preserves untouched bytes");
+    check(irq_partial_write_preserves_lanes(
+              XenosCommandProcessor::cp_int_ack_index, 0x99AABBCCU,
+              0x99DDBBCCU, 1U, 0xDDU),
+          "CP_INT_ACK byte-lane MMIO write preserves untouched bytes");
+
     struct PhysicalWriteProbe {
         std::uint32_t writes{0U};
         std::uint32_t last_address{0U};
