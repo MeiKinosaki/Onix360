@@ -3,6 +3,7 @@
 #include <iostream>
 #include <array>
 #include <bit>
+#include <vector>
 static_assert([] {
     std::uint32_t output = 0U;
     return onix360::gpu::apply_xenos_endian(0x11223344U, 0U, output) &&
@@ -630,10 +631,10 @@ int main() {
     // Every public native shader loader applies the command-processor
     // budget before decoding or allocating intermediate translation vectors.
     XenosCommandProcessor bounded_shader_gpu;
-    const std::uint32_t dummy_shader_word=0U;
+    const std::vector<std::uint32_t> oversized_shader_storage(
+        XenosCommandProcessor::maximum_native_shader_dwords+3U,0U);
     const auto oversized_shader=std::span<const std::uint32_t>(
-        &dummy_shader_word,
-        XenosCommandProcessor::maximum_native_shader_dwords+3U);
+        oversized_shader_storage);
     const XenosShaderProgram::State empty_shader_state{};
     const std::array<XenosShaderProgram::FlowInstruction,1> one_flow{{
         {XenosShaderProgram::FlowOpcode::End}
