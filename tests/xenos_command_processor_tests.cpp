@@ -167,15 +167,46 @@ int main() {
                irq_register_gpu.read_mmio(address, readback) &&
                readback == bytes;
     };
-    check(irq_register_roundtrip(XenosCommandProcessor::cp_int_cntl_index,
-                                 0x13579BDFU),
-          "CP_INT_CNTL index resolves through the Xenos MMIO aperture");
-    check(irq_register_roundtrip(XenosCommandProcessor::cp_int_status_index,
-                                 0x2468ACE0U),
-          "CP_INT_STATUS index resolves through the Xenos MMIO aperture");
-    check(irq_register_roundtrip(XenosCommandProcessor::cp_int_ack_index,
-                                 0x00000001U),
-          "CP_INT_ACK index resolves through the Xenos MMIO aperture");
+    const auto irq_read_register = [&](std::uint16_t index) {
+        const auto address = XenosCommandProcessor::mmio_base +
+            static_cast<std::uint32_t>(index) * 4U;
+        std::array<std::uint8_t, 4> bytes{};
+        (void)irq_register_gpu.read_mmio(address, bytes);
+        return (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+               (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+               (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+               static_cast<std::uint32_t>(bytes[3]);
+    };
+    const auto irq_write_register = [&](std::uint16_t index, std::uint32_t value) {
+        const auto address = XenosCommandProcessor::mmio_base +
+            static_cast<std::uint32_t>(index) * 4U;
+        const std::array<std::uint8_t, 4> bytes{
+            static_cast<std::uint8_t>(value >> 24U),
+            static_cast<std::uint8_t>(value >> 16U),
+            static_cast<std::uint8_t>(value >> 8U),
+            static_cast<std::uint8_t>(value)};
+        return irq_register_gpu.write_mmio(address, bytes);
+    };
+    check(irq_write_register(XenosCommandProcessor::cp_int_cntl_index,
+                             XenosCommandProcessor::cp_int_rb_bit |
+                             0x00000001U) &&
+          irq_read_register(XenosCommandProcessor::cp_int_cntl_index) ==
+              XenosCommandProcessor::cp_int_rb_bit,
+          "CP_INT_CNTL retains documented mask bits and filters reserved bits");
+    check(irq_write_register(XenosCommandProcessor::cp_int_status_index,
+                             XenosCommandProcessor::cp_int_ib1_bit) &&
+          irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U,
+          "guest writes cannot directly modify hardware-produced CP_INT_STATUS");
+    check(irq_register_gpu.raise_cp_interrupt(XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_read_register(XenosCommandProcessor::cp_int_status_index) ==
+              XenosCommandProcessor::cp_int_rb_bit &&
+          irq_register_gpu.interrupt_pending(),
+          "enabled CP source sets status and requests Xenon interrupt");
+    check(irq_write_register(XenosCommandProcessor::cp_int_ack_index,
+                             XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U &&
+          !irq_register_gpu.interrupt_pending(),
+          "CP_INT_ACK clears selected status and drops the cleared interrupt latch");
 
     const auto irq_partial_write_preserves_lanes =
         [&](std::uint16_t index, std::uint32_t initial,
