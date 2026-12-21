@@ -185,7 +185,7 @@ int main() {
 
     // Native linear BC3/DXT5 fetch constant: verify the alpha endpoint
     // indices are preserved through descriptor binding and shader sampling.
-    memory.words[0] = 0xFF000100U;
+    memory.words[0] = 0xFF000800U;
     memory.words[1] = 0x00000000U;
     memory.words[2] = 0x00F8E007U;
     memory.words[3] = 0x00000000U;
