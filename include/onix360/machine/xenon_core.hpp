@@ -837,7 +837,7 @@ struct XenonCore {
             return RunResult::ExceptionTaken;
         }
         std::uint64_t fault_address = 0;
-        const auto result = cpu::execute(state, instruction, ram.raw_bytes(),
+        const auto result = cpu::execute(state, instruction, {},
                                          &fault_address, &bus);
         switch (result) {
         case cpu::StepResult::Executed: return RunResult::Executed;
