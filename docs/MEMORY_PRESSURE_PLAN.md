@@ -76,7 +76,27 @@ It is a work plan, not evidence that these optimizations are already implemented
 5. Add low-memory stress and failure-injection tests.
 6. Re-profile and tune per platform; keep platform budgets separate.
 
-## Status
+## Implemented code in this branch
 
-Planned/documented only. No measured reduction in memory interruptions,
-memory usage, stalls or crashes is claimed by this document.
+- Physical-memory snapshot capture now accepts a caller-owned destination and
+  uses vector assignment so repeated captures can reuse existing capacity.
+- Snapshot restore copies into the already-sized live RAM and permission arrays
+  rather than assigning vectors and potentially reallocating.
+- Physical-memory reads and writes use standard bulk-copy algorithms instead
+  of byte-at-a-time loops.
+- Page-permission array sizing uses division/remainder rather than
+  `size + page_size - 1`, avoiding overflow in the rounding expression.
+- Unit coverage checks that repeated capture into a sufficiently sized snapshot
+  reuses its byte storage and refreshes its contents.
+
+These changes reduce avoidable host allocations in repeated snapshot capture
+and use bulk-copy operations. They do not yet establish lower overall memory
+usage or fewer runtime stalls.
+
+## Status and remaining validation
+
+Code and unit-test changes are committed, but the test suite has not been run
+for the latest commit (no pull-request workflow run was returned for it).
+No measured reduction in memory interruptions, peak memory, stalls or crashes
+is claimed. Next steps are to run the memory tests, add allocation/failure
+instrumentation, and then apply bounded budgets to shader/texture caches.
