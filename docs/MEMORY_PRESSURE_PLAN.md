@@ -406,3 +406,16 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   ring read pointer, successful retry, and stable reserved capacity on a
   repeated same-sized packet. These tests are source changes only; compilation,
   execution, CI and runtime memory measurements remain unverified.
+
+
+### PM4 shader-load staging failure cleanup
+
+- If a physical-memory read fails while staging a PM4_LOAD_SHADER image, the
+  loader now clears the scratch vector's logical size while retaining its
+  allocated capacity. A subsequent complete shader load can reuse that
+  storage without leaving a partial image visible as staged data.
+- The live vertex/pixel program remains untouched because installation still
+  happens only after the full image has been read and translated.
+- This is a narrow failure-path hardening change; no runtime allocation or
+  memory-pressure improvement is claimed until measured. Build and tests
+  remain pending.
