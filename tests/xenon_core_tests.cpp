@@ -696,6 +696,29 @@ int main() {
     check(!integrated_core.state.external_interrupt_pending,
           "shader completion memory write does not fabricate an external IRQ");
 
+    // The explicit Xenos interrupt bridge latches a Xenon external request.
+    // It is independent from EVENT_WRITE_SHD until native event routing is
+    // specified, and delivery remains governed by MSR[EE] at CPU boundaries.
+    machine::XenonCore gpu_irq_core;
+    const std::array<std::uint8_t, 4> gpu_irq_nop{0x60U, 0x00U, 0x00U, 0x00U};
+    check(data_ram.write(0xA00U, gpu_irq_nop) == memory::MemoryResult::Ok,
+          "write instruction for GPU IRQ bridge test");
+    gpu_irq_core.state.reset(0xA00U);
+    gpu_irq_core.state.msr = 0U;
+    gpu_irq_core.bind_gpu_physical_writeback(data_ram);
+    check(gpu_irq_core.gpu.request_interrupt() &&
+          gpu_irq_core.state.external_interrupt_pending,
+          "Xenos interrupt bridge latches external IRQ in Xenon state");
+    check(gpu_irq_core.step(data_ram) == machine::RunResult::Executed &&
+          gpu_irq_core.state.pc == 0xA04U &&
+          gpu_irq_core.state.external_interrupt_pending,
+          "GPU IRQ remains pending while Xenon MSR[EE] is clear");
+    gpu_irq_core.state.msr = 0x8000U;
+    check(gpu_irq_core.step(data_ram) == machine::RunResult::ExceptionTaken &&
+          gpu_irq_core.state.pc == 0x500U &&
+          !gpu_irq_core.state.external_interrupt_pending,
+          "GPU IRQ is delivered at the next enabled Xenon instruction boundary");
+
     std::cerr << "CHECKPOINT 13\n";
     // CPU machine owns the audio producer queue; device output remains explicit.
     check(integrated_core.submit_audio_pcm16({321, -321, 123, -123}) &&
