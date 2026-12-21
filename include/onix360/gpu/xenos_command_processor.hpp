@@ -76,6 +76,7 @@ public:
         add(referenced_indices_scratch_);
         add(prepared_vertices_scratch_);
         add(ring_scratch_);
+        for (const auto& buffer : indirect_buffer_scratch_) add(buffer);
         add(shader_load_scratch_);
         add(native_alu_translation_scratch_);
         add(native_control_translation_scratch_);
@@ -2331,7 +2332,10 @@ private:
         if (end_address > (std::uint64_t{1} << 32U)) return false;
         total_dwords += count;
 
-        std::vector<std::uint32_t> stream;
+        // Each recursion level owns a separate reusable staging buffer.
+        // A single shared vector would be overwritten by a nested indirect
+        // buffer before its parent stream had finished executing.
+        auto& stream = indirect_buffer_scratch_[depth];
         try {
             stream.resize(count);
         } catch (...) {
@@ -2381,6 +2385,8 @@ private:
     bool vertex_layout_valid_{false};
     std::uint64_t draw_count_{0};
     std::vector<std::uint32_t> ring_scratch_{};
+    // One bounded/reused staging allocation per supported nesting level.
+    std::array<std::vector<std::uint32_t>, 8> indirect_buffer_scratch_{};
     std::vector<std::uint32_t> shader_load_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
     void* physical_writeback_context_{nullptr};
