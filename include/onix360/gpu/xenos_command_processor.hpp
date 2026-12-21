@@ -128,62 +128,72 @@ public:
         std::span<const std::uint32_t> shader_dwords,
         const XenosShaderProgram::State& initial_state) {
         if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
-           shader_dwords.size()/3U>32768U)
-            return false;
+           shader_dwords.size()/3U>32768U)return false;
         const auto slot_count=shader_dwords.size()/3U;
         std::size_t control_flow_slots=slot_count;
         for(std::size_t slot=0;slot<slot_count;++slot){
             const auto base=slot*3U;
             const auto first_opcode=(shader_dwords[base+1U]>>12U)&0xFU;
             if(first_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::Exec)||
-               first_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)){
+               first_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd))
                 control_flow_slots=(std::min)(control_flow_slots,
                     static_cast<std::size_t>(shader_dwords[base]&0xFFFU));
-            }
             const auto second_opcode=shader_dwords[base+2U]>>28U;
             if(second_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::Exec)||
-               second_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)){
+               second_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd))
                 control_flow_slots=(std::min)(control_flow_slots,
                     static_cast<std::size_t>((shader_dwords[base+1U]>>16U)&0xFFFU));
-            }
         }
         if(control_flow_slots==0U||control_flow_slots>=slot_count)return false;
         const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
         std::vector<XenosNativeControlFlow> native_control;
         if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream(
             control_dwords,native_control))return false;
+        std::vector<XenosShaderProgram::FlowInstruction> flow;
+        if(!XenosMicrocodeFetchDecoder::translate_pixel_control_flow(
+            control_dwords,slot_count,flow))return false;
+        std::vector<XenosShaderProgram::Instruction> instructions;
+        try { instructions.resize(slot_count); }
+        catch (...) { return false; }
         for(const auto& operation:native_control){
-            const bool executes=
-                operation.opcode==XenosControlFlowOpcode::Exec||
+            const bool executes=operation.opcode==XenosControlFlowOpcode::Exec||
                 operation.opcode==XenosControlFlowOpcode::ExecEnd||
                 operation.opcode==XenosControlFlowOpcode::CondExec||
                 operation.opcode==XenosControlFlowOpcode::CondExecEnd||
                 operation.opcode==XenosControlFlowOpcode::CondExecPred||
                 operation.opcode==XenosControlFlowOpcode::CondExecPredEnd;
-            if(executes&&(operation.sequence&0x555U)!=0U)return false;
+            if(!executes)continue;
+            const auto count=static_cast<std::size_t>(operation.count)+1U;
+            if(count>6U||operation.address>slot_count||
+               count>slot_count-operation.address)return false;
+            for(std::size_t offset=0;offset<count;++offset){
+                const auto index=static_cast<std::size_t>(operation.address)+offset;
+                const bool is_fetch=((operation.sequence>>(offset*2U))&1U)!=0U;
+                const auto words=std::array<std::uint32_t,3>{
+                    shader_dwords[index*3U],shader_dwords[index*3U+1U],
+                    shader_dwords[index*3U+2U]};
+                if(is_fetch){
+                    XenosDecodedFetch decoded{};
+                    XenosShaderProgram::Instruction translated{};
+                    if(!XenosMicrocodeFetchDecoder::decode_fetch(words,decoded)||
+                       decoded.kind!=XenosDecodedFetch::Kind::Texture||
+                       !XenosMicrocodeFetchDecoder::translate_texture_fetch(
+                           decoded.texture,translated)||
+                       decoded.texture.fetch_constant_index>=initial_state.textures.size()||
+                       initial_state.textures[decoded.texture.fetch_constant_index]==nullptr)
+                        return false;
+                    instructions[index]=translated;
+                }else{
+                    std::vector<XenosShaderProgram::Instruction> decoded;
+                    if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+                        std::span<const std::uint32_t>(words),decoded)||
+                       decoded.size()!=1U)return false;
+                    instructions[index]=decoded[0];
+                }
+            }
         }
-        std::vector<XenosShaderProgram::FlowInstruction> flow;
-        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
-            control_dwords,slot_count,flow))return false;
-        std::vector<XenosShaderProgram::Instruction> alu;
-        std::vector<bool> translated_slots;
-        try { alu.resize(slot_count); translated_slots.resize(slot_count,false); }
-        catch (...) { return false; }
-        for(const auto& operation:flow){
-            if(operation.opcode!=XenosShaderProgram::FlowOpcode::Alu)continue;
-            const auto index=static_cast<std::size_t>(operation.alu_index);
-            if(index>=slot_count)return false;
-            if(translated_slots[index])continue;
-            std::vector<XenosShaderProgram::Instruction> decoded;
-            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
-                shader_dwords.subspan(index*3U,3U),decoded)||decoded.size()!=1U)
-                return false;
-            alu[index]=decoded[0];
-            translated_slots[index]=true;
-        }
-        return set_fragment_control_flow_program(flow,alu,initial_state);
+        return set_fragment_control_flow_program(flow,instructions,initial_state);
     }
-
     // Installs a translated software-IR vertex program. Register mapping
     // is explicit: guest attributes are loaded into the selected input
     // registers and the selected output registers are copied back before
