@@ -53,6 +53,25 @@ static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElement
 
 int main() {
     using namespace onix360::gpu;
+    std::vector<std::uint32_t> small_idle_scratch;
+    small_idle_scratch.reserve(4U);
+    const auto small_capacity = small_idle_scratch.capacity();
+    check(!trim_idle_scratch(small_idle_scratch, 16U) &&
+          small_idle_scratch.capacity() == small_capacity,
+          "keeps idle scratch at or below its byte retention limit");
+    std::vector<std::uint32_t> oversized_idle_scratch;
+    oversized_idle_scratch.reserve(8U);
+    check(trim_idle_scratch(oversized_idle_scratch, 16U) &&
+          oversized_idle_scratch.empty() &&
+          oversized_idle_scratch.capacity() == 0U,
+          "releases oversized empty scratch capacity");
+    std::vector<std::uint32_t> active_oversized_scratch(5U, 7U);
+    active_oversized_scratch.reserve(8U);
+    const auto active_capacity = active_oversized_scratch.capacity();
+    check(!trim_idle_scratch(active_oversized_scratch, 16U) &&
+          active_oversized_scratch.size() == 5U &&
+          active_oversized_scratch.capacity() == active_capacity,
+          "never trims a nonempty scratch buffer even above the limit");
 
     {
         std::vector<std::uint32_t> ordered{1U, 1U, 2U, 2U, 3U};
