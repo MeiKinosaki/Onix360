@@ -2077,12 +2077,17 @@ public:
         // This first implementation accepts only the documented no-swap
         // aligned form. Other Xenos endian modes must be decoded explicitly.
         if ((encoded_address & 3U) != 0U) return false;
+        const auto value_count = packet.payload.size() - 1U;
+        // Validate the complete physical range before the first write. A
+        // packet crossing 0xFFFFFFFF must not leave earlier DWORDs committed.
+        if (value_count - 1U >
+            (static_cast<std::uint64_t>(UINT32_MAX) - encoded_address) / 4U)
+            return false;
         auto address = encoded_address;
         for (std::size_t i = 1; i < packet.payload.size(); ++i) {
             if (!physical_writeback_(physical_writeback_context_, address,
                                      packet.payload[i]))
                 return false;
-            if (address > UINT32_MAX - 4U) return false;
             address += 4U;
         }
         return true;
