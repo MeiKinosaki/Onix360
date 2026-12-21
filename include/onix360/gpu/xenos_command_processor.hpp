@@ -1321,15 +1321,24 @@ public:
         // Return the prepared record itself: rasterization consumes only
         // clip-space attributes, so copying the larger guest vertex on every
         // shared-index reference is unnecessary.
+        // A tiny direct-mapped cache captures the strong locality of
+        // adjacent primitives without allocating a table indexed by guest
+        // vertex IDs (which may be sparse or attacker-controlled).
+        std::array<const PreparedVertex*,64> prepared_vertex_lookup_cache{};
         const auto find_prepared_vertex=[&](std::uint32_t index) noexcept
             -> const PreparedVertex* {
+            const auto slot=static_cast<std::size_t>(
+                (index*0x9E3779B9U)>>26U);
+            const auto* cached=prepared_vertex_lookup_cache[slot];
+            if(cached!=nullptr&&cached->index==index)return cached;
             const auto found = std::lower_bound(
                 prepared_vertices.begin(), prepared_vertices.end(), index,
                 [](const PreparedVertex& vertex, std::uint32_t value) {
                     return vertex.index < value;
                 });
-            return found == prepared_vertices.end() || found->index != index
-                ? nullptr : &*found;
+            if(found==prepared_vertices.end()||found->index!=index)return nullptr;
+            prepared_vertex_lookup_cache[slot]=&*found;
+            return &*found;
         };
 
         if (last_draw_.triangles_available) {
