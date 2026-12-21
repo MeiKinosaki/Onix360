@@ -261,3 +261,18 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This removes a recurring temporary-vector allocation at source level.
   It does not prove lower total RAM or fewer stalls; build, tests, CI and
   runtime allocation measurements remain pending.
+
+
+### Command-processor vector memory accounting
+
+- Added a read-only `memory_usage()` snapshot for the command processor.
+  It sums the current element bytes and vector-capacity bytes for its owned
+  dynamic buffers, and reports buffer count plus retained capacity slack.
+- The initial test checks the fixed MMIO register vector is represented and
+  that reserved bytes never report below used bytes.
+- This metric deliberately excludes allocator metadata, object padding,
+  framebuffer allocations, texture storage, guest RAM, stacks, and all other
+  process memory. It is an accounting estimate for the listed vectors, not
+  RSS/working-set measurement and not a peak/high-water counter.
+- Test source has been updated, but compilation, test execution, CI, and
+  runtime measurements remain unverified.
