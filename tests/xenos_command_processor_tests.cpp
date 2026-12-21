@@ -103,8 +103,6 @@ int main() {
           "installs completed fragment buffers by ownership transfer");
     reusable_fragment_flow.resize(1U);
     reusable_fragment_alu.resize(1U);
-    const auto* second_fragment_flow=reusable_fragment_flow.data();
-    const auto* second_fragment_alu=reusable_fragment_alu.data();
     check(fragment_reuse_processor.install_fragment_control_flow_program_reusing(
               reusable_fragment_flow,reusable_fragment_alu,
               XenosShaderProgram::State{})&&
