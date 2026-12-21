@@ -179,8 +179,7 @@ public:
                        decoded.kind!=XenosDecodedFetch::Kind::Texture||
                        !XenosMicrocodeFetchDecoder::translate_texture_fetch(
                            decoded.texture,translated)||
-                       decoded.texture.fetch_constant_index>=initial_state.textures.size()||
-                       initial_state.textures[decoded.texture.fetch_constant_index]==nullptr)
+                       decoded.texture.fetch_constant_index>=initial_state.textures.size())
                         return false;
                     instructions[index]=translated;
                 }else{
@@ -192,7 +191,14 @@ public:
                 }
             }
         }
-        return set_fragment_control_flow_program(flow,instructions,initial_state);
+        auto shader_state=initial_state;
+        for(std::size_t slot=0;slot<texture_bindings_.size();++slot){
+            if(texture_readers_[slot]!=nullptr){
+                shader_state.textures[slot]=&texture_bindings_[slot];
+                shader_state.samplers[slot]=fragment_state_.samplers[slot];
+            }
+        }
+        return set_fragment_control_flow_program(flow,instructions,shader_state);
     }
     // Installs a translated software-IR vertex program. Register mapping
     // is explicit: guest attributes are loaded into the selected input
@@ -1096,8 +1102,8 @@ public:
                         screen[0],screen[1],screen[2],tri[0].color,tri[1].color,
                         tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w,
                         &tri[0].texcoord,&tri[1].texcoord,&tri[2].texcoord,
-                        fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
-                        fragment_program_enabled_?this:nullptr))
+                        (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
+                        (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr))
                         return false;
                 }
             }
@@ -1121,8 +1127,8 @@ public:
                     clipped_a.color,clipped_b.color,
                     1.0F/clipped_a.w,1.0F/clipped_b.w,
                     &clipped_a.texcoord,&clipped_b.texcoord,
-                    fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
-                    fragment_program_enabled_?this:nullptr)) return false;
+                    (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
+                    (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr)) return false;
             }
             return true;
         }
@@ -1137,8 +1143,8 @@ public:
                 if(!XenosVertexPipeline::to_screen(vertex_layout_,clip,screen) ||
                    !framebuffer_.draw_point_interpolated(
                        screen,clip.color,clip.texcoord,
-                       fragment_program_enabled_?&XenosCommandProcessor::shade_fragment:nullptr,
-                       fragment_program_enabled_?this:nullptr)) return false;
+                       (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
+                       (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr)) return false;
             }
             return true;
         }
