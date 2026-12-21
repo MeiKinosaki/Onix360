@@ -82,6 +82,11 @@ int main() {
         0x00E4E4C0U|(1U<<24U),
         (1U<<16U)|(2U<<8U)|9U|(0U<<24U)|(1U<<29U)|(1U<<30U)|(1U<<31U)
     };
+    const auto* retained_slot_storage=slot_program.data();
+    check(XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
+              coissued_slot,slot_program)&&slot_program.size()==1U&&
+              slot_program.data()==retained_slot_storage,
+          "reusable ALU translator retains caller-owned vector storage");
     slot_program.clear();
     check(XenosMicrocodeFetchDecoder::translate_alu_stream(
               coissued_slot,slot_program)&&slot_program.size()==1U&&
