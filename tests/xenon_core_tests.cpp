@@ -664,6 +664,38 @@ int main() {
               std::array<std::uint8_t, 4>{0x89U, 0xABU, 0xCDU, 0xEFU},
           "GPU physical writeback is visible to CPU physical RAM reads");
 
+    // EVENT_WRITE_SHD is modeled as a completion DWORD write, not as a
+    // fabricated CPU IRQ. Verify that its documented memory side effect
+    // traverses the same physical writeback bridge.
+    const std::array<std::uint32_t, 5> gpu_event_write_words{
+        (3U << 30U) | (2U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x1004U, 0x13579BDFU, 0x80000000U};
+    std::array<std::uint8_t, 20> gpu_event_write_bytes{};
+    for (std::size_t i = 0U; i < gpu_event_write_words.size(); ++i) {
+        gpu_event_write_bytes[i * 4U] =
+            static_cast<std::uint8_t>(gpu_event_write_words[i] >> 24U);
+        gpu_event_write_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(gpu_event_write_words[i] >> 16U);
+        gpu_event_write_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(gpu_event_write_words[i] >> 8U);
+        gpu_event_write_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(gpu_event_write_words[i]);
+    }
+    check(data_ram.write(0x940U, gpu_event_write_bytes) ==
+              memory::MemoryResult::Ok &&
+          integrated_core.execute_gpu_command_buffer(
+              data_ram, 0x940U, gpu_event_write_words.size()),
+          "CPU submits PM4_EVENT_WRITE_SHD completion through XenonCore");
+    std::array<std::uint8_t, 4> gpu_event_result{};
+    check(data_ram.read(0x1004U, gpu_event_result,
+                        memory::Access::Read) == memory::MemoryResult::Ok &&
+          gpu_event_result ==
+              std::array<std::uint8_t, 4>{0x13U, 0x57U, 0x9BU, 0xDFU},
+          "PM4_EVENT_WRITE_SHD completion DWORD is visible in physical RAM");
+    check(!integrated_core.state.external_interrupt_pending,
+          "shader completion memory write does not fabricate an external IRQ");
+
     std::cerr << "CHECKPOINT 13\n";
     // CPU machine owns the audio producer queue; device output remains explicit.
     check(integrated_core.submit_audio_pcm16({321, -321, 123, -123}) &&
