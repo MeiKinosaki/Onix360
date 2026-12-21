@@ -24,6 +24,15 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 - This is a source-level correction plus test coverage; build and test execution
   have not yet been confirmed.
 
+### Kernel scheduler — save-state clock invariant
+
+- Scheduler snapshot restoration now rejects cycle remainders outside
+  `[0, 319]`, matching the 320 guest-instruction ticks per 100 ns clock unit.
+- Invalid snapshots are rejected before live scheduler state is replaced;
+  valid remainders are restored unchanged instead of silently applying modulo.
+- Regression coverage checks rejection and preservation of the running state.
+- Source and test changes are recorded; execution/build remain unconfirmed.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
