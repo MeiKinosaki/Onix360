@@ -692,3 +692,16 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - No additional scratch buffer or hash table is introduced. This changes CPU
   work, not the existing 4 MiB logical draw budget. Compilation, execution,
   benchmarks, CI and gameplay remain unverified.
+
+
+### Direct regression coverage for vertex-index canonicalization
+
+- Extracted the in-place sorted/unique preparation into a small reusable helper
+  used by the indexed-draw preparation path.
+- Added deterministic checks for ordered input with adjacent duplicates,
+  unordered input with both adjacent and separated duplicates, all-equal
+  input, empty input, and a singleton. The checks also verify whether the
+  helper correctly reports an originally nondecreasing sequence.
+- These tests validate the helper's output contract and edge cases; they do
+  not establish GPU hardware conformance or a runtime performance gain.
+  Compilation, execution, CI, benchmarks and gameplay remain unverified.
