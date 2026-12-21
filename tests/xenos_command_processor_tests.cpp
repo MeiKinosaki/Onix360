@@ -68,6 +68,13 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    const auto initial_memory_usage = processor.memory_usage();
+    check(initial_memory_usage.used_bytes >= 0x8000U * sizeof(std::uint32_t) &&
+          initial_memory_usage.reserved_bytes >= initial_memory_usage.used_bytes &&
+          initial_memory_usage.buffer_count >= 20U &&
+          initial_memory_usage.retained_slack_bytes() ==
+              initial_memory_usage.reserved_bytes - initial_memory_usage.used_bytes,
+          "reports command-processor vector usage and retained capacity");
     struct ConstantDmaMemory {
         std::array<std::uint32_t, 4> words{
             0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
