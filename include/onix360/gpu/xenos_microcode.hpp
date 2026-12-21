@@ -235,7 +235,7 @@ public:
                 // linear stream: doing so would execute the wrong guest path.
                 return false;
             }
-            if(translated.size()>65536U)return false;
+            if(output.size()>65536U)return false;
         }
         if(!terminated)return false;
         output=std::move(translated);
