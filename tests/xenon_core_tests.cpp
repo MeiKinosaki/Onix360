@@ -49,6 +49,35 @@ int main() {
           "core fetches and executes instruction from guest RAM");
     check(core.state.gpr[3] == 42 && core.state.pc == 0x104,
           "core updates GPR and PC after instruction execution");
+
+    // Count data callbacks independently from instruction fetches.
+    memory::PhysicalMemory telemetry_ram(0x4000U);
+    const std::array<std::uint8_t,8> telemetry_program{
+        0x80,0x64,0x02,0x00, // lwz r3, 0x200(r4)
+        0x90,0x64,0x02,0x04  // stw r3, 0x204(r4)
+    };
+    const std::array<std::uint8_t,4> telemetry_value{0x12,0x34,0x56,0x78};
+    check(telemetry_ram.write(0x100U,telemetry_program)==memory::MemoryResult::Ok &&
+          telemetry_ram.write(0x200U,telemetry_value)==memory::MemoryResult::Ok,
+          "prepares load/store program and guest data for access counters");
+    machine::XenonCore telemetry_core;
+    telemetry_core.state.reset(0x100U);
+    telemetry_core.state.gpr[4]=0U;
+    check(telemetry_core.step(telemetry_ram)==machine::RunResult::Executed &&
+          telemetry_core.state.gpr[3]==0x12345678U,
+          "guest load executes through instrumented data-read callback");
+    check(telemetry_core.step(telemetry_ram)==machine::RunResult::Executed,
+          "guest store executes through instrumented data-write callback");
+    const auto data_counters=telemetry_core.performance_counters;
+    std::array<std::uint8_t,4> telemetry_written{};
+    check(data_counters.step_calls==2U &&
+          data_counters.guest_instruction_fetches==2U &&
+          data_counters.guest_data_reads==1U &&
+          data_counters.guest_data_writes==1U &&
+          data_counters.mmu_translation_requests==0U &&
+          telemetry_ram.read(0x204U,telemetry_written)==memory::MemoryResult::Ok &&
+          telemetry_written==telemetry_value,
+          "telemetry separates two instruction fetches, one data read and one data write");
     // Virtual page execute permissions must reach the same fetch callback
     // used by XenonCore, not merely pass an AddressSpace translation check.
     memory::PhysicalMemory execute_ram(0x8000);
