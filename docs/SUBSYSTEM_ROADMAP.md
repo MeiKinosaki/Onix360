@@ -51,6 +51,16 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 - Regressões cobrem solicitação acima do máximo e capacidade zero.
 - Testes escritos; execução e build ainda não confirmados.
 
+### CPU Xenon — exceção de unidade FPU indisponível no core
+
+- O interpretador já distinguia `FloatingPointUnavailable`, mas o despacho do
+  `XenonCore` não tinha um caso específico e acabava tratando a condição como
+  instrução não suportada/program exception.
+- O core agora entrega o vetor Xenon `0x800`, preservando o destino FPR quando
+  a instrução não pode executar.
+- Regressão verifica vetor, PC, estado de exceção e preservação do registrador.
+- Teste escrito; build e execução ainda não confirmados.
+
 ### Kernel — cancelamento de timeout em desbloqueio
 
 - `unblock()` agora cancela o temporizador pendente da thread depois que
