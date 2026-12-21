@@ -167,9 +167,9 @@ int main() {
     check(indirect_after_second.reserved_bytes ==
               indirect_after_first.reserved_bytes,
           "reuses indirect-buffer staging capacity on subsequent submissions");
-    check(indirect_memory_processor.retained_indirect_buffer_dwords() <=
-              XenosCommandProcessor::maximum_retained_indirect_buffer_dwords,
-          "keeps aggregate retained indirect staging within its global DWORD budget");
+    check(indirect_after_second.reserved_bytes <=
+              indirect_before.reserved_bytes + 4U * 1024U * 1024U,
+          "keeps aggregate retained indirect staging within its 4 MiB budget");
     struct ConstantDmaMemory {
         std::array<std::uint32_t, 4> words{
             0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
