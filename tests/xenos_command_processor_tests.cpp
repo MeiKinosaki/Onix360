@@ -108,8 +108,8 @@ int main() {
     check(fragment_reuse_processor.install_fragment_control_flow_program_reusing(
               reusable_fragment_flow,reusable_fragment_alu,
               XenosShaderProgram::State{})&&
-          reusable_fragment_flow.data()==second_fragment_flow&&
-          reusable_fragment_alu.data()==second_fragment_alu,
+          reusable_fragment_flow.data()==incoming_fragment_flow&&
+          reusable_fragment_alu.data()==incoming_fragment_alu,
           "repeated fragment installation recycles the previous active buffers");
     const auto invalid_fragment_flow_size=reusable_fragment_flow.size();
     reusable_fragment_flow.clear();
