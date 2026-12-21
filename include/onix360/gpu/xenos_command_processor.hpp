@@ -77,6 +77,21 @@ template <typename T>
 }
 
 class XenosCommandProcessor {
+    // At the end of each native shader load, clear translation-only vectors
+    // and enforce one aggregate idle-capacity budget. Installed programs are
+    // held in separate members and are never passed to this guard.
+    class ShaderScratchGuard {
+    public:
+        explicit ShaderScratchGuard(XenosCommandProcessor& owner) noexcept
+            : owner_(owner) {}
+        ~ShaderScratchGuard() noexcept {
+            owner_.release_idle_shader_translation_scratch();
+        }
+        ShaderScratchGuard(const ShaderScratchGuard&) = delete;
+        ShaderScratchGuard& operator=(const ShaderScratchGuard&) = delete;
+    private:
+        XenosCommandProcessor& owner_;
+    };
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
     using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
@@ -274,6 +289,7 @@ public:
     [[nodiscard]] bool load_native_pixel_shader(
         std::span<const std::uint32_t> shader_dwords,
         const XenosShaderProgram::State& initial_state) {
+        const ShaderScratchGuard scratch_guard(*this);
         if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
            shader_dwords.size()/3U>maximum_native_shader_slots)return false;
         const auto slot_count=shader_dwords.size()/3U;
@@ -420,6 +436,7 @@ public:
     [[nodiscard]] bool load_native_vertex_alu_program(
         std::span<const std::uint32_t> native_alu_dwords,
         const XenosShaderProgram::State& initial_state,
+        const ShaderScratchGuard scratch_guard(*this);
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
@@ -443,6 +460,7 @@ public:
     [[nodiscard]] bool load_native_vertex_shader(
         std::span<const std::uint32_t> native_control_dwords,
         std::span<const std::uint32_t> native_alu_dwords,
+        const ShaderScratchGuard scratch_guard(*this);
         const XenosShaderProgram::State& initial_state,
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
@@ -474,6 +492,7 @@ public:
     [[nodiscard]] bool load_native_vertex_shader(
         std::span<const std::uint32_t> shader_dwords,
         const XenosShaderProgram::State& initial_state) {
+        const ShaderScratchGuard scratch_guard(*this);
         if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
            shader_dwords.size()/3U>maximum_native_shader_slots)
             return false;
@@ -766,6 +785,7 @@ public:
 
     [[nodiscard]] bool load_native_fetch_program(
         std::span<const std::uint32_t> fetch_dwords) {
+        const ShaderScratchGuard scratch_guard(*this);
         if(fetch_dwords.empty()||
            fetch_dwords.size()>maximum_native_shader_dwords||
            fetch_dwords.size()%3U!=0U)return false;
@@ -2481,6 +2501,45 @@ public:
         return Pm4DecodeResult::Ok;
     }
 private:
+    void release_idle_shader_translation_scratch() noexcept {
+        native_alu_translation_scratch_.clear();
+        native_control_translation_scratch_.clear();
+        fragment_flow_translation_scratch_.clear();
+        vertex_flow_translation_scratch_.clear();
+        vertex_alu_translation_scratch_.clear();
+        vertex_alu_translated_slots_scratch_.clear();
+        fragment_instruction_translation_scratch_.clear();
+        native_fetch_decode_scratch_.clear();
+
+        // Retain at most 1 MiB across all idle translation buffers. Keep
+        // smaller/recently reusable allocations first; oversized remaining
+        // buffers are released as whole vector allocations.
+        constexpr std::size_t maximum_retained_bytes = 1024U * 1024U;
+        std::size_t retained_bytes = 0U;
+        const auto account_or_trim = [&retained_bytes](auto& buffer) noexcept {
+            using Value = typename std::decay_t<decltype(buffer)>::value_type;
+            const auto capacity = buffer.capacity();
+            const auto bytes = capacity >
+                    (std::numeric_limits<std::size_t>::max)() / sizeof(Value)
+                ? (std::numeric_limits<std::size_t>::max)()
+                : capacity * sizeof(Value);
+            const auto remaining = maximum_retained_bytes - retained_bytes;
+            if (bytes > remaining) {
+                (void)trim_idle_scratch(buffer, remaining);
+            } else {
+                retained_bytes += bytes;
+            }
+        };
+        account_or_trim(native_alu_translation_scratch_);
+        account_or_trim(native_control_translation_scratch_);
+        account_or_trim(fragment_flow_translation_scratch_);
+        account_or_trim(vertex_flow_translation_scratch_);
+        account_or_trim(vertex_alu_translation_scratch_);
+        account_or_trim(vertex_alu_translated_slots_scratch_);
+        account_or_trim(fragment_instruction_translation_scratch_);
+        account_or_trim(native_fetch_decode_scratch_);
+    }
+
     // Cap retained indirect staging across all recursion levels. Inactive
     // deeper levels are evicted before growing the current level; active
     // ancestors are never invalidated while their stream is being decoded.
