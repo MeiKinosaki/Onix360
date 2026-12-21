@@ -226,12 +226,30 @@ public:
         // Xenos guest depth interval is [0,w]; x and y remain [-w,+w].
         std::array<ClipVertex,12> a{}, b{};
         std::size_t count = 3U;
+        const auto outcode=[](const ClipVertex& v) noexcept {
+            std::uint8_t code=0U;
+            if(v.x < -v.w) code|=1U<<0U;
+            if(v.x >  v.w) code|=1U<<1U;
+            if(v.y < -v.w) code|=1U<<2U;
+            if(v.y >  v.w) code|=1U<<3U;
+            if(v.z < 0.0F) code|=1U<<4U;
+            if(v.z > v.w) code|=1U<<5U;
+            return code;
+        };
+        std::uint8_t combined_or=0U,combined_and=0x3FU;
         for (std::size_t i=0;i<3U;++i) {
             const auto& v=input[i];
             if(!std::isfinite(v.x)||!std::isfinite(v.y)||
                !std::isfinite(v.z)||!std::isfinite(v.w)) return false;
+            const auto code=outcode(v);
+            combined_or=static_cast<std::uint8_t>(combined_or|code);
+            combined_and=static_cast<std::uint8_t>(combined_and&code);
             a[i]=v;
         }
+        // Cohen-Sutherland style trivial tests avoid polygon clipping for
+        // triangles wholly inside or wholly outside a common clip plane.
+        if(combined_and!=0U){output_count=0U;return true;}
+        if(combined_or==0U){output=input;output_count=3U;return true;}
         const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
             switch(plane){
                 case 0:return v.x+v.w;
@@ -302,6 +320,21 @@ public:
             return true;
         };
         if(!finite_vertex(input_a)||!finite_vertex(input_b)) return false;
+        const auto outcode=[](const ClipVertex& v) noexcept {
+            std::uint8_t code=0U;
+            if(v.x < -v.w) code|=1U<<0U;
+            if(v.x >  v.w) code|=1U<<1U;
+            if(v.y < -v.w) code|=1U<<2U;
+            if(v.y >  v.w) code|=1U<<3U;
+            if(v.z < 0.0F) code|=1U<<4U;
+            if(v.z > v.w) code|=1U<<5U;
+            return code;
+        };
+        const auto code_a=outcode(input_a),code_b=outcode(input_b);
+        if((code_a&code_b)!=0U){visible=false;return true;}
+        if((code_a|code_b)==0U){
+            output_a=input_a;output_b=input_b;visible=true;return true;
+        }
         const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
             switch(plane){
                 case 0:return v.x+v.w;
