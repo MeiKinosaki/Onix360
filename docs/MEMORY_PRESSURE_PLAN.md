@@ -437,3 +437,17 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Added a regression assertion for the aggregate retained DWORD ceiling.
   Compilation, execution, CI and memory-pressure measurements remain
   unverified; this is a source-level bound, not a measured RSS limit.
+
+
+### PM4 indirect-buffer staging logical-size cleanup
+
+- Each indirect-buffer recursion level clears its logical staging size after
+  successful execution and on guest-read, decode, nested-execution, or packet
+  failure. Its bounded capacity remains available for reuse.
+- Parent levels remain populated while nested levels execute, preserving the
+  active recursion frame's command data.
+- Added regression coverage for a partial guest-memory read failure: staging
+  capacity remains retained while live staging bytes return to baseline.
+- This only cleans scratch-buffer state. It does not roll back architectural
+  effects from commands already dispatched before a later nested failure.
+  Build, test execution and CI remain pending.
