@@ -129,17 +129,22 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK` do cabeçalho Yamato 10/22.
 - Implementado o ciclo básico: `CP_INT_CNTL` retém somente bits de máscara
   conhecidos; `CP_INT_STATUS` é produzido internamente e ignora escrita do
-  guest; `CP_INT_ACK` limpa os bits selecionados. A API
-  `raise_cp_interrupt(bits)` permite que fontes modeladas levantem status,
-  e status habilitado solicita a IRQ pela ponte existente com XenonCore.
+  guest; `CP_INT_ACK` limpa somente os bits selecionados de status da GPU.
+  A API `raise_cp_interrupt(bits)` permite que fontes modeladas levantem
+  status; uma fonte mascarada permanece registrada e, se sua máscara for
+  habilitada depois, solicita a IRQ pela ponte com XenonCore.
+- Escrever `CP_INT_ACK` não limpa o latch de IRQ externa do Xenon. O
+  acknowledge da fonte no command processor e o reconhecimento da exceção
+  externa pelo CPU são estados independentes.
 - A semântica de ACK tem evidência adicional em driver Yamato público que lê
   `CP_INT_STATUS`, filtra bits conhecidos e escreve o valor em
   `REG_CP_INT_ACK`. Isso sustenta o modelo para a família Yamato, mas a
   equivalência exata e as condições de geração de cada fonte no Xenos ainda
   precisam de validação específica.
-- Testes adicionados para máscaras, status somente leitura, geração de status,
-  encaminhamento de IRQ, ACK por DWORD e escritas parciais big-endian.
-  Build e execução dos testes ainda não foram confirmados.
+- Testes escritos para máscaras, status somente leitura, geração de status,
+  habilitação tardia de fonte pendente, preservação do latch externo após ACK,
+  ACK por DWORD e escritas parciais big-endian. Build e execução ainda não
+  foram confirmados.
 
 
 ### Integração XenonCore ↔ Xenos — ponte explícita de IRQ
@@ -232,9 +237,7 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 **Cache de tradução de páginas (21/12/2026):** `AddressSpace` recebeu uma cache software direct-mapped fixa de 32 entradas para páginas de 4 KiB. Após o primeiro lookup, traduções repetidas da mesma VPN podem evitar a varredura linear do vetor de mapeamentos. A cache guarda VPN, PPN e permissões; BATs continuam tendo prioridade. Mapeamento/remapeamento, proteção, unmap, flush, BAT e restauração de snapshot invalidam as entradas. Contadores atômicos de hits/misses permitem verificar o reaproveitamento sem alocar memória por acesso; slots usam sequência atômica para evitar corridas entre lookups somente de leitura em threads diferentes. Os testes adicionados cobrem hit, remap, alteração de permissões, unmap, flush, snapshot e prioridade de BAT. **Ainda não há compilação, execução de testes nem benchmark**, portanto não há ganho de desempenho quantificado; mutações concorrentes da tabela continuam exigindo sincronização externa, como já exigia o vetor de mapeamentos.
 
 ### 2. GPU Xenos
-**Ponte provisória de interrupção (21/12/2026):** o command processor agora mantém um latch lógico de IRQ com estado pendente, habilitação global e acknowledge explícito. Uma solicitação mascarada fica pendente; habilitar a entrega encaminha a solicitação já pendente ao callback Xenon; acknowledge limpa o latch lógico e informa se havia solicitação. Foram escritos testes para mascaramento, retenção, habilitação tardia e acknowledge. Isso ainda **não** representa registradores MMIO reais, bits por fonte, semântica de clear-on-read/write, nem roteamento automático de eventos PM4. A interrupção externa já entregue ao XenonCore é um latch separado e não é desfeita pelo acknowledge interno da GPU. Compilação e execução dos testes ainda não foram confirmadas.
-
-**Mapa de registradores CP de IRQ (21/12/2026):** foram adicionados os índices simbólicos `CP_INT_CNTL=0x01F2`, `CP_INT_STATUS=0x01F3` e `CP_INT_ACK=0x01F4` conforme a tabela pública de registradores Xenos usada pelo projeto Xenia. Testes escritos verificam a tradução dos três índices pelo aperture MMIO Onix360 (base + índice × 4) e a leitura/escrita big-endian do banco de registradores. Esses testes **não** validam significado dos bits, W1C, máscara por fonte, nível/pulso ou geração real de IRQ. O comportamento funcional desses três registradores permanece deliberadamente não implementado até confirmação independente da semântica. A ponte provisória continua separada. Compilação e execução ainda não confirmadas.
+**Interrupções CP Xenos (21/12/2026):** o mapa MMIO e os campos CP_INT_CNTL/STATUS/ACK foram implementados com base na tabela Xenos do Xenia e definições Yamato públicas. O ACK limpa somente o status da GPU; não apaga o latch externo Xenon, que deve ser reconhecido pelo caminho de exceção do CPU. Fontes mascaradas mantêm status e são encaminhadas quando habilitadas posteriormente. As condições de geração de cada fonte e a equivalência exata com Xenos físico continuam sem validação. Testes escritos; build e execução ainda não confirmados.
 
 
 **Base existente:** parser PM4 limitado, command processor, framebuffer por software, pipeline de vértices, texturas, ALU e subconjuntos de control-flow nativo, buffers temporários reutilizáveis e limites de memória.
