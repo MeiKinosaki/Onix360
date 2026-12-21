@@ -624,3 +624,18 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   automatic native-VFETCH test covers the rasterization path, but does not
   establish a hit-rate or performance gain. Compilation, execution and CI
   remain unverified.
+
+
+### Active-ancestor budget rejection and retry
+
+- Added a regression that first retains a 900,000-DWORD root staging capacity.
+  A later nested submission asks for a 200,000-DWORD child while that root
+  allocation is active; the aggregate retained-capacity check must reject the
+  child before reading its guest payload or allocating another staging vector.
+- The test checks that logical staging returns to zero and reserved capacity
+  does not grow after rejection. It then retries with a 100,000-DWORD child,
+  which fits alongside the retained root capacity, and verifies successful
+  completion and the 4 MiB aggregate limit.
+- This tests deterministic budget rejection and recovery, not injected
+  std::bad_alloc or real system-wide memory exhaustion. Compilation,
+  execution, and CI remain unverified.
