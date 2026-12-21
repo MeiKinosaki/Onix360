@@ -43,6 +43,15 @@ int main() {
           "reject write at end of physical RAM");
     // Full physical-memory snapshot round trip: bytes and page permissions.
     const auto before_snapshot = ram.capture_snapshot();
+    PhysicalMemory::Snapshot reusable_snapshot;
+    ram.capture_snapshot(reusable_snapshot);
+    const auto* snapshot_storage = reusable_snapshot.bytes.data();
+    ram.raw_bytes()[0x101] = 0xBBU;
+    ram.capture_snapshot(reusable_snapshot);
+    check(reusable_snapshot.bytes.data() == snapshot_storage,
+          "repeated snapshot capture reuses caller-owned byte storage");
+    check(reusable_snapshot.bytes[0x101] == 0xBBU,
+          "reused snapshot buffer receives the latest guest memory contents");
     ram.raw_bytes()[0x100] = 0xAAU;
     check(ram.set_page_permissions(PhysicalMemory::page_size,
           PhysicalMemory::page_size,
