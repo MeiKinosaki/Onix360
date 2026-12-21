@@ -340,6 +340,14 @@ public:
         return execute_impl(code,state,entry,count,true);
     }
 
+    // Use only when the caller owns a disposable State and discards it on
+    // failure. This avoids a second full State snapshot in per-vertex execution.
+    [[nodiscard]] static bool execute_discard_on_failure(
+        std::span<const Instruction> code,State& state,
+        std::uint32_t entry,std::uint32_t count) noexcept {
+        return execute_impl(code,state,entry,count,false);
+    }
+
     [[nodiscard]] static bool execute_impl(std::span<const Instruction> code,
         State& state,std::uint32_t entry,std::uint32_t count,
         bool transactional) noexcept {
