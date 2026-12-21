@@ -1425,6 +1425,7 @@ public:
     template <typename ReadDword>
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream,
                                       ReadDword&& read_dword) noexcept {
+        if (stream.size() > maximum_command_stream_dwords) return false;
         std::size_t cursor = 0;
         std::size_t total_indirect_dwords = 0;
         while (cursor < stream.size()) {
