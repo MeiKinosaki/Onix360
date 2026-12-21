@@ -69,6 +69,12 @@ int main() {
         "linear filtering interpolates neighboring texels");
     check(memory.read_count-bilinear_reads_before==2U,
         "bilinear filtering reuses identical top and bottom row texels");
+    const auto exact_texel_reads_before=memory.read_count;
+    check(texture.sample(0.25F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F),
+        "linear filtering at a texel center returns that texel");
+    check(memory.read_count-exact_texel_reads_before==1U,
+        "linear filtering at a texel center reads only one texel");
 
     // LOD bias changes the effective LOD and therefore the min/mag choice.
     const std::array<Texture::Level,2> biased_lod_levels{{
