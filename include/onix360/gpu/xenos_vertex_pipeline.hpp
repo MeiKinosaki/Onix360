@@ -377,23 +377,46 @@ public:
         return true;
     }
 
-    [[nodiscard]] static bool to_screen(const Layout& layout,
-                                        const ClipVertex& input,
-                                        std::array<float, 3>& output) noexcept {
-        if (!valid(layout) || input.w <= 0.0F || !std::isfinite(input.w))
-            return false;
-        const float inv_w = 1.0F / input.w;
-        const float nx = input.x * inv_w;
-        const float ny = input.y * inv_w;
-        const float nz = input.z * inv_w;
-        if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz))
-            return false;
-        output = {
-            static_cast<float>(layout.viewport_x) + (nx * 0.5F + 0.5F) * layout.viewport_width,
-            static_cast<float>(layout.viewport_y) + (1.0F - (ny * 0.5F + 0.5F)) * layout.viewport_height,
-            layout.depth_min + nz *
-                (layout.depth_max - layout.depth_min)};
+    struct ScreenTransform {
+        float viewport_x{0.0F}, viewport_y{0.0F};
+        float half_width{0.0F}, half_height{0.0F};
+        float depth_min{0.0F}, depth_range{1.0F};
+    };
+
+    [[nodiscard]] static bool make_screen_transform(
+        const Layout& layout,ScreenTransform& output) noexcept {
+        if(!valid(layout))return false;
+        output.viewport_x=static_cast<float>(layout.viewport_x);
+        output.viewport_y=static_cast<float>(layout.viewport_y);
+        output.half_width=static_cast<float>(layout.viewport_width)*0.5F;
+        output.half_height=static_cast<float>(layout.viewport_height)*0.5F;
+        output.depth_min=layout.depth_min;
+        output.depth_range=layout.depth_max-layout.depth_min;
         return true;
+    }
+
+    [[nodiscard]] static bool to_screen(
+        const ScreenTransform& transform,const ClipVertex& input,
+        std::array<float,3>& output) noexcept {
+        if(input.w<=0.0F||!std::isfinite(input.w))return false;
+        const float inv_w=1.0F/input.w;
+        const float nx=input.x*inv_w;
+        const float ny=input.y*inv_w;
+        const float nz=input.z*inv_w;
+        if(!std::isfinite(nx)||!std::isfinite(ny)||!std::isfinite(nz))
+            return false;
+        output={
+            transform.viewport_x+(nx+1.0F)*transform.half_width,
+            transform.viewport_y+(1.0F-ny)*transform.half_height,
+            transform.depth_min+nz*transform.depth_range};
+        return true;
+    }
+
+    [[nodiscard]] static bool to_screen(const Layout& layout,
+        const ClipVertex& input,std::array<float,3>& output) noexcept {
+        ScreenTransform transform{};
+        return make_screen_transform(layout,transform)&&
+               to_screen(transform,input,output);
     }
 
     [[nodiscard]] static std::uint32_t pack_color(
