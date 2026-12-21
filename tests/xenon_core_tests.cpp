@@ -706,9 +706,15 @@ int main() {
     gpu_irq_core.state.reset(0xA00U);
     gpu_irq_core.state.msr = 0U;
     gpu_irq_core.bind_gpu_physical_writeback(data_ram);
+    gpu_irq_core.gpu.set_interrupt_enabled(false);
     check(gpu_irq_core.gpu.request_interrupt() &&
-          gpu_irq_core.state.external_interrupt_pending,
-          "Xenos interrupt bridge latches external IRQ in Xenon state");
+          gpu_irq_core.gpu.interrupt_pending() &&
+          !gpu_irq_core.state.external_interrupt_pending,
+          "masked Xenos request is latched without asserting Xenon external IRQ");
+    gpu_irq_core.gpu.set_interrupt_enabled(true);
+    check(gpu_irq_core.state.external_interrupt_pending &&
+          gpu_irq_core.gpu.interrupt_pending(),
+          "enabling Xenos interrupt delivery forwards a previously pending request");
     check(gpu_irq_core.step(data_ram) == machine::RunResult::Executed &&
           gpu_irq_core.state.pc == 0xA04U &&
           gpu_irq_core.state.external_interrupt_pending,
@@ -718,6 +724,10 @@ int main() {
           gpu_irq_core.state.pc == 0x500U &&
           !gpu_irq_core.state.external_interrupt_pending,
           "GPU IRQ is delivered at the next enabled Xenon instruction boundary");
+    check(gpu_irq_core.gpu.acknowledge_interrupt() &&
+          !gpu_irq_core.gpu.interrupt_pending() &&
+          !gpu_irq_core.gpu.acknowledge_interrupt(),
+          "Xenos software interrupt latch acknowledges once and clears pending state");
 
     std::cerr << "CHECKPOINT 13\n";
     // CPU machine owns the audio producer queue; device output remains explicit.
