@@ -248,12 +248,25 @@ int main() {
           irq_register_gpu.interrupt_pending(),
           "CP_INT_ACK clears GPU source status without clearing Xenon's external IRQ latch");
     XenosCommandProcessor irq_mask_late_gpu;
+    const auto late_status_address = XenosCommandProcessor::mmio_base +
+        static_cast<std::uint32_t>(
+            XenosCommandProcessor::cp_int_status_index) * 4U;
+    std::array<std::uint8_t, 4> late_status_bytes{};
     check(irq_mask_late_gpu.raise_cp_interrupt(
               XenosCommandProcessor::cp_int_ib1_bit) &&
           !irq_mask_late_gpu.interrupt_pending() &&
-          irq_read_register(XenosCommandProcessor::cp_int_status_index) ==
-              XenosCommandProcessor::cp_int_status_index * 0U,
+          irq_mask_late_gpu.read_mmio(late_status_address, late_status_bytes) &&
+          late_status_bytes[0] == 0x40U &&
+          late_status_bytes[1] == 0U && late_status_bytes[2] == 0U &&
+          late_status_bytes[3] == 0U,
           "masked CP source remains recorded without requesting an IRQ");
+    const auto late_cntl_address = XenosCommandProcessor::mmio_base +
+        static_cast<std::uint32_t>(
+            XenosCommandProcessor::cp_int_cntl_index) * 4U;
+    const std::array<std::uint8_t, 4> late_cntl_bytes{0x40U, 0U, 0U, 0U};
+    check(irq_mask_late_gpu.write_mmio(late_cntl_address, late_cntl_bytes) &&
+          irq_mask_late_gpu.interrupt_pending(),
+          "enabling a previously pending CP source requests the Xenon IRQ");
 
     const auto irq_partial_write_preserves_lanes =
         [&](std::uint16_t index, std::uint32_t initial,
