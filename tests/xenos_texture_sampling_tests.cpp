@@ -62,6 +62,25 @@ int main() {
         near(color[0],0.5F) && near(color[1],0.5F),
         "linear filtering interpolates neighboring texels");
 
+    // LOD bias changes the effective LOD and therefore the min/mag choice.
+    const std::array<Texture::Level,2> biased_lod_levels{{
+        {0x1000U,2U,1U,8U},{0x1020U,1U,1U,4U}
+    }};
+    check(texture.configure(Texture::Format::RGBA8,biased_lod_levels,
+        read_dword,&memory), "configures explicit mip levels for biased LOD");
+    sampler.mag_filter=Texture::Filter::Nearest;
+    sampler.min_filter=Texture::Filter::Linear;
+    sampler.min_lod=0.0F; sampler.max_lod=16.0F; sampler.lod_bias=-1.0F;
+    put(memory, 0x1020U, {0,0,255,255});
+    check(texture.sample(0.5F,0.5F,1.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "negative LOD bias selects magnification filter at effective LOD zero");
+    sampler.lod_bias=0.0F;
+    check(texture.sample(0.5F,0.5F,0.5F,sampler,color) &&
+        near(color[0],0.25F) && near(color[1],0.25F) &&
+        near(color[2],0.5F),
+        "positive fractional LOD uses minification filtering and blends mip levels");
+
     put(memory, 0x1020U, {0,0,255,255});
     check(texture.configure_linear(Texture::Format::BGRA8,0x1020U,
         1U,1U,4U,1U,read_dword,&memory) &&
@@ -76,6 +95,99 @@ int main() {
         near(color[0],128.0F/255.0F) && near(color[1],64.0F/255.0F) &&
         near(color[2],0.0F) && near(color[3],1.0F),
         "RG8 sampling supplies zero blue and opaque alpha");
+
+    // One DXT1 block: red endpoint, green endpoint, first two selectors 0 and 1.
+    put(memory,0x1090U,{0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
+    check(texture.configure_linear(Texture::Format::DXT1,0x1090U,
+        4U,4U,8U,1U,read_dword,&memory),
+        "configures a linear DXT1 block-compressed texture");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) && near(color[3],1.0F),
+        "DXT1 selector zero decodes the red endpoint");
+    check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F) && near(color[3],1.0F),
+        "DXT1 selector one decodes the green endpoint");
+
+    // A 4x4 DXT1 level occupies one 8-byte block, not four pixel rows.
+    check(texture.configure_linear(Texture::Format::DXT1,0xFFFFFFF8U,
+        4U,4U,8U,1U,read_dword,&memory),
+        "accepts a DXT1 block ending exactly at the 32-bit address limit");
+
+    // DXT3 explicit alpha: pixel 0 is fully opaque, pixel 1 is 8/15 alpha.
+    put(memory,0x10B0U,{0x8F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+                        0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
+    check(texture.configure_linear(Texture::Format::DXT3,0x10B0U,
+        4U,4U,16U,1U,read_dword,&memory),
+        "configures a linear DXT3 block-compressed texture");
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F),
+        "DXT3 decodes the colour block and opaque alpha nibble");
+    check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],8.0F/15.0F),
+        "DXT3 expands explicit four-bit alpha per texel");
+
+    // DXT5 alpha endpoints 255/0; selectors 0 and 1 address both endpoints.
+    put(memory,0x10C0U,{0xFF,0x00,0x08,0x00,0x00,0x00,0x00,0x00,
+                        0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
+    check(texture.configure_linear(Texture::Format::DXT5,0x10C0U,
+        4U,4U,16U,1U,read_dword,&memory),
+        "configures a linear DXT5 block-compressed texture");
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F),
+        "DXT5 decodes the first alpha endpoint");
+    check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],0.0F),
+        "DXT5 decodes the second alpha endpoint from three-bit indices");
+
+    // Xenos tiled BC blocks use the 2D bank/pipe address mapping,
+    // with coordinates and pitch expressed in 4x4 compression blocks.
+    std::uint64_t bc1_tiled_offset=0U,bc3_tiled_offset=0U;
+    check(Texture::xenos_tiled_offset_2d(8U,0U,32U,8U,bc1_tiled_offset) &&
+        bc1_tiled_offset==64U,
+        "DXT1 tiled block address uses 8-byte block bank/pipe interleave");
+    check(Texture::xenos_tiled_offset_2d(8U,0U,32U,16U,bc3_tiled_offset) &&
+        bc3_tiled_offset==64U,
+        "DXT3/DXT5 tiled block address scales layout by 16 bytes");
+
+    // Block zero is at byte 0; block eight (pixel x=32) is at byte 64.
+    put(memory,0x1000U,{0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    put(memory,0x1040U,{0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
+    check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT1,
+        0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) &&
+        texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "DXT1 sampling follows native Xenos tiled block addresses");
+    check(!texture.configure_xenos_tiled_compressed(Texture::Format::DXT1,
+        0x1000U,36U,4U,31U,read_dword,&memory),
+        "compressed tiled layout rejects non-32-block-aligned pitch");
+
+    // DXT3 and DXT5 use the same tiled block address, with 16-byte blocks.
+    put(memory,0x1000U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    put(memory,0x1040U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+                        0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
+    check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT3,
+        0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F) &&
+        texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],1.0F),
+        "DXT3 sampling follows native Xenos tiled block addresses");
+
+    put(memory,0x1000U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    put(memory,0x1040U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+                        0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
+    check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT5,
+        0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F) &&
+        texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],1.0F),
+        "DXT5 sampling follows native Xenos tiled block addresses");
 
     put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
     check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
@@ -98,6 +210,32 @@ int main() {
         "Morton layout fetches texels in interleaved coordinate order");
 
     std::uint64_t offset = 0;
+    // Native Xenos macro-tiled addressing is not Morton ordering.
+    check(Texture::xenos_tiled_offset_2d(0U,0U,32U,4U,offset) && offset==0U,
+        "Xenos tiled origin maps to byte zero");
+    check(Texture::xenos_tiled_offset_2d(1U,0U,32U,4U,offset) && offset==4U,
+        "Xenos tiled adjacent X texel maps to the next DWORD");
+    check(Texture::xenos_tiled_offset_2d(0U,1U,32U,4U,offset) && offset==16U,
+        "Xenos tiled Y least significant bit occupies address bit four");
+    check(Texture::xenos_tiled_offset_2d(0U,16U,32U,4U,offset) && offset==2048U,
+        "Xenos tiled bank bit selects the second 2-KiB bank");
+    check(!Texture::xenos_tiled_offset_2d(0U,0U,31U,4U,offset),
+        "Xenos tiled address rejects a non-aligned pitch");
+    check(!Texture::xenos_tiled_offset_2d(0U,0U,32U,3U,offset),
+        "Xenos tiled address rejects non-power-of-two texel sizes");
+
+    put(memory,0x1080U,{255,0,0,255,0,255,0,255});
+    put(memory,0x1090U,{0,0,255,255,255,255,255,255});
+    check(texture.configure_xenos_tiled(Texture::Format::RGBA8,0x1080U,
+        2U,2U,32U,read_dword,&memory) &&
+        texture.sample(0.25F,0.25F,0.0F,sampler,color) &&
+        near(color[0],1.0F)&&near(color[1],0.0F)&&
+        texture.sample(0.75F,0.25F,0.0F,sampler,color)&&
+        near(color[1],1.0F)&&
+        texture.sample(0.25F,0.75F,0.0F,sampler,color)&&
+        near(color[2],1.0F),
+        "native Xenos tiled texture samples bank/pipe layout");
+
     check(Texture::morton_offset(1U,1U,2U,2U,4U,offset) && offset == 12U,
         "Morton helper computes the expected final texel offset");
     check(!Texture::morton_offset(2U,0U,2U,2U,4U,offset),

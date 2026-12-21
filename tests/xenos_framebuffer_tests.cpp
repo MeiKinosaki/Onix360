@@ -10,6 +10,13 @@ static bool test_fragment(void*,const std::array<float,4>& color,
  output={uv[0],uv[1],0.0F,1.0F};
  return true;
 }
+static bool test_fragment_depth(void*,const std::array<float,4>&,
+ const std::array<float,4>&,float depth,std::array<float,4>& output,
+ float& output_depth) noexcept {
+ output={0.25F,0.5F,0.75F,1.0F};
+ output_depth=depth*0.5F;
+ return true;
+}
 int main(){
  onix360::gpu::XenosFramebuffer fb;int failures=0;
  auto check=[&](bool ok,const char* s){if(!ok){std::cerr<<"FAIL: "<<s<<'\n';++failures;}};
@@ -110,6 +117,29 @@ int main(){
        "line primitive invokes fragment shading with perspective-correct UV");
  check(fragment_primitives.pixels()[5U*8U+3U]==0xFF996600U,
        "line fragment receives perspective-correct UV and shades its sample");
+ const std::array<float,3> depth_point{4.0F,4.0F,0.8F};
+ check(fragment_primitives.draw_point_interpolated(depth_point,point_color,
+       point_uv,nullptr,nullptr,&test_fragment_depth),
+       "native fragment depth callback shades point without legacy callback");
+ check(fragment_primitives.pixels()[4U*8U+4U]==0xFF4080BFU,
+       "native fragment depth callback writes the shaded point color");
+ const std::array<float,3> depth_a{1.0F,1.0F,0.8F},
+                           depth_b{6.0F,1.0F,0.8F},
+                           depth_c{1.0F,6.0F,0.8F};
+ check(fragment_primitives.draw_triangle_interpolated(
+       depth_a,depth_b,depth_c,point_color,point_color,point_color,
+       1.0F,1.0F,1.0F,nullptr,nullptr,nullptr,nullptr,nullptr,
+       &test_fragment_depth),
+       "native fragment depth callback shades triangle pixels");
+ const std::array<float,3> farther_point{4.0F,4.0F,0.6F};
+ const auto pixel_before_depth_reject=
+       fragment_primitives.pixels()[4U*8U+4U];
+ check(fragment_primitives.draw_point_interpolated(farther_point,point_color),
+       "subsequent farther point is depth rejected");
+ check(fragment_primitives.pixels()[4U*8U+4U]==pixel_before_depth_reject,
+       "fragment-exported depth remains active for later depth tests");
+
+
  // Preserve the pre-shader unshaded-point contract for invalid vertex color.
  onix360::gpu::XenosFramebuffer sanitized_point;
  check(sanitized_point.resize(2,2),"initializes unshaded point compatibility target");

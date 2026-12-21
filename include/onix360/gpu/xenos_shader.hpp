@@ -21,7 +21,7 @@ public:
         ReciprocalSqrt, Saturate, Select, LoadConstant, TextureSample,
         Sub, CompareEqual, CompareGreater, Fraction, Floor, Truncate,
         ConditionalMove, Dot2Add, Exp2, Log2, ConditionalEqual,
-        ConditionalGreater, CompareGreaterEqual, ExportColor, KillEqual, KillGreater, KillGreaterEqual
+        ConditionalGreater, CompareGreaterEqual, ExportColor, KillEqual, KillGreater, KillGreaterEqual, ExportDepth
     };
     struct Instruction {
         Opcode opcode{Opcode::Nop};
@@ -33,6 +33,7 @@ public:
         std::array<std::uint8_t,4> swizzle_c{0,1,2,3};
         bool negate_a{false}, negate_b{false}, saturate{false};
         std::uint8_t write_mask{0x0F};
+        bool export_color{false}, export_depth{false};
         // Optional co-issued scalar ALU operation. Operand register/component
         // resolution is explicit in the IR; native decoding must populate it
         // only for operand forms it has fully resolved.
@@ -79,7 +80,9 @@ public:
         // Xenos previous-scalar (ps) register starts at the LIT sentinel.
         float previous_scalar{-std::numeric_limits<float>::max()};
         Vec4 exported_color{};
+        float exported_depth{1.0F};
         bool has_color_export{false};
+        bool has_depth_export{false};
         bool fragment_killed{false};
     };
     // Load a guest BOOL-constant window into the shader state. The caller
@@ -259,6 +262,46 @@ public:
         float depth{1.0F};
         bool discard{false};
     };
+    // Executes a translated native pixel-shader control-flow stream. Native
+    // PM4 loading supplies the flow and ALU tables; unsupported fetch-sequence
+    // forms are rejected by the loader rather than being treated as ALU.
+    [[nodiscard]] static bool execute_fragment_control_flow(
+        std::span<const FlowInstruction> flow,
+        std::span<const Instruction> alu,const FragmentInput& input,
+        State& state,FragmentOutput& output,
+        std::uint8_t color_register=0U,
+        std::uint8_t texcoord_register=1U,
+        std::uint8_t output_register=0U) noexcept {
+        if(flow.empty()||alu.empty()||
+           color_register>=state.registers.size()||
+           texcoord_register>=state.registers.size()||
+           output_register>=state.registers.size()||
+           !std::isfinite(input.depth)||!std::isfinite(input.reciprocal_w)||
+           input.reciprocal_w<=0.0F)
+            return false;
+        state.registers[color_register]=input.color;
+        state.registers[texcoord_register]=input.texcoord;
+        state.has_color_export=false;
+        state.has_depth_export=false;
+        state.fragment_killed=false;
+        state.exported_color={};
+        state.exported_depth=input.depth;
+        state.instruction_budget=65536U;
+        FlowState flow_state{};
+        flow_state.budget=65536U;
+        if(!execute_control_flow(flow,alu,state,flow_state,65536U)||
+           !flow_state.ended)
+            return false;
+        FragmentOutput result{};
+        result.color=state.has_color_export?state.exported_color:
+            state.registers[output_register];
+        result.discard=state.fragment_killed;
+        result.depth=state.has_depth_export?state.exported_depth:input.depth;
+        for(float channel:result.color)if(!std::isfinite(channel))return false;
+        output=result;
+        return true;
+    }
+
     // Fragment-stage adapter: initializes conventional input registers,
     // executes the translated ALU/control-flow stream and returns a color
     // suitable for the framebuffer. Register mapping is explicit and can be
@@ -285,7 +328,7 @@ public:
         result.color=state.has_color_export?state.exported_color:
             state.registers[output_register];
         result.discard=state.fragment_killed;
-        result.depth=input.depth;
+        result.depth=state.has_depth_export?state.exported_depth:input.depth;
         for(float channel:result.color)if(!std::isfinite(channel))return false;
         output=result;
         return true;
@@ -381,9 +424,21 @@ public:
             case Opcode::Exp2:for(int i=0;i<4;++i)result[i]=std::exp2(a[i]);break;
             case Opcode::Log2:for(int i=0;i<4;++i)
                 result[i]=a[i]>0.0F?std::log2(a[i]):-126.0F;break;
-            case Opcode::ExportColor:
-                state.exported_color=a;
+            case Opcode::ExportColor: {
+                auto exported=state.exported_color;
+                for(unsigned component=0;component<4U;++component)
+                    if((ins.write_mask&(1U<<component))!=0U)
+                        exported[component]=a[component];
+                state.exported_color=exported;
                 state.has_color_export=true;
+                write_vector_result=false;
+                break;
+            }
+            case Opcode::ExportDepth:
+                if((ins.write_mask&1U)!=0U){
+                    state.exported_depth=a[0];
+                    state.has_depth_export=true;
+                }
                 write_vector_result=false;
                 break;
             case Opcode::KillEqual:
@@ -405,6 +460,18 @@ public:
             }
             for(float value:result)if(!std::isfinite(value))return false;
             if(ins.saturate)for(float& value:result)value=std::clamp(value,0.0F,1.0F);
+            if(ins.export_color){
+                auto exported=state.exported_color;
+                for(unsigned component=0;component<4U;++component)
+                    if((ins.write_mask&(1U<<component))!=0U)
+                        exported[component]=result[component];
+                state.exported_color=exported;
+                state.has_color_export=true;
+            }
+            if(ins.export_depth&&(ins.write_mask&1U)!=0U){
+                state.exported_depth=result[0];
+                state.has_depth_export=true;
+            }
             if(ins.has_scalar_alu){
                 auto scalar_destination=state.registers[ins.scalar_destination];
                 if(!XenosScalarAlu::execute(

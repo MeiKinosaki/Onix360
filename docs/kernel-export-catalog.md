@@ -27,6 +27,30 @@ The entries are partial subsets. The synchronization ordinals (0x70, 0x74, 0x88,
 | 008F | KeResetEvent | function |
 | 009D | KeSetEvent | function |
 | 00B0 | KeWaitForSingleObject | function |
+| 0019 | ExTerminateThread | function |
+| 001A | ExTerminateTitleProcess | function |
+| 0054 | KeCancelTimer | function |
+| 006F | KeInitializeDpc | function |
+| 007B | KeInsertQueueDpc | function |
+| 0092 | KeResumeThread | function |
+| 00A6 | KeSetTimer | function |
+| 00A9 | KeSuspendThread | function |
+| 00AF | KeWaitForMultipleObjects | function |
+| 00B9 | MmAllocatePhysicalMemory | function |
+| 00BA | MmAllocatePhysicalMemoryEx | function |
+| 00BD | MmFreePhysicalMemory | function |
+| 00BE | MmGetPhysicalAddress | function |
+| 00D2 | NtCreateFile | function |
+| 00D9 | NtDeviceIoControlFile | function |
+| 00E4 | NtQueryDirectoryFile | function |
+| 00FF | NtWriteFile | function |
+| 0197 | XexGetProcedureAddress | function |
+| 0198 | XexLoadExecutable | function |
+| 0199 | XexLoadImage | function |
+| 01D3 | VdSetDisplayMode | function |
+| 01E6 | XInputdReadState | function |
+| 01F5 | XAudioSubmitRenderDriverFrame | function |
+| 0225 | XMAInitializeContext | function |
 
 ## xam.xex
 
@@ -50,8 +74,7 @@ The entries are partial subsets. The synchronization ordinals (0x70, 0x74, 0x88,
 * Unknown ordinals, unsupported libraries, duplicate metadata and unresolved
   function implementations must fail closed. Do not synthesize addresses.
 * A metadata entry does not imply that its implementation exists.
-* The current list is intentionally small; do not infer support for other
-  exports from a matching library name or nearby ordinal.
+* The compiled catalog currently contains 63 metadata entries across xboxkrnl.exe and xam.xex. It remains a partial list; do not infer support for other exports from a matching library name or nearby ordinal.
 
 The synchronization entries above are metadata only: their guest object layouts, wait semantics, timeout handling, and callable handlers are not yet implemented or registered. Do not report them as supported imports. The current Onix360 resolver supports only explicitly registered exports and
 does not yet provide a complete function-trampoline registry or

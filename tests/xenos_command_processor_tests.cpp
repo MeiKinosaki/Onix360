@@ -67,6 +67,68 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    struct ConstantDmaMemory {
+        std::array<std::uint32_t, 4> words{
+            0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
+        std::uint32_t reads{0U};
+    } constant_dma_memory{};
+    const auto read_constant_dma = [](void* context, std::uint32_t address,
+                                      std::uint32_t& value) noexcept {
+        auto* memory = static_cast<ConstantDmaMemory*>(context);
+        if ((address & 3U) != 0U || address < 0x1000U ||
+            address >= 0x1010U) return false;
+        value = memory->words[(address - 0x1000U) / 4U];
+        ++memory->reads;
+        return true;
+    };
+    processor.set_physical_read(read_constant_dma, &constant_dma_memory);
+    const std::array<std::uint32_t, 4> load_alu_constants{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_load_alu_constant_opcode << 8U),
+        0x1000U, 0U, 4U};
+    check(processor.execute_stream(load_alu_constants) &&
+          constant_dma_memory.reads == 4U &&
+          processor.register_value(0x4000U) == 0x3F800000U &&
+          processor.register_value(0x4001U) == 0x40000000U &&
+          processor.register_value(0x4002U) == 0x40400000U &&
+          processor.register_value(0x4003U) == 0x40800000U,
+          "PM4_LOAD_ALU_CONSTANT DMA copies guest float4 into Xenos ALU bank");
+    constant_dma_memory.reads = 0U;
+    const std::array<std::uint32_t, 4> failed_load_alu_constants{
+        load_alu_constants[0], 0x100CU, 0U, 2U};
+    const auto before_failed_dma = processor.register_value(0x4003U);
+    check(!processor.execute_stream(failed_load_alu_constants) &&
+          constant_dma_memory.reads == 1U &&
+          processor.register_value(0x4003U) == before_failed_dma,
+          "failed PM4_LOAD_ALU_CONSTANT DMA does not partially commit registers");
+    // Native PM4 writes must be reflected in the shader-visible ALU/BOOL
+    // constant banks and retained by GPU snapshots.
+    const std::array<std::uint32_t, 4> alu_constant_words{
+        std::bit_cast<std::uint32_t>(1.25F),
+        std::bit_cast<std::uint32_t>(-2.5F),
+        std::bit_cast<std::uint32_t>(3.75F),
+        std::bit_cast<std::uint32_t>(4.0F)};
+    Pm4PacketView alu_constant_write{
+        Pm4PacketType::Type0, 0, 0x4000U, false,
+        alu_constant_words, alu_constant_words.size() + 1U};
+    check(processor.execute_type0(alu_constant_write),
+          "writes native ALU float4 constant registers");
+    const auto alu_constant_snapshot = processor.capture_snapshot();
+    check(alu_constant_snapshot.alu_constant_written[0] &&
+          alu_constant_snapshot.alu_constant_written[1] &&
+          alu_constant_snapshot.alu_constant_written[2] &&
+          alu_constant_snapshot.alu_constant_written[3],
+          "tracks all components of a written ALU constant");
+    const std::array<std::uint32_t, 1> bool_constant_word{0x80000005U};
+    Pm4PacketView bool_constant_write{
+        Pm4PacketType::Type0, 0, 0x4900U, false,
+        bool_constant_word, 2U};
+    check(processor.execute_type0(bool_constant_write),
+          "writes packed native BOOL constant register");
+    const auto bool_constant_snapshot = processor.capture_snapshot();
+    check(bool_constant_snapshot.bool_constant_written[0] &&
+          bool_constant_snapshot.registers[0x4900U] == 0x80000005U,
+          "tracks packed BOOL constants for vertex shader synchronization");
     const std::array<std::uint32_t, 2> wait_for_idle_stream{
         (3U << 30U) | (XenosCommandProcessor::native_pm4_wait_for_idle_opcode << 8U),
         0x00000000U
@@ -360,9 +422,25 @@ int main() {
     const std::array<XenosShaderProgram::Instruction,1> identity_vertex_shader{{
         XenosShaderProgram::Instruction{}
     }};
+    const std::array<XenosShaderProgram::FlowInstruction,1> invalid_old_flow{{
+        XenosShaderProgram::FlowInstruction{
+            XenosShaderProgram::FlowOpcode::Jump, 999U}
+    }};
+    const std::array<XenosShaderProgram::Instruction,1> placeholder_alu{{
+        XenosShaderProgram::Instruction{}
+    }};
+    check(automatic_fetch_gpu.set_vertex_control_flow_program(
+              invalid_old_flow, placeholder_alu, XenosShaderProgram::State{}),
+          "installs prior control-flow vertex program before shader replacement");
     check(automatic_fetch_gpu.set_vertex_program(identity_vertex_shader,
               XenosShaderProgram::State{}),
-          "installs pass-through vertex shader for automatic fetch test");
+          "replaces control-flow program with pass-through vertex shader");
+    check(automatic_fetch_gpu.set_vertex_control_flow_program(
+              invalid_old_flow, placeholder_alu, XenosShaderProgram::State{}),
+          "replaces linear vertex program with control-flow program");
+    check(automatic_fetch_gpu.set_vertex_program(identity_vertex_shader,
+              XenosShaderProgram::State{}),
+          "replaces control-flow program a second time without stale flow state");
     const std::array<std::uint32_t,3> native_vertex_fetch{
         (1U << 19U), (57U << 16U), 3U
     };
