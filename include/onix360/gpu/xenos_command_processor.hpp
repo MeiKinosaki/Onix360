@@ -350,10 +350,15 @@ public:
         if(control_flow_slots==0U||control_flow_slots>=slot_count)
             return false;
         const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
-        std::vector<XenosNativeControlFlow> native_control;
-        if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream(
-            control_dwords,native_control))
+        try {
+            if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream_reusing(
+                control_dwords,native_control_translation_scratch_))
+                return false;
+        } catch (...) {
+            native_control_translation_scratch_.clear();
             return false;
+        }
+        const auto& native_control=native_control_translation_scratch_;
         // EXEC sequence bits identify ALU (0) versus fetch (1) for each
         // operation. The current vertex runtime translates ALU slots only;
         // reject mixed/fetch programs instead of treating fetch triples as ALU.
@@ -368,10 +373,15 @@ public:
             if(executes&&(operation.sequence&0x555U)!=0U)
                 return false;
         }
-        std::vector<XenosShaderProgram::FlowInstruction> flow;
-        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
-            control_dwords,slot_count,flow))
+        try {
+            if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+                control_dwords,slot_count,vertex_flow_translation_scratch_))
+                return false;
+        } catch (...) {
+            vertex_flow_translation_scratch_.clear();
             return false;
+        }
+        const auto& flow=vertex_flow_translation_scratch_;
         std::vector<XenosShaderProgram::Instruction> alu;
         std::vector<bool> translated_slots;
         try {
@@ -2291,6 +2301,7 @@ private:
     std::vector<XenosShaderProgram::Instruction> native_alu_translation_scratch_{};
     std::vector<XenosNativeControlFlow> native_control_translation_scratch_{};
     std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_translation_scratch_{};
+    std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_translation_scratch_{};
     std::vector<XenosShaderProgram::Instruction> fragment_instruction_translation_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_decode_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
