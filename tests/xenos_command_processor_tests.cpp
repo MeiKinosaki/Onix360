@@ -80,6 +80,35 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
     };
 
+    struct PhysicalWriteProbe {
+        std::uint32_t writes{0U};
+        std::uint32_t last_address{0U};
+    } physical_write_probe{};
+    XenosCommandProcessor physical_write_processor;
+    physical_write_processor.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* probe = static_cast<PhysicalWriteProbe*>(context);
+            ++probe->writes;
+            probe->last_address = address;
+            return true;
+        }, &physical_write_probe);
+    const std::array<std::uint32_t, 4> wrapping_mem_write{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+        0xFFFFFFFCU, 0x11223344U, 0x55667788U};
+    check(!physical_write_processor.execute_stream(wrapping_mem_write) &&
+          physical_write_probe.writes == 0U,
+          "rejects a wrapping PM4 memory-write range before any physical write");
+    const std::array<std::uint32_t, 3> final_dword_mem_write{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+        0xFFFFFFFCU, 0xAABBCCDDU};
+    check(physical_write_processor.execute_stream(final_dword_mem_write) &&
+          physical_write_probe.writes == 1U &&
+          physical_write_probe.last_address == 0xFFFFFFFCU,
+          "accepts a single PM4 memory write at the final aligned physical DWORD");
+
     const std::array<std::uint32_t, 8> stream{
         (0U << 30U) | (1U << 16U) | 0x123U, 0xAABBCCDDU, 0x01020304U,
         (2U << 30U),
