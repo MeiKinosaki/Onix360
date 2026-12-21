@@ -1,6 +1,6 @@
 #include "onix360/machine/xenon_core.hpp"
 
-#include <array>
+#include <array>\n#include <bit>
 #include <cstdlib>
 #include <iostream>
 
@@ -17,6 +17,29 @@ void check(bool value, const char* message) {
 int main() {
     using namespace onix360;
     memory::PhysicalMemory ram(0x4000);
+    // FPU-unavailable is a distinct Xenon exception, not a generic
+    // program/illegal-instruction exception (0x700).
+    const std::uint32_t fpu_probe =
+        (63U << 26U) | (3U << 21U) | (1U << 16U) |
+        (2U << 11U) | (21U << 1U);
+    const std::array<std::uint8_t, 4> fpu_probe_bytes{
+        static_cast<std::uint8_t>(fpu_probe >> 24U),
+        static_cast<std::uint8_t>(fpu_probe >> 16U),
+        static_cast<std::uint8_t>(fpu_probe >> 8U),
+        static_cast<std::uint8_t>(fpu_probe)};
+    check(ram.write(0x180U, fpu_probe_bytes) == memory::MemoryResult::Ok,
+          "place FPU instruction for unavailable-unit exception test");
+    machine::XenonCore fpu_exception_core;
+    fpu_exception_core.state.reset(0x180U);
+    fpu_exception_core.state.fpr[3] = std::bit_cast<std::uint64_t>(99.0);
+    const auto fpu_exception_result = fpu_exception_core.step(ram);
+    check(fpu_exception_result == machine::RunResult::ExceptionTaken &&
+          fpu_exception_core.state.exception_pending &&
+          fpu_exception_core.state.exception_vector == 0x800U &&
+          fpu_exception_core.state.pc == 0x800U &&
+          std::bit_cast<double>(fpu_exception_core.state.fpr[3]) == 99.0,
+          "routes unavailable FPU to 0x800 without changing destination");
+
     const std::array<std::uint8_t, 4> addi{0x38, 0x60, 0x00, 0x2A};
     check(ram.write(0x100, addi) == memory::MemoryResult::Ok,
           "place ADDI instruction in guest RAM");
