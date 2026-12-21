@@ -1424,8 +1424,12 @@ public:
         return true;
     }
 
+    // Bound one submitted primary command stream to 4 MiB of DWORD data.
+    static constexpr std::size_t maximum_command_stream_dwords = 1U << 20U;
+
     // Executes a complete bounded stream; unsupported packets fail closed.
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream) noexcept {
+        if (stream.size() > maximum_command_stream_dwords) return false;
         std::size_t cursor = 0;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
@@ -1442,6 +1446,7 @@ public:
     template <typename ReadDword>
     [[nodiscard]] bool execute_stream_with_memory(
         std::span<const std::uint32_t> stream, ReadDword&& read_dword) noexcept {
+        if (stream.size() > maximum_command_stream_dwords) return false;
         std::size_t cursor = 0;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
