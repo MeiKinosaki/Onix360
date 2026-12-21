@@ -921,6 +921,17 @@ int main() {
               std::vector<std::uint32_t>{1U, 2U, 3U},
           "repeated DRAW_INDX retains staging capacity and index semantics");
 
+    const auto& retained_draw = indexed_gpu.last_draw();
+    const auto retained_draw_capacity_bytes =
+        (retained_draw.indices.capacity() +
+         retained_draw.triangle_indices.capacity() +
+         retained_draw.line_indices.capacity() +
+         retained_draw.point_indices.capacity() +
+         retained_draw.adjacency_indices.capacity()) * sizeof(std::uint32_t);
+    check(indexed_gpu.memory_usage().reserved_bytes >=
+              retained_draw_capacity_bytes,
+          "GPU memory accounting includes retained active draw buffers");
+
     auto indexed_snapshot = indexed_gpu.capture_snapshot();
     XenosCommandProcessor indexed_restored;
     check(indexed_restored.restore_snapshot(indexed_snapshot) &&
