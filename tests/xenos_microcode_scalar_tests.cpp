@@ -136,6 +136,14 @@ int main() {
               reusable_control.size()<=prior_control_size,
           "reusable control-flow decoder reports malformed opcodes");
 
+    std::vector<std::uint32_t> maximum_control_nops(32768U*3U,0U);
+    std::vector<XenosNativeControlFlow> bounded_control_records;
+    std::vector<XenosShaderProgram::FlowInstruction> bounded_flow;
+    check(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates_reusing(
+              maximum_control_nops,32768U,bounded_control_records,bounded_flow)&&
+              bounded_flow.capacity()<=65536U,
+          "control-flow translation caps initial IR reservation at its instruction limit");
+
     const std::array<std::uint32_t,3> native_pixel_exec_end{
         0U,static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)<<12U,0U
     };
