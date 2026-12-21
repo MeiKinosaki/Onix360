@@ -7,6 +7,7 @@
 #include <vector>
 #include <bit>
 #include <utility>
+#include <limits>
 #include "onix360/gpu/xenos_framebuffer.hpp"
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
 #include "onix360/gpu/xenos_microcode.hpp"
@@ -38,6 +39,55 @@ class XenosCommandProcessor {
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
     using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
+
+    // Estimates dynamic storage owned by this command processor's vectors.
+    // These are vector element bytes (size/capacity), not allocator overhead,
+    // object padding, framebuffer storage, or total process resident memory.
+    struct MemoryUsage {
+        std::size_t used_bytes{};
+        std::size_t reserved_bytes{};
+        std::size_t buffer_count{};
+        [[nodiscard]] std::size_t retained_slack_bytes() const noexcept {
+            return reserved_bytes >= used_bytes ? reserved_bytes - used_bytes : 0U;
+        }
+    };
+
+    [[nodiscard]] MemoryUsage memory_usage() const noexcept {
+        MemoryUsage usage{};
+        const auto add = [&usage](const auto& buffer) noexcept {
+            using Value = typename std::decay_t<decltype(buffer)>::value_type;
+            const auto saturating_add = [](std::size_t& total,
+                                           std::size_t amount) noexcept {
+                total = amount > (std::numeric_limits<std::size_t>::max)() - total
+                    ? (std::numeric_limits<std::size_t>::max)()
+                    : total + amount;
+            };
+            saturating_add(usage.used_bytes, buffer.size() * sizeof(Value));
+            saturating_add(usage.reserved_bytes, buffer.capacity() * sizeof(Value));
+            ++usage.buffer_count;
+        };
+        add(registers_);
+        add(referenced_indices_scratch_);
+        add(prepared_vertices_scratch_);
+        add(ring_scratch_);
+        add(shader_load_scratch_);
+        add(native_alu_translation_scratch_);
+        add(native_control_translation_scratch_);
+        add(fragment_flow_translation_scratch_);
+        add(vertex_flow_translation_scratch_);
+        add(vertex_alu_translation_scratch_);
+        add(vertex_alu_translated_slots_scratch_);
+        add(fragment_instruction_translation_scratch_);
+        add(native_fetch_decode_scratch_);
+        add(native_fetch_program_);
+        add(fragment_program_);
+        add(fragment_flow_program_);
+        add(fragment_alu_program_);
+        add(vertex_program_);
+        add(vertex_flow_program_);
+        add(vertex_alu_program_);
+        return usage;
+    }
     void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
         physical_writeback_ = callback;
         physical_writeback_context_ = context;
