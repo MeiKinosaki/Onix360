@@ -1,3 +1,5 @@
+**Telemetria do custo de walk HTAB (21/12/2026):** `PowerPcHashedPageTable` agora expõe `LookupCounters` com total de lookups, grupos varridos, slots PTE examinados e palavras PTE de 32 bits lidas. Os contadores permitem medir o custo estrutural do walk primário/secundário sem inserir relógios no caminho crítico. São contadores diagnósticos, não ciclos/tempo, e ainda não existe cache HTAB. O incremento é estado mutável em método const e não é sincronizado; usar sob o mesmo modelo de thread que executa a MMU. Testes adicionados para o custo de um hit primário no primeiro slot seguido de miss completo primário/secundário (2 lookups, 3 grupos, 17 slots, 34 palavras), além de reset. Testes ainda não compilados/executados.
+
 # Plano de desenvolvimento por subsistema — Onix360
 
 Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só muda para **implementada** quando o código correspondente existe; só muda para **validada** depois de build/teste executado e evidenciado. Nenhuma etapa abaixo implica compatibilidade com jogos.
