@@ -99,6 +99,34 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
     };
 
+    // The command-processor interrupt register indices are named from the
+    // external Xenos register table. This validates MMIO address translation
+    // only; it deliberately does not assume undocumented bit/ack semantics.
+    XenosCommandProcessor irq_register_gpu;
+    const auto irq_register_roundtrip = [&](std::uint16_t index,
+                                             std::uint32_t value) {
+        const auto address = XenosCommandProcessor::mmio_base +
+            static_cast<std::uint32_t>(index) * 4U;
+        const std::array<std::uint8_t, 4> bytes{
+            static_cast<std::uint8_t>(value >> 24U),
+            static_cast<std::uint8_t>(value >> 16U),
+            static_cast<std::uint8_t>(value >> 8U),
+            static_cast<std::uint8_t>(value)};
+        std::array<std::uint8_t, 4> readback{};
+        return irq_register_gpu.write_mmio(address, bytes) &&
+               irq_register_gpu.read_mmio(address, readback) &&
+               readback == bytes;
+    };
+    check(irq_register_roundtrip(XenosCommandProcessor::cp_int_cntl_index,
+                                 0x13579BDFU),
+          "CP_INT_CNTL index resolves through the Xenos MMIO aperture");
+    check(irq_register_roundtrip(XenosCommandProcessor::cp_int_status_index,
+                                 0x2468ACE0U),
+          "CP_INT_STATUS index resolves through the Xenos MMIO aperture");
+    check(irq_register_roundtrip(XenosCommandProcessor::cp_int_ack_index,
+                                 0x00000001U),
+          "CP_INT_ACK index resolves through the Xenos MMIO aperture");
+
     struct PhysicalWriteProbe {
         std::uint32_t writes{0U};
         std::uint32_t last_address{0U};
