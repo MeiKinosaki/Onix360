@@ -10,13 +10,15 @@ namespace {
 struct GuestMemory {
     std::uint32_t base{0x1000U};
     std::array<std::uint8_t, 256> bytes{};
+    std::size_t read_count{};
 };
 bool read_dword(void* opaque, std::uint32_t address,
                 std::uint32_t& value) noexcept {
-    const auto& memory = *static_cast<GuestMemory*>(opaque);
+    auto& memory = *static_cast<GuestMemory*>(opaque);
     if (address < memory.base || (address & 3U) != 0U ||
         static_cast<std::uint64_t>(address - memory.base) + 4U >
             memory.bytes.size()) return false;
+    ++memory.read_count;
     const auto offset = address - memory.base;
     value = (static_cast<std::uint32_t>(memory.bytes[offset]) << 24U) |
             (static_cast<std::uint32_t>(memory.bytes[offset + 1U]) << 16U) |
@@ -49,10 +51,13 @@ int main() {
     Texture::Sampler sampler;
     sampler.min_filter = sampler.mag_filter = Texture::Filter::Nearest;
     std::array<float,4> color{};
+    const auto rgba_reads_before=memory.read_count;
     check(texture.sample(0.25F,0.5F,0.0F,sampler,color) &&
         near(color[0],1.0F) && near(color[1],0.0F) &&
         near(color[2],0.0F) && near(color[3],1.0F),
         "nearest sampling reads the first RGBA8 texel");
+    check(memory.read_count-rgba_reads_before==1U,
+        "RGBA8 texel fetch reads its aligned guest DWORD once");
     check(texture.sample(0.75F,0.5F,0.0F,sampler,color) &&
         near(color[0],0.0F) && near(color[1],1.0F),
         "nearest sampling reads the second RGBA8 texel");
@@ -102,9 +107,12 @@ int main() {
         4U,4U,8U,1U,read_dword,&memory),
         "configures a linear DXT1 block-compressed texture");
     sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
+    const auto dxt1_reads_before=memory.read_count;
     check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
         near(color[0],1.0F) && near(color[1],0.0F) && near(color[3],1.0F),
         "DXT1 selector zero decodes the red endpoint");
+    check(memory.read_count-dxt1_reads_before==2U,
+        "DXT1 block fetch reads two aligned guest DWORDs instead of eight byte callbacks");
     check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
         near(color[0],0.0F) && near(color[1],1.0F) && near(color[3],1.0F),
         "DXT1 selector one decodes the green endpoint");
