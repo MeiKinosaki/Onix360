@@ -63,9 +63,12 @@ int main() {
         "nearest sampling reads the second RGBA8 texel");
 
     sampler.min_filter = sampler.mag_filter = Texture::Filter::Linear;
+    const auto bilinear_reads_before=memory.read_count;
     check(texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
         near(color[0],0.5F) && near(color[1],0.5F),
         "linear filtering interpolates neighboring texels");
+    check(memory.read_count-bilinear_reads_before==2U,
+        "bilinear filtering reuses identical top and bottom row texels");
 
     // LOD bias changes the effective LOD and therefore the min/mag choice.
     const std::array<Texture::Level,2> biased_lod_levels{{
