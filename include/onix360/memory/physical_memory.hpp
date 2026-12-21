@@ -62,6 +62,7 @@ public:
         std::copy(snapshot.bytes.begin(), snapshot.bytes.end(), bytes_.begin());
         std::copy(snapshot.page_permissions.begin(), snapshot.page_permissions.end(),
                   page_permissions_.begin());
+        ++write_generation_;
         return true;
     }
 
@@ -73,6 +74,14 @@ public:
               static_cast<std::uint8_t>(Access::Execute)) {}
 
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
+
+    // Changes only for successful writes through write() and snapshot restore.
+    // Mutable raw_bytes() intentionally bypasses this diagnostic epoch and
+    // therefore must never be treated as a complete cache-invalidation token.
+    [[nodiscard]] std::uint64_t write_generation() const noexcept {
+        return write_generation_;
+    }
+
     [[nodiscard]] std::span<std::uint8_t> raw_bytes() noexcept { return bytes_; }
     [[nodiscard]] std::span<const std::uint8_t> raw_bytes() const noexcept { return bytes_; }
 
@@ -117,6 +126,7 @@ public:
         if (input.empty()) return MemoryResult::Ok;
         std::copy(input.begin(), input.end(),
                   bytes_.begin() + static_cast<std::size_t>(address));
+        if (!input.empty()) ++write_generation_;
         return MemoryResult::Ok;
     }
 
@@ -152,6 +162,7 @@ private:
 
     std::vector<std::uint8_t> bytes_;
     std::vector<std::uint8_t> page_permissions_;
+    std::uint64_t write_generation_{};
 };
 
 } // namespace onix360::memory
