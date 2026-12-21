@@ -786,3 +786,26 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This removes redundant state copies in source; no profiler, benchmark,
   allocation trace, build, test execution, CI result, peak-RAM measurement or
   gameplay validation has yet established a measured runtime gain.
+
+### Disposable-state execution for the vertex shader hot path
+
+- The vertex pipeline initializes a local shader `State` from the
+  configured vertex state for each unique vertex. If shader execution fails,
+  `decode_vertex` returns failure and the local state is discarded; it
+  is never published back to the command processor.
+- Added `execute_discard_on_failure()` for this explicit ownership
+  contract. It runs the same instruction validation and ALU implementation as
+  the normal executor, but does not take a second full-state snapshot for
+  rollback. The vertex shader path now uses this API.
+- The ordinary `execute()` entry point remains transactional. Native
+  control-flow execution continues to rely on its outer `FlowTransaction`
+  while invoking the shared internal executor without a nested per-instruction
+  snapshot.
+- Added a scalar-ALU regression comparing successful disposable-state execution
+  with the normal transactional path, including register output and instruction
+  budget.
+- This removes one redundant full-state copy for each unique vertex whose
+  vertex shader uses the non-control-flow executor. The initial local-state
+  copy from configured vertex constants/registers remains necessary to isolate
+  per-vertex mutations. No benchmark, profiler, build, test execution, CI,
+  memory measurement or gameplay validation has yet quantified the gain.
