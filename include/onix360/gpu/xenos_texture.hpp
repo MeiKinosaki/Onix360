@@ -63,9 +63,10 @@ public:
         const auto bpp=storage_bytes_per_element(format);
         if(bpp==0U)return false;
         for(std::uint32_t i=0;i<mip_count;++i){
-            if(w==0U||h==0U||p<minimum_row_pitch(format,w)||
-               address>UINT32_MAX||
-               address+static_cast<std::uint64_t>(p)*h>0x100000000ULL)
+            if(w==0U||h==0U||w>8192U||h>8192U||
+               p<minimum_row_pitch(format,w)||address>UINT32_MAX||
+               address+static_cast<std::uint64_t>(p)*storage_rows(format,h)>
+                   0x100000000ULL)
                 return false;
             levels[i]=Level{static_cast<std::uint32_t>(address),w,h,p};
             address+=static_cast<std::uint64_t>(p)*storage_rows(format,h);
