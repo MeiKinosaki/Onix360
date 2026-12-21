@@ -107,6 +107,11 @@ int main() {
         near(color[0],0.0F) && near(color[1],1.0F) && near(color[3],1.0F),
         "DXT1 selector one decodes the green endpoint");
 
+    // A 4x4 DXT1 level occupies one 8-byte block, not four pixel rows.
+    check(texture.configure_linear(Texture::Format::DXT1,0xFFFFFFF8U,
+        4U,4U,8U,1U,read_dword,&memory),
+        "accepts a DXT1 block ending exactly at the 32-bit address limit");
+
     put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
     check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
         1U,1U,8U,1U,read_dword,&memory) &&
