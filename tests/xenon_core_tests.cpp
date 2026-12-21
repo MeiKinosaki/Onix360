@@ -635,6 +635,35 @@ int main() {
               data_ram, 0x9000U, gpu_words.size()),
           "primary GPU command submission respects guest MMU read permissions");
 
+    // PM4_MEM_WRITE is a GPU physical writeback: submit it through the
+    // machine command-buffer path, then observe the committed big-endian word.
+    const std::array<std::uint32_t, 4> gpu_mem_write_words{
+        (3U << 30U) | (1U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+        0x1000U, 0x89ABCDEFU, 0x80000000U};
+    std::array<std::uint8_t, 16> gpu_mem_write_bytes{};
+    for (std::size_t i = 0U; i < gpu_mem_write_words.size(); ++i) {
+        gpu_mem_write_bytes[i * 4U] =
+            static_cast<std::uint8_t>(gpu_mem_write_words[i] >> 24U);
+        gpu_mem_write_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(gpu_mem_write_words[i] >> 16U);
+        gpu_mem_write_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(gpu_mem_write_words[i] >> 8U);
+        gpu_mem_write_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(gpu_mem_write_words[i]);
+    }
+    check(data_ram.write(0x900U, gpu_mem_write_bytes) ==
+              memory::MemoryResult::Ok &&
+          integrated_core.execute_gpu_command_buffer(
+              data_ram, 0x900U, gpu_mem_write_words.size()),
+          "CPU submits native PM4_MEM_WRITE through XenonCore");
+    std::array<std::uint8_t, 4> gpu_writeback_result{};
+    check(data_ram.read(0x1000U, gpu_writeback_result,
+                        memory::Access::Read) == memory::MemoryResult::Ok &&
+          gpu_writeback_result ==
+              std::array<std::uint8_t, 4>{0x89U, 0xABU, 0xCDU, 0xEFU},
+          "GPU physical writeback is visible to CPU physical RAM reads");
+
     std::cerr << "CHECKPOINT 13\n";
     // CPU machine owns the audio producer queue; device output remains explicit.
     check(integrated_core.submit_audio_pcm16({321, -321, 123, -123}) &&
