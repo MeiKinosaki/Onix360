@@ -341,9 +341,12 @@ public:
         const auto thread = threads_.find(id);
         if (thread == threads_.end() || thread->second.status != ThreadStatus::Blocked)
             return false;
-        (void)cancel_timer(id);
+        // Let unblock() publish the ready-queue entry before it cancels the
+        // timer or changes the thread state. If queue allocation fails, the
+        // original timeout and blocked state must remain available for retry.
+        if (!unblock(id)) return false;
         thread->second.context.gpr[3] = status;
-        return unblock(id);
+        return true;
     }
 
     [[nodiscard]] bool block_current_until(
