@@ -293,6 +293,10 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   texture-memory counter or add an alert that cannot be connected to real
   allocations. A host-memory pressure alert remains pending until an actual
   resource owner/cache exists and can report owned capacity.
+- Texture sampling tests now assert exact footprints for a linear RGBA8 level,
+  an explicit two-level mip chain, a padded Xenos-tiled DXT1 allocation, and a
+  padded Xenos-tiled RGBA8 allocation. These tests are added but have not yet
+  been compiled or executed.
 - Build, tests, CI and runtime measurements remain unverified.
 
 
