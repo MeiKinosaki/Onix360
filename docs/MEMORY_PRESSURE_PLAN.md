@@ -705,3 +705,17 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - These tests validate the helper's output contract and edge cases; they do
   not establish GPU hardware conformance or a runtime performance gain.
   Compilation, execution, CI, benchmarks and gameplay remain unverified.
+
+
+### Active draw buffers included in GPU memory accounting
+
+- Corrected `XenosCommandProcessor::memory_usage()` to include the retained
+  active `last_draw_` submission's index, triangle, line, point and adjacency
+  vector capacities, in addition to the existing staging submission and
+  per-draw scratch buffers.
+- Added a regression assertion that the reported reserved host bytes cover the
+  capacities of all five active draw vectors after repeated indexed draws.
+- This improves accounting visibility; it does not reduce allocations or
+  actual memory use. The counters still exclude allocator overhead, object
+  padding and total process resident memory. Compilation, test execution, CI,
+  benchmarks and gameplay remain unverified.
