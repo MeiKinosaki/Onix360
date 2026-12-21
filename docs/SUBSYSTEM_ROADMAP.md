@@ -104,6 +104,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
+### Integração XenonCore ↔ Xenos — teste de writeback físico PM4
+
+- Foi adicionada uma regressão de integração que submete `PM4_MEM_WRITE`
+  por `XenonCore::execute_gpu_command_buffer` e lê o DWORD resultante
+  diretamente da RAM física.
+- O teste cobre o percurso CPU → buffer PM4 → processador Xenos → callback
+  de escrita física → RAM, incluindo a ordem big-endian do DWORD.
+- Isso comprova cobertura de teste no código-fonte; a execução do teste e
+  qualquer build ainda precisam ser confirmadas. Não representa IRQ de GPU
+  nem compatibilidade de jogos.
+
 ### GPU Xenos — validação transacional do intervalo de PM4_MEM_WRITE
 
 - `PM4_MEM_WRITE` agora valida o endereço final de todo o payload antes de chamar
