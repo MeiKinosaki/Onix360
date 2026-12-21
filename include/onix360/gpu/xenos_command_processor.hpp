@@ -42,8 +42,10 @@ public:
     using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
 
     // Estimates dynamic storage owned by this command processor's vectors.
-    // These are vector element bytes (size/capacity), not allocator overhead,
-    // object padding, framebuffer storage, or total process resident memory.
+    // These are vector element bytes (size/capacity), including framebuffer
+    // vectors. Texture guest footprints are separate and are not host RAM.
+    // Allocator overhead, object padding and total process resident memory
+    // are not represented by these counters.
     struct MemoryUsage {
         std::size_t used_bytes{};
         std::size_t reserved_bytes{};
