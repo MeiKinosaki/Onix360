@@ -265,14 +265,15 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 
 ### Command-processor vector memory accounting
 
-- Added a read-only `memory_usage()` snapshot for the command processor.
-  It sums the current element bytes and vector-capacity bytes for its owned
-  dynamic buffers, and reports buffer count plus retained capacity slack.
-- The initial test checks the fixed MMIO register vector is represented and
-  that reserved bytes never report below used bytes.
+- Added read-only memory accounting for the command processor and software
+  framebuffer. It sums current element bytes and vector-capacity bytes for
+  command-processor buffers plus framebuffer color, front, and depth buffers.
+  It reports buffer count and retained capacity slack.
+- Tests check the fixed MMIO register vector and a small configured framebuffer
+  are represented, and that reserved bytes never report below used bytes.
 - This metric deliberately excludes allocator metadata, object padding,
-  framebuffer allocations, texture storage, guest RAM, stacks, and all other
-  process memory. It is an accounting estimate for the listed vectors, not
-  RSS/working-set measurement and not a peak/high-water counter.
+  texture storage, guest RAM, stacks, and all other process memory. It is an
+  accounting estimate for the listed vectors, not RSS/working-set measurement
+  and not a peak/high-water counter.
 - Test source has been updated, but compilation, test execution, CI, and
   runtime measurements remain unverified.
