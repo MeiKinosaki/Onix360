@@ -14,6 +14,23 @@ namespace onix360::gpu {
 // they are not claimed to decode native Xenos PM4 packets.
 class XenosFramebuffer {
 public:
+    struct MemoryUsage {
+        std::size_t used_bytes{};
+        std::size_t reserved_bytes{};
+        std::size_t buffer_count{};
+    };
+    [[nodiscard]] MemoryUsage memory_usage() const noexcept {
+        return {
+            pixels_.size() * sizeof(std::uint32_t) +
+                front_buffer_.size() * sizeof(std::uint32_t) +
+                depth_buffer_.size() * sizeof(float),
+            pixels_.capacity() * sizeof(std::uint32_t) +
+                front_buffer_.capacity() * sizeof(std::uint32_t) +
+                depth_buffer_.capacity() * sizeof(float),
+            3U
+        };
+    }
+
     struct Snapshot {
         std::uint32_t width{0}, height{0};
         std::vector<std::uint32_t> pixels, front_buffer;
