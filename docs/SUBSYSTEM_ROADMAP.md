@@ -116,6 +116,19 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 
 ### GPU Xenos — escritas parciais nos registradores CP de IRQ
 
+- Além dos índices, foram nomeadas as posições de bits presentes nas unions
+  `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK` do cabeçalho Yamato 10/22:
+  RB, IB1, IB2, IB error, protected-mode error, opcode error,
+  T0 packet in IB e software interrupt.
+- Testes estáticos verificam cada máscara e a máscara combinada
+  `0xEAE01000`. Isso confirma apenas a correspondência dos campos no layout
+  do registrador; ainda não implementa geração de fontes, status, máscaras
+  efetivas, write-one-to-clear ou comportamento de ACK.
+- Referência técnica de comparação: cabeçalho público Yamato 10/22
+  `yamato_registers.h`; a correspondência específica no hardware Xenos ainda
+  precisa de validação. Build e execução continuam sem confirmação.
+
+
 - Os testes de MMIO agora cobrem escritas de um byte nos índices
   `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK`, verificando a ordem
   big-endian e a preservação dos outros três bytes do DWORD.
