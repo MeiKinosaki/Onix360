@@ -310,3 +310,17 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This bounds the initial capacity request for these translation paths; it
   does not by itself cap all subsequent vector growth or prove lower runtime
   memory use. Build, tests, CI and allocation measurements remain pending.
+
+
+### Sparse native pixel-shader instruction storage
+
+- The native pixel-shader loader now sizes its reusable instruction table only
+  through the highest guest slot referenced by supported EXEC/conditional-EXEC
+  records, rather than to the full declared shader image length.
+- This preserves guest slot indexing while avoiding storage for unused trailing
+  microcode slots. The reusable vector may retain its previous high-water
+  capacity after a larger shader has been loaded; this is intentional scratch
+  reuse, not a guarantee that peak reserved memory is released.
+- The loader validates executed ranges before resizing and still installs the
+  translated program only after translation succeeds. Build, tests, CI and
+  runtime memory measurements remain pending.
