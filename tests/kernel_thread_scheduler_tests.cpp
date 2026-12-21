@@ -10,6 +10,17 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
+    kernel::KernelThreadScheduler oversized_runtime_capacity(
+        kernel::KernelThreadScheduler::maximum_capacity + 1U);
+    check(oversized_runtime_capacity.capacity() ==
+              kernel::KernelThreadScheduler::maximum_capacity,
+          "clamps runtime scheduler capacity to the bounded host-thread limit");
+    kernel::KernelThreadScheduler zero_runtime_capacity(0U);
+    cpu::XenonThreadState empty_context{};
+    check(zero_runtime_capacity.capacity() == 0U &&
+          !zero_runtime_capacity.create(empty_context).has_value(),
+          "zero-capacity scheduler cannot allocate a guest thread");
+
     // A successfully launched XEX entry must be adoptable as the initial
     // running guest thread before any child-thread import is dispatched.
     kernel::KernelThreadScheduler boot_scheduler(2);
