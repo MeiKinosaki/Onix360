@@ -1553,12 +1553,21 @@ public:
                     (static_cast<std::uint64_t>(read_index) + i) % size_dwords;
                 const auto address = static_cast<std::uint64_t>(base) +
                     ring_index * 4U;
-                if (!read_dword(address, ring_scratch_[i])) return false;
+                if (!read_dword(address, ring_scratch_[i])) {
+                    // Drop the incomplete logical packet while retaining its
+                    // capacity for a later retry. No guest command is executed
+                    // until every DWORD has been staged and decoded.
+                    ring_scratch_.clear();
+                    return false;
+                }
             }
             Pm4PacketView ring_packet{};
             std::size_t packet_cursor = 0;
             const auto packet_decode = decode_one(ring_scratch_, packet_cursor, ring_packet);
-            if (packet_decode != Pm4DecodeResult::Ok) return false;
+            if (packet_decode != Pm4DecodeResult::Ok) {
+                ring_scratch_.clear();
+                return false;
+            }
             if (ring_packet.type == Pm4PacketType::Type3 &&
                 ring_packet.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
@@ -1585,7 +1594,10 @@ public:
                     return false;
                 wait_pending_ = false;
             } else {
-                if (!execute_stream_with_memory(ring_scratch_, read_dword)) return false;
+                if (!execute_stream_with_memory(ring_scratch_, read_dword)) {
+                    ring_scratch_.clear();
+                    return false;
+                }
                 wait_pending_ = false;
             }
 
