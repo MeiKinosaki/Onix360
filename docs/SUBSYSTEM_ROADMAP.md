@@ -112,6 +112,8 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 
 **Auditoria de alocações (21/12/2026):** o caminho de uma instrução no interpretador (`execute`, `fetch_virtual_instruction` e entrega de exceções) usa estado fixo e um buffer local de 4 bytes; não há `std::vector` nem alocação dinâmica explícita nesse caminho. O laço limitado de execução já existe em `XenonCore::run`. Portanto, não foi introduzido um segundo executor em lote redundante nem declarada uma redução de alocações/pausas sem medição. O próximo passo correto é instrumentar `step()`, tradução de endereços e callbacks de memória para localizar custos reais antes de otimizar.
 
+**Instrumentação CPU/MMU (21/12/2026):** `XenonCore` agora expõe contadores acumulativos e resetáveis, sem buffers ou alocações dinâmicas: chamadas a `step()`, leituras/escritas de dados do guest, buscas de instrução e solicitações de tradução MMU feitas pelos callbacks do interpretador. O teste do caminho HTAB verifica que uma instrução executada gera uma busca e uma tradução, sem confundir isso com leitura/escrita de dados. Os contadores são instrumentação de volume, não medem tempo, alocações do heap, cache misses ou stalls; ainda é necessário executar a suíte e adicionar workload de carga/armazenamento sob MMU.
+
 **Próximas entregas:**
 1. Auditar a cobertura da ISA por família (integer, branch, load/store, SPR/MSR, floating-point, VMX).
 2. Criar testes de referência por instrução, incluindo flags CR/XER, overflow, carry, alinhamento e exceções.
