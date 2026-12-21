@@ -72,6 +72,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   avanço do relógio além do prazo antigo.
 - Teste escrito; execução e build ainda não confirmados.
 
+### Memória/MMU — overflow na instalação em lote de páginas
+
+- `AddressSpace::map_pages()` agora verifica se a quantidade solicitada cabe em
+  `vector::max_size()` antes de somar tamanhos e reservar capacidade.
+- Isso impede que um overflow na soma faça a reserva ficar menor que o lote e
+  permita uma falha de alocação depois de parte dos mapeamentos já ter sido
+  instalada.
+- A correção é defensiva; não representa validação de MMU Xenon completa nem
+  substitui testes de integração. Build e execução da suíte permanecem sem
+  confirmação.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
