@@ -40,6 +40,20 @@ int main() {
           "reject write to read-only page");
     check(ram.write_generation() == generation_before_denied_write,
           "rejected write does not advance generation");
+    const std::array<std::uint8_t, 2> image_patch{0xA5U, 0x5AU};
+    const auto before_backing_commit = ram.write_generation();
+    check(ram.write_backing(0x200U, image_patch) == MemoryResult::Ok,
+          "privileged backing commit writes into guest read-only page");
+    check(ram.write_generation() == before_backing_commit + 1U,
+          "privileged backing commit advances tracked generation");
+    check(ram.raw_bytes()[0x200U] == 0xA5U &&
+          ram.raw_bytes()[0x201U] == 0x5AU,
+          "privileged backing commit copies exact bytes");
+    const auto before_invalid_backing = ram.write_generation();
+    check(ram.write_backing(ram.size() - 1U, image_patch) == MemoryResult::OutOfRange,
+          "privileged backing commit rejects physical out-of-range writes");
+    check(ram.write_generation() == before_invalid_backing,
+          "rejected privileged backing commit leaves generation unchanged");
     check(ram.fetch_u32(0x100, fetched) == MemoryResult::Ok,
           "allow instruction fetch from executable page");
     check(ram.fetch_u32(PhysicalMemory::page_size, fetched) == MemoryResult::Ok,
