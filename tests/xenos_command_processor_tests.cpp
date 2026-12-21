@@ -75,6 +75,16 @@ int main() {
           initial_memory_usage.retained_slack_bytes() ==
               initial_memory_usage.reserved_bytes - initial_memory_usage.used_bytes,
           "reports command-processor vector usage and retained capacity");
+    XenosCommandProcessor framebuffer_memory_processor;
+    check(framebuffer_memory_processor.configure_framebuffer(2U, 2U),
+          "configures tiny framebuffer for memory accounting test");
+    const auto framebuffer_memory_usage =
+        framebuffer_memory_processor.memory_usage();
+    check(framebuffer_memory_usage.used_bytes >=
+              0x8000U * sizeof(std::uint32_t) +
+              4U * sizeof(std::uint32_t) + 4U * sizeof(float) &&
+          framebuffer_memory_usage.buffer_count >= 23U,
+          "includes framebuffer color and depth buffers in GPU memory accounting");
     struct ConstantDmaMemory {
         std::array<std::uint32_t, 4> words{
             0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
