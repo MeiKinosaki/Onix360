@@ -37,7 +37,7 @@ public:
             if(level.width==0U||level.height==0U||level.width>8192U||
                level.height>8192U||level.pitch<minimum_row_pitch(format,level.width)||
                static_cast<std::uint64_t>(level.address)+
-                 static_cast<std::uint64_t>(level.pitch)*level.height>0x100000000ULL)
+                 static_cast<std::uint64_t>(level.pitch)*storage_rows(format,level.height)>0x100000000ULL)
                 return false;
         }
         format_=format;
