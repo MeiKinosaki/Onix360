@@ -133,5 +133,37 @@ int main() {
               !irq_state.decrementer_interrupt_pending,
           "DEC is delivered after external interrupt at next boundary");
 
+
+    // Bounded CPU batches keep the hot path allocation-free and yield to the
+    // scheduler at the requested instruction budget or the first interrupt.
+    const std::array<std::uint8_t,12> batch_nops{
+        0x60,0x00,0x00,0x00, 0x60,0x00,0x00,0x00,
+        0x60,0x00,0x00,0x00};
+    check(irq_physical.write(0x2000,batch_nops)==
+              onix360::memory::MemoryResult::Ok,
+          "writes NOP batch to executable guest memory");
+    XenonThreadState batch_state{};
+    batch_state.reset(0x80000000U);
+    const auto zero_batch=execute_instruction_budget(batch_state,irq_callbacks,0U);
+    check(zero_batch.instructions_executed==0U &&
+              zero_batch.budget_exhausted && batch_state.pc==0x80000000U,
+          "zero-sized instruction batch performs no guest execution");
+    const auto completed_batch=execute_instruction_budget(
+        batch_state,irq_callbacks,3U);
+    check(completed_batch.instructions_executed==3U &&
+              completed_batch.budget_exhausted &&
+              completed_batch.stop_reason==StepResult::Executed &&
+              batch_state.pc==0x8000000CU,
+          "instruction batch executes exactly its budget and advances guest PC");
+    batch_state.msr=0x8000U;
+    batch_state.request_external_interrupt();
+    const auto interrupted_batch=execute_instruction_budget(
+        batch_state,irq_callbacks,10U);
+    check(interrupted_batch.instructions_executed==0U &&
+              !interrupted_batch.budget_exhausted &&
+              interrupted_batch.stop_reason==StepResult::InterruptDelivered &&
+              batch_state.pc==0x500U,
+          "instruction batch yields immediately when an interrupt is pending");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
