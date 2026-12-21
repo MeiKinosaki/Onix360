@@ -104,6 +104,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
+### Integração XenonCore ↔ Xenos — conclusão PM4_EVENT_WRITE_SHD
+
+- Adicionada regressão ponta a ponta para submeter `PM4_EVENT_WRITE_SHD`
+  pela CPU, executar o evento no Xenos e verificar o DWORD de conclusão na
+  RAM física.
+- O teste também verifica que esse evento, na semântica atualmente modelada,
+  não gera por si só uma IRQ externa Xenon.
+- Isso evita confundir writeback de conclusão com sinalização de interrupção.
+  A ligação de IRQ da GPU permanece pendente de especificação e testes
+  próprios; build e execução desta regressão ainda não foram confirmados.
+
 ### Integração XenonCore ↔ Xenos — teste de writeback físico PM4
 
 - Foi adicionada uma regressão de integração que submete `PM4_MEM_WRITE`
