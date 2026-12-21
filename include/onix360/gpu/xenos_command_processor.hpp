@@ -1358,7 +1358,8 @@ public:
                 }else{
                     state.instruction_budget=static_cast<std::uint32_t>(
                         (std::min<std::size_t>)(4096U,vertex_program_.size()));
-                    shader_ok=XenosShaderProgram::execute(vertex_program_,state,0U,
+                    shader_ok=XenosShaderProgram::execute_discard_on_failure(
+                        vertex_program_,state,0U,
                         static_cast<std::uint32_t>(vertex_program_.size()));
                 }
                 if(!shader_ok)return false;
