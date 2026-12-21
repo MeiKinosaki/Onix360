@@ -118,43 +118,27 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
-### GPU Xenos — escritas parciais nos registradores CP de IRQ
+### GPU Xenos — registradores CP de interrupção
 
-- Implementado o primeiro ciclo funcional dos registradores CP: `CP_INT_CNTL`
-  retém somente bits de máscara documentados; `CP_INT_STATUS` é produzido
-  internamente e ignora escrita do guest; `CP_INT_ACK` limpa apenas os bits
-  selecionados. A API `raise_cp_interrupt(bits)` permite que fontes já
-  modeladas levantem status, e o status habilitado aciona a ponte de IRQ.
-- A semântica de ACK foi corroborada por driver Yamato público que lê
-  `CP_INT_STATUS`, filtra os bits conhecidos e escreve o valor em
-  `REG_CP_INT_ACK`. Isso é evidência para a família Yamato; a equivalência
-  exata com Xenos ainda exige validação específica.
-- Testes adicionados para filtragem de máscara, status somente leitura,
-  geração de status, encaminhamento de IRQ, ACK por DWORD e ACK por byte.
-  Testes ainda não executados nesta sessão.
+- Índices `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK` conferidos na
+  tabela de registradores Xenos do Xenia.
+- Posições de bits RB, IB1, IB2, IB error, protected-mode error, opcode error,
+  T0 packet in IB e software interrupt conferidas nas unions públicas
+  `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK` do cabeçalho Yamato 10/22.
+- Implementado o ciclo básico: `CP_INT_CNTL` retém somente bits de máscara
+  conhecidos; `CP_INT_STATUS` é produzido internamente e ignora escrita do
+  guest; `CP_INT_ACK` limpa os bits selecionados. A API
+  `raise_cp_interrupt(bits)` permite que fontes modeladas levantem status,
+  e status habilitado solicita a IRQ pela ponte existente com XenonCore.
+- A semântica de ACK tem evidência adicional em driver Yamato público que lê
+  `CP_INT_STATUS`, filtra bits conhecidos e escreve o valor em
+  `REG_CP_INT_ACK`. Isso sustenta o modelo para a família Yamato, mas a
+  equivalência exata e as condições de geração de cada fonte no Xenos ainda
+  precisam de validação específica.
+- Testes adicionados para máscaras, status somente leitura, geração de status,
+  encaminhamento de IRQ, ACK por DWORD e escritas parciais big-endian.
+  Build e execução dos testes ainda não foram confirmados.
 
-
-- Além dos índices, foram nomeadas as posições de bits presentes nas unions
-  `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK` do cabeçalho Yamato 10/22:
-  RB, IB1, IB2, IB error, protected-mode error, opcode error,
-  T0 packet in IB e software interrupt.
-- Testes estáticos verificam cada máscara e a máscara combinada
-  `0xEAE01000`. Isso confirma apenas a correspondência dos campos no layout
-  do registrador; ainda não implementa geração de fontes, status, máscaras
-  efetivas, write-one-to-clear ou comportamento de ACK.
-- Referência técnica de comparação: cabeçalho público Yamato 10/22
-  `yamato_registers.h`; a correspondência específica no hardware Xenos ainda
-  precisa de validação. Build e execução continuam sem confirmação.
-
-
-- Os testes de MMIO agora cobrem escritas de um byte nos índices
-  `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK`, verificando a ordem
-  big-endian e a preservação dos outros três bytes do DWORD.
-- A cobertura exercita somente o mecanismo genérico de lanes do MMIO. Não
-  define comportamento arquitetural dos registradores, máscaras, bits de
-  status, write-one-to-clear ou confirmação de interrupção.
-- A semântica nativa desses registradores permanece pendente de fonte técnica
-  suficientemente confiável; build e execução dos testes ainda não confirmados.
 
 ### Integração XenonCore ↔ Xenos — ponte explícita de IRQ
 
