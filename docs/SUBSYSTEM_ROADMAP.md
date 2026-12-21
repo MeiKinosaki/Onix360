@@ -144,6 +144,8 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 
 **Critério de conclusão:** instruções implementadas com testes determinísticos, exceções corretas e resultados comparados a vetores de referência. Não contar instruções apenas declaradas ou parcialmente decodificadas.
 
+**Cache de tradução de páginas (21/12/2026):** `AddressSpace` recebeu uma cache software direct-mapped fixa de 32 entradas para páginas de 4 KiB. Após o primeiro lookup, traduções repetidas da mesma VPN podem evitar a varredura linear do vetor de mapeamentos. A cache guarda VPN, PPN e permissões; BATs continuam tendo prioridade. Mapeamento/remapeamento, proteção, unmap, flush, BAT e restauração de snapshot invalidam as entradas. Contadores atômicos de hits/misses permitem verificar o reaproveitamento sem alocar memória por acesso; slots usam sequência atômica para evitar corridas entre lookups somente de leitura em threads diferentes. Os testes adicionados cobrem hit, remap, alteração de permissões, unmap, flush, snapshot e prioridade de BAT. **Ainda não há compilação, execução de testes nem benchmark**, portanto não há ganho de desempenho quantificado; mutações concorrentes da tabela continuam exigindo sincronização externa, como já exigia o vetor de mapeamentos.
+
 ### 2. GPU Xenos
 
 **Base existente:** parser PM4 limitado, command processor, framebuffer por software, pipeline de vértices, texturas, ALU e subconjuntos de control-flow nativo, buffers temporários reutilizáveis e limites de memória.
