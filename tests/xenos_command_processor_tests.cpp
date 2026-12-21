@@ -207,6 +207,61 @@ int main() {
               nested_indirect_usage.used_bytes + 2U * sizeof(std::uint32_t),
           "retains separate parent and child indirect staging allocations");
 
+    // A transient child-buffer read fault must clear both staging levels;
+    // retrying the top-level submission must execute the child and resume
+    // the parent's trailing NOP without reusing stale partial data.
+    struct NestedIndirectRetryMemory {
+        std::array<std::uint32_t, 4> parent{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x6000U, 1U, 0x80000000U};
+        std::uint32_t reads{0U};
+        bool fail_child_once{true};
+    } nested_retry_memory{};
+    XenosCommandProcessor nested_retry_processor;
+    const auto read_nested_retry = [](void* context, std::uint32_t address,
+                                      std::uint32_t& value) noexcept {
+        auto* memory = static_cast<NestedIndirectRetryMemory*>(context);
+        ++memory->reads;
+        if (address >= 0x4000U && address < 0x4010U) {
+            value = memory->parent[(address - 0x4000U) / 4U];
+            return true;
+        }
+        if (address == 0x6000U) {
+            if (memory->fail_child_once) {
+                memory->fail_child_once = false;
+                return false;
+            }
+            value = 0x80000000U;
+            return true;
+        }
+        return false;
+    };
+    nested_retry_processor.set_physical_read(read_nested_retry,
+                                              &nested_retry_memory);
+    const std::array<std::uint32_t, 3> nested_retry_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x4000U, 4U};
+    check(!nested_retry_processor.execute_stream(nested_retry_submission) &&
+          nested_retry_memory.reads == 5U,
+          "nested child read fault rejects submission after staging parent");
+    const auto nested_retry_failed_usage =
+        nested_retry_processor.memory_usage();
+    check(nested_retry_failed_usage.used_bytes ==
+              nested_retry_processor.memory_usage().used_bytes,
+          "nested read failure leaves staging logical sizes cleared");
+    check(nested_retry_processor.execute_stream(nested_retry_submission) &&
+          nested_retry_memory.reads == 10U,
+          "nested indirect submission succeeds after transient child read fault");
+    const auto nested_retry_success_usage =
+        nested_retry_processor.memory_usage();
+    check(nested_retry_success_usage.reserved_bytes >=
+              nested_retry_failed_usage.reserved_bytes &&
+          nested_retry_success_usage.used_bytes ==
+              nested_retry_failed_usage.used_bytes,
+          "nested retry reuses retained staging without stale logical contents");
+
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
