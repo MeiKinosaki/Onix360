@@ -1996,9 +1996,12 @@ public:
         const auto end=static_cast<std::uint64_t>(address)+
             static_cast<std::uint64_t>(size_dwords)*sizeof(std::uint32_t);
         if(end>(std::uint64_t{1}<<32U))return false;
-        std::vector<std::uint32_t> shader;
+        // Reuse one per-device staging buffer for PM4_LOAD_SHADER. The
+        // translated program is copied into its own live storage by the
+        // stage loader, so this buffer can be safely overwritten next load.
+        auto& shader=shader_load_scratch_;
         try { shader.resize(size_dwords); }
-        catch (...) { return false; }
+        catch (...) { shader.clear(); return false; }
         for(std::uint32_t i=0;i<size_dwords;++i){
             if(!read_dword(static_cast<std::uint64_t>(address)+
                     static_cast<std::uint64_t>(i)*4U,shader[i]))
@@ -2299,6 +2302,7 @@ private:
     bool vertex_layout_valid_{false};
     std::uint64_t draw_count_{0};
     std::vector<std::uint32_t> ring_scratch_{};
+    std::vector<std::uint32_t> shader_load_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
     void* physical_writeback_context_{nullptr};
     PhysicalRead physical_read_{nullptr};
