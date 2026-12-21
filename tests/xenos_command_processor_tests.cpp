@@ -384,6 +384,75 @@ int main() {
     check(alternating_indirect_ok,
           "keeps alternating eight-level indirect staging within the aggregate 4 MiB budget");
 
+    // First populate all recursion levels, then submit a much larger
+    // shallow stream. The old deeper capacities are inactive and must be
+    // evicted to make room for the new level-zero staging allocation.
+    struct IndirectEvictionMemory {
+        std::array<std::array<std::uint32_t, 16>, 8> nested{};
+        std::uint32_t large_stream_reads{0U};
+    } indirect_eviction_memory{};
+    for (std::size_t level = 0U; level < 8U; ++level) {
+        auto& words = indirect_eviction_memory.nested[level];
+        words.fill(0x80000000U);
+        if (level + 1U < 8U) {
+            words[0] = (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
+            words[1] = 0x20000U +
+                static_cast<std::uint32_t>(level + 1U) * 0x100U;
+            words[2] = 16U;
+        }
+    }
+    const auto read_indirect_eviction = [](
+        void* context, std::uint32_t address, std::uint32_t& value) noexcept {
+        auto* memory = static_cast<IndirectEvictionMemory*>(context);
+        if (address >= 0x20000U && address < 0x20800U) {
+            const auto offset = address - 0x20000U;
+            if ((offset & 3U) != 0U) return false;
+            const auto level = static_cast<std::size_t>(offset / 0x100U);
+            const auto word = static_cast<std::size_t>((offset % 0x100U) / 4U);
+            if (level >= memory->nested.size() || word >= 16U) return false;
+            value = memory->nested[level][word];
+            return true;
+        }
+        if (address >= 0x40000U &&
+            address < 0x40000U + 900000U * sizeof(std::uint32_t)) {
+            if ((address & 3U) != 0U) return false;
+            value = 0x80000000U;
+            ++memory->large_stream_reads;
+            return true;
+        }
+        return false;
+    };
+    XenosCommandProcessor indirect_eviction_processor;
+    indirect_eviction_processor.set_physical_read(
+        read_indirect_eviction, &indirect_eviction_memory);
+    const std::array<std::uint32_t, 3> warm_all_indirect_levels{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x20000U, 16U};
+    check(indirect_eviction_processor.execute_stream(warm_all_indirect_levels),
+          "warms all eight indirect staging levels before eviction test");
+    const auto before_indirect_eviction =
+        indirect_eviction_processor.memory_usage();
+    const std::array<std::uint32_t, 3> large_shallow_indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x40000U, 900000U};
+    check(indirect_eviction_processor.execute_stream(
+              large_shallow_indirect_submission) &&
+          indirect_eviction_memory.large_stream_reads == 900000U,
+          "evicts inactive nested staging to admit a large shallow indirect stream");
+    const auto after_indirect_eviction =
+        indirect_eviction_processor.memory_usage();
+    check(after_indirect_eviction.used_bytes == before_indirect_eviction.used_bytes &&
+          after_indirect_eviction.reserved_bytes >=
+              before_indirect_eviction.reserved_bytes &&
+          after_indirect_eviction.reserved_bytes -
+              (after_indirect_eviction.used_bytes -
+               before_indirect_eviction.used_bytes) <=
+              before_indirect_eviction.reserved_bytes + 4U * 1024U * 1024U,
+          "large shallow staging leaves logical buffers empty within aggregate accounting budget");
+
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
