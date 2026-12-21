@@ -865,7 +865,7 @@ public:
                 const std::uint32_t storage_w=(std::max)(32U,base_w>>level);
                 const std::uint32_t storage_h=(std::max)(32U,base_h>>level);
                 const std::uint64_t row_texels=(static_cast<std::uint64_t>(storage_w)+31U)&~std::uint64_t{31U};
-                const std::uint64_t row_bytes=(row_texels*bytes_per_pixel+255U)&~std::uint64_t{255U};
+                const std::uint64_t row_bytes=(row_texels*XenosTexture::bytes_per_pixel(format)+255U)&~std::uint64_t{255U};
                 const std::uint64_t rows=(static_cast<std::uint64_t>(storage_h)+31U)&~std::uint64_t{31U};
                 const std::uint64_t level_bytes=row_bytes*rows;
                 if(row_bytes>UINT32_MAX || mip_cursor>UINT32_MAX ||
