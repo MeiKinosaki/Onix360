@@ -379,7 +379,7 @@ public:
 
     struct ScreenTransform {
         float viewport_x{0.0F}, viewport_y{0.0F};
-        float half_width{0.0F}, half_height{0.0F};
+        float viewport_width{0.0F}, viewport_height{0.0F};
         float depth_min{0.0F}, depth_range{1.0F};
     };
 
@@ -388,8 +388,8 @@ public:
         if(!valid(layout))return false;
         output.viewport_x=static_cast<float>(layout.viewport_x);
         output.viewport_y=static_cast<float>(layout.viewport_y);
-        output.half_width=static_cast<float>(layout.viewport_width)*0.5F;
-        output.half_height=static_cast<float>(layout.viewport_height)*0.5F;
+        output.viewport_width=static_cast<float>(layout.viewport_width);
+        output.viewport_height=static_cast<float>(layout.viewport_height);
         output.depth_min=layout.depth_min;
         output.depth_range=layout.depth_max-layout.depth_min;
         return true;
@@ -406,8 +406,8 @@ public:
         if(!std::isfinite(nx)||!std::isfinite(ny)||!std::isfinite(nz))
             return false;
         output={
-            transform.viewport_x+(nx+1.0F)*transform.half_width,
-            transform.viewport_y+(1.0F-ny)*transform.half_height,
+            transform.viewport_x+(nx*0.5F+0.5F)*transform.viewport_width,
+            transform.viewport_y+(1.0F-(ny*0.5F+0.5F))*transform.viewport_height,
             transform.depth_min+nz*transform.depth_range};
         return true;
     }
