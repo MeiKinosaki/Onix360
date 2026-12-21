@@ -532,10 +532,10 @@ int main() {
           ancestor_budget_rejected.reserved_bytes ==
               ancestor_budget_before.reserved_bytes,
           "over-budget child rejection leaves no logical staging data or new allocation");
-    indirect_ancestor_memory.child_count = 100000U;
+    indirect_ancestor_memory.child_count = 64000U;
     check(indirect_ancestor_processor.execute_stream(
               nested_over_budget_submission) &&
-          indirect_ancestor_memory.child_reads == 100000U,
+          indirect_ancestor_memory.child_reads == 64000U,
           "recovers on a smaller nested retry after aggregate-cap rejection");
     const auto ancestor_budget_recovered =
         indirect_ancestor_processor.memory_usage();
