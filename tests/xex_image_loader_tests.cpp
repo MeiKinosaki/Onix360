@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <vector>
+#include <utility>
 
 static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     b[o] = static_cast<std::uint8_t>(v >> 24);
@@ -98,5 +99,21 @@ int main() {
         std::cerr << "XEX missing-file diagnostic failed\n";
         return EXIT_FAILURE;
     }
+    // Owned container/XEX buffers can be transferred into the parser.
+    // This avoids keeping the ISO/GOD staging vector alive beside a second
+    // full copy while metadata is parsed.
+    std::vector<std::uint8_t> transferred{
+        'X', 'E', 'X', '2', 0, 0, 0, 0
+    };
+    onix360::xex::FullXexImage transferred_output{};
+    const auto transferred_error =
+        onix360::xex::XexImageLoader::read_complete_bytes(
+            std::move(transferred), transferred_output);
+    if (transferred_error != onix360::xex::LoadError::InvalidFileSize ||
+        !transferred.empty() || !transferred_output.bytes.empty()) {
+        std::cerr << "Owned XEX buffer was not transferred with failure atomicity\\n";
+        return EXIT_FAILURE;
+    }
+
     return EXIT_SUCCESS;
 }
