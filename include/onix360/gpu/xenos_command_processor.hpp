@@ -1314,11 +1314,14 @@ public:
                 return false;
             prepared_vertices.reserve(referenced_indices.size());
             for (const auto index : referenced_indices) {
-                PreparedVertex prepared{};
+                // Construct directly in the reserved destination slot. This
+                // avoids materializing and moving a full PreparedVertex
+                // temporary for every unique guest index.
+                prepared_vertices.emplace_back();
+                auto& prepared = prepared_vertices.back();
                 prepared.index = index;
                 if (!decode_vertex(index, prepared.guest, prepared.clip))
                     return false;
-                prepared_vertices.push_back(std::move(prepared));
             }
         } catch (...) {
             prepared_vertices.clear();
