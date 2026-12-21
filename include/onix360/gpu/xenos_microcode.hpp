@@ -300,16 +300,16 @@ public:
                 XenosShaderProgram::FlowInstruction op{};
                 op.opcode=Flow::Alu;
                 op.alu_index=static_cast<std::uint32_t>(first+offset);
-                translated.push_back(op);
+                output.push_back(op);
             }
             if(conditional)output[branch_index].target=
-                static_cast<std::uint32_t>(translated.size());
+                static_cast<std::uint32_t>(output.size());
             if(instruction.opcode==XenosControlFlowOpcode::ExecEnd||
                instruction.opcode==XenosControlFlowOpcode::CondExecEnd||
                instruction.opcode==XenosControlFlowOpcode::CondExecPredEnd){
                 XenosShaderProgram::FlowInstruction end{};
                 end.opcode=Flow::End;
-                translated.push_back(end);
+                output.push_back(end);
                 terminated=true;
             }
             if(translated.size()>65536U)return false;
