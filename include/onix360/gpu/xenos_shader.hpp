@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include "onix360/gpu/xenos_scalar_alu.hpp"
 #include <span>
 #include "onix360/gpu/xenos_texture.hpp"
@@ -176,7 +177,7 @@ public:
             switch(op.opcode){
             case FlowOpcode::Alu:
                 if(op.alu_index>=alu.size() ||
-                   !execute(alu,state,op.alu_index,1U))return false;
+                   !execute_impl(alu,state,op.alu_index,1U,false))return false;
                 ++flow_state.pc;
                 break;
             case FlowOpcode::BranchZero:
@@ -336,19 +337,27 @@ public:
 
     [[nodiscard]] static bool execute(std::span<const Instruction> code,
         State& state,std::uint32_t entry,std::uint32_t count) noexcept {
+        return execute_impl(code,state,entry,count,true);
+    }
+
+    [[nodiscard]] static bool execute_impl(std::span<const Instruction> code,
+        State& state,std::uint32_t entry,std::uint32_t count,
+        bool transactional) noexcept {
         // A malformed translated program must not leave half-applied register,
         // export, kill, or scalar-PS state behind. Execute against a snapshot
         // and publish it only after the entire requested block succeeds.
         struct StateTransaction {
             State& target;
-            State snapshot;
+            std::optional<State> snapshot;
             bool committed{false};
-            explicit StateTransaction(State& value) noexcept
-                : target(value), snapshot(value) {}
-            ~StateTransaction() noexcept {
-                if (!committed) target = snapshot;
+            StateTransaction(State& value,bool enabled) noexcept
+                : target(value) {
+                if(enabled)snapshot.emplace(value);
             }
-        } transaction(state);
+            ~StateTransaction() noexcept {
+                if (!committed && snapshot) target = *snapshot;
+            }
+        } transaction(state,transactional);
         if(code.empty()||entry>=code.size()||count==0U||
            count>state.instruction_budget||count>65536U)return false;
         std::uint32_t pc=entry;
