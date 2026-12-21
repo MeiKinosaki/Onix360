@@ -490,3 +490,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Source inspection confirms Pm4PacketView payload is a span into the staging
   vector, so dispatch completes before ring_scratch_ is cleared. Build, tests,
   CI and performance measurements remain unverified.
+
+
+### Nested PM4 indirect-buffer read-failure retry
+
+- Added a nested-indirect regression where the parent stream is staged, the
+  child-buffer guest-memory read fails once, and the same top-level submission
+  is retried successfully after the reader recovers.
+- The test checks that the failed nested submission returns both indirect
+  staging levels to their baseline logical-byte accounting while retaining
+  their allocated capacity, then confirms the retry completes all parent and
+  child reads. The parent includes a trailing NOP so successful nested return
+  also exercises continuation of the parent stream.
+- This tests staging cleanup and retry after a child read fault; it does not
+  claim rollback of commands already dispatched before a later nested failure.
+  Compilation, execution and CI remain unverified until a workflow reports
+  results for this commit.
