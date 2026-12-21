@@ -374,3 +374,18 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   checks that staging capacity is retained rather than growing on the second
   submission. Tests have been added but not compiled or executed; CI remains
   unverified.
+
+
+### Pixel-shader program installation by buffer exchange
+
+- The native pixel-shader loader now installs its completed flow and ALU
+  vectors by swapping them with the active program vectors, instead of
+  copying both complete tables into separately allocated storage.
+- The previous active program's buffers become the loader's reusable scratch
+  buffers for the next shader load. This avoids a transient duplicate copy
+  of the old and new tables and allows capacity reuse across reloads.
+- The exchange occurs only after decoding and translation have completed;
+  validation failure before installation leaves the active program unchanged.
+- Added source-level regression checks for buffer ownership transfer,
+  recycling on a subsequent install, and rejection of an empty flow buffer.
+  Compilation, execution, CI and peak-memory measurements remain pending.
