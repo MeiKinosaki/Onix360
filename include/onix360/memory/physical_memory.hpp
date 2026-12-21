@@ -130,6 +130,21 @@ public:
         return MemoryResult::Ok;
     }
 
+    // Privileged host-side image commit. It validates physical bounds but
+    // intentionally bypasses guest page permissions; callers must complete
+    // their own preflight and publish guest permissions only after the copy.
+    [[nodiscard]] MemoryResult write_backing(
+        std::uint64_t address, std::span<const std::uint8_t> input) noexcept {
+        if (input.empty()) return MemoryResult::Ok;
+        if (address > bytes_.size() ||
+            input.size() > bytes_.size() - static_cast<std::size_t>(address))
+            return MemoryResult::OutOfRange;
+        std::copy(input.begin(), input.end(),
+                  bytes_.begin() + static_cast<std::size_t>(address));
+        ++write_generation_;
+        return MemoryResult::Ok;
+    }
+
     [[nodiscard]] MemoryResult fetch_u32(
         std::uint64_t address, std::uint32_t& value) const noexcept {
         if ((address & 0x3U) != 0) return MemoryResult::AlignmentFault;
