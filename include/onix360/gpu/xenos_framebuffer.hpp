@@ -219,7 +219,7 @@ public:
                 return static_cast<std::uint32_t>(
                     (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
             };
-            if(fragment!=nullptr){
+            if(fragment!=nullptr||fragment_depth!=nullptr){
                 std::array<float,4> interpolated_color{},uv{},shaded{};
                 for(std::size_t k=0;k<4U;++k){
                     interpolated_color[k]=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
@@ -305,10 +305,10 @@ public:
         const auto offset=static_cast<std::size_t>(y)*width_+x;
         if (p[2] >= depth_buffer_[offset]) return true;
         std::array<float,4> shaded=color;
-        if(fragment!=nullptr){
+        float output_depth=p[2];
+        if(fragment!=nullptr||fragment_depth!=nullptr){
             // A false shader result means fragment discard; it must not write
             // color or depth. Shader-produced non-finite values are errors.
-            float output_depth=p[2];
             const bool fragment_ok=fragment_depth!=nullptr
                 ? fragment_depth(fragment_context,color,texcoord,p[2],shaded,
                     output_depth)
@@ -342,8 +342,7 @@ public:
                 blend(r,(dst>>16U)&255U)<<16U |
                 blend(g,(dst>>8U)&255U)<<8U | blend(b,dst&255U);
         }else pixels_[offset]=(a<<24U)|(r<<16U)|(g<<8U)|b;
-        depth_buffer_[offset]=fragment!=nullptr&&fragment_depth==nullptr
-            ?p[2]:output_depth;
+        depth_buffer_[offset]=output_depth;
         return true;
     }
 
