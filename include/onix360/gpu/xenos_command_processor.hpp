@@ -1606,6 +1606,23 @@ public:
     static constexpr std::uint16_t cp_int_status_index = 0x01F3U;
     static constexpr std::uint16_t cp_int_ack_index = 0x01F4U;
 
+    // CP interrupt bit positions cross-checked against the Yamato register
+    // unions. The same positions name MASK, STATUS and ACK fields; this does
+    // not by itself define when sources assert or how acknowledgement behaves.
+    static constexpr std::uint32_t cp_int_rb_bit = 0x80000000U;
+    static constexpr std::uint32_t cp_int_ib1_bit = 0x40000000U;
+    static constexpr std::uint32_t cp_int_ib2_bit = 0x20000000U;
+    static constexpr std::uint32_t cp_int_ib_error_bit = 0x08000000U;
+    static constexpr std::uint32_t cp_int_protected_mode_error_bit = 0x02000000U;
+    static constexpr std::uint32_t cp_int_opcode_error_bit = 0x00800000U;
+    static constexpr std::uint32_t cp_int_t0_packet_in_ib_bit = 0x00400000U;
+    static constexpr std::uint32_t cp_int_software_bit = 0x00001000U;
+    static constexpr std::uint32_t cp_int_defined_bits =
+        cp_int_rb_bit | cp_int_ib1_bit | cp_int_ib2_bit |
+        cp_int_ib_error_bit | cp_int_protected_mode_error_bit |
+        cp_int_opcode_error_bit | cp_int_t0_packet_in_ib_bit |
+        cp_int_software_bit;
+
     static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
     static constexpr std::uint16_t cp_rb_cntl_index = 0x01C1U;
     static constexpr std::uint16_t cp_rb_rptr_addr_index = 0x01C3U;
