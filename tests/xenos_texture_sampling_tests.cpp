@@ -94,6 +94,19 @@ int main() {
         near(color[2],0.0F) && near(color[3],1.0F),
         "RG8 sampling supplies zero blue and opaque alpha");
 
+    // One DXT1 block: red endpoint, green endpoint, first two selectors 0 and 1.
+    put(memory,0x1090U,{0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
+    check(texture.configure_linear(Texture::Format::DXT1,0x1090U,
+        4U,4U,8U,1U,read_dword,&memory),
+        "configures a linear DXT1 block-compressed texture");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) && near(color[3],1.0F),
+        "DXT1 selector zero decodes the red endpoint");
+    check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F) && near(color[3],1.0F),
+        "DXT1 selector one decodes the green endpoint");
+
     put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
     check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
         1U,1U,8U,1U,read_dword,&memory) &&
