@@ -522,3 +522,15 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   preserve index interpretation and stop growing retained vector capacity
   after warm-up. Compilation, execution, CI and runtime allocation/performance
   measurements remain unverified.
+
+
+### PM4 indirect-buffer recursion-depth boundary
+
+- Added a generated guest-memory chain that reaches exactly eight nested
+  indirect-buffer levels and verifies that the deepest one-DWORD command runs.
+- Added the matching nine-level chain and verifies rejection at the configured
+  depth boundary before any DWORD from the ninth level is fetched.
+- The checks exercise the existing recursion guard and guest-read boundary;
+  they do not imply broader PM4 conformance or runtime performance gains.
+  Compilation, execution and CI remain unverified until workflow evidence is
+  available for the resulting commit.
