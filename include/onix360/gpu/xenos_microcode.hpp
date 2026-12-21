@@ -312,7 +312,7 @@ public:
                 output.push_back(end);
                 terminated=true;
             }
-            if(translated.size()>65536U)return false;
+            if(output.size()>65536U)return false;
         }
         if(!terminated||output.empty())return false;
         return true;
@@ -395,10 +395,10 @@ public:
                 instruction.opcode == XenosControlFlowOpcode::CondExecPredEnd) {
                 XenosShaderProgram::FlowInstruction end{};
                 end.opcode = Flow::End;
-                translated.push_back(end);
+                output.push_back(end);
                 terminated = true;
             }
-            if (translated.size() > 65536U) return false;
+            if (output.size() > 65536U) return false;
         }
         if (!terminated || output.empty()) return false;
         return true;
