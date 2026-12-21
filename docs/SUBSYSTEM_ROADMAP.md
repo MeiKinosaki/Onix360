@@ -104,6 +104,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
+### GPU Xenos — reutilização do staging de PM4_LOAD_ALU_CONSTANT
+
+- A leitura DMA de constantes ALU agora reutiliza um vetor persistente do
+  command processor, evitando alocação temporária em cada pacote.
+- O vetor participa da telemetria de memória reservada/usada.
+- A atualização dos registradores continua transacional: todos os DWORDs são
+  lidos antes de qualquer destino ser alterado; falha de leitura limpa o
+  tamanho lógico e mantém a capacidade para uma nova tentativa.
+- Teste adicionado para cópia, repetição sem crescimento da capacidade e
+  preservação do estado em falha. Execução/build ainda não confirmados.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
