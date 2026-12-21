@@ -42,6 +42,15 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   read callback is never invoked.
 - Code and test are committed; build and test execution remain unconfirmed.
 
+### Kernel — limite de capacidade em tempo de execução
+
+- O construtor do scheduler agora limita a capacidade solicitada a
+  `maximum_capacity` (4096), evitando que uma configuração ou chamada interna
+  crie uma tabela de threads sem limite explícito.
+- A capacidade efetiva fica consultável para diagnóstico e testes.
+- Regressões cobrem solicitação acima do máximo e capacidade zero.
+- Testes escritos; execução e build ainda não confirmados.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
