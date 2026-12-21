@@ -3,8 +3,10 @@
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/memory/address_space.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
+#include "onix360/gpu/framebuffer_image.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -28,8 +30,8 @@ std::uint32_t read_le32(const std::vector<std::uint8_t>& bytes, std::size_t at) 
 
 int main(int argc, char** argv) {
     using namespace onix360;
-    if (argc != 2 && argc != 3) {
-        std::cerr << "Usage: Onix360-XEX-Probe <game-or-homebrew.xex> [instruction-budget]\n";
+    if (argc < 2 || argc > 4) {
+        std::cerr << "Usage: Onix360-XEX-Probe <game-or-homebrew.xex> [instruction-budget] [framebuffer.ppm]\n";
         return 2;
     }
 
@@ -164,5 +166,19 @@ int main(int argc, char** argv) {
               << "Final PC: 0x" << std::hex << core.state.pc << std::dec << "\n"
               << "r3: 0x" << std::hex << core.state.gpr[3] << std::dec << "\n"
               << "GPU framebuffer presents: " << core.gpu.framebuffer().present_count() << "\n";
+
+    if (argc == 4) {
+        const auto& framebuffer = core.gpu.framebuffer();
+        const auto& pixels = framebuffer.front_buffer().empty()
+            ? framebuffer.pixels() : framebuffer.front_buffer();
+        std::ofstream frame_output(argv[3], std::ios::binary);
+        if (!frame_output || !gpu::write_framebuffer_ppm(
+                frame_output, framebuffer.width(), framebuffer.height(), pixels)) {
+            std::cerr << "Could not write framebuffer image: " << argv[3] << "\n";
+            return 11;
+        }
+        std::cout << "Framebuffer image written: " << argv[3] << " ("
+                  << framebuffer.width() << "x" << framebuffer.height() << ")\n";
+    }
     return batch.instructions_executed != 0 ? 0 : 10;
 }
