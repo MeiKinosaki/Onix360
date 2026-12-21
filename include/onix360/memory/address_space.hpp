@@ -72,7 +72,7 @@ public:
                 (bat.physical_base & (bat.size - 1U)) != 0U ||
                 bat.size > std::numeric_limits<std::uint64_t>::max() - bat.virtual_base ||
                 bat.size > std::numeric_limits<std::uint64_t>::max() - bat.physical_base ||
-                (bat.permissions & 7U) == 0U || (bat.permissions & ~7U) != 0U)
+                (bat.permissions & ~7U) != 0U)
                 return false;
         }
         entries_.swap(restored_entries);
