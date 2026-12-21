@@ -651,6 +651,10 @@ public:
     }
     [[nodiscard]] bool dispatch_import_thunk(
         std::uint64_t guest_pc, cpu::XenonThreadState& state) const noexcept {
+        // Xenon XEX virtual addresses are 32-bit. Do not truncate a corrupt
+        // 64-bit PC into a valid thunk address and accidentally invoke a
+        // kernel service belonging to an unrelated guest location.
+        if (guest_pc > UINT32_MAX) return false;
         const auto thunk = thunk_services_.find(static_cast<std::uint32_t>(guest_pc));
         if (thunk == thunk_services_.end()) return false;
         return dispatch_service(thunk->second, state);
