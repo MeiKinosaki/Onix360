@@ -63,6 +63,19 @@ struct Pm4PacketView {
     return indices_are_sorted;
 }
 
+// Release oversized idle staging allocations without disturbing buffers that
+// still contain data needed by an active operation. The limit is measured in
+// vector element bytes; installed shader programs are never passed here.
+template <typename T>
+[[nodiscard]] inline bool trim_idle_scratch(
+    std::vector<T>& buffer, std::size_t maximum_retained_bytes) noexcept {
+    if (!buffer.empty() ||
+        buffer.capacity() <= maximum_retained_bytes / sizeof(T))
+        return false;
+    std::vector<T>{}.swap(buffer);
+    return true;
+}
+
 class XenosCommandProcessor {
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
@@ -2186,9 +2199,14 @@ public:
             return false;
         const auto shader=packet.payload.subspan(2U,size_dwords);
         const XenosShaderProgram::State initial_state{};
-        return shader_type==0U
+        const bool loaded = shader_type==0U
             ? load_native_vertex_shader(shader,initial_state)
             : load_native_pixel_shader(shader,initial_state);
+        // The translation path has finished consuming the guest image. Keep
+        // small staging buffers warm, but release unusually large idle images.
+        shader.clear();
+        (void)trim_idle_scratch(shader, 256U * 1024U);
+        return loaded;
     }
 
     template<typename ReadDword>
@@ -2214,13 +2232,18 @@ public:
         // stage loader, so this buffer can be safely overwritten next load.
         auto& shader=shader_load_scratch_;
         try { shader.resize(size_dwords); }
-        catch (...) { shader.clear(); return false; }
+        catch (...) {
+            shader.clear();
+            (void)trim_idle_scratch(shader, 256U * 1024U);
+            return false;
+        }
         for(std::uint32_t i=0;i<size_dwords;++i){
             if(!read_dword(static_cast<std::uint64_t>(address)+
                     static_cast<std::uint64_t>(i)*4U,shader[i])){
                 // Do not expose a partially staged shader as a logical
                 // pending image. Keep capacity for a later complete retry.
                 shader.clear();
+                (void)trim_idle_scratch(shader, 256U * 1024U);
                 return false;
             }
         }
