@@ -551,3 +551,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   they do not imply broader PM4 conformance or runtime performance gains.
   Compilation, execution and CI remain unverified until workflow evidence is
   available for the resulting commit.
+
+
+### Alternating PM4 indirect-buffer staging pressure
+
+- Added a generated eight-level nested workload whose per-level stream sizes
+  change across four consecutive submissions. This exercises retained staging
+  capacities at multiple recursion depths rather than checking only a single
+  one-DWORD buffer.
+- After each completed submission, the regression checks that logical staging
+  bytes return to the pre-test baseline and that the aggregate retained
+  command-processor vector capacity delta remains at or below 4 MiB.
+- The test uses small deterministic streams to cover capacity reuse and
+  accounting without attempting a near-limit allocation. It does not measure
+  process RSS, allocator overhead, peak memory, or prove behavior under actual
+  system-wide memory exhaustion. Compilation, execution, and CI remain
+  unverified.
