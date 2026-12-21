@@ -1295,18 +1295,31 @@ public:
                 kDrawScratchBudgetBytes / sizeof(std::uint32_t))
                 return false;
             referenced_indices.assign(source_indices->begin(), source_indices->end());
-            // Indexed submissions commonly arrive already ordered (for
-            // example, sequential vertex streams). Preserve that order while
-            // avoiding an O(n log n) sort when it is already monotonic.
-            // The unique pass is still required because repeated indices are
-            // legal and must be decoded only once.
-            if (!std::is_sorted(referenced_indices.begin(),
-                                referenced_indices.end())) {
-                std::sort(referenced_indices.begin(), referenced_indices.end());
+            // Detect monotonic order and compact adjacent duplicates in one
+            // pass. Ordered submissions are ready after this pass; unordered
+            // submissions sort only the compacted prefix, then remove any
+            // duplicates that were not adjacent in the original sequence.
+            bool indices_are_sorted = true;
+            std::size_t unique_prefix_size = 0U;
+            for (std::size_t read = 0U; read < referenced_indices.size(); ++read) {
+                const auto index = referenced_indices[read];
+                if (read != 0U && index < referenced_indices[read - 1U])
+                    indices_are_sorted = false;
+                if (unique_prefix_size == 0U ||
+                    referenced_indices[unique_prefix_size - 1U] != index) {
+                    referenced_indices[unique_prefix_size++] = index;
+                }
             }
-            referenced_indices.erase(
-                std::unique(referenced_indices.begin(), referenced_indices.end()),
-                referenced_indices.end());
+            if (indices_are_sorted) {
+                referenced_indices.resize(unique_prefix_size);
+            } else {
+                auto unique_end = referenced_indices.begin() +
+                    static_cast<std::ptrdiff_t>(unique_prefix_size);
+                std::sort(referenced_indices.begin(), unique_end);
+                referenced_indices.erase(
+                    std::unique(referenced_indices.begin(), unique_end),
+                    referenced_indices.end());
+            }
             const auto index_bytes = referenced_indices.size() * sizeof(std::uint32_t);
             const auto remaining_bytes = kDrawScratchBudgetBytes - index_bytes;
             if (referenced_indices.size() >
