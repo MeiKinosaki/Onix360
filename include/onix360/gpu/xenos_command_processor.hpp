@@ -95,6 +95,97 @@ public:
         fragment_program_enabled_=false;
         fragment_state_=XenosShaderProgram::State{};
     }
+    // Installs the native pixel-stage control-flow and ALU tables.
+    // Each fragment receives fresh flow stacks while sharing the immutable
+    // decoded program and its guest constant/texture state.
+    [[nodiscard]] bool set_fragment_control_flow_program(
+        std::span<const XenosShaderProgram::FlowInstruction> flow,
+        std::span<const XenosShaderProgram::Instruction> alu,
+        const XenosShaderProgram::State& initial_state) {
+        if(flow.empty()||flow.size()>32768U||alu.empty()||alu.size()>65536U)
+            return false;
+        try {
+            fragment_flow_program_.assign(flow.begin(),flow.end());
+            fragment_alu_program_.assign(alu.begin(),alu.end());
+        } catch (...) { return false; }
+        fragment_state_=initial_state;
+        fragment_control_flow_enabled_=true;
+        fragment_program_.clear();
+        fragment_program_enabled_=false;
+        return true;
+    }
+    void clear_fragment_program() noexcept {
+        fragment_program_.clear();
+        fragment_flow_program_.clear();
+        fragment_alu_program_.clear();
+        fragment_program_enabled_=false;
+        fragment_control_flow_enabled_=false;
+        fragment_state_=XenosShaderProgram::State{};
+    }
+    // Decode the complete 96-bit native Xenos pixel shader image.
+    // This first native path deliberately accepts ALU-only EXEC sequences;
+    // texture-fetch interleaving and pixel-specific export variants remain
+    // fail-closed until their hardware sequence semantics are translated.
+    [[nodiscard]] bool load_native_pixel_shader(
+        std::span<const std::uint32_t> shader_dwords,
+        const XenosShaderProgram::State& initial_state) {
+        if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
+           shader_dwords.size()/3U>32768U)
+            return false;
+        const auto slot_count=shader_dwords.size()/3U;
+        std::size_t control_flow_slots=slot_count;
+        for(std::size_t slot=0;slot<slot_count;++slot){
+            const auto base=slot*3U;
+            const auto first_opcode=(shader_dwords[base+1U]>>12U)&0xFU;
+            if(first_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::Exec)||
+               first_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)){
+                control_flow_slots=(std::min)(control_flow_slots,
+                    static_cast<std::size_t>(shader_dwords[base]&0xFFFU));
+            }
+            const auto second_opcode=shader_dwords[base+2U]>>28U;
+            if(second_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::Exec)||
+               second_opcode==static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)){
+                control_flow_slots=(std::min)(control_flow_slots,
+                    static_cast<std::size_t>((shader_dwords[base+1U]>>16U)&0xFFFU));
+            }
+        }
+        if(control_flow_slots==0U||control_flow_slots>=slot_count)return false;
+        const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
+        std::vector<XenosNativeControlFlow> native_control;
+        if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream(
+            control_dwords,native_control))return false;
+        for(const auto& operation:native_control){
+            const bool executes=
+                operation.opcode==XenosControlFlowOpcode::Exec||
+                operation.opcode==XenosControlFlowOpcode::ExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExec||
+                operation.opcode==XenosControlFlowOpcode::CondExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExecPred||
+                operation.opcode==XenosControlFlowOpcode::CondExecPredEnd;
+            if(executes&&(operation.sequence&0x555U)!=0U)return false;
+        }
+        std::vector<XenosShaderProgram::FlowInstruction> flow;
+        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+            control_dwords,slot_count,flow))return false;
+        std::vector<XenosShaderProgram::Instruction> alu;
+        std::vector<bool> translated_slots;
+        try { alu.resize(slot_count); translated_slots.resize(slot_count,false); }
+        catch (...) { return false; }
+        for(const auto& operation:flow){
+            if(operation.opcode!=XenosShaderProgram::FlowOpcode::Alu)continue;
+            const auto index=static_cast<std::size_t>(operation.alu_index);
+            if(index>=slot_count)return false;
+            if(translated_slots[index])continue;
+            std::vector<XenosShaderProgram::Instruction> decoded;
+            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+                shader_dwords.subspan(index*3U,3U),decoded)||decoded.size()!=1U)
+                return false;
+            alu[index]=decoded[0];
+            translated_slots[index]=true;
+        }
+        return set_fragment_control_flow_program(flow,alu,initial_state);
+    }
+
     // Installs a translated software-IR vertex program. Register mapping
     // is explicit: guest attributes are loaded into the selected input
     // registers and the selected output registers are copied back before
@@ -2041,8 +2132,11 @@ private:
     std::array<bool, 8> bool_constant_written_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
+    std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_program_{};
+    std::vector<XenosShaderProgram::Instruction> fragment_alu_program_{};
     XenosShaderProgram::State fragment_state_{};
     bool fragment_program_enabled_{false};
+    bool fragment_control_flow_enabled_{false};
     std::vector<XenosShaderProgram::Instruction> vertex_program_{};
     XenosShaderProgram::State vertex_state_{};
     std::uint8_t vertex_position_input_{0U},vertex_color_input_{1U},
@@ -2060,8 +2154,9 @@ private:
         const std::array<float,4>& uv,float depth,
         std::array<float,4>& output) noexcept {
         auto* self=static_cast<XenosCommandProcessor*>(context);
-        if(self==nullptr||!self->fragment_program_enabled_||
-           self->fragment_program_.empty())return false;
+        if(self==nullptr||
+           (!self->fragment_program_enabled_&&!self->fragment_control_flow_enabled_))
+            return false;
         auto state=self->fragment_state_;
         state.instruction_pointer=0U;
         state.instruction_budget=static_cast<std::uint32_t>(
@@ -2069,8 +2164,13 @@ private:
         XenosShaderProgram::FragmentInput input{};
         input.color=color;input.texcoord=uv;input.depth=depth;
         XenosShaderProgram::FragmentOutput result{};
-        if(!XenosShaderProgram::execute_fragment(self->fragment_program_,
-            input,state,result))return false;
+        const bool executed=self->fragment_control_flow_enabled_
+            ? XenosShaderProgram::execute_fragment_control_flow(
+                self->fragment_flow_program_,self->fragment_alu_program_,
+                input,state,result)
+            : XenosShaderProgram::execute_fragment(
+                self->fragment_program_,input,state,result);
+        if(!executed)return false;
         if(result.discard)return false;
         output=result.color;
         return true;
