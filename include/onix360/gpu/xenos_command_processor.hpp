@@ -1602,7 +1602,10 @@ public:
                 }
                 wait_pending_ = false;
             } else {
-                if (!execute_stream_with_memory(ring_scratch_, read_dword)) {
+                // ring_packet is already decoded from ring_scratch_. Dispatch
+                // this view directly instead of decoding the same DWORDs a
+                // second time through execute_stream_with_memory().
+                if (!execute_packet_with_memory(ring_packet, read_dword)) {
                     ring_scratch_.clear();
                     return false;
                 }
