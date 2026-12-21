@@ -1318,28 +1318,29 @@ public:
             return false;
         }
 
-        const auto fetch_vertex=[&](std::uint32_t index,
-                                    GuestVertex& guest,
-                                    ClipVertex& clip) noexcept {
+        // Return the prepared record itself: rasterization consumes only
+        // clip-space attributes, so copying the larger guest vertex on every
+        // shared-index reference is unnecessary.
+        const auto find_prepared_vertex=[&](std::uint32_t index) noexcept
+            -> const PreparedVertex* {
             const auto found = std::lower_bound(
                 prepared_vertices.begin(), prepared_vertices.end(), index,
                 [](const PreparedVertex& vertex, std::uint32_t value) {
                     return vertex.index < value;
                 });
-            if (found == prepared_vertices.end() || found->index != index)
-                return false;
-            guest = found->guest;
-            clip = found->clip;
-            return true;
+            return found == prepared_vertices.end() || found->index != index
+                ? nullptr : &*found;
         };
 
         if (last_draw_.triangles_available) {
             for (std::size_t i=0;i+2U<last_draw_.triangle_indices.size();i+=3U) {
-                GuestVertex guest[3]{};
                 std::array<ClipVertex,3> clip{};
-                for(std::size_t v=0;v<3U;++v)
-                    if(!fetch_vertex(last_draw_.triangle_indices[i+v],guest[v],clip[v]))
-                        return false;
+                for(std::size_t v=0;v<3U;++v) {
+                    const auto* prepared=find_prepared_vertex(
+                        last_draw_.triangle_indices[i+v]);
+                    if(prepared==nullptr)return false;
+                    clip[v]=prepared->clip;
+                }
                 std::array<ClipVertex,9> clipped{};
                 std::size_t clipped_count=0U;
                 if(!XenosVertexPipeline::clip_triangle(clip,clipped,clipped_count))
@@ -1365,9 +1366,11 @@ public:
         if (last_draw_.lines_available) {
             if ((last_draw_.line_indices.size()&1U)!=0U) return false;
             for(std::size_t i=0;i+1U<last_draw_.line_indices.size();i+=2U){
-                GuestVertex ga{},gb{}; ClipVertex a{},b{};
-                if(!fetch_vertex(last_draw_.line_indices[i],ga,a) ||
-                   !fetch_vertex(last_draw_.line_indices[i+1U],gb,b)) return false;
+                const auto* prepared_a=find_prepared_vertex(last_draw_.line_indices[i]);
+                const auto* prepared_b=find_prepared_vertex(last_draw_.line_indices[i+1U]);
+                if(prepared_a==nullptr||prepared_b==nullptr)return false;
+                const ClipVertex& a=prepared_a->clip;
+                const ClipVertex& b=prepared_b->clip;
                 ClipVertex clipped_a{},clipped_b{};
                 bool visible=false;
                 if(!XenosVertexPipeline::clip_line(a,b,clipped_a,clipped_b,visible))
@@ -1388,8 +1391,9 @@ public:
         }
         if (last_draw_.points_available) {
             for(const auto index:last_draw_.point_indices){
-                GuestVertex guest{}; ClipVertex clip{};
-                if(!fetch_vertex(index,guest,clip)) return false;
+                const auto* prepared=find_prepared_vertex(index);
+                if(prepared==nullptr)return false;
+                const ClipVertex& clip=prepared->clip;
                 if(clip.w<=1.0e-6F || clip.x < -clip.w || clip.x > clip.w ||
                    clip.y < -clip.w || clip.y > clip.w ||
                    clip.z < 0.0F || clip.z > clip.w) continue;
