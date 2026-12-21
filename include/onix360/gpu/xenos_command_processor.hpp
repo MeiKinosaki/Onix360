@@ -211,8 +211,6 @@ public:
             if(!XenosMicrocodeFetchDecoder::translate_pixel_control_flow_reusing(
                 control_dwords,slot_count,native_control_translation_scratch_,
                 fragment_flow_translation_scratch_))return false;
-            fragment_instruction_translation_scratch_.assign(
-                slot_count,XenosShaderProgram::Instruction{});
         } catch (...) {
             native_control_translation_scratch_.clear();
             fragment_flow_translation_scratch_.clear();
@@ -223,6 +221,32 @@ public:
         auto& native_control=native_control_translation_scratch_;
         auto& flow=fragment_flow_translation_scratch_;
         auto& instructions=fragment_instruction_translation_scratch_;
+        // The software IR indexes ALU instructions by guest slot. Allocate
+        // only through the highest slot actually executed, not the full
+        // declared microcode image (which may contain unused trailing slots).
+        std::size_t required_instruction_count=0U;
+        for(const auto& operation:native_control){
+            const bool executes=operation.opcode==XenosControlFlowOpcode::Exec||
+                operation.opcode==XenosControlFlowOpcode::ExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExec||
+                operation.opcode==XenosControlFlowOpcode::CondExecEnd||
+                operation.opcode==XenosControlFlowOpcode::CondExecPred||
+                operation.opcode==XenosControlFlowOpcode::CondExecPredEnd;
+            if(!executes)continue;
+            const auto count=static_cast<std::size_t>(operation.count)+1U;
+            if(count>6U||operation.address>slot_count||
+               count>slot_count-operation.address)return false;
+            required_instruction_count=(std::max)(required_instruction_count,
+                static_cast<std::size_t>(operation.address)+count);
+        }
+        if(required_instruction_count==0U)return false;
+        try {
+            instructions.resize(required_instruction_count);
+        } catch (...) {
+            instructions.clear();
+            native_alu_translation_scratch_.clear();
+            return false;
+        }
         for(const auto& operation:native_control){
             const bool executes=operation.opcode==XenosControlFlowOpcode::Exec||
                 operation.opcode==XenosControlFlowOpcode::ExecEnd||
