@@ -389,3 +389,20 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Added source-level regression checks for buffer ownership transfer,
   recycling on a subsequent install, and rejection of an empty flow buffer.
   Compilation, execution, CI and peak-memory measurements remain pending.
+
+
+### PM4 ring-buffer staging failure recovery
+
+- The ring path already used a command-processor-owned packet vector; this
+  follow-up makes its failure behavior explicit. If a guest-memory read fails
+  partway through packet staging, or packet decoding/execution rejects the
+  staged packet, the vector's logical size is cleared while its allocated
+  capacity is retained for a later retry.
+- The read pointer remains on the packet until the full packet has been read,
+  decoded and accepted. The implementation does not promise rollback of
+  architectural side effects from commands that have already begun executing;
+  the guarantee here is limited to staging/read/decode failure before dispatch.
+- Added regression coverage for a transient payload read failure, unchanged
+  ring read pointer, successful retry, and stable reserved capacity on a
+  repeated same-sized packet. These tests are source changes only; compilation,
+  execution, CI and runtime memory measurements remain unverified.
