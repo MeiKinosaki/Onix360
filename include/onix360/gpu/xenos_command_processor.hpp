@@ -197,10 +197,15 @@ public:
                         return false;
                     instructions[index]=translated;
                 }else{
-                    if(!XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
-                        std::span<const std::uint32_t>(words),
-                        native_alu_translation_scratch_)||
-                       native_alu_translation_scratch_.size()!=1U)return false;
+                    try {
+                        if(!XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
+                            std::span<const std::uint32_t>(words),
+                            native_alu_translation_scratch_)||
+                           native_alu_translation_scratch_.size()!=1U)return false;
+                    } catch (...) {
+                        native_alu_translation_scratch_.clear();
+                        return false;
+                    }
                     instructions[index]=native_alu_translation_scratch_[0];
                 }
             }
