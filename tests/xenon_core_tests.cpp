@@ -918,10 +918,10 @@ int main() {
     snapshot_core.state.pc = 0;
     snapshot_core.address_space.flush();
     snapshot_core.mmu_enabled = false;
-    snapshot_ram.raw_bytes()[0x5234] = 9;
-    snapshot_ram.raw_bytes()[0x5235] = 9;
-    snapshot_ram.raw_bytes()[0x5236] = 9;
-    snapshot_ram.raw_bytes()[0x5237] = 9;
+    const std::array<std::uint8_t,4> snapshot_corruption{9,9,9,9};
+    check(snapshot_ram.write_backing(0x5234U, snapshot_corruption) ==
+              memory::MemoryResult::Ok,
+          "prepare tracked RAM corruption before snapshot restore");
     check(snapshot_core.restore_snapshot(machine_snapshot, snapshot_ram),
           "restore unified CPU RAM and address-space checkpoint");
     std::array<std::uint8_t,4> restored_bytes{};
