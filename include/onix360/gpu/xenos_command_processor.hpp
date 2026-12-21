@@ -185,15 +185,35 @@ public:
         physical_read_ = callback;
         physical_read_context_ = context;
     }
-    // Explicit bridge for a modeled Xenos interrupt source. Shader
-    // completion does not assert this until its hardware mapping is defined.
+    // Provisional interrupt latch for explicitly modeled sources. This is
+    // software-facing state only: it does not define Xenos MMIO indices,
+    // source bits, or native event-to-interrupt routing.
     void set_interrupt_request(InterruptRequest callback, void* context) noexcept {
         interrupt_request_ = callback;
         interrupt_request_context_ = context;
+        if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
+            interrupt_request_(interrupt_request_context_);
+    }
+    void set_interrupt_enabled(bool enabled) noexcept {
+        interrupt_enabled_ = enabled;
+        if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
+            interrupt_request_(interrupt_request_context_);
+    }
+    [[nodiscard]] bool interrupt_enabled() const noexcept {
+        return interrupt_enabled_;
+    }
+    [[nodiscard]] bool interrupt_pending() const noexcept {
+        return interrupt_pending_;
+    }
+    [[nodiscard]] bool acknowledge_interrupt() noexcept {
+        const bool was_pending = interrupt_pending_;
+        interrupt_pending_ = false;
+        return was_pending;
     }
     [[nodiscard]] bool request_interrupt() noexcept {
-        if (interrupt_request_ == nullptr) return false;
-        interrupt_request_(interrupt_request_context_);
+        interrupt_pending_ = true;
+        if (interrupt_enabled_ && interrupt_request_ != nullptr)
+            interrupt_request_(interrupt_request_context_);
         return true;
     }
     void clear_physical_writeback() noexcept {
@@ -203,6 +223,8 @@ public:
         physical_read_context_ = nullptr;
         interrupt_request_ = nullptr;
         interrupt_request_context_ = nullptr;
+        interrupt_enabled_ = false;
+        interrupt_pending_ = false;
         wait_pending_ = false;
     }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
@@ -2719,6 +2741,8 @@ private:
     void* physical_read_context_{nullptr};
     InterruptRequest interrupt_request_{nullptr};
     void* interrupt_request_context_{nullptr};
+    bool interrupt_enabled_{true};
+    bool interrupt_pending_{false};
     bool wait_pending_{false};
     bool blend_state_supported_{true};
     std::array<bool, 1024> alu_constant_written_{};
