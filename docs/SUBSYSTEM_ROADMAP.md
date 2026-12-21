@@ -120,6 +120,20 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 
 ### GPU Xenos — escritas parciais nos registradores CP de IRQ
 
+- Implementado o primeiro ciclo funcional dos registradores CP: `CP_INT_CNTL`
+  retém somente bits de máscara documentados; `CP_INT_STATUS` é produzido
+  internamente e ignora escrita do guest; `CP_INT_ACK` limpa apenas os bits
+  selecionados. A API `raise_cp_interrupt(bits)` permite que fontes já
+  modeladas levantem status, e o status habilitado aciona a ponte de IRQ.
+- A semântica de ACK foi corroborada por driver Yamato público que lê
+  `CP_INT_STATUS`, filtra os bits conhecidos e escreve o valor em
+  `REG_CP_INT_ACK`. Isso é evidência para a família Yamato; a equivalência
+  exata com Xenos ainda exige validação específica.
+- Testes adicionados para filtragem de máscara, status somente leitura,
+  geração de status, encaminhamento de IRQ, ACK por DWORD e ACK por byte.
+  Testes ainda não executados nesta sessão.
+
+
 - Além dos índices, foram nomeadas as posições de bits presentes nas unions
   `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK` do cabeçalho Yamato 10/22:
   RB, IB1, IB2, IB error, protected-mode error, opcode error,
