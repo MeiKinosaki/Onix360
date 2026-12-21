@@ -25,25 +25,44 @@ public:
         return Snapshot{width_, height_, pixels_, front_buffer_, depth_buffer_,
                         present_count_, generation_, alpha_blend_enabled_};
     }
-    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+    [[nodiscard]] bool capture_snapshot(Snapshot& destination) const noexcept {
+        try {
+            destination.pixels = pixels_;
+            destination.front_buffer = front_buffer_;
+            destination.depth_buffer = depth_buffer_;
+        } catch (...) {
+            return false;
+        }
+        destination.width = width_;
+        destination.height = height_;
+        destination.present_count = present_count_;
+        destination.generation = generation_;
+        destination.alpha_blend_enabled = alpha_blend_enabled_;
+        return true;
+    }
+    [[nodiscard]] static bool valid_snapshot(const Snapshot& snapshot) noexcept {
         if (snapshot.width > 1920U || snapshot.height > 1080U ||
             ((snapshot.width == 0U) != (snapshot.height == 0U)))
             return false;
         const auto expected = static_cast<std::uint64_t>(snapshot.width) *
                               snapshot.height;
-        if (expected != snapshot.pixels.size() ||
-            (!snapshot.front_buffer.empty() &&
-             snapshot.front_buffer.size() != snapshot.pixels.size()) ||
-            (!snapshot.depth_buffer.empty() &&
-             snapshot.depth_buffer.size() != snapshot.pixels.size()))
-            return false;
-        width_ = snapshot.width;
-        height_ = snapshot.height;
+        return expected == snapshot.pixels.size() &&
+            (snapshot.front_buffer.empty() ||
+             snapshot.front_buffer.size() == snapshot.pixels.size()) &&
+            (snapshot.depth_buffer.empty() ||
+             snapshot.depth_buffer.size() == snapshot.pixels.size());
+    }
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
+        if (!valid_snapshot(snapshot)) return false;
         pixels_ = snapshot.pixels;
         front_buffer_ = snapshot.front_buffer;
         depth_buffer_ = snapshot.depth_buffer;
+        const auto expected = static_cast<std::uint64_t>(snapshot.width) *
+                              snapshot.height;
         if (depth_buffer_.empty() && expected != 0U)
             depth_buffer_.assign(static_cast<std::size_t>(expected), 1.0F);
+        width_ = snapshot.width;
+        height_ = snapshot.height;
         present_count_ = snapshot.present_count;
         generation_ = snapshot.generation;
         alpha_blend_enabled_ = snapshot.alpha_blend_enabled;
