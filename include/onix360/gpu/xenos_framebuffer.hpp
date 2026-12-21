@@ -234,17 +234,26 @@ public:
             static_cast<int>(std::ceil((std::max)({(*v0)[1],(*v1)[1],(*v2)[1]}))));
         if(min_x>max_x||min_y>max_y)return true;
         const float inv_area=1.0F/area;
-        for(int y=min_y;y<=max_y;++y)for(int x=min_x;x<=max_x;++x){
-            const float px=static_cast<float>(x)+0.5F;
+        const float edge0_dx=(*v2)[0]-(*v1)[0];
+        const float edge0_dy=(*v2)[1]-(*v1)[1];
+        const float edge1_dx=(*v0)[0]-(*v2)[0];
+        const float edge1_dy=(*v0)[1]-(*v2)[1];
+        for(int y=min_y;y<=max_y;++y){
             const float py=static_cast<float>(y)+0.5F;
-            const float w0=edge((*v1)[0],(*v1)[1],(*v2)[0],(*v2)[1],px,py)*inv_area;
-            const float w1=edge((*v2)[0],(*v2)[1],(*v0)[0],(*v0)[1],px,py)*inv_area;
+            const float edge0_row_y=py-(*v1)[1];
+            const float edge1_row_y=py-(*v2)[1];
+            const std::size_t row_offset=static_cast<std::size_t>(y)*width_;
+            for(int x=min_x;x<=max_x;++x){
+            const float px=static_cast<float>(x)+0.5F;
+            const float w0=(edge0_dx*edge0_row_y-
+                edge0_dy*(px-(*v1)[0]))*inv_area;
+            const float w1=(edge1_dx*edge1_row_y-
+                edge1_dy*(px-(*v2)[0]))*inv_area;
             const float w2=1.0F-w0-w1;
             if(w0<0.0F||w1<0.0F||w2<0.0F)continue;
             const float depth=w0*(*v0)[2]+w1*(*v1)[2]+w2*(*v2)[2];
             if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
-            const auto offset=static_cast<std::size_t>(y)*width_+
-                              static_cast<std::size_t>(x);
+            const auto offset=row_offset+static_cast<std::size_t>(x);
             const float reciprocal_w=w0*iw0+w1*iw1+w2*iw2;
             if(!std::isfinite(reciprocal_w)||reciprocal_w<=1.0e-20F)continue;
             const auto channel=[&](std::size_t k) noexcept {
@@ -317,6 +326,7 @@ public:
                                 (src_green<<8U)|src_blue;
             }
             depth_buffer_[offset]=depth;
+            }
         }
         return true;
     }
