@@ -1,0 +1,104 @@
+# Plano de desenvolvimento por subsistema — Onix360
+
+Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só muda para **implementada** quando o código correspondente existe; só muda para **validada** depois de build/teste executado e evidenciado. Nenhuma etapa abaixo implica compatibilidade com jogos.
+
+## Estado de referência
+
+- Versão oficial: v0.1b.
+- Progresso global confiável: 12% (índice de acompanhamento já estabelecido; não recalcular por commits isolados).
+- Jogos comerciais com boot/gameplay comprovado: 0.
+- PR de desenvolvimento: #49, aberto e em rascunho.
+- Builds e testes do head atual: não confirmados nesta atualização.
+- PS2: removido da matriz de plataformas.
+- Windows x64: baseline sem AVX/AVX2; não habilitar `-march=native`.
+
+## Frentes simultâneas
+
+### 1. CPU Xenon / PowerPC
+
+**Base existente:** interpretador PowerPC, estado Xenon, exceções, barramento de memória, instruções vetoriais em subconjuntos e execução em lotes.
+
+**Próximas entregas:**
+1. Auditar a cobertura da ISA por família (integer, branch, load/store, SPR/MSR, floating-point, VMX).
+2. Criar testes de referência por instrução, incluindo flags CR/XER, overflow, carry, alinhamento e exceções.
+3. Fechar semântica de exceções e retorno de interrupção antes de ampliar instruções privilegiadas.
+4. Medir custo por instrução e custo de fetch/memória; só então introduzir cache de decodificação ou blocos traduzidos.
+5. Manter fallback interpretado e baseline SSE2; nenhuma dependência de AVX/AVX2.
+
+**Critério de conclusão:** instruções implementadas com testes determinísticos, exceções corretas e resultados comparados a vetores de referência. Não contar instruções apenas declaradas ou parcialmente decodificadas.
+
+### 2. GPU Xenos
+
+**Base existente:** parser PM4 limitado, command processor, framebuffer por software, pipeline de vértices, texturas, ALU e subconjuntos de control-flow nativo, buffers temporários reutilizáveis e limites de memória.
+
+**Próximas entregas:**
+1. Fortalecer testes de buffers indiretos aninhados e pressão agregada de staging.
+2. Fechar semântica PM4 de forma opcode a opcode, distinguindo comandos nativos de extensões Onix360.
+3. Completar vertex/pixel shader: fluxo, predicados, loops, fetch, exports e constantes.
+4. Melhorar rasterização, clipping, depth/stencil, blending, formatos e sincronização.
+5. Definir backend acelerado somente após conformidade do caminho de referência por software.
+
+**Critério de conclusão:** testes de conformidade por opcode/estágio, imagens de referência e ausência de regressões no backend software. Carregar shader ou processar PM4 não significa renderização correta de um jogo.
+
+### 3. Kernel Xbox 360 / XAM
+
+**Base existente:** runtime de kernel, resolução de imports, heap, objetos, sincronização, threads cooperativas, timers/APCs e alguns serviços XAM.
+
+**Próximas entregas:**
+1. Construir inventário de exports por biblioteca/ordinal com fonte e estado (implementado, stub, desconhecido).
+2. Implementar serviços de memória virtual, objetos, eventos, semáforos, mutexes e threads com status NT coerente.
+3. Testar concorrência lógica, bloqueio/desbloqueio, timeout, APC e encerramento sob falhas de alocação.
+4. Ampliar XAM para input, áudio, vídeo e serviços de perfil apenas com contratos documentados.
+5. Garantir que imports desconhecidos falhem explicitamente; não retornar sucesso fictício.
+
+**Critério de conclusão:** testes por ordinal/serviço, parâmetros inválidos, estados de erro e integração com o scheduler. Uma tabela de exports não equivale a serviços implementados.
+
+### 4. Memória, MMU e DMA
+
+**Base existente:** RAM física, permissões por página, address space, BATs, hashed page table e integração de tradução ao interpretador.
+
+**Próximas entregas:**
+1. Auditar alinhamento, overflow, acessos cruzando páginas e permissões read/write/execute.
+2. Completar TLB/invalidação e coerência com SDR1, segment registers e PTE.
+3. Testar DMA e leituras/escritas de GPU contra limites físicos e falhas de página.
+4. Distinguir RAM guest, heap do kernel, buffers host, caches e recursos GPU na telemetria.
+5. Adicionar testes de pressão e falhas de alocação sem descartar estado guest válido.
+
+**Critério de conclusão:** testes de tradução e permissões em múltiplas páginas, invalidação observável e DMA limitado sem corrupção.
+
+### 5. Sistema, runtime e integração
+
+**Próximas entregas:**
+1. Consolidar ciclo de boot XEX, loader, imports, thread inicial e entrada de execução.
+2. Verificar sincronização entre CPU, kernel, GPU, áudio e input.
+3. Implementar save/load state transacional para todos os subsistemas necessários.
+4. Criar probes reproduzíveis e logs com PC, instrução, import, falha e estado do GPU.
+5. Separar claramente teste de unidade, teste de integração, boot de homebrew e gameplay comercial.
+
+**Critério de conclusão:** testes de integração repetíveis e recuperação de falhas sem estado parcialmente instalado.
+
+### 6. Portabilidade e builds
+
+- Windows x64 Intel/AMD: baseline SSE2, sem AVX/AVX2.
+- Linux x64: mesma baseline de CPU.
+- Windows/Linux ARM64 e Android ARM64: backend e toolchain próprios.
+- iOS/iPadOS ARM64: avaliar restrições de plataforma e empacotamento.
+- PlayStation 3: alvo separado; executa o emulador de Xbox 360 no PS3, não jogos de PS3.
+- PS2: fora do escopo.
+
+Cada alvo só será marcado como disponível após toolchain, build, testes e artefato daquele alvo passarem em CI. Presença na matriz não é prova de port funcional.
+
+## Ordem de trabalho imediata
+
+1. **CPU:** matriz de instruções e testes de exceções/flags.
+2. **GPU:** testes de pressão em buffers indiretos aninhados e limites de staging.
+3. **Kernel:** testes de ciclo de vida de threads, timers e falhas de alocação.
+4. **Memória:** testes de acesso cruzando páginas, permissões e overflow.
+5. **Integração:** executar a suíte completa no CI Windows/Linux e registrar resultados por commit.
+
+## Regra de progresso
+
+- Código implementado, testes escritos, testes executados, build executado e compatibilidade de jogo são métricas distintas.
+- Não promover versão nem porcentagem por documentação ou commits isolados.
+- Não declarar build/teste/CI concluído sem resultado verificável.
+- Não declarar jogo funcional sem evidência específica de boot e gameplay.
