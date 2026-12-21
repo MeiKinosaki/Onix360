@@ -194,3 +194,21 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   retain the caller-owned vector storage for same-sized inputs.
 - Allocation counts, peak-RAM impact, performance, build, and test execution
   have not yet been measured or validated by CI.
+
+### Reusable pixel-shader decode scratch
+
+- Added a caller-owned control-flow decoder that clears and refills an existing
+  vector, retaining capacity across same-sized native control-flow decodes.
+  The original decoder remains a transactional compatibility wrapper: failed
+  decoding does not replace its caller's prior output.
+- The native pixel-shader loader now retains per-command-processor scratch for
+  decoded control-flow records, translated flow instructions, and translated
+  pixel instructions. Its per-slot ALU translation also reuses the existing
+  ALU scratch vector rather than constructing a one-instruction vector for
+  every executed ALU slot.
+- The installed fragment program remains separate; the scratch vectors are
+  copied into the active program only after the load has completed.
+- Added tests for repeated control-flow decoding and stable backing storage.
+  These are code-level allocation-reuse checks, not runtime allocation or
+  performance measurements. Build, test execution, and CI remain unverified.
+
