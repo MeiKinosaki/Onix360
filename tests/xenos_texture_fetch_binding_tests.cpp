@@ -240,7 +240,7 @@ int main() {
         return EXIT_FAILURE;
 
     // BC2 and BC3 use 16-byte blocks; the same tiled block coordinate
-    // therefore resolves to +128 bytes for block x=8.
+    // therefore resolves to +64 bytes for block x=8.
     memory.words[0] = 0xFFFFFFFFU;
     memory.words[1] = 0xFFFFFFFFU;
     memory.words[2] = 0x00F8E007U;
