@@ -152,15 +152,23 @@ public:
         }
         if(control_flow_slots==0U||control_flow_slots>=slot_count)return false;
         const auto control_dwords=shader_dwords.first(control_flow_slots*3U);
-        std::vector<XenosNativeControlFlow> native_control;
-        if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream(
-            control_dwords,native_control))return false;
-        std::vector<XenosShaderProgram::FlowInstruction> flow;
-        if(!XenosMicrocodeFetchDecoder::translate_pixel_control_flow(
-            control_dwords,slot_count,flow))return false;
-        std::vector<XenosShaderProgram::Instruction> instructions;
-        try { instructions.resize(slot_count); }
-        catch (...) { return false; }
+        try {
+            if(!XenosMicrocodeFetchDecoder::decode_control_flow_stream_reusing(
+                control_dwords,native_control_translation_scratch_))return false;
+            if(!XenosMicrocodeFetchDecoder::translate_pixel_control_flow(
+                control_dwords,slot_count,fragment_flow_translation_scratch_))return false;
+            fragment_instruction_translation_scratch_.assign(
+                slot_count,XenosShaderProgram::Instruction{});
+        } catch (...) {
+            native_control_translation_scratch_.clear();
+            fragment_flow_translation_scratch_.clear();
+            fragment_instruction_translation_scratch_.clear();
+            native_alu_translation_scratch_.clear();
+            return false;
+        }
+        auto& native_control=native_control_translation_scratch_;
+        auto& flow=fragment_flow_translation_scratch_;
+        auto& instructions=fragment_instruction_translation_scratch_;
         for(const auto& operation:native_control){
             const bool executes=operation.opcode==XenosControlFlowOpcode::Exec||
                 operation.opcode==XenosControlFlowOpcode::ExecEnd||
@@ -189,11 +197,11 @@ public:
                         return false;
                     instructions[index]=translated;
                 }else{
-                    std::vector<XenosShaderProgram::Instruction> decoded;
-                    if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
-                        std::span<const std::uint32_t>(words),decoded)||
-                       decoded.size()!=1U)return false;
-                    instructions[index]=decoded[0];
+                    if(!XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
+                        std::span<const std::uint32_t>(words),
+                        native_alu_translation_scratch_)||
+                       native_alu_translation_scratch_.size()!=1U)return false;
+                    instructions[index]=native_alu_translation_scratch_[0];
                 }
             }
         }
@@ -2277,6 +2285,9 @@ private:
     // across shader reloads. The installed programs remain separate so a
     // failed translation never partially replaces a live shader.
     std::vector<XenosShaderProgram::Instruction> native_alu_translation_scratch_{};
+    std::vector<XenosNativeControlFlow> native_control_translation_scratch_{};
+    std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_translation_scratch_{};
+    std::vector<XenosShaderProgram::Instruction> fragment_instruction_translation_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_decode_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
