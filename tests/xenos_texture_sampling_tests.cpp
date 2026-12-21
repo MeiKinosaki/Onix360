@@ -98,6 +98,32 @@ int main() {
         "Morton layout fetches texels in interleaved coordinate order");
 
     std::uint64_t offset = 0;
+    // Native Xenos macro-tiled addressing is not Morton ordering.
+    check(Texture::xenos_tiled_offset_2d(0U,0U,32U,4U,offset) && offset==0U,
+        "Xenos tiled origin maps to byte zero");
+    check(Texture::xenos_tiled_offset_2d(1U,0U,32U,4U,offset) && offset==4U,
+        "Xenos tiled adjacent X texel maps to the next DWORD");
+    check(Texture::xenos_tiled_offset_2d(0U,1U,32U,4U,offset) && offset==16U,
+        "Xenos tiled Y least significant bit occupies address bit four");
+    check(Texture::xenos_tiled_offset_2d(0U,16U,32U,4U,offset) && offset==2048U,
+        "Xenos tiled bank bit selects the second 2-KiB bank");
+    check(!Texture::xenos_tiled_offset_2d(0U,0U,31U,4U,offset),
+        "Xenos tiled address rejects a non-aligned pitch");
+    check(!Texture::xenos_tiled_offset_2d(0U,0U,32U,3U,offset),
+        "Xenos tiled address rejects non-power-of-two texel sizes");
+
+    put(memory,0x1080U,{255,0,0,255,0,255,0,255,
+                        0,0,255,255,255,255,255,255});
+    check(texture.configure_xenos_tiled(Texture::Format::RGBA8,0x1080U,
+        2U,2U,32U,read_dword,&memory) &&
+        texture.sample(0.25F,0.25F,0.0F,sampler,color) &&
+        near(color[0],1.0F)&&near(color[1],0.0F)&&
+        texture.sample(0.75F,0.25F,0.0F,sampler,color)&&
+        near(color[1],1.0F)&&
+        texture.sample(0.25F,0.75F,0.0F,sampler,color)&&
+        near(color[2],1.0F),
+        "native Xenos tiled texture samples bank/pipe layout");
+
     check(Texture::morton_offset(1U,1U,2U,2U,4U,offset) && offset == 12U,
         "Morton helper computes the expected final texel offset");
     check(!Texture::morton_offset(2U,0U,2U,2U,4U,offset),
