@@ -1093,22 +1093,33 @@ public:
         auto& prepared_vertices = prepared_vertices_scratch_;
         referenced_indices.clear();
         prepared_vertices.clear();
+        // Bound the temporary host-side working set for a single draw. The
+        // limit covers the logical index list plus decoded unique vertices;
+        // it is intentionally conservative for low-memory hosts.
+        constexpr std::size_t kDrawScratchBudgetBytes = 4U * 1024U * 1024U;
         try {
+            const std::vector<std::uint32_t>* source_indices = nullptr;
             if (last_draw_.triangles_available)
-                referenced_indices.assign(last_draw_.triangle_indices.begin(),
-                                          last_draw_.triangle_indices.end());
+                source_indices = &last_draw_.triangle_indices;
             else if (last_draw_.lines_available)
-                referenced_indices.assign(last_draw_.line_indices.begin(),
-                                          last_draw_.line_indices.end());
+                source_indices = &last_draw_.line_indices;
             else if (last_draw_.points_available)
-                referenced_indices.assign(last_draw_.point_indices.begin(),
-                                          last_draw_.point_indices.end());
+                source_indices = &last_draw_.point_indices;
             else
                 return false;
+            if (source_indices->size() >
+                kDrawScratchBudgetBytes / sizeof(std::uint32_t))
+                return false;
+            referenced_indices.assign(source_indices->begin(), source_indices->end());
             std::sort(referenced_indices.begin(), referenced_indices.end());
             referenced_indices.erase(
                 std::unique(referenced_indices.begin(), referenced_indices.end()),
                 referenced_indices.end());
+            const auto index_bytes = referenced_indices.size() * sizeof(std::uint32_t);
+            const auto remaining_bytes = kDrawScratchBudgetBytes - index_bytes;
+            if (referenced_indices.size() >
+                remaining_bytes / sizeof(PreparedVertex))
+                return false;
             prepared_vertices.reserve(referenced_indices.size());
             for (const auto index : referenced_indices) {
                 PreparedVertex prepared{};
