@@ -1798,12 +1798,14 @@ public:
         const auto start_size=packet.payload[1];
         const auto start=start_size>>16U;
         const auto size_dwords=start_size&0xFFFFU;
-        if(shader_type!=0U||start!=0U||size_dwords==0U||
+        if(shader_type>1U||start!=0U||size_dwords==0U||
            size_dwords%3U!=0U||size_dwords>packet.payload.size()-2U)
             return false;
-        return load_native_vertex_shader(
-            packet.payload.subspan(2U,size_dwords),
-            XenosShaderProgram::State{});
+        const auto shader=packet.payload.subspan(2U,size_dwords);
+        const XenosShaderProgram::State initial_state{};
+        return shader_type==0U
+            ? load_native_vertex_shader(shader,initial_state)
+            : load_native_pixel_shader(shader,initial_state);
     }
 
     template<typename ReadDword>
@@ -1818,7 +1820,7 @@ public:
         const auto start_size=packet.payload[1];
         const auto start=start_size>>16U;
         const auto size_dwords=start_size&0xFFFFU;
-        if(shader_type!=0U||start!=0U||size_dwords==0U||
+        if(shader_type>1U||start!=0U||size_dwords==0U||
            size_dwords%3U!=0U||(address&3U)!=0U)
             return false;
         const auto end=static_cast<std::uint64_t>(address)+
@@ -1832,7 +1834,10 @@ public:
                     static_cast<std::uint64_t>(i)*4U,shader[i]))
                 return false;
         }
-        return load_native_vertex_shader(shader,XenosShaderProgram::State{});
+        const XenosShaderProgram::State initial_state{};
+        return shader_type==0U
+            ? load_native_vertex_shader(shader,initial_state)
+            : load_native_pixel_shader(shader,initial_state);
     }
 
     // PM4_LOAD_ALU_CONSTANT copies a bounded DWORD range from guest
