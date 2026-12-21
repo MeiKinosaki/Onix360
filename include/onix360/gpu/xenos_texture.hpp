@@ -219,6 +219,27 @@ public:
         return true;
     }
 
+    // Bytes addressed in guest memory by this texture's configured levels.
+    // This is a guest-resource footprint, not host-owned allocation: XenosTexture
+    // stores only fixed-size descriptors and reads texels through the guest reader.
+    [[nodiscard]] std::uint64_t guest_storage_bytes() const noexcept {
+        if (!configured_) return 0U;
+        std::uint64_t total = 0U;
+        for (std::size_t i = 0; i < level_count_; ++i) {
+            const auto& level = levels_[i];
+            std::uint64_t rows = storage_rows(format_, level.height);
+            if (tiled_xenos_) {
+                rows = (rows + 31U) & ~std::uint64_t{31U};
+            }
+            const auto pitch = static_cast<std::uint64_t>(level.pitch);
+            if (rows != 0U && pitch > UINT64_MAX / rows) return UINT64_MAX;
+            const auto bytes = pitch * rows;
+            if (bytes > UINT64_MAX - total) return UINT64_MAX;
+            total += bytes;
+        }
+        return total;
+    }
+
     [[nodiscard]] bool configured() const noexcept { return configured_; }
     [[nodiscard]] std::size_t mip_count() const noexcept { return level_count_; }
     [[nodiscard]] static constexpr std::uint32_t bytes_per_pixel(Format f) noexcept {
