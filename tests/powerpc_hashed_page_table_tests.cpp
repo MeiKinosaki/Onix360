@@ -130,5 +130,20 @@ int main() {
     check(fresh_hit.result == MemoryResult::Ok &&
           table.mark_access(fresh_hit, Access::Read, ram) == MemoryResult::Ok,
           "accepts aligned PTE slot inside configured HTAB");
+    PhysicalMemory fault_ram(1U << 20U);
+    PowerPcHashedPageTable fault_table;
+    check(fault_table.configure(0x10000U, 1024U, fault_ram) == MemoryResult::Ok,
+          "configures HTAB for failed-read telemetry");
+    check(fault_ram.set_page_permissions(0x10000U, 4096U, 0U) == MemoryResult::Ok,
+          "protects HTAB page to force first PTE read failure");
+    check(fault_table.lookup(vsid, ea, fault_ram).result == MemoryResult::OutOfRange,
+          "reports failed PTE read");
+    const auto failed_walk_cost = fault_table.lookup_counters();
+    check(failed_walk_cost.lookups == 1U &&
+          failed_walk_cost.groups_scanned == 1U &&
+          failed_walk_cost.pte_slots_examined == 1U &&
+          failed_walk_cost.pte_words_read == 1U,
+          "counts only the first PTE word when its read fails");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
