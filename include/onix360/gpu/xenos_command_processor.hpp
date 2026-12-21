@@ -1338,6 +1338,9 @@ public:
         if (!blend_state_supported_ || !vertex_layout_valid_ ||
             physical_read_ == nullptr ||
             !XenosVertexPipeline::valid(vertex_layout_)) return false;
+        XenosVertexPipeline::ScreenTransform screen_transform{};
+        if(!XenosVertexPipeline::make_screen_transform(
+               vertex_layout_,screen_transform))return false;
         const auto decode_vertex=[&](std::uint32_t index,
                                     GuestVertex& guest,
                                     ClipVertex& clip) noexcept {
@@ -1468,7 +1471,7 @@ public:
                     const ClipVertex tri[3]{clipped[0],clipped[v],clipped[v+1U]};
                     std::array<float,3> screen[3]{};
                     for(std::size_t k=0;k<3U;++k)
-                        if(!XenosVertexPipeline::to_screen(vertex_layout_,tri[k],screen[k]))
+                        if(!XenosVertexPipeline::to_screen(screen_transform,tri[k],screen[k]))
                             return false;
                     if(!framebuffer_.draw_triangle_interpolated(
                         screen[0],screen[1],screen[2],tri[0].color,tri[1].color,
@@ -1496,8 +1499,8 @@ public:
                     return false;
                 if(!visible) continue;
                 std::array<float,3> sa{},sb{};
-                if(!XenosVertexPipeline::to_screen(vertex_layout_,clipped_a,sa) ||
-                   !XenosVertexPipeline::to_screen(vertex_layout_,clipped_b,sb)) return false;
+                if(!XenosVertexPipeline::to_screen(screen_transform,clipped_a,sa) ||
+                   !XenosVertexPipeline::to_screen(screen_transform,clipped_b,sb)) return false;
                 if(!framebuffer_.draw_line_interpolated(sa,sb,
                     clipped_a.color,clipped_b.color,
                     1.0F/clipped_a.w,1.0F/clipped_b.w,
@@ -1517,7 +1520,7 @@ public:
                    clip.y < -clip.w || clip.y > clip.w ||
                    clip.z < 0.0F || clip.z > clip.w) continue;
                 std::array<float,3> screen{};
-                if(!XenosVertexPipeline::to_screen(vertex_layout_,clip,screen) ||
+                if(!XenosVertexPipeline::to_screen(screen_transform,clip,screen) ||
                    !framebuffer_.draw_point_interpolated(
                        screen,clip.color,clip.texcoord,
                        (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
