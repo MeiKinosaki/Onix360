@@ -28,6 +28,9 @@ struct KernelThread {
 // host threads or claim preemptive Xbox scheduling.
 class KernelThreadScheduler {
 public:
+    // Save-state input must not be able to restore an effectively unbounded
+    // host-side thread table. The normal runtime default remains 256 threads.
+    static constexpr std::size_t maximum_capacity = 4096U;
     struct Snapshot {
         std::size_t capacity{};
         std::uint32_t next_id{1};
@@ -63,7 +66,8 @@ public:
 
     // Validate the complete scheduler graph before replacing live state.
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
-        if (snapshot.next_id == 0 || snapshot.threads.size() > snapshot.capacity ||
+        if (snapshot.next_id == 0 || snapshot.capacity > maximum_capacity ||
+            snapshot.threads.size() > snapshot.capacity ||
             snapshot.ready_order.size() > snapshot.threads.size())
             return false;
 
