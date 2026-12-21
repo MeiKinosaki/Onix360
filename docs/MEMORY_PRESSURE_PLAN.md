@@ -582,3 +582,16 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   construction. It does not remove vertex decoding, shader execution, or
   raster work. Compilation, test execution, CI and runtime performance
   measurements remain unverified.
+
+
+### PM4 indirect-buffer stale-capacity eviction
+
+- Added a regression that first warms all eight recursion-level staging vectors
+  with a nested chain, then submits a 900,000-DWORD shallow indirect stream.
+- The shallow request requires more retained capacity than the warmed root
+  buffer and must reclaim inactive deeper-level allocations before staging.
+  The test verifies the complete guest stream is read and dispatched, and
+  logical staging bytes return to the pre-submission baseline.
+- This exercises inactive-buffer eviction with a large deterministic request;
+  it does not simulate allocator failure or system-wide memory exhaustion.
+  Compilation, execution, and CI remain unverified.
