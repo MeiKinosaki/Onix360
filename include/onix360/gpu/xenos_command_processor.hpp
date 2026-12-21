@@ -374,8 +374,9 @@ public:
                 return false;
         }
         try {
-            if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
-                control_dwords,slot_count,vertex_flow_translation_scratch_))
+            if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates_reusing(
+                control_dwords,slot_count,native_control_translation_scratch_,
+                vertex_flow_translation_scratch_))
                 return false;
         } catch (...) {
             vertex_flow_translation_scratch_.clear();
