@@ -467,6 +467,84 @@ int main() {
               before_indirect_eviction.reserved_bytes + 4U * 1024U * 1024U,
           "large shallow staging leaves logical buffers empty within aggregate accounting budget");
 
+    // Keep a large root-level capacity from a previous submission, then
+    // attempt a nested child that cannot fit beside the active ancestor.
+    // The rejected child must not allocate; a smaller retry must then work.
+    struct IndirectAncestorBudgetMemory {
+        bool nested_mode{false};
+        std::uint32_t large_reads{0U};
+        std::uint32_t child_reads{0U};
+        std::uint32_t child_count{200000U};
+    } indirect_ancestor_memory{};
+    const auto read_indirect_ancestor_budget = [](
+        void* context, std::uint32_t address, std::uint32_t& value) noexcept {
+        auto* memory = static_cast<IndirectAncestorBudgetMemory*>(context);
+        if (!memory->nested_mode && address >= 0x70000U &&
+            address < 0x70000U + 900000U * sizeof(std::uint32_t)) {
+            value = 0x80000000U;
+            ++memory->large_reads;
+            return true;
+        }
+        if (memory->nested_mode && address >= 0x71000U &&
+            address < 0x7100CU) {
+            const auto index = (address - 0x71000U) / 4U;
+            const std::array<std::uint32_t, 3> parent{
+                (3U << 30U) | (1U << 16U) |
+                    (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+                0x72000U, memory->child_count};
+            value = parent[index];
+            return true;
+        }
+        if (memory->nested_mode && address >= 0x72000U &&
+            address < 0x72000U +
+                static_cast<std::uint64_t>(memory->child_count) * 4U) {
+            value = 0x80000000U;
+            ++memory->child_reads;
+            return true;
+        }
+        return false;
+    };
+    XenosCommandProcessor indirect_ancestor_processor;
+    indirect_ancestor_processor.set_physical_read(
+        read_indirect_ancestor_budget, &indirect_ancestor_memory);
+    const std::array<std::uint32_t, 3> warm_large_root_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x70000U, 900000U};
+    check(indirect_ancestor_processor.execute_stream(warm_large_root_submission) &&
+          indirect_ancestor_memory.large_reads == 900000U,
+          "warms a large root indirect staging allocation for ancestor budget test");
+    const auto ancestor_budget_before =
+        indirect_ancestor_processor.memory_usage();
+    indirect_ancestor_memory.nested_mode = true;
+    const std::array<std::uint32_t, 3> nested_over_budget_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x71000U, 3U};
+    check(!indirect_ancestor_processor.execute_stream(
+              nested_over_budget_submission) &&
+          indirect_ancestor_memory.child_reads == 0U,
+          "rejects nested child that cannot fit beside retained active ancestor capacity");
+    const auto ancestor_budget_rejected =
+        indirect_ancestor_processor.memory_usage();
+    check(ancestor_budget_rejected.used_bytes ==
+              ancestor_budget_before.used_bytes &&
+          ancestor_budget_rejected.reserved_bytes ==
+              ancestor_budget_before.reserved_bytes,
+          "over-budget child rejection leaves no logical staging data or new allocation");
+    indirect_ancestor_memory.child_count = 100000U;
+    check(indirect_ancestor_processor.execute_stream(
+              nested_over_budget_submission) &&
+          indirect_ancestor_memory.child_reads == 100000U,
+          "recovers on a smaller nested retry after aggregate-cap rejection");
+    const auto ancestor_budget_recovered =
+        indirect_ancestor_processor.memory_usage();
+    check(ancestor_budget_recovered.used_bytes ==
+              ancestor_budget_before.used_bytes &&
+          ancestor_budget_recovered.reserved_bytes <=
+              ancestor_budget_before.reserved_bytes + 4U * 1024U * 1024U,
+          "successful smaller retry remains within the aggregate retained staging cap");
+
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
