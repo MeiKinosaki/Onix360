@@ -663,3 +663,17 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This is an implementation-safety decision, not a performance improvement.
   No build, test execution, CI run, benchmark, or gameplay compatibility is
   claimed by this audit.
+
+### Direct construction of prepared vertices
+
+- The draw-preparation loop now default-constructs each `PreparedVertex`
+  directly in the already-reserved reusable destination vector, then fills
+  its index, guest attributes and clip-space result in place.
+- This avoids creating and moving a full temporary `PreparedVertex` for every
+  unique guest index. The existing preflight budget check and reserve remain
+  before decoding, and the source-index ordering, unique-index semantics,
+  guest reads, shader execution and rasterization are unchanged.
+- The existing native-VFETCH rasterization regression exercises this path.
+  No new test was added specifically to count object moves, and no runtime
+  speedup or allocation reduction is claimed without measurement.
+  Compilation, test execution and CI remain unverified.
