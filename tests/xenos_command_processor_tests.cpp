@@ -149,9 +149,9 @@ int main() {
           checked_transform.w==validated_transform.w,
           "validated vertex transform matches the checked public transform path");
 
-    // The command-processor interrupt register indices are named from the
-    // external Xenos register table. This validates MMIO address translation
-    // only; it deliberately does not assume undocumented bit/ack semantics.
+    // The CP interrupt register map and basic mask/status/ack behavior are
+    // covered here using public Yamato field definitions and driver patterns;
+    // this is not yet hardware validation of Xenos event-source generation.
     XenosCommandProcessor irq_register_gpu;
     const auto irq_register_roundtrip = [&](std::uint16_t index,
                                              std::uint32_t value) {
