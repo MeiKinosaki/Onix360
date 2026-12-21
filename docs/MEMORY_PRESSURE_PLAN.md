@@ -1,0 +1,82 @@
+# Memory pressure and stall-reduction plan
+
+This document tracks engineering work to reduce memory-related interruptions
+and prevent avoidable stalls or crashes when the host is under memory pressure.
+It is a work plan, not evidence that these optimizations are already implemented.
+
+## Goals
+
+- Reduce allocator churn and pauses caused by frequent allocation/free cycles.
+- Reduce avoidable guest-memory and GPU-resource copies.
+- Keep memory use bounded, observable and predictable on low-memory systems.
+- Handle allocation failures and resource exhaustion without uncontrolled crashes.
+- Preserve Xbox 360 guest-visible memory semantics; host optimizations must not
+  silently change guest behavior.
+
+## Work areas
+
+### 1. Allocation and interruption reduction
+
+- Profile allocation frequency, allocation size, lifetime and hot call sites
+  before changing allocators.
+- Reuse fixed-size objects and buffers where ownership and lifetime are clear.
+- Use bounded pools or arenas for short-lived command, descriptor and decode
+  data only where profiling demonstrates a benefit.
+- Avoid repeated temporary vectors and redundant staging copies in CPU/GPU paths.
+- Batch resource creation and destruction where ordering and guest synchronization
+  semantics permit.
+- Keep allocation on latency-sensitive emulation paths predictable; do not add
+  unbounded pools or caches.
+
+### 2. Memory-pressure control
+
+- Establish a configurable host-memory budget, with conservative defaults for
+  low-memory machines.
+- Track guest RAM, translated code, shader/pipeline caches, textures, frame
+  buffers, save states and temporary buffers separately.
+- Bound caches by bytes as well as entry count; use deterministic eviction.
+- Release reconstructible GPU and decoded-resource caches before essential
+  emulator state.
+- Reuse frame and staging buffers when safe; avoid retaining obsolete frames.
+- Check sizes and arithmetic before allocation, including overflow and
+  guest-address range checks.
+- Propagate allocation failures through explicit error paths; never continue
+  with partially initialized resources.
+
+### 3. Responsiveness and recovery
+
+- Avoid long synchronous cleanup or cache eviction on the emulation thread.
+- Perform background cleanup only with explicit ownership and synchronization.
+- Add graceful low-memory diagnostics that identify the subsystem and requested
+  allocation size without exposing guest data.
+- Ensure failed resource creation leaves the previous valid state intact.
+- Do not silently discard guest writes, save data or architectural state to
+  recover host memory.
+
+## Validation gates
+
+1. Baseline: add counters for allocation count/bytes, peak resident memory,
+   cache sizes, eviction counts and time spent allocating/evicting.
+2. Stress: run deterministic tests with small memory budgets and forced
+   allocation failures.
+3. Correctness: verify guest-memory reads/writes, DMA bounds, save/load state
+   and resource lifetime under pressure.
+4. Performance: compare repeatable workloads before/after; report median and
+   tail latency, peak memory and frame-time stalls.
+5. Regression: run the full available test suite and host builds; record exact
+   commit and CI run. Do not claim a performance improvement without measured
+   results.
+
+## Priority order
+
+1. Instrument current allocation and memory use.
+2. Fix unbounded growth and unchecked size calculations.
+3. Bound shader, texture and decoded-resource caches.
+4. Reuse hot-path temporary buffers where profiling supports it.
+5. Add low-memory stress and failure-injection tests.
+6. Re-profile and tune per platform; keep platform budgets separate.
+
+## Status
+
+Planned/documented only. No measured reduction in memory interruptions,
+memory usage, stalls or crashes is claimed by this document.
