@@ -36,6 +36,21 @@ int main() {
           close(state.registers[4][3],15.0F),
           "scalar ALU writes replicated result and persistent ps");
 
+    XenosShaderProgram::State disposable_state{};
+    disposable_state.registers[1] = {2.0F,3.0F,4.0F,5.0F};
+    disposable_state.registers[2] = {7.0F,8.0F,9.0F,10.0F};
+    auto transactional_state=disposable_state;
+    check(XenosShaderProgram::execute_discard_on_failure(
+              program,disposable_state,0U,1U) &&
+          XenosShaderProgram::execute(program,transactional_state,0U,1U),
+          "disposable-state and transactional shader execution both succeed");
+    check(disposable_state.registers[4]==transactional_state.registers[4] &&
+          close(disposable_state.previous_scalar,
+                transactional_state.previous_scalar) &&
+          disposable_state.instruction_budget==
+                transactional_state.instruction_budget,
+          "discard-on-failure execution preserves normal ALU results and budget");
+
     scalar.scalar_opcode = XenosScalarAluOpcode::AddsPrev;
     scalar.scalar_source_a = 1U;
     scalar.scalar_component_a = 0U;
