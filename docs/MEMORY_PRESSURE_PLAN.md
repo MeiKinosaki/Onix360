@@ -639,3 +639,27 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This tests deterministic budget rejection and recovery, not injected
   std::bad_alloc or real system-wide memory exhaustion. Compilation,
   execution, and CI remain unverified.
+
+
+### Cross-draw prepared-vertex cache safety audit
+
+- Audited the vertex preparation path before attempting to reuse decoded or
+  shader-transformed vertices across separate draws. The current draw path
+  reads guest vertex data through a callback and has no guest-memory generation
+  counter or invalidation notification tied to writes in the inspected
+  command-processor interface.
+- The prepared result also depends on the active vertex layout, selected vertex
+  program or control-flow program, shader state/constants, and transform state.
+  The current interfaces do not expose one complete immutable cache key or a
+  reliable epoch covering every dependency.
+- Therefore no cross-draw cache was introduced: comparing only addresses,
+  indices, or partial shader state could return stale vertex results after a
+  guest write or state change and silently corrupt rendering.
+- The existing per-draw unique-index preparation and fixed 64-entry lookup
+  cache remain the safe reuse boundary. A future cross-draw cache requires
+  explicit guest-memory write generations plus a complete vertex-pipeline
+  state generation/key, and regression tests that mutate each dependency
+  between otherwise identical draws.
+- This is an implementation-safety decision, not a performance improvement.
+  No build, test execution, CI run, benchmark, or gameplay compatibility is
+  claimed by this audit.
