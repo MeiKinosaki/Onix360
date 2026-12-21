@@ -324,3 +324,20 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - The loader validates executed ranges before resizing and still installs the
   translated program only after translation succeeds. Build, tests, CI and
   runtime memory measurements remain pending.
+
+
+### Command-processor texture footprint aggregation
+
+- `XenosCommandProcessor::memory_usage()` now reports the number of configured
+  texture slots and the summed guest-memory footprint of those textures.
+- These fields are separate from `used_bytes` and `reserved_bytes`: texture
+  descriptors read guest memory through callbacks and do not currently own
+  decoded host pixel buffers or a host texture cache.
+- Regression coverage configures one 1x1 RGBA8 texture and checks the exact
+  four-byte guest footprint, then verifies that an additional configured-but-
+  uninitialized slot does not inflate the total.
+- This is resource-footprint telemetry, not host-RAM pressure detection. Host
+  pressure alerts remain deferred until a real host allocation/cache owner can
+  expose bounded allocations and a safe eviction/recovery policy.
+- Tests have been added but are not claimed as compiled or executed; CI and
+  runtime measurements remain unverified.
