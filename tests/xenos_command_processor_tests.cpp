@@ -750,5 +750,57 @@ int main() {
     check(!bounded_shader_gpu.load_native_fetch_program(oversized_shader),
           "rejects oversized native fetch stream at the GPU boundary");
 
+    // Ring staging is reused across packets, but a failed guest-memory
+    // fetch must discard partial logical contents without releasing capacity.
+    XenosCommandProcessor ring_gpu;
+    constexpr std::uint32_t ring_base = 0x1000U;
+    std::array<std::uint32_t, 8> ring_words{};
+    ring_words[0] = (3U << 30U) | (1U << 16U) |
+                    (XenosCommandProcessor::native_pm4_nop_opcode << 8U);
+    ring_words[1] = 0U;
+    ring_words[2] = 0U;
+    check(ring_gpu.write_register(XenosCommandProcessor::cp_rb_base_index,
+                                  ring_base), "configures PM4 ring base");
+    check(ring_gpu.write_register(XenosCommandProcessor::cp_rb_cntl_index, 1U),
+          "configures minimum PM4 ring size");
+    check(ring_gpu.write_register(XenosCommandProcessor::cp_rb_rptr_index, 0U),
+          "initializes PM4 ring read pointer");
+    check(ring_gpu.write_register(XenosCommandProcessor::cp_rb_wptr_index, 3U),
+          "initializes PM4 ring write pointer");
+    const auto ring_read = [&](std::uint64_t address, std::uint32_t& value) {
+        if (address < ring_base || address >= ring_base + ring_words.size() * 4U)
+            return false;
+        value = ring_words[(address - ring_base) / 4U];
+        return true;
+    };
+    const auto ring_write = [](std::uint64_t, std::uint32_t) { return true; };
+    bool fail_ring_payload_once = true;
+    const auto flaky_ring_read = [&](std::uint64_t address, std::uint32_t& value) {
+        if (fail_ring_payload_once && address == ring_base + 4U) {
+            fail_ring_payload_once = false;
+            return false;
+        }
+        return ring_read(address, value);
+    };
+    check(!ring_gpu.process_ring_buffer(flaky_ring_read, ring_write) &&
+          ring_gpu.ring_buffer_read_pointer() == 0U,
+          "failed ring staging leaves RPTR on the unexecuted packet");
+    const auto failed_ring_usage = ring_gpu.memory_usage();
+    check(failed_ring_usage.used_bytes >= 0x8000U * sizeof(std::uint32_t) &&
+          failed_ring_usage.reserved_bytes >= failed_ring_usage.used_bytes,
+          "failed ring staging retains bounded reusable storage");
+    check(ring_gpu.process_ring_buffer(ring_read, ring_write) &&
+          ring_gpu.ring_buffer_read_pointer() == 3U,
+          "ring packet succeeds after transient guest-memory read failure");
+    const auto first_ring_success_usage = ring_gpu.memory_usage();
+    check(ring_gpu.write_register(XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          ring_gpu.write_register(XenosCommandProcessor::cp_rb_wptr_index, 3U) &&
+          ring_gpu.process_ring_buffer(ring_read, ring_write),
+          "repeated ring packet reuses staged command storage");
+    const auto repeated_ring_usage = ring_gpu.memory_usage();
+    check(repeated_ring_usage.reserved_bytes ==
+              first_ring_success_usage.reserved_bytes,
+          "repeated same-sized ring packet does not grow retained capacity");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
