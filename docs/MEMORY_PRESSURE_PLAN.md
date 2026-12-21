@@ -93,10 +93,21 @@ These changes reduce avoidable host allocations in repeated snapshot capture
 and use bulk-copy operations. They do not yet establish lower overall memory
 usage or fewer runtime stalls.
 
+### Additional GPU hot-path reuse
+
+- Xenos vertex preparation now keeps the unique-index and prepared-vertex
+  scratch vectors on the command-processor instance and clears/reuses them
+  across draws. Capacity can therefore be retained between draws rather than
+  allocating fresh temporary vectors each time.
+- Scratch buffers remain instance-owned (not global), and allocation failures
+  still fail the draw cleanly. This assumes command processing for one device
+  is single-owner; concurrent calls on the same processor are not made safe by
+  this change.
+
 ## Status and remaining validation
 
 Code and unit-test changes are committed, but the test suite has not been run
 for the latest commit (no pull-request workflow run was returned for it).
 No measured reduction in memory interruptions, peak memory, stalls or crashes
-is claimed. Next steps are to run the memory tests, add allocation/failure
+is claimed. Next steps are to run the memory and GPU tests, add allocation/failure
 instrumentation, and then apply bounded budgets to shader/texture caches.
