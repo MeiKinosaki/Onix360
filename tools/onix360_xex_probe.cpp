@@ -150,6 +150,11 @@ int main(int argc, char** argv) {
         return 9;
     }
 
+    if (!core.gpu.configure_framebuffer(640U, 480U)) {
+        std::cerr << "Could not allocate the bounded software framebuffer.\n";
+        return 9;
+    }
+
     std::cout << "Onix360 XEX execution probe\n"
               << "File: " << path.filename().string() << "\n"
               << "Entry: 0x" << std::hex << core.state.pc << std::dec << "\n"
