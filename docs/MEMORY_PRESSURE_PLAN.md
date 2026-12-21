@@ -633,7 +633,7 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   allocation is active; the aggregate retained-capacity check must reject the
   child before reading its guest payload or allocating another staging vector.
 - The test checks that logical staging returns to zero and reserved capacity
-  does not grow after rejection. It then retries with a 100,000-DWORD child,
+  does not grow after rejection. It then retries with a 64,000-DWORD child,
   which fits alongside the retained root capacity, and verifies successful
   completion and the 4 MiB aggregate limit.
 - This tests deterministic budget rejection and recovery, not injected
