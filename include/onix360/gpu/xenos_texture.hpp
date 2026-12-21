@@ -242,6 +242,27 @@ private:
     [[nodiscard]] static float half_to_float(std::uint16_t h) noexcept {
         return detail::half_to_float(h);
     }
+    // Read a contiguous byte range while fetching each aligned guest DWORD
+    // only once. Texture callbacks can cross subsystem boundaries, so avoid
+    // repeating the same memory lookup for every channel or block byte.
+    [[nodiscard]] bool read_guest_bytes(std::uint64_t address,
+        std::span<std::uint8_t> output) const noexcept {
+        std::uint32_t cached_address=UINT32_MAX;
+        std::uint32_t cached_word{};
+        for(std::size_t i=0;i<output.size();++i){
+            const auto current=address+i;
+            if(current>UINT32_MAX)return false;
+            const auto aligned=static_cast<std::uint32_t>(current)&~3U;
+            if(aligned!=cached_address){
+                if(!reader_(context_,aligned,cached_word))return false;
+                cached_address=aligned;
+            }
+            output[i]=static_cast<std::uint8_t>(cached_word>>
+                (24U-static_cast<unsigned>(current&3U)*8U));
+        }
+        return true;
+    }
+
     [[nodiscard]] bool read_pixel(const Level& l,std::uint32_t x,std::uint32_t y,
                                   std::array<float,4>& out) const noexcept {
         if(format_==Format::DXT1) return read_dxt1_pixel(l,x,y,out);
@@ -263,14 +284,8 @@ private:
                 static_cast<std::uint64_t>(y)*l.pitch+static_cast<std::uint64_t>(x)*bpp;
         }
         std::array<std::uint8_t,8> raw{};
-        for(std::uint32_t i=0;i<bpp;++i){
-            const auto current=addr+i;
-            std::uint32_t word{};
-            if(current>UINT32_MAX||!reader_(context_,static_cast<std::uint32_t>(current)&~3U,word))
-                return false;
-            raw[i]=static_cast<std::uint8_t>(word>>(24U-
-                static_cast<unsigned>(current&3U)*8U));
-        }
+        if(!read_guest_bytes(addr,std::span<std::uint8_t>(raw.data(),bpp)))
+            return false;
         out={0.0F,0.0F,0.0F,1.0F};
         switch(format_){
         case Format::RGBA8: for(int i=0;i<4;++i)out[i]=raw[i]/255.0F;break;
@@ -300,14 +315,7 @@ private:
                 static_cast<std::uint64_t>(x/4U)*8U;
         }
         std::array<std::uint8_t,8> block{};
-        for(std::uint32_t i=0;i<8U;++i){
-            const auto current=block_address+i;
-            std::uint32_t word{};
-            if(current>UINT32_MAX||!reader_(context_,
-                static_cast<std::uint32_t>(current)&~3U,word)) return false;
-            block[i]=static_cast<std::uint8_t>(word>>
-                (24U-static_cast<unsigned>(current&3U)*8U));
-        }
+        if(!read_guest_bytes(block_address,block))return false;
         const auto c0=static_cast<std::uint16_t>(block[0]|
             (static_cast<std::uint16_t>(block[1])<<8U));
         const auto c1=static_cast<std::uint16_t>(block[2]|
@@ -353,14 +361,7 @@ private:
                 static_cast<std::uint64_t>(x/4U)*16U;
         }
         std::array<std::uint8_t,16> block{};
-        for(std::uint32_t i=0;i<16U;++i){
-            const auto current=block_address+i;
-            std::uint32_t word{};
-            if(current>UINT32_MAX||!reader_(context_,
-                static_cast<std::uint32_t>(current)&~3U,word))return false;
-            block[i]=static_cast<std::uint8_t>(word>>
-                (24U-static_cast<unsigned>(current&3U)*8U));
-        }
+        if(!read_guest_bytes(block_address,block))return false;
 
         const auto c0=static_cast<std::uint16_t>(block[8]|
             (static_cast<std::uint16_t>(block[9])<<8U));
