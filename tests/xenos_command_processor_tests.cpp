@@ -322,6 +322,68 @@ int main() {
           nine_level_memory.reads == 24U,
           "rejects a ninth indirect-buffer level before reading it");
 
+    // Exercise retained capacity across all recursion levels with alternating
+    // stream sizes. Each parent invokes the next level, then executes NOPs;
+    // changing the size profile forces several levels to grow on later rounds.
+    struct AlternatingIndirectMemory {
+        std::array<std::vector<std::uint32_t>, 8> levels;
+        std::uint32_t reads{0U};
+    } alternating_indirect_memory{};
+    const auto read_alternating_indirect = [](
+        void* context, std::uint32_t address, std::uint32_t& value) noexcept {
+        auto* memory = static_cast<AlternatingIndirectMemory*>(context);
+        if (address < 0x10000U) return false;
+        const auto offset = address - 0x10000U;
+        const auto level = static_cast<std::size_t>(offset / 0x1000U);
+        const auto byte_index = static_cast<std::size_t>(offset % 0x1000U);
+        if (level >= memory->levels.size() || (byte_index & 3U) != 0U)
+            return false;
+        const auto word = byte_index / 4U;
+        if (word >= memory->levels[level].size()) return false;
+        value = memory->levels[level][word];
+        ++memory->reads;
+        return true;
+    };
+    XenosCommandProcessor alternating_indirect_processor;
+    alternating_indirect_processor.set_physical_read(
+        read_alternating_indirect, &alternating_indirect_memory);
+    const auto alternating_indirect_baseline =
+        alternating_indirect_processor.memory_usage();
+    bool alternating_indirect_ok = true;
+    for (std::size_t round = 0U; round < 4U; ++round) {
+        for (std::size_t level = 0U; level < 8U; ++level) {
+            const auto size = 16U + static_cast<std::uint32_t>(
+                ((round + level) % 4U) * 16U);
+            auto& words = alternating_indirect_memory.levels[level];
+            words.assign(size, 0x80000000U);
+            if (level + 1U < 8U) {
+                words[0] = (3U << 30U) | (1U << 16U) |
+                    (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
+                words[1] = 0x10000U +
+                    static_cast<std::uint32_t>(level + 1U) * 0x1000U;
+                words[2] = 16U + static_cast<std::uint32_t>(
+                    ((round + level + 1U) % 4U) * 16U);
+            }
+        }
+        alternating_indirect_memory.reads = 0U;
+        const std::array<std::uint32_t, 3> alternating_submission{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x10000U,
+            16U + static_cast<std::uint32_t>((round % 4U) * 16U)};
+        const auto completed = alternating_indirect_processor.execute_stream(
+            alternating_submission);
+        const auto usage = alternating_indirect_processor.memory_usage();
+        alternating_indirect_ok = alternating_indirect_ok && completed &&
+            usage.used_bytes == alternating_indirect_baseline.used_bytes &&
+            usage.reserved_bytes >= alternating_indirect_baseline.reserved_bytes &&
+            usage.reserved_bytes - alternating_indirect_baseline.reserved_bytes <=
+                4U * 1024U * 1024U &&
+            alternating_indirect_memory.reads > 0U;
+    }
+    check(alternating_indirect_ok,
+          "keeps alternating eight-level indirect staging within the aggregate 4 MiB budget");
+
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
