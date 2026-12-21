@@ -233,17 +233,20 @@ int main() {
                    readback == expected_bytes;
         };
     check(irq_partial_write_preserves_lanes(
-              XenosCommandProcessor::cp_int_cntl_index, 0x11223344U,
-              0x11AA3344U, 1U, 0xAAU),
-          "CP_INT_CNTL byte-lane MMIO write preserves untouched bytes");
+              XenosCommandProcessor::cp_int_cntl_index, 0U,
+              XenosCommandProcessor::cp_int_rb_bit, 0U, 0x80U),
+          "CP_INT_CNTL partial-byte write updates only the selected mask lane");
     check(irq_partial_write_preserves_lanes(
-              XenosCommandProcessor::cp_int_status_index, 0x55667788U,
-              0x556677BBU, 3U, 0xBBU),
-          "CP_INT_STATUS byte-lane MMIO write preserves untouched bytes");
-    check(irq_partial_write_preserves_lanes(
-              XenosCommandProcessor::cp_int_ack_index, 0x99AABBCCU,
-              0x99DDBBCCU, 1U, 0xDDU),
-          "CP_INT_ACK byte-lane MMIO write preserves untouched bytes");
+              XenosCommandProcessor::cp_int_status_index, 0U,
+              0U, 3U, 0xBBU),
+          "guest partial-byte writes leave hardware-produced CP_INT_STATUS unchanged");
+    check(irq_register_gpu.raise_cp_interrupt(XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_register_gpu.write_mmio(
+              XenosCommandProcessor::mmio_base +
+                  static_cast<std::uint32_t>(XenosCommandProcessor::cp_int_ack_index) * 4U,
+              std::array<std::uint8_t, 1>{0x80U}) &&
+          irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U,
+          "CP_INT_ACK partial-byte write acknowledges the selected source");
 
     struct PhysicalWriteProbe {
         std::uint32_t writes{0U};
