@@ -196,7 +196,7 @@ public:
             return false;
         using Flow=XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size()*2U+1U);
+        translated.reserve(native.size() > 32767U ? 65536U : native.size()*2U+1U);
         bool terminated=false;
         for(const auto& instruction:native){
             if(terminated){
@@ -262,7 +262,7 @@ public:
            slot_count==0U||slot_count>65536U)return false;
         using Flow=XenosShaderProgram::FlowOpcode;
         output.clear();
-        output.reserve(native.size()*8U+1U);
+        output.reserve(native.size() > 8191U ? 65536U : native.size()*8U+1U);
         bool terminated=false;
         for(const auto& instruction:native){
             if(terminated){
@@ -341,7 +341,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         output.clear();
-        output.reserve(native.size() * 8U + 1U);
+        output.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (const auto& instruction : native) {
             if (terminated) {
@@ -432,7 +432,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (std::size_t i = 0; i < native.size(); ++i) {
             const auto& instruction = native[i];
@@ -520,7 +520,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (std::size_t i = 0; i < native.size(); ++i) {
             const auto& instruction = native[i];
@@ -597,7 +597,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (std::size_t i = 0; i < native.size(); ++i) {
             const auto& instruction = native[i];
@@ -673,7 +673,7 @@ public:
         struct OpenLoop { std::size_t begin_index; std::uint32_t id; };
         std::vector<OpenLoop> loops;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (const auto& instruction : native) {
             if (terminated) {
