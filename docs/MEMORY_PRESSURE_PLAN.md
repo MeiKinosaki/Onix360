@@ -174,3 +174,23 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   rejection without reading their backing data.
 - These are defensive input bounds, not proof of reduced peak process memory.
   Build, test execution, CI, and memory measurements remain unverified.
+
+
+## Reusable native shader translation scratch
+
+- Added caller-owned reuse variants for native ALU translation and native fetch
+  decoding. They clear and refill an existing vector, retaining its capacity
+  between successful shader reloads instead of allocating a fresh temporary
+  vector on each call.
+- The command processor now owns reusable ALU-translation and fetch-decode
+  scratch vectors and uses them in its native vertex ALU, split vertex
+  control-flow/ALU, and fetch-program loading paths.
+- Installed vertex/fetch programs remain separate from scratch storage and
+  are copied only after successful translation, preserving the active program
+  if a new translation fails. The scratch vectors are instance-owned; as with
+  the command processor's other mutable execution buffers, concurrent loads
+  on the same instance are not supported.
+- Added regression checks that repeated ALU translation and fetch decoding
+  retain the caller-owned vector storage for same-sized inputs.
+- Allocation counts, peak-RAM impact, performance, build, and test execution
+  have not yet been measured or validated by CI.
