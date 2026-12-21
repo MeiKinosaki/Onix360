@@ -68,6 +68,20 @@ int main() {
     std::size_t cursor = 0;
     Pm4PacketView packet{};
     XenosCommandProcessor processor;
+    // The memory-aware overload must enforce the same primary-stream bound
+    // as the memory-less path before invoking any guest-memory callback.
+    std::vector<std::uint32_t> oversized_memory_stream(
+        XenosCommandProcessor::maximum_command_stream_dwords + 1U, 0x80000000U);
+    bool oversized_stream_read_called = false;
+    const auto oversized_stream_reader = [&oversized_stream_read_called](
+        std::uint64_t, std::uint32_t&) noexcept {
+        oversized_stream_read_called = true;
+        return true;
+    };
+    check(!processor.execute_stream(oversized_memory_stream,
+                                    oversized_stream_reader) &&
+          !oversized_stream_read_called,
+          "rejects oversized memory-aware primary stream before dispatch");
     const auto initial_memory_usage = processor.memory_usage();
     check(initial_memory_usage.used_bytes >= 0x8000U * sizeof(std::uint32_t) &&
           initial_memory_usage.reserved_bytes >= initial_memory_usage.used_bytes &&
