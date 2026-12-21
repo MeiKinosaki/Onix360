@@ -153,6 +153,20 @@ int main() {
               reusable_pixel_flow.data()==retained_pixel_flow,
           "repeated pixel control-flow translation retains both vector buffers");
 
+    std::vector<XenosNativeControlFlow> reusable_vertex_control;
+    std::vector<XenosShaderProgram::FlowInstruction> reusable_vertex_flow;
+    check(XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates_reusing(
+              native_pixel_exec_end,2U,reusable_vertex_control,reusable_vertex_flow)&&
+              reusable_vertex_control.size()==2U&&reusable_vertex_flow.size()==2U,
+          "translates vertex predicate control flow using caller-owned buffers");
+    const auto* retained_vertex_control=reusable_vertex_control.data();
+    const auto* retained_vertex_flow=reusable_vertex_flow.data();
+    check(XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates_reusing(
+              native_pixel_exec_end,2U,reusable_vertex_control,reusable_vertex_flow)&&
+              reusable_vertex_control.data()==retained_vertex_control&&
+              reusable_vertex_flow.data()==retained_vertex_flow,
+          "repeated vertex control-flow translation retains both vector buffers");
+
     auto unsupported_slot=coissued_slot;
     unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
         (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
