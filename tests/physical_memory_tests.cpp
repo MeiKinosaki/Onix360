@@ -46,8 +46,8 @@ int main() {
           "privileged backing commit writes into guest read-only page");
     check(ram.write_generation() == before_backing_commit + 1U,
           "privileged backing commit advances tracked generation");
-    check(ram.raw_bytes()[0x200U] == 0xA5U &&
-          ram.raw_bytes()[0x201U] == 0x5AU,
+    check(static_cast<const PhysicalMemory&>(ram).raw_bytes()[0x200U] == 0xA5U &&
+          static_cast<const PhysicalMemory&>(ram).raw_bytes()[0x201U] == 0x5AU,
           "privileged backing commit copies exact bytes");
     const auto before_invalid_backing = ram.write_generation();
     check(ram.write_backing(ram.size() - 1U, image_patch) == MemoryResult::OutOfRange,
@@ -89,7 +89,7 @@ int main() {
           "restore physical-memory snapshot with matching layout");
     check(ram.write_generation() == generation_before_restore + 1U,
           "successful snapshot restore advances tracked write generation");
-    check(ram.raw_bytes()[0x100] == instruction[0],
+    check(static_cast<const PhysicalMemory&>(ram).raw_bytes()[0x100] == instruction[0],
           "restore original physical RAM bytes");
     const auto restored_permissions = ram.page_permissions(PhysicalMemory::page_size);
     check(restored_permissions.has_value() &&
