@@ -261,12 +261,11 @@ public:
         if(native_alu_dwords.empty()||
            native_alu_dwords.size()>maximum_native_shader_dwords||
            native_alu_dwords.size()%3U!=0U)return false;
-        std::vector<XenosShaderProgram::Instruction> translated;
         try {
-            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
-                native_alu_dwords,translated)) return false;
-        } catch (...) { return false; }
-        return set_vertex_program(translated,initial_state,position_input,
+            if(!XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
+                native_alu_dwords,native_alu_translation_scratch_)) return false;
+        } catch (...) { native_alu_translation_scratch_.clear(); return false; }
+        return set_vertex_program(native_alu_translation_scratch_,initial_state,position_input,
             color_input,texcoord_input,position_output,color_output,
             texcoord_output);
     }
@@ -289,17 +288,16 @@ public:
            native_alu_dwords.empty()||
            native_alu_dwords.size()>maximum_native_shader_dwords||
            native_alu_dwords.size()%3U!=0U)return false;
-        std::vector<XenosShaderProgram::Instruction> translated_alu;
         std::vector<XenosShaderProgram::FlowInstruction> translated_flow;
         try {
-            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
-                native_alu_dwords,translated_alu)||
+            if(!XenosMicrocodeFetchDecoder::translate_alu_stream_reusing(
+                native_alu_dwords,native_alu_translation_scratch_)||
                !XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
-                native_control_dwords,translated_alu.size(),translated_flow))
+                native_control_dwords,native_alu_translation_scratch_.size(),translated_flow))
                 return false;
-        } catch (...) { return false; }
+        } catch (...) { native_alu_translation_scratch_.clear(); return false; }
         return set_vertex_control_flow_program(
-            translated_flow,translated_alu,initial_state,
+            translated_flow,native_alu_translation_scratch_,initial_state,
             position_input,color_input,texcoord_input,
             position_output,color_output,texcoord_output);
     }
@@ -584,12 +582,15 @@ public:
         if(fetch_dwords.empty()||
            fetch_dwords.size()>maximum_native_shader_dwords||
            fetch_dwords.size()%3U!=0U)return false;
-        std::vector<XenosDecodedFetch> decoded;
         try {
-            if(!XenosMicrocodeFetchDecoder::decode_fetch_stream(fetch_dwords,decoded))
-                return false;
-        } catch (...) { return false; }
-        native_fetch_program_=std::move(decoded);
+            if(!XenosMicrocodeFetchDecoder::decode_fetch_stream_reusing(
+                fetch_dwords,native_fetch_decode_scratch_)) return false;
+            native_fetch_program_.assign(native_fetch_decode_scratch_.begin(),
+                                         native_fetch_decode_scratch_.end());
+        } catch (...) {
+            native_fetch_decode_scratch_.clear();
+            return false;
+        }
         return true;
     }
     [[nodiscard]] std::span<const XenosDecodedFetch>
@@ -2272,6 +2273,11 @@ private:
     bool blend_state_supported_{true};
     std::array<bool, 1024> alu_constant_written_{};
     std::array<bool, 8> bool_constant_written_{};
+    // Translation scratch is owned by this command processor and reused
+    // across shader reloads. The installed programs remain separate so a
+    // failed translation never partially replaces a live shader.
+    std::vector<XenosShaderProgram::Instruction> native_alu_translation_scratch_{};
+    std::vector<XenosDecodedFetch> native_fetch_decode_scratch_{};
     std::vector<XenosDecodedFetch> native_fetch_program_{};
     std::vector<XenosShaderProgram::Instruction> fragment_program_{};
     std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_program_{};
