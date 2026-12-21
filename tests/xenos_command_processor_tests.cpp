@@ -109,6 +109,46 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
     };
 
+    XenosVertexPipeline::Layout validated_layout{};
+    validated_layout.element_count=1U;
+    validated_layout.position_element=0U;
+    validated_layout.elements[0]=VertexElement{
+        0U,0U,VertexElementFormat::Float32x4};
+    validated_layout.streams[0]=VertexStream{0x1000U,16U,1U,0U};
+    const std::array<float,4> vertex_words{0.25F,-0.5F,0.75F,1.0F};
+    const auto read_vertex_word=[](void* context,std::uint32_t address,
+                                   std::uint32_t& value) noexcept {
+        if(address<0x1000U||address>=0x1010U||
+           ((address-0x1000U)&3U)!=0U)return false;
+        const auto* words=static_cast<const std::array<float,4>*>(context);
+        value=std::bit_cast<std::uint32_t>(
+            (*words)[(address-0x1000U)/4U]);
+        return true;
+    };
+    GuestVertex checked_fetch{},validated_fetch{};
+    const bool checked_fetch_ok=XenosVertexPipeline::fetch(
+        validated_layout,0U,read_vertex_word,
+        const_cast<std::array<float,4>*>(&vertex_words),checked_fetch);
+    const bool validated_fetch_ok=XenosVertexPipeline::valid(validated_layout)&&
+        XenosVertexPipeline::fetch_validated(
+            validated_layout,0U,read_vertex_word,
+            const_cast<std::array<float,4>*>(&vertex_words),validated_fetch);
+    check(checked_fetch_ok&&validated_fetch_ok&&
+          checked_fetch.position==validated_fetch.position&&
+          checked_fetch.has_position==validated_fetch.has_position,
+          "validated vertex fetch matches the checked public fetch path");
+    ClipVertex checked_transform{},validated_transform{};
+    const bool checked_transform_ok=XenosVertexPipeline::transform(
+        validated_layout,checked_fetch,checked_transform);
+    const bool validated_transform_ok=XenosVertexPipeline::transform_validated(
+        validated_layout,validated_fetch,validated_transform);
+    check(checked_transform_ok&&validated_transform_ok&&
+          checked_transform.x==validated_transform.x&&
+          checked_transform.y==validated_transform.y&&
+          checked_transform.z==validated_transform.z&&
+          checked_transform.w==validated_transform.w,
+          "validated vertex transform matches the checked public transform path");
+
     // The command-processor interrupt register indices are named from the
     // external Xenos register table. This validates MMIO address translation
     // only; it deliberately does not assume undocumented bit/ack semantics.
