@@ -221,6 +221,11 @@ public:
             if ((mapping.permissions & ~7U) != 0)
                 return MemoryResult::PermissionDenied;
         }
+        // Guard the size addition before reserve: an overflow could reserve
+        // less than the batch requires and allow map_page() to fail after
+        // earlier entries have already been installed.
+        if (mappings.size() > entries_.max_size() - entries_.size())
+            return MemoryResult::OutOfRange;
         try { entries_.reserve(entries_.size() + mappings.size()); }
         catch (...) { return MemoryResult::OutOfRange; }
         for (const auto& mapping : mappings) {
