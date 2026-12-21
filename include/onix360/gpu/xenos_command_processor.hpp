@@ -55,14 +55,14 @@ public:
 
     [[nodiscard]] MemoryUsage memory_usage() const noexcept {
         MemoryUsage usage{};
-        const auto add = [&usage](const auto& buffer) noexcept {
+        const auto saturating_add = [](std::size_t& total,
+                                       std::size_t amount) noexcept {
+            total = amount > (std::numeric_limits<std::size_t>::max)() - total
+                ? (std::numeric_limits<std::size_t>::max)()
+                : total + amount;
+        };
+        const auto add = [&usage, &saturating_add](const auto& buffer) noexcept {
             using Value = typename std::decay_t<decltype(buffer)>::value_type;
-            const auto saturating_add = [](std::size_t& total,
-                                           std::size_t amount) noexcept {
-                total = amount > (std::numeric_limits<std::size_t>::max)() - total
-                    ? (std::numeric_limits<std::size_t>::max)()
-                    : total + amount;
-            };
             saturating_add(usage.used_bytes, buffer.size() * sizeof(Value));
             saturating_add(usage.reserved_bytes, buffer.capacity() * sizeof(Value));
             ++usage.buffer_count;
@@ -87,6 +87,10 @@ public:
         add(vertex_program_);
         add(vertex_flow_program_);
         add(vertex_alu_program_);
+        const auto framebuffer_usage = framebuffer_.memory_usage();
+        saturating_add(usage.used_bytes, framebuffer_usage.used_bytes);
+        saturating_add(usage.reserved_bytes, framebuffer_usage.reserved_bytes);
+        usage.buffer_count += framebuffer_usage.buffer_count;
         return usage;
     }
     void set_physical_writeback(PhysicalWriteback callback, void* context) noexcept {
