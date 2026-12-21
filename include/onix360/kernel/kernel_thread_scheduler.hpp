@@ -244,6 +244,9 @@ public:
         } catch (...) {
             return false;
         }
+        // A synchronization wake-up wins over a pending timeout. Remove the
+        // timer only after queue insertion succeeds, preserving failure atomicity.
+        (void)cancel_timer(id);
         it->second.status = ThreadStatus::Ready;
         return true;
     }
