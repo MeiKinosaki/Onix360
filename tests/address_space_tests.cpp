@@ -135,5 +135,34 @@ int main() {
  check(no_access_restored.translate(0x100000ULL,Access::Read,ram).result==
        MemoryResult::PermissionDenied,
        "preserves no-access BAT permissions after snapshot restore");
+
+ // Fixed-size software translation cache: warm hits avoid rescanning the
+ // page-map vector, while every guest mapping mutation invalidates stale slots.
+ AddressSpace cached;
+ check(cached.map_page(0x1000U,0x5000U,3U)==MemoryResult::Ok,
+       "sets up a page for software translation cache");
+ cached.reset_translation_cache_stats();
+ const auto cache_first=cached.translate(0x1234U,Access::Read,ram);
+ const auto cache_second=cached.translate(0x1234U,Access::Read,ram);
+ auto cache_stats=cached.translation_cache_stats();
+ check(cache_first.result==MemoryResult::Ok && cache_first.physical_address==0x5234U &&
+       cache_second.result==MemoryResult::Ok && cache_second.physical_address==0x5234U &&
+       cache_stats.misses==1U && cache_stats.hits==1U,
+       "repeated translation hits fixed-size cache after one page-map scan");
+ check(cached.map_page(0x1000U,0x9000U,3U)==MemoryResult::Ok &&
+       cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
+       "remapping a virtual page invalidates stale cached physical address");
+ check(cached.protect_range(0x1000U,AddressSpace::page_size,1U,old_permissions) &&
+       cached.translate(0x1234U,Access::Write,ram).result==MemoryResult::PermissionDenied,
+       "permission changes invalidate cached writable translation");
+ cached.unmap_page(0x1000U);
+ check(cached.translate(0x1234U,Access::Read,ram).result==MemoryResult::Unmapped,
+       "unmapping a page invalidates cached translation");
+ check(cached.map_page(0x1000U,0x5000U,3U)==MemoryResult::Ok &&
+       cached.translate(0x1234U,Access::Read,ram).result==MemoryResult::Ok,
+       "mapping after unmap repopulates translation cache");
+ cached.flush();
+ check(cached.translate(0x1234U,Access::Read,ram).result==MemoryResult::Unmapped,
+       "software TLB flush invalidates cached and backing page mappings");
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
