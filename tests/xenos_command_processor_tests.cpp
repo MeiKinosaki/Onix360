@@ -947,6 +947,11 @@ int main() {
           automatic_fetch_gpu.memory_usage().reserved_bytes ==
               first_automatic_draw_usage.reserved_bytes,
           "repeated native VFETCH draw reuses fetch-layout staging capacity");
+    const auto repeated_automatic_pixels=automatic_fetch_gpu.framebuffer().pixels();
+    check(std::any_of(repeated_automatic_pixels.begin(),
+              repeated_automatic_pixels.end(),
+              [](std::uint32_t pixel){return pixel!=0U;}),
+          "rasterization remains active after prepared-vertex lookup reuse");
 
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
