@@ -160,6 +160,51 @@ int main() {
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory)) return EXIT_FAILURE;
 
+    // Native linear BC3/DXT3 fetch constant: format 19, 4x4 texture,
+    // 256-byte row pitch. The 16-byte block contains opaque alpha and
+    // red/green RGB565 endpoints with selectors 0 and 1.
+    memory.words[0] = 0xFFFFFFFFU;
+    memory.words[1] = 0xFFFFFFFFU;
+    memory.words[2] = 0x00F8E007U;
+    memory.words[3] = 0x00000000U;
+    if (!gpu.write_register(base, 2U | (2U << 22U)) ||
+        !gpu.write_register(base+1U, 19U | (1U << 12U)) ||
+        !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
+        !gpu.write_register(base+3U, 0U) ||
+        !gpu.write_register(base+4U, 0U) ||
+        !gpu.write_register(base+5U, 1U << 9U) ||
+        !gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.125F, 0.125F, 0.0F, sampled) ||
+        !near(sampled[0],1.0F) || !near(sampled[1],0.0F) ||
+        !near(sampled[3],1.0F) ||
+        !gpu.sample_bound_texture(2U, 0.375F, 0.125F, 0.0F, sampled) ||
+        !near(sampled[0],0.0F) || !near(sampled[1],1.0F) ||
+        !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+
+    // Native linear BC3/DXT5 fetch constant: verify the alpha endpoint
+    // indices are preserved through descriptor binding and shader sampling.
+    memory.words[0] = 0xFF000100U;
+    memory.words[1] = 0x00000000U;
+    memory.words[2] = 0x00F8E007U;
+    memory.words[3] = 0x00000000U;
+    if (!gpu.write_register(base+1U, 20U | (1U << 12U)) ||
+        !gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.125F, 0.125F, 0.0F, sampled) ||
+        !near(sampled[0],1.0F) || !near(sampled[3],1.0F) ||
+        !gpu.sample_bound_texture(2U, 0.375F, 0.125F, 0.0F, sampled) ||
+        !near(sampled[1],1.0F) || !near(sampled[3],0.0F))
+        return EXIT_FAILURE;
+
+    // Compressed formats currently reject Xenos tiled descriptors and
+    // mip chains, because their native block address rules are not wired.
+    if (!gpu.write_register(base, 2U | (2U << 22U) | (1U << 31U)) ||
+        gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory))
+        return EXIT_FAILURE;
+
     // Unsupported tiled descriptors must be rejected without corrupting the
     // already configured binding in another shader slot.
     if (!gpu.write_register(base, 2U | (1U << 22U) | (1U << 31U)) ||
