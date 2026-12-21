@@ -126,5 +126,17 @@ int main() {
     check(replacement_id && *replacement_id > *unpublished_id,
           "keeps thread IDs monotonic after rollback");
 
+    // A save-state clock remainder is an invariant in [0, 319]. Reject
+    // corrupted values rather than silently normalizing guest time on restore.
+    auto invalid_clock = saved;
+    invalid_clock.cycle_remainder = 320U;
+    const auto before_invalid_clock_restore = restored.capture_snapshot();
+    check(!restored.restore_snapshot(invalid_clock),
+          "rejects scheduler snapshot with out-of-range cycle remainder");
+    check(restored.capture_snapshot().cycle_remainder ==
+              before_invalid_clock_restore.cycle_remainder &&
+          restored.current_id() == before_invalid_clock_restore.current,
+          "invalid scheduler clock snapshot leaves live state unchanged");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
