@@ -73,6 +73,11 @@ public:
             ++usage.buffer_count;
         };
         add(registers_);
+        add(draw_submission_scratch_.indices);
+        add(draw_submission_scratch_.triangle_indices);
+        add(draw_submission_scratch_.line_indices);
+        add(draw_submission_scratch_.point_indices);
+        add(draw_submission_scratch_.adjacency_indices);
         add(referenced_indices_scratch_);
         add(prepared_vertices_scratch_);
         add(ring_scratch_);
@@ -1736,7 +1741,29 @@ public:
         if (packet.payload.size() < first + 1U) return false;
 
         const auto initiator = packet.payload[first];
-        DrawSubmission draw{};
+        // Reuse a complete staging submission. The previous last_draw_ is
+        // exchanged into this scratch only after the new packet passes every
+        // validation step, so malformed DMA never destroys the visible draw.
+        auto& draw = draw_submission_scratch_;
+        draw.primitive_type = 0U;
+        draw.source_select = 0U;
+        draw.major_mode = 0U;
+        draw.index_format = 0U;
+        draw.index_count = 0U;
+        draw.index_address = 0U;
+        draw.index_byte_length = 0U;
+        draw.endian_mode = 0U;
+        draw.indexed = false;
+        draw.indices_available = false;
+        draw.indices.clear();
+        draw.triangles_available = false;
+        draw.triangle_indices.clear();
+        draw.lines_available = false;
+        draw.line_indices.clear();
+        draw.points_available = false;
+        draw.point_indices.clear();
+        draw.adjacency_available = false;
+        draw.adjacency_indices.clear();
         draw.primitive_type = initiator & 0x3FU;
         draw.source_select = (initiator >> 6U) & 0x3U;
         draw.major_mode = (initiator >> 8U) & 0x3U;
@@ -1979,7 +2006,8 @@ public:
             vertex_layout_ = auto_vertex_layout;
             vertex_layout_valid_ = true;
         }
-        last_draw_ = std::move(draw);
+        using std::swap;
+        swap(last_draw_, draw_submission_scratch_);
         ++draw_count_;
         // Once a title-specific fetch layout is decoded and installed, every
         // native draw submission now flows through the same vertex-fetch and
@@ -2502,6 +2530,7 @@ private:
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
     DrawSubmission last_draw_{};
+    DrawSubmission draw_submission_scratch_{};
     std::vector<std::uint32_t> referenced_indices_scratch_{};
     std::vector<PreparedVertex> prepared_vertices_scratch_{};
     XenosVertexPipeline::Layout vertex_layout_{};
