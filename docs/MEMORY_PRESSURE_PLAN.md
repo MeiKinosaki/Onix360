@@ -506,3 +506,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   claim rollback of commands already dispatched before a later nested failure.
   Compilation, execution and CI remain unverified until a workflow reports
   results for this commit.
+
+### Reusable DRAW_INDX submission staging
+
+- The command processor now keeps a second `DrawSubmission` as reusable staging.
+  Its index list and assembled triangle/line/point/adjacency vectors are cleared
+  and refilled on the next packet, retaining capacity across draws.
+- A fully validated submission is exchanged with the active `last_draw_`
+  only at commit time. Until then, a malformed packet or failed guest-memory
+  read leaves the previously published draw intact.
+- The staging submission's vector capacities are included in
+  `memory_usage().reserved_bytes` and `used_bytes`; the accounting remains
+  limited to vector element storage, not allocator overhead or process RSS.
+- Regression coverage checks that repeated same-sized DRAW_INDX submissions
+  preserve index interpretation and stop growing retained vector capacity
+  after warm-up. Compilation, execution, CI and runtime allocation/performance
+  measurements remain unverified.
