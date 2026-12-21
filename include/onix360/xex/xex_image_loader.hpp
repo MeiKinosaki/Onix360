@@ -447,14 +447,16 @@ public:
             // import resolution. The destination range was preflighted by
             // XexPeMapper before any guest-visible mutation.
             const auto source_bytes = load_memory.raw_bytes();
-            auto destination_bytes = guest_memory.raw_bytes();
-            if (physical_base > destination_bytes.size() ||
-                mapped.image_size > destination_bytes.size() -
+            if (physical_base > source_bytes.size() ||
+                mapped.image_size > source_bytes.size() -
                     static_cast<std::size_t>(physical_base))
                 return fail();
-            std::copy_n(source_bytes.begin() + static_cast<std::size_t>(physical_base),
-                        mapped.image_size,
-                        destination_bytes.begin() + static_cast<std::size_t>(physical_base));
+            const auto image_bytes = source_bytes.subspan(
+                static_cast<std::size_t>(physical_base), mapped.image_size);
+            if (guest_memory.write_backing(physical_base, image_bytes) !=
+                memory::MemoryResult::Ok)
+                return fail();
+            const auto destination_bytes = guest_memory.raw_bytes();
             const auto first_page = physical_base / memory::PhysicalMemory::page_size;
             const auto last_page = (physical_base + mapped.image_size - 1U) /
                                    memory::PhysicalMemory::page_size;
