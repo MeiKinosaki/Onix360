@@ -857,3 +857,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Added an exact-equality regression between checked and precomputed viewport
   conversion. The test is committed but not executed. No build, benchmark,
   CI or gameplay validation is recorded; measured speedup is unknown.
+
+### Hoist triangle raster edge setup per scanline
+
+- The interpolated software triangle rasterizer now calculates the two edge
+  direction vectors once per triangle rather than subtracting endpoint
+  coordinates for every covered candidate pixel.
+- Pixel-center Y values and the two edge Y offsets are computed once per
+  scanline. The framebuffer row base is also computed once and reused for
+  pixel addressing.
+- Edge evaluation keeps the original multiplication/subtraction order and
+  barycentric normalization; coverage rules, interpolation, depth, blending
+  and fragment callbacks are unchanged.
+- Added a regression that checks a known interior pixel after rasterization.
+  This source-level test is committed but has not been executed. No build,
+  benchmark, CI or game rendering validation is recorded; speedup remains
+  unmeasured.
