@@ -75,14 +75,15 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
 
-    // Changes only for successful writes through write() and snapshot restore.
-    // Mutable raw_bytes() intentionally bypasses this diagnostic epoch and
-    // therefore must never be treated as a complete cache-invalidation token.
+    // Changes for successful writes through write(), write_backing(), and
+    // snapshot restore. This is diagnostic only: callers must still account
+    // for any future mutation path before using it for cache invalidation.
     [[nodiscard]] std::uint64_t write_generation() const noexcept {
         return write_generation_;
     }
 
-    [[nodiscard]] std::span<std::uint8_t> raw_bytes() noexcept { return bytes_; }
+    // Expose backing storage for inspection only. All mutations must pass
+    // through write() or an explicitly privileged, tracked operation.
     [[nodiscard]] std::span<const std::uint8_t> raw_bytes() const noexcept { return bytes_; }
 
     [[nodiscard]] MemoryResult set_page_permissions(
