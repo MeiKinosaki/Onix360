@@ -67,6 +67,7 @@ jobs:
           Copy-Item build/Release/Onix360.exe dist/Onix360/Onix360.exe
           Copy-Item build/Release/Onix360-Test.exe dist/Onix360/Onix360-Test.exe
           Copy-Item build/Release/Onix360-XEX-Probe.exe dist/Onix360/Onix360-XEX-Probe.exe
+          Copy-Item build/Release/Onix360-Game-Probe.exe dist/Onix360/Onix360-Game-Probe.exe
           Copy-Item README.md dist/Onix360/README.txt
           Compress-Archive -Path dist/Onix360 -DestinationPath dist/Onix360-Windows-x64-Portable.zip -Force
 
@@ -77,6 +78,7 @@ jobs:
           install -m 0755 build/Onix360 dist/Onix360/Onix360
           install -m 0755 build/Onix360-Test dist/Onix360/Onix360-Test
           install -m 0755 build/Onix360-XEX-Probe dist/Onix360/Onix360-XEX-Probe
+          install -m 0755 build/Onix360-Game-Probe dist/Onix360/Onix360-Game-Probe
           install -m 0644 README.md dist/Onix360/README.txt
           cd dist && zip -r Onix360-Linux-x64-Portable.zip Onix360
 
