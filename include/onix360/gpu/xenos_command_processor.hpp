@@ -741,7 +741,7 @@ public:
         if(shader_slot>=16U||reader==nullptr)return false;
         TextureFetchConstant descriptor{};
         if(!read_texture_fetch_constant(fetch_index,descriptor)||
-           !descriptor.valid_2d()||descriptor.tiled||descriptor.stacked||
+           !descriptor.valid_2d()||descriptor.stacked||
            descriptor.packed_mips||!descriptor.normalized||
            descriptor.mip_min!=0U)return false;
         XenosTexture::Format format{};
@@ -774,6 +774,30 @@ public:
         texture_read_contexts_[shader_slot]=TextureReadContext{
             reader,memory_context,descriptor.endian};
         XenosTexture candidate;
+        if(descriptor.tiled){
+            // Native macro-tiled 2D is supported for a single base level.
+            // Tiled mip chains and packed tails have separate address rules
+            // and remain fail-closed until their subresource offsets are wired.
+            if(descriptor.mip_max!=0U||descriptor.mip_address!=0U){
+                texture_read_contexts_[shader_slot]=previous_context;
+                return false;
+            }
+            const std::uint32_t storage_pitch=descriptor.pitch_blocks*32U;
+            if(!candidate.configure_xenos_tiled(format,
+                static_cast<std::uint32_t>(descriptor.byte_address()),
+                descriptor.width,descriptor.height,storage_pitch,
+                &XenosCommandProcessor::read_texture_word_with_endian,
+                &texture_read_contexts_[shader_slot])){
+                texture_read_contexts_[shader_slot]=previous_context;
+                return false;
+            }
+            texture_bindings_[shader_slot]=candidate;
+            texture_readers_[shader_slot]=reader;
+            texture_contexts_[shader_slot]=memory_context;
+            fragment_state_.samplers[shader_slot]=sampler;
+            fragment_state_.textures[shader_slot]=&texture_bindings_[shader_slot];
+            return true;
+        }
         std::array<XenosTexture::Level,16> levels{};
         std::uint32_t level_count=1U;
         levels[0]=XenosTexture::Level{
