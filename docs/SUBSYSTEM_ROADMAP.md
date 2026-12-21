@@ -2,6 +2,18 @@
 
 Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só muda para **implementada** quando o código correspondente existe; só muda para **validada** depois de build/teste executado e evidenciado. Nenhuma etapa abaixo implica compatibilidade com jogos.
 
+
+### Import thunk address validation
+
+- Kernel import dispatch now rejects guest PCs above the Xenon 32-bit virtual
+  address range before looking up a thunk. This prevents a malformed 64-bit PC
+  from being truncated into an unrelated valid kernel import and invoking it.
+- A regression case supplies a high 64-bit address whose low 32 bits match a
+  registered thunk and checks that dispatch is rejected without changing the
+  guest register state.
+- The source and test are committed; execution/build validation still depends
+  on CI or a local toolchain run.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
