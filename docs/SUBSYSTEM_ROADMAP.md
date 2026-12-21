@@ -94,6 +94,16 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   endereços efetivos PowerPC.
 - Testes foram adicionados, mas a execução e o build ainda não estão confirmados.
 
+### Kernel — wake de thread com timeout e status NT
+
+- `wake_timed_or_blocked()` agora delega primeiro a publicação na fila Ready para
+  `unblock()`, que só cancela o timer depois de inserir a thread com sucesso.
+- O status NT solicitado é gravado no contexto depois do desbloqueio bem-sucedido;
+  uma falha de inserção não deve perder antecipadamente o timeout.
+- Regressão cobre wake de objeto com timeout, status de sucesso no contexto,
+  remoção do deadline antigo e observação do status após novo dispatch.
+- Código e teste foram registrados; build e execução ainda não foram confirmados.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
