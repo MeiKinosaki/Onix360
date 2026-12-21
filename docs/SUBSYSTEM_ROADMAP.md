@@ -104,6 +104,15 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
+### GPU Xenos — validação transacional do intervalo de PM4_MEM_WRITE
+
+- `PM4_MEM_WRITE` agora valida o endereço final de todo o payload antes de chamar
+  o callback de escrita física.
+- Um pacote que ultrapassa `0xFFFFFFFF` é rejeitado sem gravar os DWORDs
+  anteriores; uma escrita isolada no último endereço alinhado continua válida.
+- Foram adicionadas regressões para ambos os casos. Build e execução dos testes
+  ainda não foram confirmados.
+
 ### GPU Xenos — reutilização do staging de PM4_LOAD_ALU_CONSTANT
 
 - A leitura DMA de constantes ALU agora reutiliza um vetor persistente do
