@@ -948,7 +948,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         if (d.xo == 14U || d.xo == 15U) { // fctiw / fctiwz.
-            const double source = std::bit_cast<double>(state.fpr[d.ra]);
+            const double source = std::bit_cast<double>(state.fpr[d.rb]);
             constexpr std::uint64_t integer_word_prefix = 0xFFF8000000000000ULL;
             constexpr std::uint64_t integer_indefinite =
                 integer_word_prefix | 0x80000000ULL;
