@@ -341,3 +341,15 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   expose bounded allocations and a safe eviction/recovery policy.
 - Tests have been added but are not claimed as compiled or executed; CI and
   runtime measurements remain unverified.
+
+
+### Sparse native pixel-shader instruction storage regression coverage
+
+- Extracted the pixel shader's executed-slot extent calculation into a
+  side-effect-free helper. It preserves guest slot indices while returning
+  only the prefix required by executable control-flow records.
+- Added regression coverage for unused trailing slots, a control stream with
+  no executable ranges, out-of-image ranges, and EXEC ranges exceeding the
+  supported six-slot limit.
+- The loader uses this helper before resizing its reusable instruction table.
+  This is source-level test coverage; compilation and execution remain pending.
