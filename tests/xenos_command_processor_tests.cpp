@@ -240,11 +240,12 @@ int main() {
               XenosCommandProcessor::cp_int_status_index, 0U,
               0U, 3U, 0xBBU),
           "guest partial-byte writes leave hardware-produced CP_INT_STATUS unchanged");
+    const std::array<std::uint8_t, 1> rb_ack_byte{0x80U};
     check(irq_register_gpu.raise_cp_interrupt(XenosCommandProcessor::cp_int_rb_bit) &&
           irq_register_gpu.write_mmio(
               XenosCommandProcessor::mmio_base +
                   static_cast<std::uint32_t>(XenosCommandProcessor::cp_int_ack_index) * 4U,
-              std::array<std::uint8_t, 1>{0x80U}) &&
+              rb_ack_byte) &&
           irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U,
           "CP_INT_ACK partial-byte write acknowledges the selected source");
 
