@@ -766,3 +766,23 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   the previous staging-buffer step; this section records the subsequent
   implementation. Compilation, test execution, CI, peak-RAM measurements and
   gameplay remain unverified.
+
+### Shared transaction for control-flow ALU execution
+
+- `execute_control_flow()` already snapshots the complete shader `State`
+  and `FlowState` so malformed translated flow can roll back all partial
+  register, export, scalar-PS, instruction-budget and control-stack changes.
+- Control-flow ALU steps now call the shared internal executor with its
+  per-instruction transaction disabled. The outer flow transaction remains the
+  single rollback boundary for the whole control-flow call; ordinary public
+  `execute()` calls still create their own state snapshot and retain their
+  all-or-nothing behavior.
+- The internal transaction stores its snapshot in an optional and only
+  constructs it when transactional execution is requested. The control-flow
+  ALU path therefore avoids copying the full shader state again for every
+  single ALU instruction.
+- Added a direct success regression alongside existing rollback-after-ALU,
+  resumable-budget-yield, and ordinary-execute rollback checks.
+- This removes redundant state copies in source; no profiler, benchmark,
+  allocation trace, build, test execution, CI result, peak-RAM measurement or
+  gameplay validation has yet established a measured runtime gain.
