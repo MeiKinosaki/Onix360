@@ -78,6 +78,8 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 
 **Base existente:** interpretador PowerPC, estado Xenon, exceções, barramento de memória, instruções vetoriais em subconjuntos e execução em lotes.
 
+**Auditoria de alocações (21/12/2026):** o caminho de uma instrução no interpretador (`execute`, `fetch_virtual_instruction` e entrega de exceções) usa estado fixo e um buffer local de 4 bytes; não há `std::vector` nem alocação dinâmica explícita nesse caminho. O laço limitado de execução já existe em `XenonCore::run`. Portanto, não foi introduzido um segundo executor em lote redundante nem declarada uma redução de alocações/pausas sem medição. O próximo passo correto é instrumentar `step()`, tradução de endereços e callbacks de memória para localizar custos reais antes de otimizar.
+
 **Próximas entregas:**
 1. Auditar a cobertura da ISA por família (integer, branch, load/store, SPR/MSR, floating-point, VMX).
 2. Criar testes de referência por instrução, incluindo flags CR/XER, overflow, carry, alinhamento e exceções.
