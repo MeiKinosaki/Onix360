@@ -112,6 +112,32 @@ int main() {
         4U,4U,8U,1U,read_dword,&memory),
         "accepts a DXT1 block ending exactly at the 32-bit address limit");
 
+    // DXT3 explicit alpha: pixel 0 is fully opaque, pixel 1 is 8/15 alpha.
+    put(memory,0x10B0U,{0x8F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    check(texture.configure_linear(Texture::Format::DXT3,0x10B0U,
+        4U,4U,16U,1U,read_dword,&memory),
+        "configures a linear DXT3 block-compressed texture");
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F),
+        "DXT3 decodes the colour block and opaque alpha nibble");
+    check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],8.0F/15.0F),
+        "DXT3 expands explicit four-bit alpha per texel");
+
+    // DXT5 alpha endpoints 255/0; selectors 0 and 1 address both endpoints.
+    put(memory,0x10C0U,{0xFF,0x00,0x01,0x00,0x00,0x00,0x00,0x00,
+                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    check(texture.configure_linear(Texture::Format::DXT5,0x10C0U,
+        4U,4U,16U,1U,read_dword,&memory),
+        "configures a linear DXT5 block-compressed texture");
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F),
+        "DXT5 decodes the first alpha endpoint");
+    check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],0.0F),
+        "DXT5 decodes the second alpha endpoint from three-bit indices");
+
     put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
     check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
         1U,1U,8U,1U,read_dword,&memory) &&
