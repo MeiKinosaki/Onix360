@@ -1599,6 +1599,13 @@ public:
         return write_register(static_cast<std::uint16_t>(index), value);
     }
 
+    // Command-processor interrupt register indices cross-checked against
+    // Xenia's Xenos register table. These are index declarations only;
+    // source bits and write/ack semantics are intentionally not guessed.
+    static constexpr std::uint16_t cp_int_cntl_index = 0x01F2U;
+    static constexpr std::uint16_t cp_int_status_index = 0x01F3U;
+    static constexpr std::uint16_t cp_int_ack_index = 0x01F4U;
+
     static constexpr std::uint16_t cp_rb_base_index = 0x01C0U;
     static constexpr std::uint16_t cp_rb_cntl_index = 0x01C1U;
     static constexpr std::uint16_t cp_rb_rptr_addr_index = 0x01C3U;
