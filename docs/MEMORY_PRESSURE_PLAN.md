@@ -610,3 +610,17 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   and no runtime speedup or memory reduction is claimed without measurement.
   Existing automatic native-VFETCH regression coverage remains in place;
   compilation, test execution and CI are unverified.
+
+### Bounded cache for prepared vertex lookups
+
+- Added a fixed 64-entry direct-mapped cache in the draw-local rasterization
+  path. Repeated or nearby primitive indices can reuse a prepared-vertex
+  pointer instead of repeating a binary search over the sorted unique list.
+- Cache collisions are verified against the full guest vertex index; misses
+  fall back to the existing binary search, preserving correctness for sparse
+  and arbitrary 32-bit indices. The cache is stack-resident and has fixed size,
+  so its memory use does not scale with guest index values or draw size.
+- This is a locality optimization, not a measured speedup. The existing
+  automatic native-VFETCH test covers the rasterization path, but does not
+  establish a hit-rate or performance gain. Compilation, execution and CI
+  remain unverified.
