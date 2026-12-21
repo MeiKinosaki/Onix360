@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -36,8 +37,18 @@ public:
         std::vector<std::uint8_t> page_permissions;
     };
 
+    // Reuse caller-owned snapshot capacity when capturing repeatedly (for
+    // example, rotating save-state slots) to avoid allocator churn.
+    void capture_snapshot(Snapshot& snapshot) const {
+        snapshot.bytes.assign(bytes_.begin(), bytes_.end());
+        snapshot.page_permissions.assign(page_permissions_.begin(),
+                                         page_permissions_.end());
+    }
+
     [[nodiscard]] Snapshot capture_snapshot() const {
-        return Snapshot{bytes_, page_permissions_};
+        Snapshot snapshot;
+        capture_snapshot(snapshot);
+        return snapshot;
     }
 
     // Restore only into a memory object with the same physical size and page
@@ -48,14 +59,15 @@ public:
             return false;
         for (const auto permissions : snapshot.page_permissions)
             if ((permissions & 0xF8U) != 0U) return false;
-        bytes_ = snapshot.bytes;
-        page_permissions_ = snapshot.page_permissions;
+        std::copy(snapshot.bytes.begin(), snapshot.bytes.end(), bytes_.begin());
+        std::copy(snapshot.page_permissions.begin(), snapshot.page_permissions.end(),
+                  page_permissions_.begin());
         return true;
     }
 
     explicit PhysicalMemory(std::size_t size_bytes)
         : bytes_(size_bytes, 0), page_permissions_(
-              (size_bytes + page_size - 1U) / page_size,
+              size_bytes / page_size + (size_bytes % page_size != 0U ? 1U : 0U),
               static_cast<std::uint8_t>(Access::Read) |
               static_cast<std::uint8_t>(Access::Write) |
               static_cast<std::uint8_t>(Access::Execute)) {}
@@ -92,8 +104,8 @@ public:
         Access access = Access::Read) const noexcept {
         const auto check = validate(address, output.size(), access);
         if (check != MemoryResult::Ok) return check;
-        for (std::size_t i = 0; i < output.size(); ++i)
-            output[i] = bytes_[static_cast<std::size_t>(address) + i];
+        std::copy_n(bytes_.begin() + static_cast<std::size_t>(address),
+                    output.size(), output.begin());
         return MemoryResult::Ok;
     }
 
@@ -101,8 +113,8 @@ public:
         std::uint64_t address, std::span<const std::uint8_t> input) noexcept {
         const auto check = validate(address, input.size(), Access::Write);
         if (check != MemoryResult::Ok) return check;
-        for (std::size_t i = 0; i < input.size(); ++i)
-            bytes_[static_cast<std::size_t>(address) + i] = input[i];
+        std::copy(input.begin(), input.end(),
+                  bytes_.begin() + static_cast<std::size_t>(address));
         return MemoryResult::Ok;
     }
 
