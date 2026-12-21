@@ -353,3 +353,24 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   supported six-slot limit.
 - The loader uses this helper before resizing its reusable instruction table.
   This is source-level test coverage; compilation and execution remain pending.
+
+
+### Reusable PM4 indirect-buffer staging
+
+- Replaced the per-recursion local indirect-stream vector with eight
+  command-processor-owned staging vectors, one for each supported nesting
+  depth. A parent stream therefore remains intact while a nested stream is
+  decoded and executed.
+- Each depth retains its capacity for subsequent submissions, avoiding a fresh
+  vector allocation on repeated indirect-buffer execution when the prior
+  capacity is sufficient.
+- All eight staging buffers are included in the command processor's
+  `reserved_bytes`/ `used_bytes` telemetry, so retained capacity is visible.
+- The existing aggregate indirect-stream limit (1,048,576 DWORDs per
+  submission) and nesting-depth limit remain in force. Retained capacities
+  across different recursion depths can persist between submissions and are
+  reported; this change does not claim a global process-RAM cap.
+- Regression coverage submits the same one-DWORD indirect stream twice and
+  checks that staging capacity is retained rather than growing on the second
+  submission. Tests have been added but not compiled or executed; CI remains
+  unverified.
