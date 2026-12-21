@@ -809,3 +809,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   copy from configured vertex constants/registers remains necessary to isolate
   per-vertex mutations. No benchmark, profiler, build, test execution, CI,
   memory measurement or gameplay validation has yet quantified the gain.
+
+### Validate vertex layout once per draw
+
+- The vertex layout is immutable during `render_last_draw()`. It is now
+  validated once before vertex preparation instead of repeating the full
+  element/stream/range validation for every unique vertex.
+- Added `fetch_validated()` and `transform_validated()` batch
+  entry points. The existing checked public APIs remain available and preserve
+  their original validation behavior; the command processor uses the batch
+  variants only after validating the layout at draw entry.
+- Added equivalence regressions comparing checked and validated fetch/transform
+  outputs for a bounded Float32x4 position stream.
+- This removes repeated layout-validation loops from the per-vertex hot path.
+  Guest memory reads, element decoding, shader execution, matrix transform,
+  clipping and rasterization are unchanged. No build, test execution, CI,
+  benchmark or gameplay validation has yet measured the performance effect.
