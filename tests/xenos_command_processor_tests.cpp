@@ -149,6 +149,25 @@ int main() {
           checked_transform.w==validated_transform.w,
           "validated vertex transform matches the checked public transform path");
 
+    auto screen_layout=validated_layout;
+    screen_layout.viewport_x=13;
+    screen_layout.viewport_y=29;
+    screen_layout.viewport_width=640U;
+    screen_layout.viewport_height=480U;
+    screen_layout.depth_min=0.125F;
+    screen_layout.depth_max=0.875F;
+    XenosVertexPipeline::ScreenTransform prepared_screen_transform{};
+    const ClipVertex screen_clip{0.3125F,-0.4375F,0.625F,1.25F};
+    std::array<float,3> checked_screen{},prepared_screen{};
+    check(XenosVertexPipeline::make_screen_transform(
+              screen_layout,prepared_screen_transform)&&
+          XenosVertexPipeline::to_screen(
+              screen_layout,screen_clip,checked_screen)&&
+          XenosVertexPipeline::to_screen(
+              prepared_screen_transform,screen_clip,prepared_screen)&&
+          checked_screen==prepared_screen,
+          "precomputed viewport transform preserves screen coordinates exactly");
+
     const std::array<ClipVertex,3> inside_triangle{{
         ClipVertex{-0.5F,-0.5F,0.25F,1.0F},
         ClipVertex{ 0.5F,-0.5F,0.25F,1.0F},
