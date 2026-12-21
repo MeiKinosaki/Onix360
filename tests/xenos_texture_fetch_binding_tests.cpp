@@ -245,10 +245,10 @@ int main() {
     memory.words[1] = 0xFFFFFFFFU;
     memory.words[2] = 0x00F8E007U;
     memory.words[3] = 0x00000000U;
-    memory.words[32] = 0xFFFFFFFFU;
-    memory.words[33] = 0xFFFFFFFFU;
-    memory.words[34] = 0x00F8E007U;
-    memory.words[35] = 0x00000000U;
+    memory.words[16] = 0xFFFFFFFFU;
+    memory.words[17] = 0xFFFFFFFFU;
+    memory.words[18] = 0x00F8E007U;
+    memory.words[19] = 0x00000000U;
     if (!gpu.write_register(base, 2U | (4U << 22U) | (1U << 31U)) ||
         !gpu.write_register(base+1U, 19U | (1U << 12U)) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
