@@ -104,6 +104,23 @@ usage or fewer runtime stalls.
   is single-owner; concurrent calls on the same processor are not made safe by
   this change.
 
+
+
+### Owned XEX buffer transfer
+
+- The in-memory XEX parser now accepts its input vector by value and moves it
+  into the parsed image. Callers that own a staging vector can pass
+  `std::move(buffer)`; callers with an lvalue retain the previous copy-in
+  behavior.
+- `GameSession::start_xex_bytes` takes ownership by value. ISO and SVOD/GOD
+  launch paths transfer their extracted `default.xex` buffers into the session
+  instead of retaining one full staging copy while the loader creates another.
+- This removes one full-size host-memory copy on those paths. It does not
+  reduce the 512 MiB guest RAM reservation, decompression working sets, or
+  prove a measured reduction in peak RSS.
+- A loader regression test covers ownership transfer and failure atomicity.
+  Build and test execution remain pending CI evidence.
+
 ## Status and remaining validation
 
 Code and unit-test changes are committed, but the test suite has not been run
