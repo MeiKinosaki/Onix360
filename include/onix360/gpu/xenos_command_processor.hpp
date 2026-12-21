@@ -2440,8 +2440,18 @@ private:
             if (stream.capacity() < count) stream.reserve(count);
             if (retained_indirect_buffer_dwords() >
                 maximum_retained_indirect_buffer_dwords) {
-                std::vector<std::uint32_t>{}.swap(stream);
-                return false;
+                // reserve() may over-allocate beyond the requested count.
+                // Reclaim inactive deeper levels before rejecting this level.
+                for (std::size_t level = depth + 1U;
+                     level < indirect_buffer_scratch_.size(); ++level) {
+                    std::vector<std::uint32_t>{}.swap(
+                        indirect_buffer_scratch_[level]);
+                }
+                if (retained_indirect_buffer_dwords() >
+                    maximum_retained_indirect_buffer_dwords) {
+                    std::vector<std::uint32_t>{}.swap(stream);
+                    return false;
+                }
             }
             stream.resize(count);
         } catch (...) {
