@@ -8,6 +8,7 @@
 #include <bit>
 #include <utility>
 #include <limits>
+#include <type_traits>
 #include "onix360/gpu/xenos_framebuffer.hpp"
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
 #include "onix360/gpu/xenos_microcode.hpp"
