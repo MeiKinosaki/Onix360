@@ -2447,9 +2447,38 @@ public:
         }
     }
 
+    // Assert one or more documented CP interrupt sources. The register
+    // layout and ACK behavior follow the public Yamato register definitions;
+    // exact Xenos source-generation conditions remain the caller's responsibility.
+    [[nodiscard]] bool raise_cp_interrupt(std::uint32_t sources) noexcept {
+        sources &= cp_int_defined_bits;
+        if (sources == 0U) return false;
+        registers_[cp_int_status_index] |= sources;
+        if ((registers_[cp_int_status_index] & registers_[cp_int_cntl_index] &
+             cp_int_defined_bits) != 0U)
+            (void)request_interrupt();
+        return true;
+    }
+
     [[nodiscard]] bool write_register(std::uint16_t index,
                                       std::uint32_t value) noexcept {
         if (index >= registers_.size()) return false;
+        if (index == cp_int_cntl_index) {
+            registers_[index] = value & cp_int_defined_bits;
+            if ((registers_[cp_int_status_index] & registers_[index]) != 0U)
+                (void)request_interrupt();
+            return true;
+        }
+        if (index == cp_int_status_index) {
+            // CP_INT_STATUS is hardware-produced; guest writes do not alter it.
+            return true;
+        }
+        if (index == cp_int_ack_index) {
+            registers_[cp_int_status_index] &= ~(value & cp_int_defined_bits);
+            if ((registers_[cp_int_status_index] & registers_[cp_int_cntl_index]) == 0U)
+                (void)acknowledge_interrupt();
+            return true;
+        }
         registers_[index] = value;
         // Keep the live vertex constant bank coherent with PM4 register writes.
         // Xenos ALU constants occupy four consecutive DWORD registers per
