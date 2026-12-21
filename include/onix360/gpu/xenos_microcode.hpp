@@ -168,6 +168,86 @@ public:
         output=std::move(decoded);return true;
     }
 
+    // Reuse caller-owned storage while decoding control-flow records.
+    // On failure the scratch vector may contain a partial decode; callers must
+    // clear/reuse it only as temporary storage. The compatibility wrapper
+    // below preserves its output on failure.
+    [[nodiscard]] static bool decode_control_flow_stream_reusing(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosNativeControlFlow>& output) {
+        output.clear();
+        if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>32768U)
+            return false;
+        output.reserve((dwords.size()/3U)*2U);
+        for(std::size_t i=0;i<dwords.size();i+=3U){
+            const std::array<std::array<std::uint32_t,2>,2> pair{{
+                {{dwords[i],dwords[i+1U]&0xFFFFU}},
+                {{(dwords[i+1U]>>16U)|(dwords[i+2U]<<16U),dwords[i+2U]>>16U}}
+            }};
+            for(const auto& words:pair){
+                const auto opcode=static_cast<std::uint8_t>((words[1]>>12U)&0xFU);
+                if(opcode>static_cast<std::uint8_t>(XenosControlFlowOpcode::Alloc))
+                    return false;
+                XenosNativeControlFlow d{};
+                d.opcode=static_cast<XenosControlFlowOpcode>(opcode);
+                d.addressing_mode=static_cast<std::uint8_t>((words[1]>>11U)&1U);
+                switch(d.opcode){
+                case XenosControlFlowOpcode::Exec:
+                case XenosControlFlowOpcode::ExecEnd:
+                case XenosControlFlowOpcode::CondExec:
+                case XenosControlFlowOpcode::CondExecEnd:
+                case XenosControlFlowOpcode::CondExecPred:
+                case XenosControlFlowOpcode::CondExecPredEnd:
+                    d.address=words[0]&0xFFFU;
+                    d.count=(words[0]>>12U)&7U;
+                    d.yield=((words[0]>>15U)&1U)!=0U;
+                    d.sequence=(words[0]>>16U)&0xFFFU;
+                    d.loop_id=((words[0]>>28U)&0xFU)|((words[1]&3U)<<4U);
+                    d.bool_address=(words[1]>>2U)&0xFFU;
+                    d.predicate_clean=((words[1]>>10U)&1U)!=0U;
+                    d.condition=((words[1]>>11U)&1U)!=0U;
+                    break;
+                case XenosControlFlowOpcode::LoopStart:
+                    d.address=words[0]&0x1FFFU;
+                    d.repeat=((words[0]>>13U)&1U)!=0U;
+                    d.loop_id=(words[0]>>16U)&0x1FU;break;
+                case XenosControlFlowOpcode::LoopEnd:
+                    d.address=words[0]&0x1FFFU;
+                    d.loop_id=(words[0]>>16U)&0x1FU;
+                    d.condition=((words[1]>>10U)&1U)!=0U;break;
+                case XenosControlFlowOpcode::CondCall:
+                    d.address=words[0]&0x1FFFU;
+                    d.unconditional=((words[0]>>13U)&1U)!=0U;
+                    d.predicated=((words[0]>>14U)&1U)!=0U;
+                    d.bool_address=(words[1]>>2U)&0xFFU;
+                    d.condition=((words[1]>>10U)&1U);break;
+                case XenosControlFlowOpcode::CondJump:
+                    d.address=words[0]&0x1FFFU;
+                    d.unconditional=((words[0]>>13U)&1U)!=0U;
+                    d.predicated=((words[0]>>14U)&1U)!=0U;
+                    d.direction=((words[1]>>10U)&1U)!=0U;
+                    d.bool_address=(words[1]>>2U)&0xFFU;
+                    d.condition=((words[1]>>10U)&1U);break;
+                case XenosControlFlowOpcode::Alloc:
+                    d.alloc_size=static_cast<std::uint8_t>(words[0]&7U);
+                    d.alloc_type=static_cast<std::uint8_t>((words[1]>>8U)&3U);break;
+                default:break;
+                }
+                output.push_back(d);
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_control_flow_stream(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosNativeControlFlow>& output) {
+        std::vector<XenosNativeControlFlow> decoded;
+        if(!decode_control_flow_stream_reusing(dwords,decoded))return false;
+        output=std::move(decoded);
+        return true;
+    }
+
     // Translate the native control-flow records only when their execution
     // order is unambiguous in the currently supported straight-line subset.
     // EXEC/EXEC_END address the decoded vector-ALU slot stream. Conditional
