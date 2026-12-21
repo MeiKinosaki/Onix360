@@ -600,6 +600,7 @@ int main() {
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_load_alu_constant_opcode << 8U),
         0x1000U, 0U, 4U};
+    const auto constant_dma_before = processor.memory_usage();
     check(processor.execute_stream(load_alu_constants) &&
           constant_dma_memory.reads == 4U &&
           processor.register_value(0x4000U) == 0x3F800000U &&
@@ -607,6 +608,16 @@ int main() {
           processor.register_value(0x4002U) == 0x40400000U &&
           processor.register_value(0x4003U) == 0x40800000U,
           "PM4_LOAD_ALU_CONSTANT DMA copies guest float4 into Xenos ALU bank");
+    const auto constant_dma_after_first = processor.memory_usage();
+    check(constant_dma_after_first.reserved_bytes >=
+              constant_dma_before.reserved_bytes + 4U * sizeof(std::uint32_t),
+          "accounts for reusable ALU constant DMA staging capacity");
+    check(processor.execute_stream(load_alu_constants),
+          "repeats PM4_LOAD_ALU_CONSTANT using retained staging storage");
+    const auto constant_dma_after_second = processor.memory_usage();
+    check(constant_dma_after_second.reserved_bytes ==
+              constant_dma_after_first.reserved_bytes,
+          "reuses ALU constant DMA capacity without another allocation");
     constant_dma_memory.reads = 0U;
     const std::array<std::uint32_t, 4> failed_load_alu_constants{
         load_alu_constants[0], 0x100CU, 0U, 2U};
