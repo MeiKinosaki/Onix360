@@ -810,6 +810,7 @@ int main() {
         return true;
     };
     const auto ring_write = [](std::uint64_t, std::uint32_t) { return true; };
+    const auto ring_usage_before_staging = ring_gpu.memory_usage();
     bool fail_ring_payload_once = true;
     const auto flaky_ring_read = [&](std::uint64_t address, std::uint32_t& value) {
         if (fail_ring_payload_once && address == ring_base + 4U) {
@@ -829,6 +830,11 @@ int main() {
           ring_gpu.ring_buffer_read_pointer() == 3U,
           "ring packet succeeds after transient guest-memory read failure");
     const auto first_ring_success_usage = ring_gpu.memory_usage();
+    check(first_ring_success_usage.used_bytes ==
+              ring_usage_before_staging.used_bytes &&
+          first_ring_success_usage.reserved_bytes >=
+              ring_usage_before_staging.reserved_bytes,
+          "successful ring dispatch clears logical staging while retaining capacity");
     check(ring_gpu.write_register(XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
           ring_gpu.write_register(XenosCommandProcessor::cp_rb_wptr_index, 3U) &&
           ring_gpu.process_ring_buffer(ring_read, ring_write),
