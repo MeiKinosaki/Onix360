@@ -162,6 +162,31 @@ int main() {
         0x1000U,36U,4U,31U,read_dword,&memory),
         "compressed tiled layout rejects non-32-block-aligned pitch");
 
+    // DXT3 and DXT5 use the same tiled block address, with 16-byte blocks.
+    put(memory,0x1000U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    put(memory,0x1080U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+                        0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
+    check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT3,
+        0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F) &&
+        texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],1.0F),
+        "DXT3 sampling follows native Xenos tiled block addresses");
+
+    put(memory,0x1000U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    put(memory,0x1080U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+                        0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
+    check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT5,
+        0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[3],1.0F) &&
+        texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[1],1.0F) && near(color[3],1.0F),
+        "DXT5 sampling follows native Xenos tiled block addresses");
+
     put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
     check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
         1U,1U,8U,1U,read_dword,&memory) &&
