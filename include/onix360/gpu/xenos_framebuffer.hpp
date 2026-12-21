@@ -209,7 +209,6 @@ public:
             if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
             const auto offset=static_cast<std::size_t>(y)*width_+
                               static_cast<std::size_t>(x);
-            if(depth>=depth_buffer_[offset])continue;
             const float reciprocal_w=w0*iw0+w1*iw1+w2*iw2;
             if(!std::isfinite(reciprocal_w)||reciprocal_w<=1.0e-20F)continue;
             const auto channel=[&](std::size_t k) noexcept {
@@ -235,6 +234,7 @@ public:
                 if(!fragment_ok)continue;
                 if(!std::isfinite(output_depth)||output_depth<0.0F||
                    output_depth>1.0F)return false;
+                if(output_depth>=depth_buffer_[offset])continue;
                 for(std::size_t k=0;k<4U;++k){
                     if(!std::isfinite(shaded[k]))return false;
                     shaded[k]=std::clamp(shaded[k],0.0F,1.0F);
@@ -259,6 +259,7 @@ public:
                 depth_buffer_[offset]=output_depth;
                 continue;
             }
+            if(depth>=depth_buffer_[offset])continue;
             const std::uint32_t src_alpha=channel(3);
             const std::uint32_t src_red=channel(0);
             const std::uint32_t src_green=channel(1);
@@ -303,7 +304,6 @@ public:
         const auto x=static_cast<std::uint32_t>(p[0]);
         const auto y=static_cast<std::uint32_t>(p[1]);
         const auto offset=static_cast<std::size_t>(y)*width_+x;
-        if (p[2] >= depth_buffer_[offset]) return true;
         std::array<float,4> shaded=color;
         float output_depth=p[2];
         if(fragment!=nullptr||fragment_depth!=nullptr){
@@ -316,11 +316,13 @@ public:
             if(!fragment_ok)return true;
             if(!std::isfinite(output_depth)||output_depth<0.0F||
                output_depth>1.0F)return false;
+            if(output_depth>=depth_buffer_[offset])return true;
             for(float& component:shaded){
                 if(!std::isfinite(component))return false;
                 component=std::clamp(component,0.0F,1.0F);
             }
         }else{
+            if(p[2]>=depth_buffer_[offset])return true;
             // Preserve the legacy unshaded point behavior: non-finite vertex
             // channels are sanitized to zero before framebuffer conversion.
             for(float& component:shaded){
