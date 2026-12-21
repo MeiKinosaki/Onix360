@@ -43,7 +43,9 @@ public:
     };
 
     explicit KernelThreadScheduler(std::size_t capacity = 256) noexcept
-        : capacity_(capacity) {}
+        : capacity_((std::min)(capacity, maximum_capacity)) {}
+
+    [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         Snapshot snapshot;
