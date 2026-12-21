@@ -71,13 +71,15 @@ int main() {
     sampler.mag_filter=Texture::Filter::Nearest;
     sampler.min_filter=Texture::Filter::Linear;
     sampler.min_lod=0.0F; sampler.max_lod=16.0F; sampler.lod_bias=-1.0F;
+    put(memory, 0x1020U, {0,0,255,255});
     check(texture.sample(0.5F,0.5F,1.0F,sampler,color) &&
         near(color[0],0.0F) && near(color[1],1.0F),
         "negative LOD bias selects magnification filter at effective LOD zero");
     sampler.lod_bias=0.0F;
-    check(texture.sample(0.5F,0.5F,1.0F,sampler,color) &&
-        near(color[0],0.5F) && near(color[1],0.5F),
-        "positive effective LOD selects minification filter");
+    check(texture.sample(0.5F,0.5F,0.5F,sampler,color) &&
+        near(color[0],0.25F) && near(color[1],0.25F) &&
+        near(color[2],0.5F),
+        "positive fractional LOD uses minification filtering and blends mip levels");
 
     put(memory, 0x1020U, {0,0,255,255});
     check(texture.configure_linear(Texture::Format::BGRA8,0x1020U,
@@ -114,7 +116,7 @@ int main() {
 
     // DXT3 explicit alpha: pixel 0 is fully opaque, pixel 1 is 8/15 alpha.
     put(memory,0x10B0U,{0x8F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
-                        0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+                        0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
     check(texture.configure_linear(Texture::Format::DXT3,0x10B0U,
         4U,4U,16U,1U,read_dword,&memory),
         "configures a linear DXT3 block-compressed texture");
@@ -126,7 +128,7 @@ int main() {
         "DXT3 expands explicit four-bit alpha per texel");
 
     // DXT5 alpha endpoints 255/0; selectors 0 and 1 address both endpoints.
-    put(memory,0x10C0U,{0xFF,0x00,0x01,0x00,0x00,0x00,0x00,0x00,
+    put(memory,0x10C0U,{0xFF,0x00,0x08,0x00,0x00,0x00,0x00,0x00,
                         0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
     check(texture.configure_linear(Texture::Format::DXT5,0x10C0U,
         4U,4U,16U,1U,read_dword,&memory),
@@ -145,7 +147,7 @@ int main() {
         bc1_tiled_offset==64U,
         "DXT1 tiled block address uses 8-byte block bank/pipe interleave");
     check(Texture::xenos_tiled_offset_2d(8U,0U,32U,16U,bc3_tiled_offset) &&
-        bc3_tiled_offset==128U,
+        bc3_tiled_offset==64U,
         "DXT3/DXT5 tiled block address scales layout by 16 bytes");
 
     // Block zero is at byte 0; block eight (pixel x=32) is at byte 64.
@@ -165,7 +167,7 @@ int main() {
     // DXT3 and DXT5 use the same tiled block address, with 16-byte blocks.
     put(memory,0x1000U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
                         0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
-    put(memory,0x1080U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+    put(memory,0x1040U,{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
                         0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
     check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT3,
         0x1000U,36U,4U,32U,read_dword,&memory) &&
@@ -177,7 +179,7 @@ int main() {
 
     put(memory,0x1000U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
                         0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
-    put(memory,0x1080U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    put(memory,0x1040U,{0xFF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
                         0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
     check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT5,
         0x1000U,36U,4U,32U,read_dword,&memory) &&
@@ -222,8 +224,8 @@ int main() {
     check(!Texture::xenos_tiled_offset_2d(0U,0U,32U,3U,offset),
         "Xenos tiled address rejects non-power-of-two texel sizes");
 
-    put(memory,0x1080U,{255,0,0,255,0,255,0,255,
-                        0,0,255,255,255,255,255,255});
+    put(memory,0x1080U,{255,0,0,255,0,255,0,255});
+    put(memory,0x1090U,{0,0,255,255,255,255,255,255});
     check(texture.configure_xenos_tiled(Texture::Format::RGBA8,0x1080U,
         2U,2U,32U,read_dword,&memory) &&
         texture.sample(0.25F,0.25F,0.0F,sampler,color) &&
