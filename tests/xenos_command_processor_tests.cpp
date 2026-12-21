@@ -109,6 +109,31 @@ int main() {
     check(second_texture_memory_usage.configured_texture_count == 1U &&
           second_texture_memory_usage.guest_texture_bytes == 4U,
           "unconfigured texture slots do not inflate texture footprint accounting");
+    XenosCommandProcessor indirect_memory_processor;
+    const auto read_indirect_stream = [](void*, std::uint32_t address,
+                                         std::uint32_t& value) noexcept {
+        if (address != 0x2000U) return false;
+        value = 0x80000000U;
+        return true;
+    };
+    indirect_memory_processor.set_physical_read(read_indirect_stream, nullptr);
+    const std::array<std::uint32_t, 3> indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x2000U, 1U};
+    const auto indirect_before = indirect_memory_processor.memory_usage();
+    check(indirect_memory_processor.execute_stream(indirect_submission),
+          "executes a one-DWORD indirect command stream");
+    const auto indirect_after_first = indirect_memory_processor.memory_usage();
+    check(indirect_after_first.reserved_bytes >=
+              indirect_before.reserved_bytes + sizeof(std::uint32_t),
+          "accounts for retained indirect-buffer staging capacity");
+    check(indirect_memory_processor.execute_stream(indirect_submission),
+          "executes the same indirect command stream again");
+    const auto indirect_after_second = indirect_memory_processor.memory_usage();
+    check(indirect_after_second.reserved_bytes ==
+              indirect_after_first.reserved_bytes,
+          "reuses indirect-buffer staging capacity on subsequent submissions");
     struct ConstantDmaMemory {
         std::array<std::uint32_t, 4> words{
             0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
