@@ -186,6 +186,24 @@ public:
         fragment_program_enabled_=false;
         return true;
     }
+
+    // Install completed loader-owned buffers by swapping storage. The
+    // previous active program becomes reusable scratch, avoiding a second
+    // full copy and preserving the active program until translation succeeds.
+    [[nodiscard]] bool install_fragment_control_flow_program_reusing(
+        std::vector<XenosShaderProgram::FlowInstruction>& flow,
+        std::vector<XenosShaderProgram::Instruction>& alu,
+        const XenosShaderProgram::State& initial_state) noexcept {
+        if(flow.empty()||flow.size()>32768U||alu.empty()||alu.size()>65536U)
+            return false;
+        fragment_flow_program_.swap(flow);
+        fragment_alu_program_.swap(alu);
+        fragment_state_=initial_state;
+        fragment_control_flow_enabled_=true;
+        fragment_program_.clear();
+        fragment_program_enabled_=false;
+        return true;
+    }
     void clear_fragment_program() noexcept {
         fragment_program_.clear();
         fragment_flow_program_.clear();
@@ -296,7 +314,7 @@ public:
                 shader_state.samplers[slot]=fragment_state_.samplers[slot];
             }
         }
-        return set_fragment_control_flow_program(flow,instructions,shader_state);
+        return install_fragment_control_flow_program_reusing(flow,instructions,shader_state);
     }
     // Installs a translated software-IR vertex program. Register mapping
     // is explicit: guest attributes are loaded into the selected input
