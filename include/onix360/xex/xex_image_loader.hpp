@@ -446,7 +446,7 @@ public:
             // Commit physical image bytes and permissions only after
             // import resolution. The destination range was preflighted by
             // XexPeMapper before any guest-visible mutation.
-            const auto source_bytes = load_memory.raw_bytes();
+            const auto source_bytes = std::as_const(load_memory).raw_bytes();
             if (physical_base > source_bytes.size() ||
                 mapped.image_size > source_bytes.size() -
                     static_cast<std::size_t>(physical_base))
