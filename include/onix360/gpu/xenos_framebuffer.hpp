@@ -238,19 +238,32 @@ public:
         const float edge0_dy=(*v2)[1]-(*v1)[1];
         const float edge1_dx=(*v0)[0]-(*v2)[0];
         const float edge1_dy=(*v0)[1]-(*v2)[1];
+        const float edge2_dx=(*v1)[0]-(*v0)[0];
+        const float edge2_dy=(*v1)[1]-(*v0)[1];
+        const auto is_top_left=[](float ax,float ay,float bx,float by) noexcept {
+            const float dx=bx-ax,dy=by-ay;
+            return dy<0.0F||(dy==0.0F&&dx>0.0F);
+        };
+        const bool edge0_top_left=is_top_left((*v1)[0],(*v1)[1],(*v2)[0],(*v2)[1]);
+        const bool edge1_top_left=is_top_left((*v2)[0],(*v2)[1],(*v0)[0],(*v0)[1]);
+        const bool edge2_top_left=is_top_left((*v0)[0],(*v0)[1],(*v1)[0],(*v1)[1]);
         for(int y=min_y;y<=max_y;++y){
             const float py=static_cast<float>(y)+0.5F;
             const float edge0_row_y=py-(*v1)[1];
             const float edge1_row_y=py-(*v2)[1];
+            const float edge2_row_y=py-(*v0)[1];
             const std::size_t row_offset=static_cast<std::size_t>(y)*width_;
             for(int x=min_x;x<=max_x;++x){
             const float px=static_cast<float>(x)+0.5F;
-            const float w0=(edge0_dx*edge0_row_y-
-                edge0_dy*(px-(*v1)[0]))*inv_area;
-            const float w1=(edge1_dx*edge1_row_y-
-                edge1_dy*(px-(*v2)[0]))*inv_area;
-            const float w2=1.0F-w0-w1;
-            if(w0<0.0F||w1<0.0F||w2<0.0F)continue;
+            const float e0=edge0_dx*edge0_row_y-edge0_dy*(px-(*v1)[0]);
+            const float e1=edge1_dx*edge1_row_y-edge1_dy*(px-(*v2)[0]);
+            const float e2=edge2_dx*edge2_row_y-edge2_dy*(px-(*v0)[0]);
+            if((e0<0.0F||(e0==0.0F&&!edge0_top_left))||
+               (e1<0.0F||(e1==0.0F&&!edge1_top_left))||
+               (e2<0.0F||(e2==0.0F&&!edge2_top_left)))continue;
+            const float w0=e0*inv_area;
+            const float w1=e1*inv_area;
+            const float w2=e2*inv_area;
             const float depth=w0*(*v0)[2]+w1*(*v1)[2]+w2*(*v2)[2];
             if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
             const auto offset=row_offset+static_cast<std::size_t>(x);
