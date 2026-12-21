@@ -8,6 +8,11 @@ on:
         required: true
         default: "v0.1b"
         type: string
+      source_ref:
+        description: "Branch ou commit de origem da compilação"
+        required: true
+        default: "main"
+        type: string
   push:
     tags:
       - "v*"
@@ -16,13 +21,21 @@ permissions:
   contents: write
 
 jobs:
-  build-and-publish:
-    runs-on: windows-latest
+  build-portables:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows-x64
+          - os: ubuntu-latest
+            platform: Linux-x64
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.ref }}
 
       - name: Set up Go for independent LZX reference encoder
         uses: actions/setup-go@v5
@@ -47,6 +60,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Package portable Windows ZIP
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/Onix360/Onix360-data/roms, dist/Onix360/Onix360-data/covers, dist/Onix360/Onix360-data/saves, dist/Onix360/Onix360-data/configs | Out-Null
@@ -56,11 +70,41 @@ jobs:
           Copy-Item README.md dist/Onix360/README.txt
           Compress-Archive -Path dist/Onix360 -DestinationPath dist/Onix360-Windows-x64-Portable.zip -Force
 
+      - name: Package portable Linux ZIP
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/Onix360/Onix360-data/{roms,covers,saves,configs}
+          install -m 0755 build/Onix360 dist/Onix360/Onix360
+          install -m 0755 build/Onix360-Test dist/Onix360/Onix360-Test
+          install -m 0755 build/Onix360-XEX-Probe dist/Onix360/Onix360-XEX-Probe
+          install -m 0644 README.md dist/Onix360/README.txt
+          cd dist && zip -r Onix360-Linux-x64-Portable.zip Onix360
+
+      - name: Upload portable build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onix360-${{ matrix.platform }}-Portable
+          path: dist/Onix360-${{ matrix.platform }}-Portable.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build-portables
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download both portable packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Onix360-*-Portable
+          path: release-assets
+          merge-multiple: true
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          target_commitish: main
+          target_commitish: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || 'main' }}
           name: Onix360 ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: true
-          files: dist/Onix360-Windows-x64-Portable.zip
+          files: |
+            release-assets/Onix360-Windows-x64-Portable.zip
+            release-assets/Onix360-Linux-x64-Portable.zip
