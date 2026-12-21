@@ -472,3 +472,21 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   vector-backed logical-byte accounting to its pre-staging baseline while
   keeping reserved capacity. Build, test execution, CI and runtime allocation
   measurements remain unverified.
+
+
+### Single-decode PM4 ring dispatch
+
+- The ring-buffer consumer already decodes each staged packet to identify
+  WAIT_REG_MEM and indirect-buffer commands. For ordinary packets it now passes
+  that existing Pm4PacketView directly to the memory-aware packet dispatcher,
+  instead of calling the stream executor and decoding the same packet again.
+- DRAW_INDX and shader-load packets still use the same memory-aware handlers;
+  ordinary packet validation and command semantics remain in
+  execute_packet_with_memory/execute_packet. WAIT and indirect-buffer special
+  handling is unchanged.
+- This removes a redundant packet-header/payload decode pass per ordinary ring
+  packet. It does not remove the ring staging copy required for guest-memory
+  callbacks and wraparound handling, and no runtime speedup is claimed.
+- Source inspection confirms Pm4PacketView payload is a span into the staging
+  vector, so dispatch completes before ring_scratch_ is cleared. Build, tests,
+  CI and performance measurements remain unverified.
