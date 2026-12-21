@@ -144,12 +144,15 @@ int main() {
           "writes NOP batch to executable guest memory");
     XenonThreadState batch_state{};
     batch_state.reset(0x80000000U);
-    const auto zero_batch=execute_instruction_budget(batch_state,irq_callbacks,0U);
+    onix360::cpu::AddressSpaceMemoryBus batch_bus{
+        &irq_space,&irq_physical,&batch_state};
+    const auto batch_callbacks=batch_bus.callbacks();
+    const auto zero_batch=execute_instruction_budget(batch_state,batch_callbacks,0U);
     check(zero_batch.instructions_executed==0U &&
               zero_batch.budget_exhausted && batch_state.pc==0x80000000U,
           "zero-sized instruction batch performs no guest execution");
     const auto completed_batch=execute_instruction_budget(
-        batch_state,irq_callbacks,3U);
+        batch_state,batch_callbacks,3U);
     check(completed_batch.instructions_executed==3U &&
               completed_batch.budget_exhausted &&
               completed_batch.stop_reason==StepResult::Executed &&
@@ -158,7 +161,7 @@ int main() {
     batch_state.msr=0x8000U;
     batch_state.request_external_interrupt();
     const auto interrupted_batch=execute_instruction_budget(
-        batch_state,irq_callbacks,10U);
+        batch_state,batch_callbacks,10U);
     check(interrupted_batch.instructions_executed==0U &&
               !interrupted_batch.budget_exhausted &&
               interrupted_batch.stop_reason==StepResult::InterruptDelivered &&
