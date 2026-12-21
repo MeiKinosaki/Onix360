@@ -48,6 +48,8 @@ int main() {
     check(texture.configure_linear(Texture::Format::RGBA8, 0x1000U,
         2U, 1U, 8U, 1U, read_dword, &memory),
         "configures a bounded linear RGBA8 texture");
+    check(texture.guest_storage_bytes() == 8U,
+        "reports linear RGBA8 guest footprint from its pitched row");
     Texture::Sampler sampler;
     sampler.min_filter = sampler.mag_filter = Texture::Filter::Nearest;
     std::array<float,4> color{};
@@ -82,6 +84,8 @@ int main() {
     }};
     check(texture.configure(Texture::Format::RGBA8,biased_lod_levels,
         read_dword,&memory), "configures explicit mip levels for biased LOD");
+    check(texture.guest_storage_bytes() == 12U,
+        "sums explicit mip-level guest footprints without adding host allocations");
     sampler.mag_filter=Texture::Filter::Nearest;
     sampler.min_filter=Texture::Filter::Linear;
     sampler.min_lod=0.0F; sampler.max_lod=16.0F; sampler.lod_bias=-1.0F;
@@ -172,6 +176,7 @@ int main() {
     put(memory,0x1040U,{0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
     check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT1,
         0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.guest_storage_bytes() == 8192U &&
         texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
         near(color[0],1.0F) && near(color[1],0.0F) &&
         texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
@@ -245,6 +250,7 @@ int main() {
     put(memory,0x1090U,{0,0,255,255,255,255,255,255});
     check(texture.configure_xenos_tiled(Texture::Format::RGBA8,0x1080U,
         2U,2U,32U,read_dword,&memory) &&
+        texture.guest_storage_bytes() == 4096U &&
         texture.sample(0.25F,0.25F,0.0F,sampler,color) &&
         near(color[0],1.0F)&&near(color[1],0.0F)&&
         texture.sample(0.75F,0.25F,0.0F,sampler,color)&&
