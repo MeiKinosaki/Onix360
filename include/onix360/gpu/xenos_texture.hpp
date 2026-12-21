@@ -15,7 +15,7 @@ namespace onix360::gpu {
 // and format-register decoding are intentionally not guessed here.
 class XenosTexture {
 public:
-    enum class Format : std::uint8_t { RGBA8, BGRA8, R8, RG8, RGBA16F };
+    enum class Format : std::uint8_t { RGBA8, BGRA8, R8, RG8, RGBA16F, DXT1 };
     enum class Filter : std::uint8_t { Nearest, Linear };
     enum class Address : std::uint8_t { Clamp, Repeat, Mirror };
     using ReadDword = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
@@ -31,11 +31,11 @@ public:
     [[nodiscard]] bool configure(Format format, std::span<const Level> levels,
                                  ReadDword reader, void* context) noexcept {
         if (reader == nullptr || levels.empty() || levels.size() > 16U) return false;
-        const auto bytes=bytes_per_pixel(format);
+        const auto bytes=storage_bytes_per_element(format);
         if(bytes==0U)return false;
         for(const auto& level:levels){
             if(level.width==0U||level.height==0U||level.width>8192U||
-               level.height>8192U||level.pitch<level.width*bytes||
+               level.height>8192U||level.pitch<minimum_row_pitch(format,level.width)||
                static_cast<std::uint64_t>(level.address)+
                  static_cast<std::uint64_t>(level.pitch)*level.height>0x100000000ULL)
                 return false;
@@ -60,17 +60,17 @@ public:
         std::array<Level,16> levels{};
         std::uint64_t address=base_address;
         std::uint32_t w=width,h=height,p=pitch;
-        const auto bpp=bytes_per_pixel(format);
+        const auto bpp=storage_bytes_per_element(format);
         if(bpp==0U)return false;
         for(std::uint32_t i=0;i<mip_count;++i){
-            if(w==0U||h==0U||p<static_cast<std::uint64_t>(w)*bpp||
+            if(w==0U||h==0U||p<minimum_row_pitch(format,w)||
                address>UINT32_MAX||
                address+static_cast<std::uint64_t>(p)*h>0x100000000ULL)
                 return false;
             levels[i]=Level{static_cast<std::uint32_t>(address),w,h,p};
-            address+=static_cast<std::uint64_t>(p)*h;
+            address+=static_cast<std::uint64_t>(p)*storage_rows(format,h);
             w=(std::max)(1U,w/2U);h=(std::max)(1U,h/2U);
-            p=(std::max)(bpp,w*bpp);
+            p=minimum_row_pitch(format,w);
         }
         return configure(format,std::span<const Level>(levels.data(),mip_count),
                          reader,context);
@@ -190,14 +190,24 @@ public:
     [[nodiscard]] static constexpr std::uint32_t bytes_per_pixel(Format f) noexcept {
         switch(f){case Format::RGBA8:case Format::BGRA8:return 4U;
         case Format::R8:return 1U;case Format::RG8:return 2U;
-        case Format::RGBA16F:return 8U;} return 0U;
+        case Format::RGBA16F:return 8U;case Format::DXT1:return 0U;} return 0U;
     }
 private:
+    [[nodiscard]] static constexpr std::uint32_t storage_bytes_per_element(Format f) noexcept {
+        return f==Format::DXT1?8U:bytes_per_pixel(f);
+    }
+    [[nodiscard]] static constexpr std::uint32_t minimum_row_pitch(Format f,std::uint32_t width) noexcept {
+        return f==Format::DXT1?((width+3U)/4U)*8U:width*bytes_per_pixel(f);
+    }
+    [[nodiscard]] static constexpr std::uint32_t storage_rows(Format f,std::uint32_t height) noexcept {
+        return f==Format::DXT1?(height+3U)/4U:height;
+    }
     [[nodiscard]] static float half_to_float(std::uint16_t h) noexcept {
         return detail::half_to_float(h);
     }
     [[nodiscard]] bool read_pixel(const Level& l,std::uint32_t x,std::uint32_t y,
                                   std::array<float,4>& out) const noexcept {
+        if(format_==Format::DXT1) return read_dxt1_pixel(l,x,y,out);
         const auto bpp=bytes_per_pixel(format_);
         std::uint64_t addr{};
         if(tiled_xenos_){
@@ -234,6 +244,51 @@ private:
             break;
         }
         for(float& c:out)if(!std::isfinite(c))c=0.0F;
+        return true;
+    }
+    [[nodiscard]] bool read_dxt1_pixel(const Level& level,std::uint32_t x,
+        std::uint32_t y,std::array<float,4>& out) const noexcept {
+        const std::uint64_t block_address=static_cast<std::uint64_t>(level.address)+
+            static_cast<std::uint64_t>(y/4U)*level.pitch+
+            static_cast<std::uint64_t>(x/4U)*8U;
+        std::array<std::uint8_t,8> block{};
+        for(std::uint32_t i=0;i<8U;++i){
+            const auto current=block_address+i;
+            std::uint32_t word{};
+            if(current>UINT32_MAX||!reader_(context_,
+                static_cast<std::uint32_t>(current)&~3U,word)) return false;
+            block[i]=static_cast<std::uint8_t>(word>>
+                (24U-static_cast<unsigned>(current&3U)*8U));
+        }
+        const auto c0=static_cast<std::uint16_t>(block[0]|
+            (static_cast<std::uint16_t>(block[1])<<8U));
+        const auto c1=static_cast<std::uint16_t>(block[2]|
+            (static_cast<std::uint16_t>(block[3])<<8U));
+        const auto expand5=[](std::uint16_t v){return static_cast<float>((v<<3U)|(v>>2U))/255.0F;};
+        const auto expand6=[](std::uint16_t v){return static_cast<float>((v<<2U)|(v>>4U))/255.0F;};
+        std::array<std::array<float,4>,4> palette{};
+        const auto color=[&](std::uint16_t c){
+            return std::array<float,4>{expand5((c>>11U)&31U),
+                expand6((c>>5U)&63U),expand5(c&31U),1.0F};
+        };
+        palette[0]=color(c0);palette[1]=color(c1);
+        if(c0>c1){
+            for(std::size_t k=0;k<3U;++k){
+                palette[2][k]=(2.0F*palette[0][k]+palette[1][k])/3.0F;
+                palette[3][k]=(palette[0][k]+2.0F*palette[1][k])/3.0F;
+            }
+            palette[2][3]=palette[3][3]=1.0F;
+        }else{
+            for(std::size_t k=0;k<3U;++k)
+                palette[2][k]=(palette[0][k]+palette[1][k])*0.5F;
+            palette[2][3]=1.0F;palette[3]={0.0F,0.0F,0.0F,0.0F};
+        }
+        const auto selectors=static_cast<std::uint32_t>(block[4])|
+            (static_cast<std::uint32_t>(block[5])<<8U)|
+            (static_cast<std::uint32_t>(block[6])<<16U)|
+            (static_cast<std::uint32_t>(block[7])<<24U);
+        const auto pixel=(y&3U)*4U+(x&3U);
+        out=palette[(selectors>>(pixel*2U))&3U];
         return true;
     }
     [[nodiscard]] static float address_coord(float x,Address mode) noexcept {
