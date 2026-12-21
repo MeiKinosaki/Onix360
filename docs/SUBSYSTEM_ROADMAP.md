@@ -112,6 +112,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
+### GPU Xenos — escritas parciais nos registradores CP de IRQ
+
+- Os testes de MMIO agora cobrem escritas de um byte nos índices
+  `CP_INT_CNTL`, `CP_INT_STATUS` e `CP_INT_ACK`, verificando a ordem
+  big-endian e a preservação dos outros três bytes do DWORD.
+- A cobertura exercita somente o mecanismo genérico de lanes do MMIO. Não
+  define comportamento arquitetural dos registradores, máscaras, bits de
+  status, write-one-to-clear ou confirmação de interrupção.
+- A semântica nativa desses registradores permanece pendente de fonte técnica
+  suficientemente confiável; build e execução dos testes ainda não confirmados.
+
 ### Integração XenonCore ↔ Xenos — ponte explícita de IRQ
 
 - `XenosCommandProcessor` agora expõe um callback explícito de solicitação
