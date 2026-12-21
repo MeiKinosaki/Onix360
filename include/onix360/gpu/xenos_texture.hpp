@@ -46,6 +46,7 @@ public:
         reader_=reader;
         context_=context;
         tiled_morton_=false;
+        tiled_xenos_=false;
         configured_=true;
         return true;
     }
@@ -96,6 +97,56 @@ public:
         return true;
     }
 
+    // Xenos 2D macro-tiled addressing (32x32 block macrotiles with
+    // bank/pipe interleave). This is not ordinary Morton ordering.
+    [[nodiscard]] static bool xenos_tiled_offset_2d(
+        std::uint32_t x,std::uint32_t y,std::uint32_t pitch_aligned,
+        std::uint32_t bytes_per_texel,std::uint64_t& byte_offset) noexcept {
+        if(bytes_per_texel==0U||pitch_aligned==0U||
+           (pitch_aligned&31U)!=0U||x>=pitch_aligned||
+           pitch_aligned>16384U||y>16384U)return false;
+        const auto bpp_log2=static_cast<std::uint32_t>(std::countr_zero(bytes_per_texel));
+        if((bytes_per_texel&(bytes_per_texel-1U))!=0U||bpp_log2>4U)return false;
+        const std::uint64_t outer_blocks=
+            ((static_cast<std::uint64_t>(y>>5U)*(pitch_aligned>>5U))+(x>>5U))<<6U;
+        const std::uint64_t inner_blocks=
+            (static_cast<std::uint64_t>((y>>1U)&7U)<<3U)|(x&7U);
+        const std::uint64_t outer_inner_bytes=(outer_blocks|inner_blocks)<<bpp_log2;
+        const std::uint32_t bank=(y>>4U)&1U;
+        const std::uint32_t pipe=((x>>3U)&3U)^(((y>>3U)&1U)<<1U);
+        const std::uint64_t offset=(static_cast<std::uint64_t>(y&1U)<<4U)|
+            (static_cast<std::uint64_t>(pipe)<<6U)|
+            (static_cast<std::uint64_t>(bank)<<11U)|
+            (outer_inner_bytes&0xFULL)|
+            (((outer_inner_bytes>>4U)&1U)<<5U)|
+            (((outer_inner_bytes>>5U)&7U)<<8U)|
+            ((outer_inner_bytes>>8U)<<12U);
+        byte_offset=offset;
+        return true;
+    }
+
+    // Configure a single-level native Xenos 2D tiled texture. The storage
+    // pitch and height are rounded to the hardware 32x32-block footprint.
+    [[nodiscard]] bool configure_xenos_tiled(Format format,
+        std::uint32_t address,std::uint32_t width,std::uint32_t height,
+        std::uint32_t storage_pitch,ReadDword reader,void* context) noexcept {
+        const auto bpp=bytes_per_pixel(format);
+        if(bpp==0U||reader==nullptr||width==0U||height==0U||
+           width>8192U||height>8192U)return false;
+        const std::uint64_t minimum_pitch=(static_cast<std::uint64_t>(width)+31U)&~std::uint64_t{31U};
+        const std::uint64_t pitch=(std::max)(minimum_pitch,
+            (static_cast<std::uint64_t>(storage_pitch)+31U)&~std::uint64_t{31U});
+        const std::uint64_t rows=(static_cast<std::uint64_t>(height)+31U)&~std::uint64_t{31U};
+        if(pitch>16384U||rows>16384U||
+           static_cast<std::uint64_t>(address)+pitch*rows*bpp>0x100000000ULL)
+            return false;
+        format_=format;levels_[0]=Level{address,width,height,
+            static_cast<std::uint32_t>(pitch*bpp)};
+        level_count_=1U;reader_=reader;context_=context;
+        tiled_morton_=false;tiled_xenos_=true;configured_=true;
+        return true;
+    }
+
     // Configure one power-of-two Morton tiled level. This covers the
     // common 2D Morton layout only; Xenos macro/micro tiling is not implied.
     [[nodiscard]] bool configure_morton(Format format,std::uint32_t address,
@@ -109,7 +160,7 @@ public:
         if(static_cast<std::uint64_t>(address)+bytes>0x100000000ULL)return false;
         format_=format;levels_[0]=Level{address,width,height,width*bpp};
         level_count_=1U;reader_=reader;context_=context;
-        tiled_morton_=true;configured_=true;return true;
+        tiled_morton_=true;tiled_xenos_=false;configured_=true;return true;
     }
 
     [[nodiscard]] bool sample(float u,float v,float lod,const Sampler& sampler,
@@ -149,7 +200,12 @@ private:
                                   std::array<float,4>& out) const noexcept {
         const auto bpp=bytes_per_pixel(format_);
         std::uint64_t addr{};
-        if(tiled_morton_){
+        if(tiled_xenos_){
+            std::uint64_t offset{};
+            const auto pitch_texels=l.pitch/bpp;
+            if(!xenos_tiled_offset_2d(x,y,pitch_texels,bpp,offset))return false;
+            addr=static_cast<std::uint64_t>(l.address)+offset;
+        } else if(tiled_morton_){
             std::uint64_t offset{};
             if(!morton_offset(x,y,l.width,l.height,bpp,offset))return false;
             addr=static_cast<std::uint64_t>(l.address)+offset;
@@ -220,5 +276,6 @@ private:
     void* context_{nullptr};
     bool configured_{false};
     bool tiled_morton_{false};
+    bool tiled_xenos_{false};
 };
 } // namespace onix360::gpu
