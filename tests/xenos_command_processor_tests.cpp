@@ -53,6 +53,28 @@ static_assert(onix360::gpu::vertex_element_byte_size(onix360::gpu::VertexElement
 
 int main() {
     using namespace onix360::gpu;
+
+    {
+        std::vector<std::uint32_t> ordered{1U, 1U, 2U, 2U, 3U};
+        check(prepare_sorted_unique_vertex_indices(ordered) &&
+              ordered == std::vector<std::uint32_t>{1U, 2U, 3U},
+              "ordered vertex indices compact adjacent duplicates in one pass");
+        std::vector<std::uint32_t> unordered{3U, 3U, 1U, 2U, 1U};
+        check(!prepare_sorted_unique_vertex_indices(unordered) &&
+              unordered == std::vector<std::uint32_t>{1U, 2U, 3U},
+              "unordered vertex indices sort compacted values and remove separated duplicates");
+        std::vector<std::uint32_t> repeated{7U, 7U, 7U, 7U};
+        check(prepare_sorted_unique_vertex_indices(repeated) &&
+              repeated == std::vector<std::uint32_t>{7U},
+              "all-equal vertex indices reduce to one unique entry");
+        std::vector<std::uint32_t> empty;
+        check(prepare_sorted_unique_vertex_indices(empty) && empty.empty(),
+              "empty vertex index sequence remains empty");
+        std::vector<std::uint32_t> singleton{9U};
+        check(prepare_sorted_unique_vertex_indices(singleton) &&
+              singleton == std::vector<std::uint32_t>{9U},
+              "single vertex index remains unchanged");
+    }
     int failures = 0;
     const auto check = [&](bool ok, const char* label) {
         if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
