@@ -185,9 +185,9 @@ public:
         physical_read_ = callback;
         physical_read_context_ = context;
     }
-    // Provisional interrupt latch for explicitly modeled sources. This is
-    // software-facing state only: it does not define Xenos MMIO indices,
-    // source bits, or native event-to-interrupt routing.
+    // Xenon external-IRQ delivery latch. CP source status/masks live in
+    // the Xenos register bank below; this latch records delivery to XenonCore
+    // and must not be cleared by CP_INT_ACK. Native event routing is separate.
     void set_interrupt_request(InterruptRequest callback, void* context) noexcept {
         interrupt_request_ = callback;
         interrupt_request_context_ = context;
