@@ -3,6 +3,7 @@
 #include "onix360/memory/physical_memory.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -50,10 +51,19 @@ public:
     };
 
     [[nodiscard]] LookupCounters lookup_counters() const noexcept {
-        return lookup_counters_;
+        return {
+            lookup_count_.load(std::memory_order_relaxed),
+            groups_scanned_.load(std::memory_order_relaxed),
+            pte_slots_examined_.load(std::memory_order_relaxed),
+            pte_words_read_.load(std::memory_order_relaxed)};
     }
 
-    void reset_lookup_counters() const noexcept { lookup_counters_ = {}; }
+    void reset_lookup_counters() const noexcept {
+        lookup_count_.store(0U, std::memory_order_relaxed);
+        groups_scanned_.store(0U, std::memory_order_relaxed);
+        pte_slots_examined_.store(0U, std::memory_order_relaxed);
+        pte_words_read_.store(0U, std::memory_order_relaxed);
+    }
 
     [[nodiscard]] Snapshot capture_snapshot() const noexcept {
         return {base_, groups_, configured_};
@@ -136,7 +146,7 @@ public:
     [[nodiscard]] Lookup lookup(std::uint32_t vsid,
                                 std::uint64_t effective_address,
                                 const PhysicalMemory& ram) const noexcept {
-        ++lookup_counters_.lookups;
+        lookup_count_.fetch_add(1U, std::memory_order_relaxed);
         if (!configured_) return {MemoryResult::Unmapped};
         const auto primary = page_hash(vsid, effective_address);
         auto found = lookup_group(primary, false, vsid, effective_address, ram);
@@ -240,16 +250,18 @@ private:
     [[nodiscard]] Lookup lookup_group(
         std::uint32_t hash, bool secondary, std::uint32_t vsid,
         std::uint64_t ea, const PhysicalMemory& ram) const noexcept {
-        ++lookup_counters_.groups_scanned;
+        groups_scanned_.fetch_add(1U, std::memory_order_relaxed);
         const auto first = group_address(hash);
         const auto expected = make_pte0(vsid, ea, secondary);
         for (std::size_t i = 0; i < entries_per_group; ++i) {
             const auto pte = first + i * pte_size;
-            ++lookup_counters_.pte_slots_examined;
+            pte_slots_examined_.fetch_add(1U, std::memory_order_relaxed);
             std::uint32_t pte0{}, pte1{};
-            lookup_counters_.pte_words_read += 2U;
-            if (!read_word(ram, pte, pte0) ||
-                !read_word(ram, pte + 4U, pte1))
+            pte_words_read_.fetch_add(1U, std::memory_order_relaxed);
+            if (!read_word(ram, pte, pte0))
+                return {MemoryResult::OutOfRange};
+            pte_words_read_.fetch_add(1U, std::memory_order_relaxed);
+            if (!read_word(ram, pte + 4U, pte1))
                 return {MemoryResult::OutOfRange};
             if ((pte0 & (valid_bit | (vsid_mask << 7U) |
                          secondary_hash_bit | 0x3FU)) != expected)
@@ -269,7 +281,10 @@ private:
     std::uint32_t base_{};
     std::size_t groups_{};
     bool configured_{};
-    mutable LookupCounters lookup_counters_{};
+    mutable std::atomic<std::uint64_t> lookup_count_{0U};
+    mutable std::atomic<std::uint64_t> groups_scanned_{0U};
+    mutable std::atomic<std::uint64_t> pte_slots_examined_{0U};
+    mutable std::atomic<std::uint64_t> pte_words_read_{0U};
 };
 
 } // namespace onix360::memory
