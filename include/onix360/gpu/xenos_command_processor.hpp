@@ -74,6 +74,12 @@ public:
     static constexpr std::uint8_t onix360_clear_opcode = 0xF1U;
     static constexpr std::uint8_t onix360_present_opcode = 0xF2U;
     static constexpr std::uint8_t onix360_texture_blit_opcode = 0xF3U;
+    // Keep all command-processor shader entry points within one predictable
+    // translation budget, including APIs that accept ALU/control streams
+    // separately instead of the combined 96-bit image.
+    static constexpr std::size_t maximum_native_shader_slots = 32768U;
+    static constexpr std::size_t maximum_native_shader_dwords =
+        maximum_native_shader_slots * 3U;
     [[nodiscard]] bool configure_framebuffer(std::uint32_t width, std::uint32_t height) {
         return framebuffer_.resize(width, height);
     }
@@ -128,7 +134,7 @@ public:
         std::span<const std::uint32_t> shader_dwords,
         const XenosShaderProgram::State& initial_state) {
         if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
-           shader_dwords.size()/3U>32768U)return false;
+           shader_dwords.size()/3U>maximum_native_shader_slots)return false;
         const auto slot_count=shader_dwords.size()/3U;
         std::size_t control_flow_slots=slot_count;
         for(std::size_t slot=0;slot<slot_count;++slot){
@@ -252,9 +258,14 @@ public:
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(native_alu_dwords.empty()||
+           native_alu_dwords.size()>maximum_native_shader_dwords||
+           native_alu_dwords.size()%3U!=0U)return false;
         std::vector<XenosShaderProgram::Instruction> translated;
-        if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
-            native_alu_dwords,translated)) return false;
+        try {
+            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+                native_alu_dwords,translated)) return false;
+        } catch (...) { return false; }
         return set_vertex_program(translated,initial_state,position_input,
             color_input,texcoord_input,position_output,color_output,
             texcoord_output);
@@ -272,14 +283,21 @@ public:
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(native_control_dwords.empty()||
+           native_control_dwords.size()>maximum_native_shader_dwords||
+           native_control_dwords.size()%3U!=0U||
+           native_alu_dwords.empty()||
+           native_alu_dwords.size()>maximum_native_shader_dwords||
+           native_alu_dwords.size()%3U!=0U)return false;
         std::vector<XenosShaderProgram::Instruction> translated_alu;
-        if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
-            native_alu_dwords,translated_alu))
-            return false;
         std::vector<XenosShaderProgram::FlowInstruction> translated_flow;
-        if(!XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
-            native_control_dwords,translated_alu.size(),translated_flow))
-            return false;
+        try {
+            if(!XenosMicrocodeFetchDecoder::translate_alu_stream(
+                native_alu_dwords,translated_alu)||
+               !XenosMicrocodeFetchDecoder::translate_control_flow_with_predicates(
+                native_control_dwords,translated_alu.size(),translated_flow))
+                return false;
+        } catch (...) { return false; }
         return set_vertex_control_flow_program(
             translated_flow,translated_alu,initial_state,
             position_input,color_input,texcoord_input,
@@ -294,7 +312,7 @@ public:
         std::span<const std::uint32_t> shader_dwords,
         const XenosShaderProgram::State& initial_state) {
         if(shader_dwords.empty()||shader_dwords.size()%3U!=0U||
-           shader_dwords.size()/3U>32768U)
+           shader_dwords.size()/3U>maximum_native_shader_slots)
             return false;
         const auto slot_count=shader_dwords.size()/3U;
         std::size_t control_flow_slots=slot_count;
@@ -423,9 +441,15 @@ public:
         std::uint8_t position_input=0U, std::uint8_t color_input=1U,
         std::uint8_t texcoord_input=2U, std::uint8_t position_output=0U,
         std::uint8_t color_output=1U, std::uint8_t texcoord_output=2U) {
+        if(flow.empty()||flow.size()>32768U||
+           native_alu_dwords.empty()||
+           native_alu_dwords.size()>maximum_native_shader_dwords||
+           native_alu_dwords.size()%3U!=0U)return false;
         std::vector<XenosShaderProgram::Instruction> translated_alu;
-        if(!XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
-            native_alu_dwords,translated_alu)) return false;
+        try {
+            if(!XenosMicrocodeFetchDecoder::translate_vector_alu_stream(
+                native_alu_dwords,translated_alu)) return false;
+        } catch (...) { return false; }
         return set_vertex_control_flow_program(flow,translated_alu,
             initial_state,position_input,color_input,texcoord_input,
             position_output,color_output,texcoord_output);
@@ -557,9 +581,14 @@ public:
 
     [[nodiscard]] bool load_native_fetch_program(
         std::span<const std::uint32_t> fetch_dwords) {
+        if(fetch_dwords.empty()||
+           fetch_dwords.size()>maximum_native_shader_dwords||
+           fetch_dwords.size()%3U!=0U)return false;
         std::vector<XenosDecodedFetch> decoded;
-        if(!XenosMicrocodeFetchDecoder::decode_fetch_stream(fetch_dwords,decoded))
-            return false;
+        try {
+            if(!XenosMicrocodeFetchDecoder::decode_fetch_stream(fetch_dwords,decoded))
+                return false;
+        } catch (...) { return false; }
         native_fetch_program_=std::move(decoded);
         return true;
     }
