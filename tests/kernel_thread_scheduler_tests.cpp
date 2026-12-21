@@ -93,6 +93,14 @@ int main() {
           restored.thread_count() == before_invalid_restore.threads.size(),
           "invalid scheduler snapshot leaves live scheduler unchanged");
 
+    auto oversized_capacity = saved;
+    oversized_capacity.capacity = kernel::KernelThreadScheduler::maximum_capacity + 1U;
+    check(!restored.restore_snapshot(oversized_capacity),
+          "rejects save-state thread capacity above the kernel safety limit");
+    check(restored.current_id() == before_invalid_restore.current &&
+          restored.thread_count() == before_invalid_restore.threads.size(),
+          "oversized scheduler snapshot leaves live scheduler unchanged");
+
     // Failed ExCreateThread publication must be able to remove a child
     // before it is dispatched, without disturbing the running parent.
     kernel::KernelThreadScheduler rollback_scheduler(2);
