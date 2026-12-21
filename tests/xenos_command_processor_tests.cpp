@@ -85,6 +85,30 @@ int main() {
               4U * sizeof(std::uint32_t) + 4U * sizeof(float) &&
           framebuffer_memory_usage.buffer_count >= 23U,
           "includes framebuffer color and depth buffers in GPU memory accounting");
+    XenosCommandProcessor texture_memory_processor;
+    const auto read_texture_memory = [](void*, std::uint32_t,
+                                        std::uint32_t& value) noexcept {
+        value = 0xFFFFFFFFU;
+        return true;
+    };
+    XenosTexture::Sampler texture_sampler{};
+    check(texture_memory_processor.configure_texture_binding(
+              0U, texture_sampler, read_texture_memory, nullptr) &&
+          texture_memory_processor.configure_texture_level(
+              0U, XenosTexture::Format::RGBA8, 0x1000U,
+              1U, 1U, 4U, 1U),
+          "configures one small owned texture binding");
+    const auto texture_memory_usage = texture_memory_processor.memory_usage();
+    check(texture_memory_usage.configured_texture_count == 1U &&
+          texture_memory_usage.guest_texture_bytes == 4U,
+          "reports configured texture count and guest footprint separately from host RAM");
+    check(texture_memory_processor.configure_texture_binding(
+              1U, texture_sampler, read_texture_memory, nullptr),
+          "configures second texture slot without allocating guest texture storage");
+    const auto second_texture_memory_usage = texture_memory_processor.memory_usage();
+    check(second_texture_memory_usage.configured_texture_count == 1U &&
+          second_texture_memory_usage.guest_texture_bytes == 4U,
+          "unconfigured texture slots do not inflate texture footprint accounting");
     struct ConstantDmaMemory {
         std::array<std::uint32_t, 4> words{
             0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U};
