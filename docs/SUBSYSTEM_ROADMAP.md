@@ -104,6 +104,20 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   remoção do deadline antigo e observação do status após novo dispatch.
 - Código e teste foram registrados; build e execução ainda não foram confirmados.
 
+### Integração XenonCore ↔ Xenos — ponte explícita de IRQ
+
+- `XenosCommandProcessor` agora expõe um callback explícito de solicitação
+  de interrupção, ligado por `XenonCore` ao latch de interrupção externa
+  PowerPC (`request_external_interrupt()`).
+- A regressão verifica a solicitação pela ponte, a retenção com `MSR[EE]`
+  desabilitado e a entrega no limite da próxima instrução quando habilitado,
+  usando o vetor externo `0x500`.
+- Esta entrega estabelece a infraestrutura de encaminhamento, não a origem
+  arquitetural da IRQ: nenhum opcode PM4 foi associado automaticamente ao
+  callback. O roteamento de eventos/registradores de interrupção Xenos ainda
+  precisa ser especificado e validado.
+- Testes escritos; build e execução permanecem sem confirmação.
+
 ### Integração XenonCore ↔ Xenos — conclusão PM4_EVENT_WRITE_SHD
 
 - Adicionada regressão ponta a ponta para submeter `PM4_EVENT_WRITE_SHD`
