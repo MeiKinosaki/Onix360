@@ -871,6 +871,14 @@ int main() {
               [](std::uint32_t pixel){return pixel!=0U;}),
           "native VFETCH indexed draw reaches software framebuffer rasterization");
 
+    const auto first_automatic_draw_usage = automatic_fetch_gpu.memory_usage();
+    check(automatic_fetch_gpu.execute_stream_with_memory(
+              automatic_draw,automatic_read_indices) &&
+          automatic_vertex_read_count==18U &&
+          automatic_fetch_gpu.memory_usage().reserved_bytes ==
+              first_automatic_draw_usage.reserved_bytes,
+          "repeated native VFETCH draw reuses fetch-layout staging capacity");
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
