@@ -166,5 +166,20 @@ int main(){
        alias.pixels()[2]==0xFF000002U &&
        alias.pixels()[3]==0xFF000003U,
        "overlapping self-blit samples the original source snapshot");
+ // Repeated snapshot capture should reuse the destination's allocated storage.
+ onix360::gpu::XenosFramebuffer snapshot_source;
+ check(snapshot_source.resize(4,4), "initializes reusable framebuffer snapshot source");
+ onix360::gpu::XenosFramebuffer::Snapshot reusable_snapshot;
+ check(snapshot_source.capture_snapshot(reusable_snapshot),
+       "captures framebuffer into caller-owned snapshot");
+ const auto* retained_pixels = reusable_snapshot.pixels.data();
+ const auto* retained_depth = reusable_snapshot.depth_buffer.data();
+ check(snapshot_source.capture_snapshot(reusable_snapshot) &&
+       reusable_snapshot.pixels.data() == retained_pixels &&
+       reusable_snapshot.depth_buffer.data() == retained_depth,
+       "repeated framebuffer capture reuses pixel and depth storage");
+ check(onix360::gpu::XenosFramebuffer::valid_snapshot(reusable_snapshot),
+       "validates framebuffer snapshot without allocating a framebuffer");
+
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
