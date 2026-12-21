@@ -259,6 +259,44 @@ public:
         float depth{1.0F};
         bool discard{false};
     };
+    // Executes a translated native pixel-shader control-flow stream. Native
+    // PM4 loading supplies the flow and ALU tables; unsupported fetch-sequence
+    // forms are rejected by the loader rather than being treated as ALU.
+    [[nodiscard]] static bool execute_fragment_control_flow(
+        std::span<const FlowInstruction> flow,
+        std::span<const Instruction> alu,const FragmentInput& input,
+        State& state,FragmentOutput& output,
+        std::uint8_t color_register=0U,
+        std::uint8_t texcoord_register=1U,
+        std::uint8_t output_register=0U) noexcept {
+        if(flow.empty()||alu.empty()||
+           color_register>=state.registers.size()||
+           texcoord_register>=state.registers.size()||
+           output_register>=state.registers.size()||
+           !std::isfinite(input.depth)||!std::isfinite(input.reciprocal_w)||
+           input.reciprocal_w<=0.0F)
+            return false;
+        state.registers[color_register]=input.color;
+        state.registers[texcoord_register]=input.texcoord;
+        state.has_color_export=false;
+        state.fragment_killed=false;
+        state.exported_color={};
+        state.instruction_budget=65536U;
+        FlowState flow_state{};
+        flow_state.budget=65536U;
+        if(!execute_control_flow(flow,alu,state,flow_state,65536U)||
+           !flow_state.ended)
+            return false;
+        FragmentOutput result{};
+        result.color=state.has_color_export?state.exported_color:
+            state.registers[output_register];
+        result.discard=state.fragment_killed;
+        result.depth=input.depth;
+        for(float channel:result.color)if(!std::isfinite(channel))return false;
+        output=result;
+        return true;
+    }
+
     // Fragment-stage adapter: initializes conventional input registers,
     // executes the translated ALU/control-flow stream and returns a color
     // suitable for the framebuffer. Register mapping is explicit and can be
