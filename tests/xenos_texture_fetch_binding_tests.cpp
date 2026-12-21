@@ -160,6 +160,26 @@ int main() {
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory)) return EXIT_FAILURE;
 
+    // Native linear BC1/DXT1 fetch constant: format 18, 4x4 texture.
+    // One 8-byte block contains red/green RGB565 endpoints and selectors 0/1.
+    memory.words[0] = 0x00F8E007U;
+    memory.words[1] = 0x00000004U;
+    if (!gpu.write_register(base, 2U | (2U << 22U)) ||
+        !gpu.write_register(base+1U, 18U | (1U << 12U)) ||
+        !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
+        !gpu.write_register(base+3U, 0U) ||
+        !gpu.write_register(base+4U, 0U) ||
+        !gpu.write_register(base+5U, 1U << 9U) ||
+        !gpu.bind_native_texture_fetch(0U, 2U, sampler,
+            &GuestMemory::read, &memory) ||
+        !gpu.sample_bound_texture(2U, 0.125F, 0.125F, 0.0F, sampled) ||
+        !near(sampled[0],1.0F) || !near(sampled[1],0.0F) ||
+        !near(sampled[3],1.0F) ||
+        !gpu.sample_bound_texture(2U, 0.375F, 0.125F, 0.0F, sampled) ||
+        !near(sampled[0],0.0F) || !near(sampled[1],1.0F) ||
+        !near(sampled[3],1.0F))
+        return EXIT_FAILURE;
+
     // Native linear BC3/DXT3 fetch constant: format 19, 4x4 texture,
     // 256-byte row pitch. The 16-byte block contains opaque alpha and
     // red/green RGB565 endpoints with selectors 0 and 1.
