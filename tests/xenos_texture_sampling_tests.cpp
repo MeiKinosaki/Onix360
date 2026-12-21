@@ -138,6 +138,30 @@ int main() {
         near(color[1],1.0F) && near(color[3],0.0F),
         "DXT5 decodes the second alpha endpoint from three-bit indices");
 
+    // Xenos tiled BC blocks use the 2D bank/pipe address mapping,
+    // with coordinates and pitch expressed in 4x4 compression blocks.
+    std::uint64_t bc1_tiled_offset=0U,bc3_tiled_offset=0U;
+    check(Texture::xenos_tiled_offset_2d(8U,0U,32U,8U,bc1_tiled_offset) &&
+        bc1_tiled_offset==64U,
+        "DXT1 tiled block address uses 8-byte block bank/pipe interleave");
+    check(Texture::xenos_tiled_offset_2d(8U,0U,32U,16U,bc3_tiled_offset) &&
+        bc3_tiled_offset==128U,
+        "DXT3/DXT5 tiled block address scales layout by 16 bytes");
+
+    // Block zero is at byte 0; block eight (pixel x=32) is at byte 64.
+    put(memory,0x1000U,{0x00,0xF8,0xE0,0x07,0x00,0x00,0x00,0x00});
+    put(memory,0x1040U,{0xE0,0x07,0x00,0xF8,0x00,0x00,0x00,0x00});
+    check(texture.configure_xenos_tiled_compressed(Texture::Format::DXT1,
+        0x1000U,36U,4U,32U,read_dword,&memory) &&
+        texture.sample(0.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) &&
+        texture.sample(32.5F/36.0F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "DXT1 sampling follows native Xenos tiled block addresses");
+    check(!texture.configure_xenos_tiled_compressed(Texture::Format::DXT1,
+        0x1000U,36U,4U,31U,read_dword,&memory),
+        "compressed tiled layout rejects non-32-block-aligned pitch");
+
     put(memory, 0x1040U, {0x3C,0x00,0x38,0x00,0x00,0x00,0x3C,0x00});
     check(texture.configure_linear(Texture::Format::RGBA16F,0x1040U,
         1U,1U,8U,1U,read_dword,&memory) &&
