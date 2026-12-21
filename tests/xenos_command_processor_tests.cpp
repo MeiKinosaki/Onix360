@@ -627,5 +627,28 @@ int main() {
           reusable_gpu_snapshot.framebuffer.pixels.data() == retained_gpu_pixels,
           "repeated GPU capture reuses register and framebuffer storage");
 
+    // Every public native shader loader applies the command-processor
+    // budget before decoding or allocating intermediate translation vectors.
+    XenosCommandProcessor bounded_shader_gpu;
+    const std::uint32_t dummy_shader_word=0U;
+    const auto oversized_shader=std::span<const std::uint32_t>(
+        &dummy_shader_word,
+        XenosCommandProcessor::maximum_native_shader_dwords+3U);
+    const XenosShaderProgram::State empty_shader_state{};
+    const std::array<XenosShaderProgram::FlowInstruction,1> one_flow{{
+        {XenosShaderProgram::FlowOpcode::End}
+    }};
+    check(!bounded_shader_gpu.load_native_vertex_alu_program(
+              oversized_shader,empty_shader_state),
+          "rejects oversized standalone native vertex ALU before translation");
+    check(!bounded_shader_gpu.load_native_vertex_shader(
+              oversized_shader,oversized_shader,empty_shader_state),
+          "rejects oversized split native vertex shader streams before translation");
+    check(!bounded_shader_gpu.load_vertex_control_flow_with_native_alu(
+              one_flow,oversized_shader,empty_shader_state),
+          "rejects oversized ALU input for retained vertex control flow");
+    check(!bounded_shader_gpu.load_native_fetch_program(oversized_shader),
+          "rejects oversized native fetch stream at the GPU boundary");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
