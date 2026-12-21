@@ -141,3 +141,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   not claim ownership of, or account for, memory allocated by the caller.
 - Tests cover rejection by both entry points and acceptance of an empty
   stream. Build and test execution remain pending CI evidence.
+
+
+## Reusable Xenos GPU save-state snapshots
+
+- Added caller-owned capture overloads for the software framebuffer and Xenos
+  command processor. Repeated captures assign into existing vectors, allowing
+  their storage/capacity to be reused when the previous snapshot is large enough.
+- GPU capture reuses the register array, draw-submission vectors, and nested
+  framebuffer pixel/front/depth buffers.
+- Framebuffer snapshot shape validation is now a static, allocation-free check.
+  GPU restore no longer constructs a second full temporary framebuffer just
+  to validate dimensions and vector lengths.
+- Capture overloads report allocation/copy failure with false; the existing
+  value-returning convenience APIs remain available.
+- Tests check stable backing-storage addresses across repeated captures.
+  Build/test execution and quantitative peak-memory savings remain pending CI.
