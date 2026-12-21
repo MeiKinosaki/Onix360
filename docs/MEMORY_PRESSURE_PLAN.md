@@ -434,9 +434,12 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   The aggregate capacity is checked after reserve; an implementation-specific
   over-allocation that exceeds the ceiling is discarded and the submission
   fails closed.
-- Added a regression assertion for the aggregate retained DWORD ceiling.
-  Compilation, execution, CI and memory-pressure measurements remain
-  unverified; this is a source-level bound, not a measured RSS limit.
+- Added a regression assertion for the aggregate retained DWORD ceiling,
+  plus a nested indirect-buffer case. The nested case checks that a child
+  buffer is staged at a distinct recursion level and that the parent stream
+  continues to its trailing packet after the child returns.
+- Compilation, execution, CI and memory-pressure measurements remain
+  unverified; these are source-level checks, not a measured RSS limit.
 
 
 ### PM4 indirect-buffer staging logical-size cleanup
