@@ -14,6 +14,16 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 - The source and test are committed; execution/build validation still depends
   on CI or a local toolchain run.
 
+
+### Xenon FPU — FCTIW/FCTIWZ operand decode
+
+- Corrected the source operand for FCTIW and FCTIWZ to read FRB (instruction
+  bits 11–15), rather than FRA (bits 16–20).
+- Updated regression encodings to place the actual source in FRB and set FRA
+  to a different register value, so the test detects accidental FRA reads.
+- This is a source-level correction plus test coverage; build and test execution
+  have not yet been confirmed.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
