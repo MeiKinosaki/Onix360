@@ -2340,6 +2340,23 @@ public:
         return Pm4DecodeResult::Ok;
     }
 private:
+    // Cap retained indirect staging across all recursion levels. Inactive
+    // deeper levels are evicted before growing the current level; active
+    // ancestors are never invalidated while their stream is being decoded.
+    static constexpr std::size_t maximum_retained_indirect_buffer_dwords =
+        1U << 20U;
+
+    [[nodiscard]] std::size_t retained_indirect_buffer_dwords() const noexcept {
+        std::size_t total = 0U;
+        for (const auto& buffer : indirect_buffer_scratch_) {
+            const auto capacity = buffer.capacity();
+            if (capacity > maximum_retained_indirect_buffer_dwords - total)
+                return maximum_retained_indirect_buffer_dwords;
+            total += capacity;
+        }
+        return total;
+    }
+
     // Xenos indirect buffers are nested command streams in guest physical
     // memory. Bound both recursion and aggregate traffic so a corrupt title
     // cannot turn one ring-buffer submission into unbounded host work.
@@ -2367,12 +2384,52 @@ private:
         total_dwords += count;
 
         // Each recursion level owns a separate reusable staging buffer.
-        // A single shared vector would be overwritten by a nested indirect
-        // buffer before its parent stream had finished executing.
+        // Evict stale deeper-level capacity before growing this level, but
+        // preserve active ancestors (indices below depth) and this level.
         auto& stream = indirect_buffer_scratch_[depth];
+        std::size_t retained_elsewhere = 0U;
+        for (std::size_t level = 0U; level < indirect_buffer_scratch_.size();
+             ++level) {
+            if (level == depth) continue;
+            const auto capacity = indirect_buffer_scratch_[level].capacity();
+            if (capacity > maximum_retained_indirect_buffer_dwords -
+                               retained_elsewhere) {
+                retained_elsewhere = maximum_retained_indirect_buffer_dwords;
+                break;
+            }
+            retained_elsewhere += capacity;
+        }
+        if (count > maximum_retained_indirect_buffer_dwords -
+                        retained_elsewhere) {
+            for (std::size_t level = depth + 1U;
+                 level < indirect_buffer_scratch_.size(); ++level) {
+                std::vector<std::uint32_t>{}.swap(indirect_buffer_scratch_[level]);
+            }
+        }
+        retained_elsewhere = 0U;
+        for (std::size_t level = 0U; level < indirect_buffer_scratch_.size();
+             ++level) {
+            if (level == depth) continue;
+            const auto capacity = indirect_buffer_scratch_[level].capacity();
+            if (capacity > maximum_retained_indirect_buffer_dwords -
+                               retained_elsewhere) {
+                retained_elsewhere = maximum_retained_indirect_buffer_dwords;
+                break;
+            }
+            retained_elsewhere += capacity;
+        }
+        if (count > maximum_retained_indirect_buffer_dwords -
+                        retained_elsewhere) return false;
         try {
+            if (stream.capacity() < count) stream.reserve(count);
+            if (retained_indirect_buffer_dwords() >
+                maximum_retained_indirect_buffer_dwords) {
+                std::vector<std::uint32_t>{}.swap(stream);
+                return false;
+            }
             stream.resize(count);
         } catch (...) {
+            stream.clear();
             return false;
         }
         for (std::size_t i = 0; i < stream.size(); ++i) {
