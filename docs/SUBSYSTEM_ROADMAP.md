@@ -51,6 +51,17 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 - Regressões cobrem solicitação acima do máximo e capacidade zero.
 - Testes escritos; execução e build ainda não confirmados.
 
+### Kernel — cancelamento de timeout em desbloqueio
+
+- `unblock()` agora cancela o temporizador pendente da thread depois que
+  consegue enfileirá-la para execução. Se a alocação da fila falhar, o estado
+  bloqueado e o timer permanecem intactos.
+- Isso evita que um timeout antigo acorde uma thread que foi liberada por
+  sincronização e posteriormente bloqueada novamente.
+- Regressão cobre: espera temporizada, desbloqueio antecipado, novo bloqueio e
+  avanço do relógio além do prazo antigo.
+- Teste escrito; execução e build ainda não confirmados.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
