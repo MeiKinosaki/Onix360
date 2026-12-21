@@ -2,6 +2,7 @@
 
 #include "onix360/memory/physical_memory.hpp"
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <algorithm>
@@ -33,6 +34,24 @@ public:
         std::vector<PageMapping> pages;
         std::array<BatMapping, bat_entries> bats{};
     };
+
+    AddressSpace() = default;
+    AddressSpace(const AddressSpace&) = delete;
+    AddressSpace& operator=(const AddressSpace&) = delete;
+    AddressSpace(AddressSpace&& other) noexcept
+        : entries_(std::move(other.entries_)), bats_(other.bats_) {
+        invalidate_translation_cache();
+    }
+    AddressSpace& operator=(AddressSpace&& other) noexcept {
+        if (this == &other) return *this;
+        entries_ = std::move(other.entries_);
+        bats_ = other.bats_;
+        invalidate_translation_cache();
+        reset_translation_cache_stats();
+        other.invalidate_translation_cache();
+        other.reset_translation_cache_stats();
+        return *this;
+    }
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         Snapshot snapshot;
@@ -283,10 +302,12 @@ public:
     }
 
     [[nodiscard]] TranslationCacheStats translation_cache_stats() const noexcept {
-        return translation_cache_stats_;
+        return {translation_cache_hits_.load(std::memory_order_relaxed),
+                translation_cache_misses_.load(std::memory_order_relaxed)};
     }
     void reset_translation_cache_stats() const noexcept {
-        translation_cache_stats_ = {};
+        translation_cache_hits_.store(0U, std::memory_order_relaxed);
+        translation_cache_misses_.store(0U, std::memory_order_relaxed);
     }
     [[nodiscard]] Translation translate(std::uint64_t va, Access access,
                                         const PhysicalMemory& physical) const noexcept {
@@ -324,11 +345,13 @@ public:
             const auto chunk = std::min<std::size_t>(
                 remaining, static_cast<std::size_t>(page_size - offset));
             const auto vpn = current_va / page_size;
-            const CacheEntry* mapped = find_cached_entry(vpn);
-            if (!mapped) return {MemoryResult::Unmapped, 0};
-            if ((mapped->permissions & static_cast<std::uint8_t>(access)) == 0)
+            std::uint64_t physical_page = 0U;
+            std::uint8_t page_permissions = 0U;
+            if (!find_cached_entry(vpn, physical_page, page_permissions))
+                return {MemoryResult::Unmapped, 0};
+            if ((page_permissions & static_cast<std::uint8_t>(access)) == 0)
                 return {MemoryResult::PermissionDenied, 0};
-            const std::uint64_t page_physical = mapped->ppn * page_size + offset;
+            const std::uint64_t page_physical = physical_page * page_size + offset;
             if (first_page) {
                 first_physical = page_physical;
                 first_page = false;
@@ -347,33 +370,70 @@ public:
     }
 private:
     struct Entry { std::uint64_t vpn{}, ppn{}; std::uint8_t permissions{}; };
-    struct CacheEntry { std::uint64_t vpn{}, ppn{}; std::uint8_t permissions{}; bool valid{}; };
+    // Atomic sequence counters keep concurrent read-only translations from
+    // racing while two host threads populate the same direct-mapped slot.
+    struct CacheEntry {
+        std::atomic<std::uint64_t> sequence{0U};
+        std::atomic<std::uint64_t> vpn{0U};
+        std::atomic<std::uint64_t> ppn{0U};
+        std::atomic<std::uint8_t> permissions{0U};
+        std::atomic<bool> valid{false};
+    };
     struct BatEntry { std::uint64_t virtual_base{}, physical_base{}, size{};
         std::uint8_t permissions{}; bool valid{}; };
 
-    [[nodiscard]] const CacheEntry* find_cached_entry(std::uint64_t vpn) const noexcept {
+    [[nodiscard]] bool find_cached_entry(std::uint64_t vpn,
+        std::uint64_t& ppn, std::uint8_t& permissions) const noexcept {
         auto& slot = translation_cache_[static_cast<std::size_t>(vpn % tlb_entries)];
-        if (slot.valid && slot.vpn == vpn) {
-            ++translation_cache_stats_.hits;
-            return &slot;
+        const auto before = slot.sequence.load(std::memory_order_acquire);
+        if ((before & 1U) == 0U && slot.valid.load(std::memory_order_acquire) &&
+            slot.vpn.load(std::memory_order_relaxed) == vpn) {
+            const auto cached_ppn = slot.ppn.load(std::memory_order_relaxed);
+            const auto cached_permissions = slot.permissions.load(std::memory_order_relaxed);
+            const auto after = slot.sequence.load(std::memory_order_acquire);
+            if (before == after && (after & 1U) == 0U &&
+                slot.valid.load(std::memory_order_acquire)) {
+                translation_cache_hits_.fetch_add(1U, std::memory_order_relaxed);
+                ppn = cached_ppn;
+                permissions = cached_permissions;
+                return true;
+            }
         }
-        ++translation_cache_stats_.misses;
-        slot.valid = false;
+        translation_cache_misses_.fetch_add(1U, std::memory_order_relaxed);
         for (const auto& entry : entries_) {
             if (entry.vpn != vpn) continue;
-            slot = {entry.vpn, entry.ppn, entry.permissions, true};
-            return &slot;
+            auto sequence = slot.sequence.load(std::memory_order_relaxed);
+            for (;;) {
+                if ((sequence & 1U) != 0U) {
+                    sequence = slot.sequence.load(std::memory_order_acquire);
+                    continue;
+                }
+                if (slot.sequence.compare_exchange_weak(sequence, sequence + 1U,
+                        std::memory_order_acquire, std::memory_order_relaxed))
+                    break;
+            }
+            slot.valid.store(false, std::memory_order_relaxed);
+            slot.vpn.store(entry.vpn, std::memory_order_relaxed);
+            slot.ppn.store(entry.ppn, std::memory_order_relaxed);
+            slot.permissions.store(entry.permissions, std::memory_order_relaxed);
+            slot.valid.store(true, std::memory_order_relaxed);
+            slot.sequence.store(sequence + 2U, std::memory_order_release);
+            ppn = entry.ppn;
+            permissions = entry.permissions;
+            return true;
         }
-        return nullptr;
+        return false;
     }
 
     void invalidate_translation_cache() const noexcept {
-        for (auto& entry : translation_cache_) entry.valid = false;
+        for (auto& entry : translation_cache_)
+            entry.valid.store(false, std::memory_order_release);
     }
 
     std::vector<Entry> entries_{};
     std::array<BatEntry, bat_entries> bats_{};
     mutable std::array<CacheEntry, tlb_entries> translation_cache_{};
-    mutable TranslationCacheStats translation_cache_stats_{};
+    mutable std::atomic<std::uint64_t> translation_cache_hits_{0U};
+    mutable std::atomic<std::uint64_t> translation_cache_misses_{0U};
 };
 } // namespace onix360::memory
