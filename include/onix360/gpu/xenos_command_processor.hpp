@@ -2351,7 +2351,7 @@ private:
         for (const auto& buffer : indirect_buffer_scratch_) {
             const auto capacity = buffer.capacity();
             if (capacity > maximum_retained_indirect_buffer_dwords - total)
-                return maximum_retained_indirect_buffer_dwords;
+                return maximum_retained_indirect_buffer_dwords + 1U;
             total += capacity;
         }
         return total;
