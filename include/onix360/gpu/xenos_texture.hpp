@@ -176,7 +176,7 @@ public:
         const auto lo=static_cast<std::size_t>(std::floor(clamped));
         const auto hi=(std::min)(lo+1U,level_count_-1U);
         std::array<float,4> a{},b{};
-        const auto filter=lod<=0.0F?sampler.mag_filter:sampler.min_filter;
+        const auto filter=selected<=0.0F?sampler.mag_filter:sampler.min_filter;
         if(!sample_level(levels_[lo],u,v,sampler,filter,a))return false;
         if(hi==lo){output=a;return true;}
         if(!sample_level(levels_[hi],u,v,sampler,filter,b))return false;
