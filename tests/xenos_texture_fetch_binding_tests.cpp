@@ -163,7 +163,7 @@ int main() {
     // Native linear BC1/DXT1 fetch constant: format 18, 4x4 texture.
     // One 8-byte block contains red/green RGB565 endpoints and selectors 0/1.
     memory.words[0] = 0x00F8E007U;
-    memory.words[1] = 0x00000004U;
+    memory.words[1] = 0x04000000U;
     if (!gpu.write_register(base, 2U | (2U << 22U)) ||
         !gpu.write_register(base+1U, 18U | (1U << 12U)) ||
         !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
@@ -186,7 +186,7 @@ int main() {
     memory.words[0] = 0xFFFFFFFFU;
     memory.words[1] = 0xFFFFFFFFU;
     memory.words[2] = 0x00F8E007U;
-    memory.words[3] = 0x00000000U;
+    memory.words[3] = 0x04000000U;
     if (!gpu.write_register(base, 2U | (2U << 22U)) ||
         !gpu.write_register(base+1U, 19U | (1U << 12U)) ||
         !gpu.write_register(base+2U, 3U | (3U << 13U)) ||
@@ -208,7 +208,7 @@ int main() {
     memory.words[0] = 0xFF000800U;
     memory.words[1] = 0x00000000U;
     memory.words[2] = 0x00F8E007U;
-    memory.words[3] = 0x00000000U;
+    memory.words[3] = 0x04000000U;
     if (!gpu.write_register(base+1U, 20U | (1U << 12U)) ||
         !gpu.bind_native_texture_fetch(0U, 2U, sampler,
             &GuestMemory::read, &memory) ||
