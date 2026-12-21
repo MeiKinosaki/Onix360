@@ -22,6 +22,15 @@ int main() {
           "walks primary PTE and preserves page offset and PP");
     check(table.lookup(vsid + 1U, ea, ram).result == MemoryResult::Unmapped,
           "rejects PTE with mismatched VSID");
+    const auto walk_cost = table.lookup_counters();
+    check(walk_cost.lookups == 2U && walk_cost.groups_scanned == 3U &&
+          walk_cost.pte_slots_examined == 17U &&
+          walk_cost.pte_words_read == 34U,
+          "counts primary hit and full primary/secondary miss work");
+    table.reset_lookup_counters();
+    check(table.lookup_counters().lookups == 0U &&
+          table.lookup_counters().pte_words_read == 0U,
+          "resets HTAB lookup counters");
     check(table.mark_access(hit, Access::Read, ram) == MemoryResult::Ok,
           "marks a read reference in PTE1");
     std::array<std::uint8_t,4> pte1_bytes{};
