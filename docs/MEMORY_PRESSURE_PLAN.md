@@ -741,3 +741,28 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - These are source-level changes. Compilation, test execution, CI, RSS/peak
   memory measurements, and gameplay remain unverified. The limits apply only
   to the two idle staging vectors above, not to total process memory.
+
+
+### Aggregate retention budget for native shader translation scratch
+
+- Added a scope guard to the native pixel, native vertex (combined, split and
+  ALU-only), and native fetch loaders. On every return path, it clears only the
+  translation/decode scratch vectors after the loader has finished consuming
+  them. Installed vertex, pixel and fetch programs remain in their separate
+  live-program vectors and are not cleared by this guard.
+- The guard applies a shared **1 MiB aggregate capacity ceiling** across the
+  eight idle translation/decode scratch vectors. Small allocations remain
+  reusable; a vector whose retained capacity would exceed the remaining budget
+  is released. The budget is for idle vector element storage only, not total
+  GPU memory or process RSS.
+- Fragment flow/ALU scratch can receive the previous installed program storage
+  during the existing swap-based install. The scope guard clears that returned
+  old storage only after the new program has been installed, so the active
+  program is preserved while oversized obsolete storage is eligible for trim.
+- Added a regression assertion around native VFETCH loading: the installed
+  decoded fetch program remains present while logical used-byte accounting
+  shows no duplicate decode scratch retained after the call.
+- The earlier statement that translation scratch was not yet trimmed describes
+  the previous staging-buffer step; this section records the subsequent
+  implementation. Compilation, test execution, CI, peak-RAM measurements and
+  gameplay remain unverified.
