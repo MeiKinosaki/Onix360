@@ -253,16 +253,16 @@ public:
     // bit 0 selects fetch (1) versus ALU (0); bit 1 requests serialization.
     // Preserve slot order in the generated IR so fetch results are visible to
     // subsequent ALU instructions exactly where the guest scheduled them.
-    [[nodiscard]] static bool translate_pixel_control_flow(
+    [[nodiscard]] static bool translate_pixel_control_flow_reusing(
         std::span<const std::uint32_t> control_dwords,
         std::size_t slot_count,
+        std::vector<XenosNativeControlFlow>& native,
         std::vector<XenosShaderProgram::FlowInstruction>& output) {
-        std::vector<XenosNativeControlFlow> native;
-        if(!decode_control_flow_stream(control_dwords,native)||native.empty()||
+        if(!decode_control_flow_stream_reusing(control_dwords,native)||native.empty()||
            slot_count==0U||slot_count>65536U)return false;
         using Flow=XenosShaderProgram::FlowOpcode;
-        std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size()*8U+1U);
+        output.clear();
+        output.reserve(native.size()*8U+1U);
         bool terminated=false;
         for(const auto& instruction:native){
             if(terminated){
@@ -293,8 +293,8 @@ public:
                     ? Flow::BranchBoolFalse:Flow::BranchBoolTrue;
                 branch.predicate_bool_index=
                     static_cast<std::uint8_t>(instruction.bool_address);
-                branch_index=translated.size();
-                translated.push_back(branch);
+                branch_index=output.size();
+                output.push_back(branch);
             }
             for(std::uint64_t offset=0;offset<count;++offset){
                 XenosShaderProgram::FlowInstruction op{};
@@ -302,7 +302,7 @@ public:
                 op.alu_index=static_cast<std::uint32_t>(first+offset);
                 translated.push_back(op);
             }
-            if(conditional)translated[branch_index].target=
+            if(conditional)output[branch_index].target=
                 static_cast<std::uint32_t>(translated.size());
             if(instruction.opcode==XenosControlFlowOpcode::ExecEnd||
                instruction.opcode==XenosControlFlowOpcode::CondExecEnd||
@@ -314,7 +314,19 @@ public:
             }
             if(translated.size()>65536U)return false;
         }
-        if(!terminated||translated.empty())return false;
+        if(!terminated||output.empty())return false;
+        return true;
+    }
+
+
+    [[nodiscard]] static bool translate_pixel_control_flow(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t slot_count,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        if(!translate_pixel_control_flow_reusing(
+            control_dwords,slot_count,native,translated))return false;
         output=std::move(translated);
         return true;
     }
