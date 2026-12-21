@@ -147,6 +147,33 @@ int main() {
     const std::array<std::uint32_t,3> native_pixel_exec_end{
         0U,static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)<<12U,0U
     };
+    const std::array<XenosNativeControlFlow,2> sparse_pixel_ranges{{
+        {XenosControlFlowOpcode::Exec,2U,1U},
+        {XenosControlFlowOpcode::ExecEnd,7U,0U}
+    }};
+    std::size_t sparse_required_slots=0U;
+    check(required_pixel_instruction_slots(sparse_pixel_ranges,16U,
+              sparse_required_slots)&&sparse_required_slots==8U,
+          "pixel instruction table ends at the highest executed guest slot");
+    const std::array<XenosNativeControlFlow,1> unused_pixel_records{{
+        {XenosControlFlowOpcode::Nop,15U,0U}
+    }};
+    check(!required_pixel_instruction_slots(unused_pixel_records,16U,
+              sparse_required_slots)&&sparse_required_slots==0U,
+          "pixel instruction sizing rejects control flow with no executed slots");
+    const std::array<XenosNativeControlFlow,1> invalid_pixel_range{{
+        {XenosControlFlowOpcode::ExecEnd,15U,1U}
+    }};
+    check(!required_pixel_instruction_slots(invalid_pixel_range,16U,
+              sparse_required_slots)&&sparse_required_slots==0U,
+          "pixel instruction sizing rejects an executed range beyond the image");
+    const std::array<XenosNativeControlFlow,1> oversized_pixel_range{{
+        {XenosControlFlowOpcode::ExecEnd,0U,6U}
+    }};
+    check(!required_pixel_instruction_slots(oversized_pixel_range,16U,
+              sparse_required_slots),
+          "pixel instruction sizing enforces the six-slot EXEC limit");
+
     std::vector<XenosNativeControlFlow> reusable_pixel_control;
     std::vector<XenosShaderProgram::FlowInstruction> reusable_pixel_flow;
     check(XenosMicrocodeFetchDecoder::translate_pixel_control_flow_reusing(
