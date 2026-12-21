@@ -157,3 +157,20 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   value-returning convenience APIs remain available.
 - Tests check stable backing-storage addresses across repeated captures.
   Build/test execution and quantitative peak-memory savings remain pending CI.
+
+
+## Bounded native shader translation inputs
+
+- Added a shared command-processor limit of 32,768 native shader slots
+  (98,304 DWORDs / 384 KiB) and applied it to the public standalone vertex
+  ALU, split control-flow/ALU, retained-flow/native-ALU, and native fetch
+  loading entry points. The combined native vertex and pixel image loaders
+  use the same slot limit.
+- The limits are checked before decoder work or intermediate vector creation,
+  so callers cannot bypass the combined-image limit by choosing a split API.
+- Native fetch translation now converts allocation/decoder exceptions into a
+  clean load failure at the command-processor boundary.
+- Added regression cases that pass deliberately oversized spans and verify
+  rejection without reading their backing data.
+- These are defensive input bounds, not proof of reduced peak process memory.
+  Build, test execution, CI, and memory measurements remain unverified.
