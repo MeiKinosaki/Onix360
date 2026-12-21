@@ -245,3 +245,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This is a source-level reduction in temporary vector creation. Allocation
   counts, peak RAM, build, tests, CI, and runtime performance have not yet
   been measured or validated.
+
+
+### Reusable PM4 shader DMA staging
+
+- The guest-memory PM4_LOAD_SHADER path now reads shader DWORDs into a
+  command-processor-owned staging vector rather than allocating a new local
+  vector for each load.
+- The staging vector is resized and reused across loads. The vertex/pixel
+  loaders still install translated programs into their separate owned storage,
+  so later DMA loads do not overwrite an active shader.
+- A failed read returns false; partially read staging data is not installed.
+  The retained staging capacity remains bounded by the existing PM4 shader
+  input size and native shader slot checks.
+- This removes a recurring temporary-vector allocation at source level.
+  It does not prove lower total RAM or fewer stalls; build, tests, CI and
+  runtime allocation measurements remain pending.
