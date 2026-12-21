@@ -11,6 +11,10 @@
 - **Compatibilidade com jogos comprovada:** nenhum título com boot ou gameplay confirmado (0 títulos).
 - **Nota:** build, testes automatizados e pacote portátil não comprovam inicialização ou gameplay de jogos.
 
+## Desenvolvimento por subsistema
+
+O plano de trabalho paralelo para CPU Xenon, GPU Xenos, kernel/XAM, memória/MMU, integração e plataformas está em [`docs/SUBSYSTEM_ROADMAP.md`](docs/SUBSYSTEM_ROADMAP.md). A matriz separa código, testes escritos, testes executados, builds e compatibilidade real; PS2 permanece fora do escopo.
+
 ## Histórico técnico — antiga numeração v1.0.41b
 
 
