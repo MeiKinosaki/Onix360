@@ -95,6 +95,7 @@ class XenosCommandProcessor {
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
     using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
+    using InterruptRequest = void (*)(void*) noexcept;
 
     // Estimates dynamic storage owned by this command processor's vectors.
     // These are vector element bytes (size/capacity), including framebuffer
@@ -184,11 +185,24 @@ public:
         physical_read_ = callback;
         physical_read_context_ = context;
     }
+    // Explicit bridge for a modeled Xenos interrupt source. Shader
+    // completion does not assert this until its hardware mapping is defined.
+    void set_interrupt_request(InterruptRequest callback, void* context) noexcept {
+        interrupt_request_ = callback;
+        interrupt_request_context_ = context;
+    }
+    [[nodiscard]] bool request_interrupt() noexcept {
+        if (interrupt_request_ == nullptr) return false;
+        interrupt_request_(interrupt_request_context_);
+        return true;
+    }
     void clear_physical_writeback() noexcept {
         physical_writeback_ = nullptr;
         physical_writeback_context_ = nullptr;
         physical_read_ = nullptr;
         physical_read_context_ = nullptr;
+        interrupt_request_ = nullptr;
+        interrupt_request_context_ = nullptr;
         wait_pending_ = false;
     }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
@@ -2703,6 +2717,8 @@ private:
     void* physical_writeback_context_{nullptr};
     PhysicalRead physical_read_{nullptr};
     void* physical_read_context_{nullptr};
+    InterruptRequest interrupt_request_{nullptr};
+    void* interrupt_request_context_{nullptr};
     bool wait_pending_{false};
     bool blend_state_supported_{true};
     std::array<bool, 1024> alu_constant_written_{};
