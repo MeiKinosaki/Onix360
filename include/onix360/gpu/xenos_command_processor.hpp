@@ -2478,9 +2478,10 @@ public:
             return true;
         }
         if (index == cp_int_ack_index) {
+            // Acknowledge only the CP source-status bits. The Xenon external
+            // interrupt latch is independent and is cleared by the CPU's
+            // exception/interrupt path, never by a GPU register write.
             registers_[cp_int_status_index] &= ~(value & cp_int_defined_bits);
-            if ((registers_[cp_int_status_index] & registers_[cp_int_cntl_index]) == 0U)
-                (void)acknowledge_interrupt();
             return true;
         }
         registers_[index] = value;
