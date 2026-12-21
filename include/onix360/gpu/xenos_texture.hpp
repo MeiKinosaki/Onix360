@@ -452,15 +452,15 @@ private:
         const auto y0=static_cast<std::uint32_t>(std::floor(cy));
         const auto x1=(std::min)(x0+1U,l.width-1U),y1=(std::min)(y0+1U,l.height-1U);
         std::array<float,4> c00{},c10{},c01{},c11{};
-        if(!read_pixel(l,x0,y0,c00))return false;
-        if(x1==x0)c10=c00;
-        else if(!read_pixel(l,x1,y0,c10))return false;
-        if(y1==y0)c01=c00;
-        else if(!read_pixel(l,x0,y1,c01))return false;
-        if(x1==x0)c11=c01;
-        else if(y1==y0)c11=c10;
-        else if(!read_pixel(l,x1,y1,c11))return false;
         const float tx=cx-static_cast<float>(x0),ty=cy-static_cast<float>(y0);
+        if(!read_pixel(l,x0,y0,c00))return false;
+        if(tx==0.0F)c10=c00;
+        else if(!read_pixel(l,x1,y0,c10))return false;
+        if(ty==0.0F)c01=c00;
+        else if(!read_pixel(l,x0,y1,c01))return false;
+        if(tx==0.0F)c11=c01;
+        else if(ty==0.0F)c11=c10;
+        else if(!read_pixel(l,x1,y1,c11))return false;
         for(std::size_t i=0;i<4U;++i){
             const float top=c00[i]+(c10[i]-c00[i])*tx;
             const float bottom=c01[i]+(c11[i]-c01[i])*tx;
