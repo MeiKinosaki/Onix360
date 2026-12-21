@@ -33,6 +33,15 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
 - Regression coverage checks rejection and preservation of the running state.
 - Source and test changes are recorded; execution/build remain unconfirmed.
 
+### GPU Xenos — limite uniforme do stream PM4
+
+- The memory-aware primary/secondary stream overload now applies the same
+  1,048,576-DWORD (4 MiB) primary-stream ceiling as the memory-less overload.
+- Oversized input is rejected before packet decoding or guest-memory callbacks.
+- Regression coverage submits one DWORD above the limit and verifies that the
+  read callback is never invoked.
+- Code and test are committed; build and test execution remain unconfirmed.
+
 ## Estado de referência
 
 - Versão oficial: v0.1b.
