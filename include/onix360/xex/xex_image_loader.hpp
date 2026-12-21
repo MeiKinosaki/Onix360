@@ -456,7 +456,7 @@ public:
             if (guest_memory.write_backing(physical_base, image_bytes) !=
                 memory::MemoryResult::Ok)
                 return fail();
-            const auto destination_bytes = guest_memory.raw_bytes();
+            const auto destination_bytes = std::as_const(guest_memory).raw_bytes();
             const auto first_page = physical_base / memory::PhysicalMemory::page_size;
             const auto last_page = (physical_base + mapped.image_size - 1U) /
                                    memory::PhysicalMemory::page_size;
