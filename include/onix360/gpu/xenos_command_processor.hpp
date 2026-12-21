@@ -573,6 +573,11 @@ public:
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
     [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    struct PreparedVertex {
+        std::uint32_t index{};
+        GuestVertex guest{};
+        ClipVertex clip{};
+    };
     struct DrawSubmission {
         std::uint32_t primitive_type{0};
         std::uint32_t source_select{0};
@@ -1081,20 +1086,23 @@ public:
         // Resolve every unique vertex before touching the framebuffer. This
         // both avoids refetching shared indices across adjacent primitives and
         // makes guest-memory/shader failures deterministic before rasterization.
-        struct PreparedVertex {
-            std::uint32_t index;
-            GuestVertex guest;
-            ClipVertex clip;
-        };
-        std::vector<std::uint32_t> referenced_indices;
-        std::vector<PreparedVertex> prepared_vertices;
+        // Reuse per-device scratch storage across draws. This processor is
+        // single-owner during command execution; keeping the scratch here avoids
+        // allocator churn without introducing global/static shared buffers.
+        auto& referenced_indices = referenced_indices_scratch_;
+        auto& prepared_vertices = prepared_vertices_scratch_;
+        referenced_indices.clear();
+        prepared_vertices.clear();
         try {
             if (last_draw_.triangles_available)
-                referenced_indices = last_draw_.triangle_indices;
+                referenced_indices.assign(last_draw_.triangle_indices.begin(),
+                                          last_draw_.triangle_indices.end());
             else if (last_draw_.lines_available)
-                referenced_indices = last_draw_.line_indices;
+                referenced_indices.assign(last_draw_.line_indices.begin(),
+                                          last_draw_.line_indices.end());
             else if (last_draw_.points_available)
-                referenced_indices = last_draw_.point_indices;
+                referenced_indices.assign(last_draw_.point_indices.begin(),
+                                          last_draw_.point_indices.end());
             else
                 return false;
             std::sort(referenced_indices.begin(), referenced_indices.end());
@@ -1110,6 +1118,8 @@ public:
                 prepared_vertices.push_back(std::move(prepared));
             }
         } catch (...) {
+            prepared_vertices.clear();
+            referenced_indices.clear();
             return false;
         }
 
@@ -2187,6 +2197,8 @@ private:
     // this processor and many machine instances can coexist in frontend/tests.
     std::vector<std::uint32_t> registers_ = std::vector<std::uint32_t>(0x8000U, 0U);
     DrawSubmission last_draw_{};
+    std::vector<std::uint32_t> referenced_indices_scratch_{};
+    std::vector<PreparedVertex> prepared_vertices_scratch_{};
     XenosVertexPipeline::Layout vertex_layout_{};
     bool vertex_layout_valid_{false};
     std::uint64_t draw_count_{0};
