@@ -1572,11 +1572,17 @@ public:
                 ring_packet.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
                 const auto wait_result = evaluate_wait_reg_mem(ring_packet, read_dword, matched);
-                if (wait_result == WaitResult::Error) return false;
+                if (wait_result == WaitResult::Error) {
+                    ring_scratch_.clear();
+                    return false;
+                }
                 if (!matched) {
                     // Keep RPTR on the WAIT packet. The guest may continue
                     // updating memory/registers; the next GPU scheduler tick
                     // re-evaluates it without blocking the host thread.
+                    // The packet has been fully evaluated, so its staging
+                    // bytes can be discarded while retaining the capacity.
+                    ring_scratch_.clear();
                     wait_pending_ = true;
                     const auto pending_writeback = ring_buffer_read_pointer_address();
                     if (pending_writeback != 0U &&
@@ -1590,8 +1596,10 @@ public:
                         ring_packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 std::size_t indirect_dwords_consumed = 0;
                 if (!execute_indirect_buffer(ring_packet, read_dword, 0U,
-                                             indirect_dwords_consumed))
+                                             indirect_dwords_consumed)) {
+                    ring_scratch_.clear();
                     return false;
+                }
                 wait_pending_ = false;
             } else {
                 if (!execute_stream_with_memory(ring_scratch_, read_dword)) {
@@ -1601,6 +1609,10 @@ public:
                 wait_pending_ = false;
             }
 
+            // Dispatch and all callbacks that consume ring_packet.payload are
+            // complete. Drop the logical packet bytes but retain the vector's
+            // capacity for the next ring packet.
+            ring_scratch_.clear();
             read_index = static_cast<std::uint32_t>(
                 (static_cast<std::uint64_t>(read_index) + packet_dwords) %
                 size_dwords);
