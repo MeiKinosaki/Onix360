@@ -101,6 +101,25 @@ int main() {
           flow_pc.pc == 0U && flow_pc.budget == 65536U,
           "invalid control flow rolls back ALU registers, shader budget and flow PC");
 
+    // A valid ALU flow instruction commits its result and consumes one
+    // shader instruction, while the flow terminator consumes one flow step.
+    XenosShaderProgram::State successful_flow_state{};
+    successful_flow_state.registers[1] = {2.0F,3.0F,4.0F,5.0F};
+    successful_flow_state.registers[2] = {7.0F,8.0F,9.0F,10.0F};
+    const std::array<XenosShaderProgram::FlowInstruction,2> successful_flow{{
+        {XenosShaderProgram::FlowOpcode::Alu,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U}
+    }};
+    XenosShaderProgram::FlowState successful_pc{};
+    check(XenosShaderProgram::execute_control_flow(
+              successful_flow,flow_alu,successful_flow_state,successful_pc,2U) &&
+          successful_flow_state.registers[12] ==
+              XenosShaderProgram::Vec4{9.0F,11.0F,13.0F,15.0F} &&
+          successful_flow_state.instruction_budget == 4095U &&
+          successful_pc.ended && successful_pc.pc == 1U &&
+          successful_pc.budget == 65534U,
+          "control-flow ALU executes successfully without changing ALU results or budget semantics");
+
     // A step-budget yield is intentionally committed so the caller can resume.
     const std::array<XenosShaderProgram::FlowInstruction,3> yielding_flow{{
         {XenosShaderProgram::FlowOpcode::Jump,1U,0U,0U,0U,0U,0U},
