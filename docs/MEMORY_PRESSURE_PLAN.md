@@ -567,3 +567,18 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   process RSS, allocator overhead, peak memory, or prove behavior under actual
   system-wide memory exhaustion. Compilation, execution, and CI remain
   unverified.
+
+### Reusable native VFETCH layout staging
+
+- Automatic vertex-layout construction no longer creates a fresh local vector
+  of three-DWORD VFETCH descriptors for every indexed draw. The command
+  processor owns a reusable descriptor scratch vector, clears it before each
+  layout build, and retains capacity for subsequent draws.
+- Descriptor staging is included in the command processor's vector memory
+  accounting. A regression repeats a native VFETCH indexed draw and checks
+  that guest vertex reads still occur while aggregate reserved vector capacity
+  does not grow after the first draw.
+- This reduces one repeated host allocation opportunity in automatic layout
+  construction. It does not remove vertex decoding, shader execution, or
+  raster work. Compilation, test execution, CI and runtime performance
+  measurements remain unverified.
