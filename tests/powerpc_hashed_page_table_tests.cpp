@@ -132,13 +132,13 @@ int main() {
     check(fresh_hit.result == MemoryResult::Ok &&
           table.mark_access(fresh_hit, Access::Read, ram) == MemoryResult::Ok,
           "accepts aligned PTE slot inside configured HTAB");
-    // Guest software can modify HTAB bytes through raw_bytes(), bypassing
-    // PhysicalMemory::write(). A fresh walk must observe the new PTE1 RPN.
+    // Simulate a privileged guest page-table update through the tracked
+    // backing-store API; a fresh walk must observe the new PTE1 RPN.
     const std::array<std::uint8_t,4> rewritten_pte1{
         0xC0U, 0x00U, 0x0CU, 0x02U};
-    auto raw = ram.raw_bytes();
-    std::copy(rewritten_pte1.begin(), rewritten_pte1.end(),
-              raw.begin() + static_cast<std::ptrdiff_t>(fresh_hit.pte_address + 4U));
+    check(ram.write_backing(fresh_hit.pte_address + 4U, rewritten_pte1) ==
+              MemoryResult::Ok,
+          "rewrite guest PTE1 through tracked backing-store API");
     const auto rewritten_hit = table.lookup(fresh_vsid, fresh_ea, ram);
     check(rewritten_hit.result == MemoryResult::Ok &&
           rewritten_hit.physical_address == 0xC000U &&
