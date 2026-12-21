@@ -143,6 +143,25 @@ int main(){
        "rasterizes triangle using row-hoisted edge setup");
  check(edge_setup_regression.pixels()[2U*8U+2U]==0xFF4080BFU,
        "row-hoisted edge setup preserves an interior pixel color");
+ onix360::gpu::XenosFramebuffer interpolated_adjacent;
+ check(interpolated_adjacent.resize(8,8),
+       "initializes interpolated adjacent-triangle coverage target");
+ const std::array<float,3> ia{1.0F,1.0F,0.25F},
+                           ib{5.0F,1.0F,0.25F},
+                           ic{5.0F,5.0F,0.25F},
+                           id{1.0F,5.0F,0.25F};
+ const std::array<float,4> red{1.0F,0.0F,0.0F,1.0F},
+                           green{0.0F,1.0F,0.0F,1.0F};
+ check(interpolated_adjacent.draw_triangle_interpolated(
+       ia,ib,ic,red,red,red),
+       "draws first interpolated triangle in shared-edge pair");
+ check(interpolated_adjacent.draw_triangle_interpolated(
+       ia,ic,id,green,green,green),
+       "draws second interpolated triangle in shared-edge pair");
+ check(interpolated_adjacent.pixels()[2U*8U+2U]==0xFFFF0000U,
+       "interpolated shared diagonal is owned by exactly the first triangle");
+ check(interpolated_adjacent.pixels()[4U*8U+1U]==0xFF00FF00U,
+       "interpolated second triangle retains its non-shared interior coverage");
  const std::array<float,3> farther_point{4.0F,4.0F,0.6F};
  const auto pixel_before_depth_reject=
        fragment_primitives.pixels()[4U*8U+4U];
