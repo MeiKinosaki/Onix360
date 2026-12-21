@@ -616,5 +616,16 @@ int main() {
     check(bounded_stream_gpu.execute_stream(std::span<const std::uint32_t>{}),
           "accepts an empty bounded PM4 stream");
 
+    XenosCommandProcessor snapshot_source_gpu;
+    XenosCommandProcessor::Snapshot reusable_gpu_snapshot;
+    check(snapshot_source_gpu.capture_snapshot(reusable_gpu_snapshot),
+          "captures GPU state into caller-owned snapshot");
+    const auto* retained_registers = reusable_gpu_snapshot.registers.data();
+    const auto* retained_gpu_pixels = reusable_gpu_snapshot.framebuffer.pixels.data();
+    check(snapshot_source_gpu.capture_snapshot(reusable_gpu_snapshot) &&
+          reusable_gpu_snapshot.registers.data() == retained_registers &&
+          reusable_gpu_snapshot.framebuffer.pixels.data() == retained_gpu_pixels,
+          "repeated GPU capture reuses register and framebuffer storage");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
