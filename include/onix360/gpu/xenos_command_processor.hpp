@@ -2387,6 +2387,10 @@ private:
         // Evict stale deeper-level capacity before growing this level, but
         // preserve active ancestors (indices below depth) and this level.
         auto& stream = indirect_buffer_scratch_[depth];
+        const auto fail_staging = [&stream]() noexcept {
+            stream.clear();
+            return false;
+        };
         std::size_t retained_elsewhere = 0U;
         for (std::size_t level = 0U; level < indirect_buffer_scratch_.size();
              ++level) {
@@ -2419,7 +2423,7 @@ private:
             retained_elsewhere += capacity;
         }
         if (count > maximum_retained_indirect_buffer_dwords -
-                        retained_elsewhere) return false;
+                        retained_elsewhere) return fail_staging();
         try {
             if (stream.capacity() < count) stream.reserve(count);
             if (retained_indirect_buffer_dwords() >
@@ -2435,20 +2439,20 @@ private:
         for (std::size_t i = 0; i < stream.size(); ++i) {
             if (!read_dword(static_cast<std::uint64_t>(address) +
                             i * sizeof(std::uint32_t), stream[i]))
-                return false;
+                return fail_staging();
         }
 
         std::size_t cursor = 0;
         while (cursor < stream.size()) {
             Pm4PacketView nested{};
             if (decode_one(stream, cursor, nested) != Pm4DecodeResult::Ok)
-                return false;
+                return fail_staging();
             if (nested.type == Pm4PacketType::Type3 &&
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 if (!execute_indirect_buffer(nested, read_dword, depth + 1U,
                                              total_dwords))
-                    return false;
+                    return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
                        nested.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
@@ -2458,11 +2462,14 @@ private:
                 // without retaining the nested execution cursor. Fail closed
                 // rather than replaying already-executed commands next tick.
                 if (wait_result != WaitResult::Satisfied || !matched)
-                    return false;
+                    return fail_staging();
             } else if (!execute_packet_with_memory(nested, read_dword)) {
-                return false;
+                return fail_staging();
             }
         }
+        // Retain capacity for reuse without counting completed command words
+        // as live staging data after this recursion frame returns.
+        stream.clear();
         return true;
     }
 
