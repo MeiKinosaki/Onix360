@@ -142,9 +142,10 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   equivalência exata e as condições de geração de cada fonte no Xenos ainda
   precisam de validação específica.
 - Testes escritos para máscaras, status somente leitura, geração de status,
-  habilitação tardia de fonte pendente, preservação do latch externo após ACK,
-  ACK por DWORD e escritas parciais big-endian. Build e execução ainda não
-  foram confirmados.
+  habilitação tardia de fonte pendente, ACK seletivo com múltiplas fontes,
+  preservação do latch externo após ACK, ACK por DWORD e escritas parciais
+  big-endian. O latch de entrega ao XenonCore foi documentado separadamente
+  do status/máscara das fontes CP. Build e execução ainda não confirmados.
 
 
 ### Integração XenonCore ↔ Xenos — ponte explícita de IRQ
