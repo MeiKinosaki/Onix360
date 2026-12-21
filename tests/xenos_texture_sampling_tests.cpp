@@ -62,6 +62,23 @@ int main() {
         near(color[0],0.5F) && near(color[1],0.5F),
         "linear filtering interpolates neighboring texels");
 
+    // LOD bias changes the effective LOD and therefore the min/mag choice.
+    const std::array<Texture::Level,2> biased_lod_levels{{
+        {0x1000U,2U,1U,8U},{0x1020U,1U,1U,4U}
+    }};
+    check(texture.configure(Texture::Format::RGBA8,biased_lod_levels,
+        read_dword,&memory), "configures explicit mip levels for biased LOD");
+    sampler.mag_filter=Texture::Filter::Nearest;
+    sampler.min_filter=Texture::Filter::Linear;
+    sampler.min_lod=0.0F; sampler.max_lod=16.0F; sampler.lod_bias=-1.0F;
+    check(texture.sample(0.5F,0.5F,1.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],1.0F),
+        "negative LOD bias selects magnification filter at effective LOD zero");
+    sampler.lod_bias=0.0F;
+    check(texture.sample(0.5F,0.5F,1.0F,sampler,color) &&
+        near(color[0],0.5F) && near(color[1],0.5F),
+        "positive effective LOD selects minification filter");
+
     put(memory, 0x1020U, {0,0,255,255});
     check(texture.configure_linear(Texture::Format::BGRA8,0x1020U,
         1U,1U,4U,1U,read_dword,&memory) &&
