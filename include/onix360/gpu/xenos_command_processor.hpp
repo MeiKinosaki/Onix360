@@ -865,6 +865,11 @@ public:
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
     [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    // Monotonic diagnostic sequence for successfully committed EVENT_WRITE_SHD
+    // completion DWORDs. This is not a hardware fence or an interrupt count.
+    [[nodiscard]] std::uint64_t event_write_completion_count() const noexcept {
+        return event_write_completion_count_;
+    }
     struct PreparedVertex {
         std::uint32_t index{};
         GuestVertex guest{};
@@ -901,6 +906,7 @@ public:
         XenosVertexPipeline::Layout vertex_layout{};
         bool vertex_layout_valid{false};
         std::uint64_t draw_count{0};
+        std::uint64_t event_write_completion_count{0};
         bool blend_state_supported{true};
         std::array<bool, 1024> alu_constant_written{};
         std::array<bool, 8> bool_constant_written{};
@@ -923,6 +929,7 @@ public:
         destination.vertex_layout = vertex_layout_;
         destination.vertex_layout_valid = vertex_layout_valid_;
         destination.draw_count = draw_count_;
+        destination.event_write_completion_count = event_write_completion_count_;
         destination.blend_state_supported = blend_state_supported_;
         destination.alu_constant_written = alu_constant_written_;
         destination.bool_constant_written = bool_constant_written_;
@@ -956,6 +963,7 @@ public:
         vertex_layout_ = snapshot.vertex_layout;
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
+        event_write_completion_count_ = snapshot.event_write_completion_count;
         blend_state_supported_ = snapshot.blend_state_supported;
         alu_constant_written_ = snapshot.alu_constant_written;
         bool_constant_written_ = snapshot.bool_constant_written;
@@ -2241,8 +2249,13 @@ public:
         if ((initiator & 0x80000000U) != 0U ||
             (encoded_address & 3U) != 0U)
             return false;
-        return physical_writeback_(physical_writeback_context_,
-                                   encoded_address, packet.payload[2]);
+        if (!physical_writeback_(physical_writeback_context_,
+                                 encoded_address, packet.payload[2]))
+            return false;
+        if (event_write_completion_count_ !=
+            std::numeric_limits<std::uint64_t>::max())
+            ++event_write_completion_count_;
+        return true;
     }
 
     [[nodiscard]] bool execute_reg_rmw(const Pm4PacketView& packet) noexcept {
@@ -2829,6 +2842,7 @@ private:
     XenosVertexPipeline::Layout vertex_layout_{};
     bool vertex_layout_valid_{false};
     std::uint64_t draw_count_{0};
+    std::uint64_t event_write_completion_count_{0};
     std::vector<std::uint32_t> ring_scratch_{};
     // One bounded/reused staging allocation per supported nesting level.
     std::array<std::vector<std::uint32_t>, 8> indirect_buffer_scratch_{};
