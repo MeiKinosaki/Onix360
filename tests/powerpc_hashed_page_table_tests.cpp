@@ -135,7 +135,7 @@ int main() {
     // Simulate a privileged guest page-table update through the tracked
     // backing-store API; a fresh walk must observe the new PTE1 RPN.
     const std::array<std::uint8_t,4> rewritten_pte1{
-        0xC0U, 0x00U, 0x0CU, 0x02U};
+        0x00U, 0x00U, 0xC0U, 0x02U};
     check(ram.write_backing(fresh_hit.pte_address + 4U, rewritten_pte1) ==
               MemoryResult::Ok,
           "rewrite guest PTE1 through tracked backing-store API");
@@ -149,7 +149,7 @@ int main() {
     PowerPcHashedPageTable fault_table;
     check(fault_table.configure(0x10000U, 1024U, fault_ram) == MemoryResult::Ok,
           "configures HTAB for failed-read telemetry");
-    check(fault_ram.set_page_permissions(0x10000U, 4096U, 0U) == MemoryResult::Ok,
+    check(fault_ram.set_page_permissions(0x10000U, 65536U, 0U) == MemoryResult::Ok,
           "protects HTAB page to force first PTE read failure");
     check(fault_table.lookup(vsid, ea, fault_ram).result == MemoryResult::OutOfRange,
           "reports failed PTE read");
