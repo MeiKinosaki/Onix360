@@ -256,12 +256,16 @@ public:
         std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects;
         std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters;
         std::set<std::uint32_t> critical_sections;
+        std::set<std::uint32_t> alertable_apc_waiters;
+        std::map<std::uint32_t, std::deque<GuestApc>> pending_apcs;
+        std::map<std::uint32_t, cpu::XenonThreadState> active_apcs;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
                         synchronization_.capture_snapshot(), guest_event_objects_,
-                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_};
+                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_,
+                        alertable_apc_waiters_, pending_apcs_, active_apcs_};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -315,6 +319,26 @@ public:
                 if (!validate_waiter(waiter, false)) return false;
         }
 
+        // APC state is part of the guest thread continuation. Reject dangling
+        // thread IDs, malformed routine addresses and active continuations
+        // that do not belong to the scheduler's currently running thread.
+        for (const auto id : snapshot.alertable_apc_waiters) {
+            if (!is_blocked_thread(id)) return false;
+        }
+        for (const auto& [id, queue] : snapshot.pending_apcs) {
+            const auto* thread = restored_threads.find(id);
+            if (!thread || thread->status == ThreadStatus::Terminated || queue.empty())
+                return false;
+            for (const auto& apc : queue)
+                if (apc.routine == 0U || (apc.routine & 3U) != 0U) return false;
+        }
+        for (const auto& [id, continuation] : snapshot.active_apcs) {
+            const auto* thread = restored_threads.find(id);
+            if (!thread || thread->status != ThreadStatus::Running ||
+                !snapshot.threads.current || *snapshot.threads.current != id ||
+                continuation.pc > 0xFFFFFFFFULL) return false;
+        }
+
         // Stage every allocating container before touching live scheduler or
         // synchronization state. The final swaps are non-allocating with the
         // standard allocators, so allocation failure cannot leave a half
@@ -323,11 +347,17 @@ public:
         decltype(guest_semaphore_objects_) restored_guest_semaphore_objects;
         decltype(critical_section_waiters_) restored_critical_section_waiters;
         decltype(critical_sections_) restored_critical_sections;
+        decltype(alertable_apc_waiters_) restored_alertable_apc_waiters;
+        decltype(pending_apcs_) restored_pending_apcs;
+        decltype(active_apcs_) restored_active_apcs;
         try {
             restored_guest_event_objects = snapshot.guest_event_objects;
             restored_guest_semaphore_objects = snapshot.guest_semaphore_objects;
             restored_critical_section_waiters = snapshot.critical_section_waiters;
             restored_critical_sections = snapshot.critical_sections;
+            restored_alertable_apc_waiters = snapshot.alertable_apc_waiters;
+            restored_pending_apcs = snapshot.pending_apcs;
+            restored_active_apcs = snapshot.active_apcs;
         } catch (...) {
             return false;
         }
@@ -338,6 +368,9 @@ public:
         guest_semaphore_objects_.swap(restored_guest_semaphore_objects);
         critical_section_waiters_.swap(restored_critical_section_waiters);
         critical_sections_.swap(restored_critical_sections);
+        alertable_apc_waiters_.swap(restored_alertable_apc_waiters);
+        pending_apcs_.swap(restored_pending_apcs);
+        active_apcs_.swap(restored_active_apcs);
         return true;
     }
 
