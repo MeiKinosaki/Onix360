@@ -105,6 +105,32 @@ int main() {
        runtime_after_invalid.synchronization.semaphores[0].granted_waiters ==
            runtime_before_invalid.synchronization.semaphores[0].granted_waiters,
        "invalid kernel snapshot leaves scheduler and synchronization unchanged");
+ kernel::KernelRuntime apc_runtime;
+ cpu::XenonThreadState apc_thread{}, apc_live{};
+ apc_thread.reset(0x700);
+ const auto apc_thread_id = apc_runtime.create_guest_thread(apc_thread, 12);
+ check(apc_thread_id && apc_runtime.schedule_guest_thread(apc_live) &&
+       apc_runtime.queue_guest_apc(*apc_thread_id,
+           kernel::KernelRuntime::GuestApc{0x800,0x11,0x22,0x33}),
+       "queues a pending guest APC for a scheduled thread");
+ const auto apc_snapshot = apc_runtime.capture_snapshot();
+ check(apc_snapshot.pending_apcs.size()==1 &&
+       apc_snapshot.pending_apcs.at(*apc_thread_id).size()==1 &&
+       apc_snapshot.pending_apcs.at(*apc_thread_id).front().routine==0x800,
+       "kernel snapshot captures pending APC routine and arguments");
+ kernel::KernelRuntime restored_apc_runtime;
+ check(restored_apc_runtime.restore_snapshot(apc_snapshot),
+       "restores pending APC state with its guest thread");
+ const auto restored_apc_snapshot = restored_apc_runtime.capture_snapshot();
+ check(restored_apc_snapshot.pending_apcs.size()==1 &&
+       restored_apc_snapshot.pending_apcs.at(*apc_thread_id).front().system_argument2==0x33,
+       "restored kernel retains queued APC arguments");
+ auto invalid_apc_snapshot = apc_snapshot;
+ invalid_apc_snapshot.pending_apcs[0xFFFFFFFEU].push_back(
+     kernel::KernelRuntime::GuestApc{0x804,0,0,0});
+ check(!restored_apc_runtime.restore_snapshot(invalid_apc_snapshot) &&
+       restored_apc_runtime.capture_snapshot().pending_apcs.size()==1,
+       "rejects dangling APC thread ID without replacing live APC queue");
  const std::array<std::uint8_t,4> guest_file_data{0xDE,0xAD,0xBE,0xEF};
  // ExAllocatePoolWithTag is registered separately and consumes the guest
  // POOL_TYPE/size/tag argument registers without invoking a real XEX.
