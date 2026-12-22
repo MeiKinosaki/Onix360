@@ -895,3 +895,10 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Added a regression covering an occluded triangle pixel. The test has not
   been executed. No build, benchmark, CI or gameplay validation is recorded;
   the number of avoided interpolations depends on overdraw and is unmeasured.
+
+
+### Hoist fragment-callback selection out of the pixel loop
+
+- The interpolated triangle rasterizer now determines once per primitive whether either fragment callback is present. The invariant pointer-presence check is no longer repeated for every candidate pixel.
+- Pixel coverage, edge evaluation, barycentric weights, interpolation arithmetic, depth-test ordering, callback invocation and framebuffer writes are unchanged.
+- This is a small source-level hot-loop cleanup. No runtime gain is claimed; build, tests, benchmark and gameplay validation remain unverified for this change.
