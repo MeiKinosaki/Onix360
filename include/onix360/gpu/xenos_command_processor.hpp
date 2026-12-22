@@ -2340,10 +2340,9 @@ public:
         const bool loaded = shader_type==0U
             ? load_native_vertex_shader(shader,initial_state)
             : load_native_pixel_shader(shader,initial_state);
-        // The translation path has finished consuming the guest image. Keep
-        // small staging buffers warm, but release unusually large idle images.
-        shader.clear();
-        (void)trim_idle_scratch(shader, 256U * 1024U);
+        // packet.payload is a non-owning span into the caller's command
+        // buffer. Its lifetime and capacity belong to that caller; do not
+        // attempt to clear or trim it here.
         return loaded;
     }
 
