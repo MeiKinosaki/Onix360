@@ -960,3 +960,11 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - The 16-entry bound covers the aligned DWORDs needed by the four bilinear taps, including taps crossing compressed-block boundaries. Cache misses still use the configured guest-memory callback, and failed reads still abort sampling.
 - Added DXT1 and DXT5 bilinear regressions asserting that four taps inside one compressed block invoke the guest reader only twice and four times, respectively, rather than rereading that block for each tap.
 - Source and test changes are committed but have not been compiled or run. No runtime speedup, callback-latency measurement, CI success, or game texture compatibility is claimed.
+
+### Reuse decoded DXT palettes within one texture sample
+
+- Extended the sample-local guest-read scratch cache with four bounded decoded-block entries, keyed by guest block address and texture format.
+- DXT1 colour palettes are now expanded once per compressed block during a single sample_level operation. DXT3/DXT5 colour palettes are likewise reused, and DXT5 alpha interpolation tables are reused for subsequent taps in the same block.
+- The decoded entries are stack-local to one mip-level sample and are never retained across calls, so guest-memory writes between samples cannot leave stale decoded colours or alpha.
+- Existing bilinear callback-count regressions exercise four taps in one DXT1/DXT5 block; an additional DXT5 bilinear output assertion checks that the cached palette path preserves the expected red colour and opaque alpha.
+- These changes and tests are committed but have not been compiled or executed. No performance gain, timing, CI success, or game compatibility is claimed.
