@@ -1122,6 +1122,9 @@ int main() {
               gpu::XenosCommandProcessor::cp_int_rb_bit) &&
           gpu_irq_snapshot_core.state.external_interrupt_pending,
           "raise GPU CP interrupt before coordinated machine snapshot");
+    // Model the CPU having accepted the external exception while the CP source
+    // latch remains asserted; the machine snapshot must preserve both states.
+    gpu_irq_snapshot_core.state.external_interrupt_pending = false;
     const auto gpu_irq_machine_snapshot =
         gpu_irq_snapshot_core.capture_snapshot(gpu_irq_snapshot_ram);
     check(gpu_irq_snapshot_core.gpu.write_register(
@@ -1129,7 +1132,6 @@ int main() {
               gpu::XenosCommandProcessor::cp_int_rb_bit) &&
           gpu_irq_snapshot_core.gpu.acknowledge_interrupt(),
           "clear live GPU interrupt after capturing machine snapshot");
-    gpu_irq_snapshot_core.state.external_interrupt_pending = false;
     check(gpu_irq_snapshot_core.restore_snapshot(
               gpu_irq_machine_snapshot, gpu_irq_snapshot_ram) &&
           gpu_irq_snapshot_core.gpu.interrupt_pending() &&
