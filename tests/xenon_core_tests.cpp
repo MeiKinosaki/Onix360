@@ -660,6 +660,12 @@ int main() {
           "CPU submits native PM4_MEM_WRITE through XenonCore");
     check(data_ram.write_generation() == generation_before_gpu_mem_write + 2U,
           "PM4_MEM_WRITE command submission and GPU DMA each use tracked RAM writes");
+    std::uint32_t gpu_visible_word = 0U;
+    check(data_ram.read_u32_be(0x1000U, gpu_visible_word) ==
+              memory::MemoryResult::Ok && gpu_visible_word == 0x89ABCDEFU &&
+          data_ram.read_u32_be(0x1004U, gpu_visible_word) ==
+              memory::MemoryResult::Ok && gpu_visible_word == 0x80000000U,
+          "CPU physical RAM reads observe both contiguous DWORDs written by Xenos DMA");
 
     const std::array<std::uint8_t, 4> dma_boundary_sentinel{
         0xA1U, 0xB2U, 0xC3U, 0xD4U};
