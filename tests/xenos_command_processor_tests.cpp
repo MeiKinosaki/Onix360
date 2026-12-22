@@ -1638,6 +1638,80 @@ int main() {
           writeback_attempts == 2U,
           "RPTR writeback retry publishes pointer without replaying consumed packet");
 
+    // EVENT_WRITE_SHD commits once even if the later ring RPTR publication
+    // fails; the next service call must publish RPTR without replaying the event.
+    struct EventRingWritebackState {
+        std::uint32_t event_value{0U};
+        std::uint32_t published_rptr{0U};
+        std::size_t event_writes{0U};
+        std::size_t rptr_attempts{0U};
+        std::size_t ring_reads{0U};
+    } event_ring_state;
+    XenosCommandProcessor event_ring_gpu;
+    constexpr std::uint32_t event_ring_base = 0x6800U;
+    constexpr std::uint32_t event_ring_rptr_address = 0x6900U;
+    constexpr std::uint32_t event_ring_event_address = 0x6A00U;
+    std::array<std::uint32_t, 4> event_ring_words{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, event_ring_event_address, 0xC0DEC0DEU};
+    check(event_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, event_ring_base) &&
+          event_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+          event_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          event_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 4U) &&
+          event_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_addr_index,
+              event_ring_rptr_address),
+          "configures EVENT_WRITE_SHD ring publication regression");
+    event_ring_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t value) noexcept {
+            auto* state = static_cast<EventRingWritebackState*>(context);
+            if (address != event_ring_event_address) return false;
+            ++state->event_writes;
+            state->event_value = value;
+            return true;
+        }, &event_ring_state);
+    const auto read_event_ring = [&](std::uint64_t address,
+                                     std::uint32_t& value) {
+        if (address < event_ring_base ||
+            address >= event_ring_base + event_ring_words.size() * 4U)
+            return false;
+        ++event_ring_state.ring_reads;
+        value = event_ring_words[(address - event_ring_base) / 4U];
+        return true;
+    };
+    const auto publish_event_ring_rptr = [&](std::uint64_t address,
+                                              std::uint32_t value) {
+        if (address != event_ring_rptr_address) return false;
+        ++event_ring_state.rptr_attempts;
+        if (event_ring_state.rptr_attempts == 1U) return false;
+        event_ring_state.published_rptr = value;
+        return true;
+    };
+    check(!event_ring_gpu.process_ring_buffer(
+              read_event_ring, publish_event_ring_rptr) &&
+          event_ring_gpu.ring_buffer_read_pointer() == 4U &&
+          event_ring_state.event_value == 0xC0DEC0DEU &&
+          event_ring_state.event_writes == 1U &&
+          event_ring_state.ring_reads == 4U &&
+          event_ring_state.published_rptr == 0U &&
+          event_ring_gpu.event_write_completion_count() == 1U,
+          "EVENT_WRITE_SHD commits before a failed RPTR publication exactly once");
+    check(event_ring_gpu.process_ring_buffer(
+              read_event_ring, publish_event_ring_rptr) &&
+          event_ring_gpu.ring_buffer_read_pointer() == 4U &&
+          event_ring_state.event_writes == 1U &&
+          event_ring_state.ring_reads == 4U &&
+          event_ring_state.rptr_attempts == 2U &&
+          event_ring_state.published_rptr == 4U &&
+          event_ring_gpu.event_write_completion_count() == 1U,
+          "RPTR retry publishes the completed event without replaying its DMA write");
+
     // A ring WAIT_REG_MEM remains at RPTR while its condition is false,
     // then resumes exactly once after guest memory satisfies the comparison.
     XenosCommandProcessor ring_wait_gpu;
