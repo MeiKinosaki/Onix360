@@ -267,16 +267,11 @@ public:
             const float depth=w0*(*v0)[2]+w1*(*v1)[2]+w2*(*v2)[2];
             if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
             const auto offset=row_offset+static_cast<std::size_t>(x);
+            const bool has_fragment=fragment!=nullptr||fragment_depth!=nullptr;
+            if(!has_fragment&&depth>=depth_buffer_[offset])continue;
             const float reciprocal_w=w0*iw0+w1*iw1+w2*iw2;
             if(!std::isfinite(reciprocal_w)||reciprocal_w<=1.0e-20F)continue;
-            const auto channel=[&](std::size_t k) noexcept {
-                const float value=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
-                                   w2*(*c2)[k]*iw2)/reciprocal_w;
-                if(!std::isfinite(value))return 0U;
-                return static_cast<std::uint32_t>(
-                    (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
-            };
-            if(fragment!=nullptr||fragment_depth!=nullptr){
+            if(has_fragment){
                 std::array<float,4> interpolated_color{},uv{},shaded{};
                 for(std::size_t k=0;k<4U;++k){
                     interpolated_color[k]=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
@@ -317,7 +312,13 @@ public:
                 depth_buffer_[offset]=output_depth;
                 continue;
             }
-            if(depth>=depth_buffer_[offset])continue;
+            const auto channel=[&](std::size_t k) noexcept {
+                const float value=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
+                                   w2*(*c2)[k]*iw2)/reciprocal_w;
+                if(!std::isfinite(value))return 0U;
+                return static_cast<std::uint32_t>(
+                    (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
+            };
             const std::uint32_t src_alpha=channel(3);
             const std::uint32_t src_red=channel(0);
             const std::uint32_t src_green=channel(1);
