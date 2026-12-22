@@ -923,3 +923,16 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - The RGBA8 blit path now computes each destination row pointer and source row pointer once, then writes through row-local pointers rather than rebuilding full two-dimensional offsets for every pixel.
 - Horizontal nearest-neighbor source coordinates use an integer numerator advanced by source width. For each X, integer division by destination width yields the same floor(X * source_width / destination_width) mapping as the previous multiplication-and-division expression.
 - The source snapshot for overlapping self-blits, clipping bounds, validation, and source/destination pixel semantics are unchanged. No build, tests, benchmark, CI or gameplay validation is claimed for this change.
+
+### RGBA8 blit coordinate regressions
+
+- Added source-level framebuffer cases for non-integral nearest-neighbour upscaling
+  (3x2 to 5x3) and downscaling (5x4 to 3x2). They compare every destination
+  pixel against the exact floor-based source-coordinate mapping.
+- Added a clipped destination case that verifies the source mapping remains
+  relative to the requested full destination rectangle when the right and
+  bottom edges extend beyond the framebuffer.
+- Existing overlapping self-blit coverage remains in place. These tests have
+  been added to the C++ test source but have not been compiled or executed.
+  No CI result, benchmark, performance gain, or game-rendering validation is
+  claimed.
