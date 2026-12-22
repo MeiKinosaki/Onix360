@@ -421,12 +421,6 @@ private:
             (static_cast<std::uint32_t>(block[6])<<16U)|
             (static_cast<std::uint32_t>(block[7])<<24U);
         out=decoded->color_palette[(selectors>>(pixel*2U))&3U];
-        const auto selectors=static_cast<std::uint32_t>(block[4])|
-            (static_cast<std::uint32_t>(block[5])<<8U)|
-            (static_cast<std::uint32_t>(block[6])<<16U)|
-            (static_cast<std::uint32_t>(block[7])<<24U);
-        const auto pixel=(y&3U)*4U+(x&3U);
-        out=palette[(selectors>>(pixel*2U))&3U];
         return true;
     }
     [[nodiscard]] bool read_dxt35_pixel(const Level& level,std::uint32_t x,
