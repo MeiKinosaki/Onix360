@@ -143,7 +143,8 @@ Este documento organiza o desenvolvimento em frentes paralelas. Uma frente só m
   precisam de validação específica.
 - Testes escritos para máscaras, status somente leitura, geração de status,
   habilitação tardia de fonte pendente, ACK seletivo com múltiplas fontes,
-  preservação do latch externo após ACK, ACK por DWORD e escritas parciais
+  preservação do latch externo após ACK, ACK seletivo repetido/idempotente,
+  descarte de bits de fonte desconhecidos, ACK por DWORD e escritas parciais
   big-endian. O latch de entrega ao XenonCore foi documentado separadamente
   do status/máscara das fontes CP. Build e execução ainda não confirmados.
 
