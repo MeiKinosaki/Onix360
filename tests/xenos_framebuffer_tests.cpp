@@ -259,5 +259,47 @@ int main(){
  check(onix360::gpu::XenosFramebuffer::valid_snapshot(reusable_snapshot),
        "validates framebuffer snapshot without allocating a framebuffer");
 
+
+ // Non-integral nearest-neighbour scaling must preserve floor(x * src / dst)
+ // in both axes, including a destination clipped by the framebuffer bounds.
+ onix360::gpu::XenosFramebuffer scale_up;
+ check(scale_up.resize(5,3), "initializes non-integral upscale target");
+ const std::array<std::uint32_t,6> upscale_source{
+  0xFF000010U,0xFF000020U,0xFF000030U,
+  0xFF000040U,0xFF000050U,0xFF000060U};
+ check(scale_up.blit_rgba8(upscale_source,3,2,0,0,5,3),
+       "upscales non-divisible source dimensions with nearest sampling");
+ const std::array<std::uint32_t,15> upscale_expected{
+  0xFF000010U,0xFF000010U,0xFF000020U,0xFF000020U,0xFF000030U,
+  0xFF000010U,0xFF000010U,0xFF000020U,0xFF000020U,0xFF000030U,
+  0xFF000040U,0xFF000040U,0xFF000050U,0xFF000050U,0xFF000060U};
+ check(std::equal(scale_up.pixels().begin(),scale_up.pixels().end(),
+                  upscale_expected.begin()),
+       "upscale uses exact floor-based source coordinates on both axes");
+
+ onix360::gpu::XenosFramebuffer scale_down;
+ check(scale_down.resize(3,2), "initializes non-integral downscale target");
+ const std::array<std::uint32_t,20> downscale_source{
+  0U,1U,2U,3U,4U, 5U,6U,7U,8U,9U,
+  10U,11U,12U,13U,14U, 15U,16U,17U,18U,19U};
+ check(scale_down.blit_rgba8(downscale_source,5,4,0,0,3,2),
+       "downscales non-divisible source dimensions with nearest sampling");
+ const std::array<std::uint32_t,6> downscale_expected{0U,1U,3U,10U,11U,13U};
+ check(std::equal(scale_down.pixels().begin(),scale_down.pixels().end(),
+                  downscale_expected.begin()),
+       "downscale preserves floor-based source coordinate selection");
+
+ onix360::gpu::XenosFramebuffer clipped_blit;
+ check(clipped_blit.resize(4,4), "initializes clipped blit target");
+ const std::array<std::uint32_t,6> clipped_source{
+  0xFF000001U,0xFF000002U,0xFF000003U,
+  0xFF000004U,0xFF000005U,0xFF000006U};
+ check(clipped_blit.blit_rgba8(clipped_source,3,2,2,2,4,3),
+       "clips a scaled blit at the right and bottom framebuffer edges");
+ check(clipped_blit.pixels()[2U*4U+2U]==0xFF000001U &&
+       clipped_blit.pixels()[2U*4U+3U]==0xFF000001U &&
+       clipped_blit.pixels()[3U*4U+2U]==0xFF000001U &&
+       clipped_blit.pixels()[3U*4U+3U]==0xFF000001U,
+       "clipped blit keeps source mapping relative to the full destination rectangle");
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
