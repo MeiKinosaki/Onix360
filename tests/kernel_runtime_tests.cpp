@@ -93,9 +93,18 @@ int main() {
  const auto runtime_before_invalid = restored_runtime.capture_snapshot();
  check(!restored_runtime.restore_snapshot(invalid_kernel_snapshot),
        "rejects kernel snapshot whose waiter has no blocked guest thread");
+ const auto runtime_after_invalid = restored_runtime.capture_snapshot();
  check(restored_runtime.thread_scheduler().thread_count()==
-           runtime_before_invalid.threads.threads.size(),
-       "invalid kernel snapshot leaves scheduler unchanged");
+           runtime_before_invalid.threads.threads.size() &&
+       runtime_after_invalid.synchronization.semaphores.size() ==
+           runtime_before_invalid.synchronization.semaphores.size() &&
+       runtime_after_invalid.synchronization.semaphores[0].count ==
+           runtime_before_invalid.synchronization.semaphores[0].count &&
+       runtime_after_invalid.synchronization.semaphores[0].waiters ==
+           runtime_before_invalid.synchronization.semaphores[0].waiters &&
+       runtime_after_invalid.synchronization.semaphores[0].granted_waiters ==
+           runtime_before_invalid.synchronization.semaphores[0].granted_waiters,
+       "invalid kernel snapshot leaves scheduler and synchronization unchanged");
  const std::array<std::uint8_t,4> guest_file_data{0xDE,0xAD,0xBE,0xEF};
  // ExAllocatePoolWithTag is registered separately and consumes the guest
  // POOL_TYPE/size/tag argument registers without invoking a real XEX.
