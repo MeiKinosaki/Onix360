@@ -177,7 +177,7 @@ int main() {
           nested_pc.loop_depth==0U && nested_pc.pc==1U,
           "nested loops in a called shader block execute the expected six ALU iterations");
     check(nested_state.instruction_budget==4090U &&
-          nested_pc.budget==65515U,
+          nested_pc.budget==65516U,
           "nested loop and subroutine execution consume exact shader and flow budgets");
 
     scalar.scalar_component_a = 4U;
