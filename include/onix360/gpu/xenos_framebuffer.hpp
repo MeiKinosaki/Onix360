@@ -250,6 +250,7 @@ public:
         // Callback presence is invariant for this primitive; evaluate it once
         // rather than repeating two pointer comparisons for every pixel.
         const bool has_fragment=fragment!=nullptr||fragment_depth!=nullptr;
+        const bool blend_enabled=alpha_blend_enabled_;
         for(int y=min_y;y<=max_y;++y){
             const float py=static_cast<float>(y)+0.5F;
             const float edge0_row_y=py-(*v1)[1];
@@ -306,7 +307,7 @@ public:
                 const std::uint32_t src_red=pack(shaded[0]);
                 const std::uint32_t src_green=pack(shaded[1]);
                 const std::uint32_t src_blue=pack(shaded[2]);
-                if(alpha_blend_enabled_&&src_alpha<255U){
+                if(blend_enabled&&src_alpha<255U){
                     const std::uint32_t dst=pixels_[offset],ia=255U-src_alpha;
                     const auto blend=[&](std::uint32_t s,std::uint32_t d) noexcept {
                         return (s*src_alpha+d*ia+127U)/255U;};
@@ -331,7 +332,7 @@ public:
             const std::uint32_t src_red=channel(0);
             const std::uint32_t src_green=channel(1);
             const std::uint32_t src_blue=channel(2);
-            if (alpha_blend_enabled_ && src_alpha < 255U) {
+            if (blend_enabled && src_alpha < 255U) {
                 const std::uint32_t dst=pixels_[offset];
                 const std::uint32_t inverse_alpha=255U-src_alpha;
                 const auto blend=[&](std::uint32_t source,
