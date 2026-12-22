@@ -189,6 +189,10 @@ int main() {
         "bilinear DXT5 sampling succeeds when all taps share one block");
     check(memory.read_count-dxt5_bilinear_reads_before==4U,
         "bilinear DXT5 sampling reuses the four DWORDs of its shared block");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Linear;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],1.0F) && near(color[1],0.0F) && near(color[3],1.0F),
+        "bilinear DXT5 filtering preserves the decoded colour and alpha palettes");
     sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
 
     // Xenos tiled BC blocks use the 2D bank/pipe address mapping,
