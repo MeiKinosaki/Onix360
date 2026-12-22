@@ -257,6 +257,8 @@ public:
             const float edge1_row_y=py-(*v2)[1];
             const float edge2_row_y=py-(*v0)[1];
             const std::size_t row_offset=static_cast<std::size_t>(y)*width_;
+            auto* const pixel_row=pixels_.data()+row_offset;
+            auto* const depth_row=depth_buffer_.data()+row_offset;
             for(int x=min_x;x<=max_x;++x){
             const float px=static_cast<float>(x)+0.5F;
             const float e0=edge0_dx*edge0_row_y-edge0_dy*(px-(*v1)[0]);
@@ -270,8 +272,8 @@ public:
             const float w2=e2*inv_area;
             const float depth=w0*(*v0)[2]+w1*(*v1)[2]+w2*(*v2)[2];
             if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
-            const auto offset=row_offset+static_cast<std::size_t>(x);
-            if(!has_fragment&&depth>=depth_buffer_[offset])continue;
+            const auto x_index=static_cast<std::size_t>(x);
+            if(!has_fragment&&depth>=depth_row[x_index])continue;
             // Share the perspective-correct barycentric coefficients across
             // every color and texture-coordinate component for this pixel.
             const float perspective0=w0*iw0;
@@ -295,7 +297,7 @@ public:
                 if(!fragment_ok)continue;
                 if(!std::isfinite(output_depth)||output_depth<0.0F||
                    output_depth>1.0F)return false;
-                if(output_depth>=depth_buffer_[offset])continue;
+                if(output_depth>=depth_row[x_index])continue;
                 for(std::size_t k=0;k<4U;++k){
                     if(!std::isfinite(shaded[k]))return false;
                     shaded[k]=std::clamp(shaded[k],0.0F,1.0F);
@@ -308,16 +310,16 @@ public:
                 const std::uint32_t src_green=pack(shaded[1]);
                 const std::uint32_t src_blue=pack(shaded[2]);
                 if(blend_enabled&&src_alpha<255U){
-                    const std::uint32_t dst=pixels_[offset],ia=255U-src_alpha;
+                    const std::uint32_t dst=pixel_row[x_index],ia=255U-src_alpha;
                     const auto blend=[&](std::uint32_t s,std::uint32_t d) noexcept {
                         return (s*src_alpha+d*ia+127U)/255U;};
-                    pixels_[offset]=(src_alpha+(((dst>>24U)&255U)*ia+127U)/255U)<<24U |
+                    pixel_row[x_index]=(src_alpha+(((dst>>24U)&255U)*ia+127U)/255U)<<24U |
                         blend(src_red,(dst>>16U)&255U)<<16U |
                         blend(src_green,(dst>>8U)&255U)<<8U |
                         blend(src_blue,dst&255U);
-                }else pixels_[offset]=(src_alpha<<24U)|(src_red<<16U)|
+                }else pixel_row[x_index]=(src_alpha<<24U)|(src_red<<16U)|
                     (src_green<<8U)|src_blue;
-                depth_buffer_[offset]=output_depth;
+                depth_row[x_index]=output_depth;
                 continue;
             }
             const auto channel=[&](std::size_t k) noexcept {
@@ -333,7 +335,7 @@ public:
             const std::uint32_t src_green=channel(1);
             const std::uint32_t src_blue=channel(2);
             if (blend_enabled && src_alpha < 255U) {
-                const std::uint32_t dst=pixels_[offset];
+                const std::uint32_t dst=pixel_row[x_index];
                 const std::uint32_t inverse_alpha=255U-src_alpha;
                 const auto blend=[&](std::uint32_t source,
                                      std::uint32_t destination) noexcept {
@@ -343,12 +345,12 @@ public:
                 const auto green=blend(src_green,(dst>>8U)&0xFFU);
                 const auto blue=blend(src_blue,dst&0xFFU);
                 const auto alpha=src_alpha+(((dst>>24U)&0xFFU)*inverse_alpha+127U)/255U;
-                pixels_[offset]=(alpha<<24U)|(red<<16U)|(green<<8U)|blue;
+                pixel_row[x_index]=(alpha<<24U)|(red<<16U)|(green<<8U)|blue;
             } else {
-                pixels_[offset]=(src_alpha<<24U)|(src_red<<16U)|
+                pixel_row[x_index]=(src_alpha<<24U)|(src_red<<16U)|
                                 (src_green<<8U)|src_blue;
             }
-            depth_buffer_[offset]=depth;
+            depth_row[x_index]=depth;
             }
         }
         return true;
