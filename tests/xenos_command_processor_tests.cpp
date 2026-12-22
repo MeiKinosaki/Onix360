@@ -1633,11 +1633,6 @@ int main() {
     };
     const auto write_ring_indirect_budget = [](
         void*, std::uint64_t, std::uint32_t) noexcept { return true; };
-    ring_indirect_budget_gpu.set_physical_read(
-        [](void* context, std::uint32_t address,
-           std::uint32_t& value) noexcept {
-            return read_ring_indirect_budget(context, address, value);
-        }, &ring_indirect_budget_memory);
     check(!ring_indirect_budget_gpu.process_ring_buffer(
               [&](std::uint64_t address, std::uint32_t& value) noexcept {
                   return read_ring_indirect_budget(
