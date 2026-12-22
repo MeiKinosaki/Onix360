@@ -120,6 +120,28 @@ public:
         return MemoryResult::Ok;
     }
 
+    // Read a contiguous guest DWORD range in big-endian order after
+    // validating the complete physical range and all page permissions.
+    [[nodiscard]] MemoryResult read_u32_be(
+        std::uint64_t address, std::span<std::uint32_t> output,
+        Access access = Access::Read) const noexcept {
+        if (output.empty()) return MemoryResult::Ok;
+        if (output.size() > std::numeric_limits<std::size_t>::max() / 4U)
+            return MemoryResult::OutOfRange;
+        const auto byte_count = output.size() * 4U;
+        const auto check = validate(address, byte_count, access);
+        if (check != MemoryResult::Ok) return check;
+        const auto* source = bytes_.data() + static_cast<std::size_t>(address);
+        for (std::size_t i = 0U; i < output.size(); ++i) {
+            const auto offset = i * 4U;
+            output[i] = (static_cast<std::uint32_t>(source[offset]) << 24U) |
+                        (static_cast<std::uint32_t>(source[offset + 1U]) << 16U) |
+                        (static_cast<std::uint32_t>(source[offset + 2U]) << 8U) |
+                        static_cast<std::uint32_t>(source[offset + 3U]);
+        }
+        return MemoryResult::Ok;
+    }
+
     [[nodiscard]] MemoryResult write(
         std::uint64_t address, std::span<const std::uint8_t> input) noexcept {
         const auto check = validate(address, input.size(), Access::Write);
