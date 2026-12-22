@@ -59,7 +59,7 @@ static_assert(onix360::gpu::XenosCommandProcessor::cp_int_protected_mode_error_b
 static_assert(onix360::gpu::XenosCommandProcessor::cp_int_opcode_error_bit == 0x00800000U);
 static_assert(onix360::gpu::XenosCommandProcessor::cp_int_t0_packet_in_ib_bit == 0x00400000U);
 static_assert(onix360::gpu::XenosCommandProcessor::cp_int_software_bit == 0x00001000U);
-static_assert(onix360::gpu::XenosCommandProcessor::cp_int_defined_bits == 0xEAE01000U);
+static_assert(onix360::gpu::XenosCommandProcessor::cp_int_defined_bits == 0xEAC01000U);
 
 int main() {
     using namespace onix360::gpu;
@@ -1518,7 +1518,7 @@ int main() {
     XenosCommandProcessor bounded_stream_gpu;
     check(!bounded_stream_gpu.execute_stream(oversized_stream),
           "rejects primary PM4 stream above the 4 MiB input budget");
-    const auto unused_memory_reader = [](void*, std::uint64_t,
+    const auto unused_memory_reader = [](std::uint64_t,
                                          std::uint32_t&) { return false; };
     check(!bounded_stream_gpu.execute_stream_with_memory(
               oversized_stream, unused_memory_reader),
@@ -1841,7 +1841,7 @@ int main() {
         return false;
     };
     const auto write_ring_indirect_budget = [](
-        void*, std::uint64_t, std::uint32_t) noexcept { return true; };
+        std::uint64_t, std::uint32_t) noexcept { return true; };
     check(!ring_indirect_budget_gpu.process_ring_buffer(
               [&](std::uint64_t address, std::uint32_t& value) noexcept {
                   return read_ring_indirect_budget(
