@@ -874,6 +874,12 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   benchmark, CI or game rendering validation is recorded; speedup remains
   unmeasured.
 
+### Share perspective coefficients across interpolated attributes
+
+- The triangle rasterizer now computes the three barycentric-times-reciprocal-W coefficients once for each depth-eligible pixel. The same coefficients and reciprocal-W denominator are reused for all four color components and, when a fragment callback is active, all four texture-coordinate components.
+- This removes repeated coefficient multiplications from the per-component color/UV interpolation loops. Coverage edge evaluation, top-left ownership, barycentric weights, depth interpolation and early depth rejection remain unchanged. The arithmetic grouping for perspective interpolation is algebraically equivalent but can differ in floating-point rounding; existing color/UV fragment tests remain the regression coverage and should be run on the supported toolchains.
+- This is a source-level optimization only. No benchmark, build, test execution, CI result, memory measurement or gameplay validation is claimed; any runtime gain remains unmeasured.
+
 ### Reject occluded unshaded pixels before perspective interpolation
 
 - For the unshaded triangle path only, the existing depth comparison now
