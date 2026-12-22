@@ -1005,3 +1005,16 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   channel reordering.
 - These are source and test changes only. Compilation, test execution, CI,
   benchmarks, memory measurements and game compatibility remain unverified.
+
+
+### Nested shader control-flow regression
+
+- Added a translated-flow regression that calls a subroutine containing a
+  two-iteration outer loop and a three-iteration inner loop.
+- The test verifies six ALU executions, correct return to the caller, cleared
+  call/loop stack depths, the final program counter, and exact shader/flow
+  budget consumption.
+- This strengthens source-level coverage of the existing bounded control-flow
+  interpreter; it does not add native Xenos microcode decoding or establish
+  game compatibility. Compilation, execution, CI and performance measurements
+  remain unverified.
