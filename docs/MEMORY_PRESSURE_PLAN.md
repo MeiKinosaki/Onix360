@@ -936,3 +936,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   been added to the C++ test source but have not been compiled or executed.
   No CI result, benchmark, performance gain, or game-rendering validation is
   claimed.
+
+### Process texture guest bytes in aligned DWORD chunks
+
+- `XenosTexture::read_guest_bytes` now processes each aligned guest DWORD
+  as one chunk, extracting up to four consecutive output bytes before moving
+  to the next word. This replaces per-byte address alignment/cache checks
+  with one bounded chunk calculation per guest DWORD.
+- Unaligned reads still fetch every required aligned DWORD exactly once, keep
+  the existing big-endian byte extraction order, and fail if the requested
+  range crosses the 32-bit guest address limit or the reader rejects a word.
+- Added a regression for a four-byte RGBA8 texel beginning at an unaligned
+  guest address; it checks exact channel values and exactly two DWORD callback
+  reads. Existing aligned RGBA8 and compressed-block read-count cases remain.
+- Source and test changes are committed but have not been compiled or run.
+  No callback-latency benchmark, runtime speedup, CI success, or game texture
+  compatibility is claimed.
