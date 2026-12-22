@@ -131,6 +131,23 @@ int main(){
        1.0F,1.0F,1.0F,nullptr,nullptr,nullptr,nullptr,nullptr,
        &test_fragment_depth),
        "native fragment depth callback shades triangle pixels");
+ onix360::gpu::XenosFramebuffer perspective_triangle;
+ check(perspective_triangle.resize(8,8),
+       "initializes perspective color and UV interpolation target");
+ const std::array<float,3> perspective_a{1.0F,1.0F,0.25F},
+                           perspective_b{6.0F,1.0F,0.25F},
+                           perspective_c{1.0F,6.0F,0.25F};
+ const std::array<float,4> perspective_uv_a{1.0F,0.0F,0.0F,0.0F},
+                           perspective_uv_b{0.0F,1.0F,0.0F,0.0F},
+                           perspective_uv_c{0.0F,0.0F,0.0F,0.0F};
+ check(perspective_triangle.draw_triangle_interpolated(
+       perspective_a,perspective_b,perspective_c,
+       point_color,point_color,point_color,1.0F,0.5F,0.25F,
+       &perspective_uv_a,&perspective_uv_b,&perspective_uv_c,
+       &test_fragment),
+       "interpolates perspective-correct triangle color and UV attributes");
+ check(perspective_triangle.pixels()[2U*8U+2U]==0xFFCC2200U,
+       "shared perspective coefficients preserve expected triangle UV output");
  onix360::gpu::XenosFramebuffer edge_setup_regression;
  check(edge_setup_regression.resize(8,8),
        "initializes incremental triangle-edge regression target");
