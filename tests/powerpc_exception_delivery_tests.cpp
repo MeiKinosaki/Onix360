@@ -62,6 +62,31 @@ int main() {
     check(fetch_and_execute_with_exception_delivery(state,callbacks)==StepResult::MemoryFault &&
           state.exception_pending && state.pc==0x400U && state.srr0==0x80001000U,
           "instruction storage exception records faulting PC");
+    // Hashed-translation misses must reach the architectural data-storage
+    // exception path with the original effective address in DAR.
+    {
+        onix360::memory::PhysicalMemory htab_ram(1U << 20U);
+        onix360::memory::AddressSpace fallback_space;
+        onix360::memory::PowerPcHashedPageTable guest_htab;
+        check(guest_htab.configure(0x10000U, 1024U, htab_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures guest HTAB for exception-delivery integration");
+        XenonThreadState htab_state{};
+        htab_state.reset(0x8100U);
+        htab_state.segment_registers[0] = 0x12345U;
+        htab_state.gpr[4] = 0x1234U;
+        onix360::cpu::AddressSpaceMemoryBus htab_bus{
+            &fallback_space, &htab_ram, &htab_state, &guest_htab};
+        const auto htab_callbacks = htab_bus.callbacks();
+        check(execute_with_exception_delivery(
+                  htab_state, d_form(32, 5, 4, 0), {}, nullptr,
+                  &htab_callbacks) == StepResult::MemoryFault,
+              "unmapped hashed-translation load reports memory fault");
+        check(htab_state.exception_pending && htab_state.pc == 0x300U &&
+                  htab_state.srr0 == 0x8100U && htab_state.dar == 0x1234U,
+              "hashed-translation miss delivers data-storage exception with EA in DAR");
+    }
+
     // RFI restores the saved instruction address and machine state,
     // then clears the pending exception marker.
     state.reset(0x700U);
