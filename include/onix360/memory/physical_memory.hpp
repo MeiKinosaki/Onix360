@@ -169,6 +169,35 @@ public:
         return MemoryResult::Ok;
     }
 
+    // Fast big-endian DWORD access for CPU/GPU bus callbacks. These
+    // helpers validate permissions and bounds once, avoiding a temporary
+    // byte array and a second span copy on every PM4 memory transaction.
+    [[nodiscard]] MemoryResult read_u32_be(
+        std::uint64_t address, std::uint32_t& value,
+        Access access = Access::Read) const noexcept {
+        const auto check = validate(address, sizeof(std::uint32_t), access);
+        if (check != MemoryResult::Ok) return check;
+        const auto offset = static_cast<std::size_t>(address);
+        value = (static_cast<std::uint32_t>(bytes_[offset]) << 24U) |
+                (static_cast<std::uint32_t>(bytes_[offset + 1U]) << 16U) |
+                (static_cast<std::uint32_t>(bytes_[offset + 2U]) << 8U) |
+                static_cast<std::uint32_t>(bytes_[offset + 3U]);
+        return MemoryResult::Ok;
+    }
+
+    [[nodiscard]] MemoryResult write_u32_be(
+        std::uint64_t address, std::uint32_t value) noexcept {
+        const auto check = validate(address, sizeof(std::uint32_t), Access::Write);
+        if (check != MemoryResult::Ok) return check;
+        const auto offset = static_cast<std::size_t>(address);
+        bytes_[offset] = static_cast<std::uint8_t>(value >> 24U);
+        bytes_[offset + 1U] = static_cast<std::uint8_t>(value >> 16U);
+        bytes_[offset + 2U] = static_cast<std::uint8_t>(value >> 8U);
+        bytes_[offset + 3U] = static_cast<std::uint8_t>(value);
+        ++write_generation_;
+        return MemoryResult::Ok;
+    }
+
     [[nodiscard]] MemoryResult fetch_u32(
         std::uint64_t address, std::uint32_t& value) const noexcept {
         if ((address & 0x3U) != 0) return MemoryResult::AlignmentFault;
