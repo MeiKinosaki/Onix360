@@ -164,3 +164,12 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - **Objetivo:** proteger a integração entre tradução por VSID/PTE, permissões físicas e atualização dos bits de referência/alteração, sem confundir fetch com escrita.
 - **Estado:** regressões adicionadas ao código-fonte; compilação e execução ainda não validadas nesta etapa. Nenhum critério formal é aceito por esta alteração.
 - **Limite:** fixture sintética de memória; não demonstra precisão temporal, cobertura completa da MMU Xenon ou compatibilidade com jogos.
+
+
+## Exceção de armazenamento para falha de tradução HTAB (22/12/2026)
+
+- **Commit:** `1eafe8b68a10bb9f3c3d00127e8155e8166cc374`.
+- **Arquivo:** `tests/powerpc_exception_delivery_tests.cpp`.
+- **Cobertura:** uma leitura LWZ com VSID válido, HTAB configurada e PTE ausente deve retornar `MemoryFault`, entrar no vetor de data-storage `0x300`, salvar o PC da instrução em SRR0 e registrar o endereço efetivo original em DAR.
+- **Limite:** teste sintético da integração entre walker HTAB, callback de memória e wrapper de exceções; não prova conformidade integral do MMU PowerPC nem execução de jogos.
+- **Validação:** teste adicionado e relido no repositório; compilação e execução ainda não confirmadas.
