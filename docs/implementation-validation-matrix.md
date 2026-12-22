@@ -234,7 +234,7 @@ Um critério só recebe [x] quando todas as portas gerais e específicas aplicá
 
 Toda alteração de status deve registrar: ID do critério, evidência, commit, workflow/run e jobs, comandos, ambiente, hashes, resultados, limitações e responsável pela revisão. Evidência expirada ou invalidada por regressão reabre o critério. A auditoria deve ser refeita após mudanças que afetem o comportamento.
 
-**Contagem atual preservada:** 0/67 critérios aceitos. O código global continua sem percentual mensurado; jogos de Xbox 360 comprovados continuam em 0. Este protocolo aumenta a exigência de prova e não representa implementação adicional.
+**Contagem formal preservada:** 0/67 critérios aceitos. O índice estimado de implementação está separado e é 34,2% nesta auditoria ponderada; jogos de Xbox 360 comprovados continuam em 0. Este protocolo aumenta a exigência de prova e não representa implementação adicional.
 
 
 ## Registro de implementação — controle de disponibilidade da FPU Xenon
