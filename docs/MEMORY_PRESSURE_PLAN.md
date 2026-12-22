@@ -968,3 +968,14 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - The decoded entries are stack-local to one mip-level sample and are never retained across calls, so guest-memory writes between samples cannot leave stale decoded colours or alpha.
 - Existing bilinear callback-count regressions exercise four taps in one DXT1/DXT5 block; an additional DXT5 bilinear output assertion checks that the cached palette path preserves the expected red colour and opaque alpha.
 - These changes and tests are committed but have not been compiled or executed. No performance gain, timing, CI success, or game compatibility is claimed.
+
+
+### DXT5 guest-write cache invalidation regression
+
+- Added a regression that samples a DXT5 block, changes its guest colour endpoint,
+  and samples again through the same configured texture object.
+- The second sample must observe the new blue endpoint and perform four fresh
+  DWORD reads. This verifies that decoded-block and guest-DWORD caches do not
+  survive beyond one sample operation; no cross-call stale texture data is kept.
+- The regression is added but has not been compiled or executed. CI status must
+  be checked against the resulting commit; no runtime or performance claim is made.
