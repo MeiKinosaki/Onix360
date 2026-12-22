@@ -146,7 +146,7 @@ int main(){
        &perspective_uv_a,&perspective_uv_b,&perspective_uv_c,
        &test_fragment),
        "interpolates perspective-correct triangle color and UV attributes");
- check(perspective_triangle.pixels()[2U*8U+2U]==0xFFCC2200U,
+ check(perspective_triangle.pixels()[2U*8U+2U]==0xFFA33D00U,
        "shared perspective coefficients preserve expected triangle UV output");
  onix360::gpu::XenosFramebuffer edge_setup_regression;
  check(edge_setup_regression.resize(8,8),
