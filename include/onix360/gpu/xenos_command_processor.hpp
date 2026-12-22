@@ -94,6 +94,8 @@ class XenosCommandProcessor {
     };
 public:
     using PhysicalWriteback = bool (*)(void*, std::uint32_t, std::uint32_t) noexcept;
+    using PhysicalWritebackRange = bool (*)(
+        void*, std::uint32_t, std::span<const std::uint32_t>) noexcept;
     using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
     using InterruptRequest = void (*)(void*) noexcept;
 
@@ -181,6 +183,12 @@ public:
         physical_writeback_ = callback;
         physical_writeback_context_ = context;
     }
+
+    void set_physical_writeback_range(
+        PhysicalWritebackRange callback, void* context) noexcept {
+        physical_writeback_range_ = callback;
+        physical_writeback_range_context_ = context;
+    }
     void set_physical_read(PhysicalRead callback, void* context) noexcept {
         physical_read_ = callback;
         physical_read_context_ = context;
@@ -219,6 +227,8 @@ public:
     void clear_physical_writeback() noexcept {
         physical_writeback_ = nullptr;
         physical_writeback_context_ = nullptr;
+        physical_writeback_range_ = nullptr;
+        physical_writeback_range_context_ = nullptr;
         physical_read_ = nullptr;
         physical_read_context_ = nullptr;
         interrupt_request_ = nullptr;
@@ -2181,7 +2191,8 @@ public:
     // are added only when their Xenos register semantics are implemented.
     [[nodiscard]] bool execute_mem_write(const Pm4PacketView& packet) noexcept {
         if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
-            packet.payload.size() < 2U || !physical_writeback_)
+            packet.payload.size() < 2U ||
+            (!physical_writeback_ && !physical_writeback_range_))
             return false;
         const auto encoded_address = packet.payload[0];
         // This first implementation accepts only the documented no-swap
@@ -2193,10 +2204,15 @@ public:
         if (value_count - 1U >
             (static_cast<std::uint64_t>(UINT32_MAX) - encoded_address) / 4U)
             return false;
+        const auto values = packet.payload.subspan(1U);
+        if (physical_writeback_range_)
+            return physical_writeback_range_(physical_writeback_range_context_,
+                                             encoded_address, values);
+        // Compatibility path for standalone users that only supply a DWORD
+        // callback. XenonCore binds the atomic range callback below.
         auto address = encoded_address;
-        for (std::size_t i = 1; i < packet.payload.size(); ++i) {
-            if (!physical_writeback_(physical_writeback_context_, address,
-                                     packet.payload[i]))
+        for (const auto value : values) {
+            if (!physical_writeback_(physical_writeback_context_, address, value))
                 return false;
             address += 4U;
         }
@@ -2800,6 +2816,8 @@ private:
     std::vector<std::uint32_t> alu_constant_scratch_{};
     PhysicalWriteback physical_writeback_{nullptr};
     void* physical_writeback_context_{nullptr};
+    PhysicalWritebackRange physical_writeback_range_{nullptr};
+    void* physical_writeback_range_context_{nullptr};
     PhysicalRead physical_read_{nullptr};
     void* physical_read_context_{nullptr};
     InterruptRequest interrupt_request_{nullptr};
