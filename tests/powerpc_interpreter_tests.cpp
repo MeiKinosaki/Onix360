@@ -2488,8 +2488,9 @@ int main() {
         onix360::memory::AddressSpace mmu;
         check(mmu.map_page(0x1000, 0x0000, 5U) == onix360::memory::MemoryResult::Ok,
               "maps executable guest page for segment fetch test");
-        ram.raw_bytes()[0] = 0x60U; ram.raw_bytes()[1] = 0x00U;
-        ram.raw_bytes()[2] = 0x00U; ram.raw_bytes()[3] = 0x00U;
+        const std::array<std::uint8_t, 4> initial_instruction{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        (void)ram.write_backing(0U, initial_instruction);
         s.reset(0x1000);
         onix360::cpu::AddressSpaceMemoryBus bus{&mmu, &ram, &s};
         const auto callbacks = bus.callbacks();
@@ -2526,10 +2527,9 @@ int main() {
         check(htab.insert(vsid, effective, 0x8000, 0, ram) ==
                   onix360::memory::MemoryResult::Ok,
               "inserts segment translation PTE");
-        ram.raw_bytes()[0x8234] = 0x60U;
-        ram.raw_bytes()[0x8235] = 0x00U;
-        ram.raw_bytes()[0x8236] = 0x00U;
-        ram.raw_bytes()[0x8237] = 0x00U;
+        const std::array<std::uint8_t, 4> mapped_instruction{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        (void)ram.write_backing(0x8234U, mapped_instruction);
         s.reset(effective);
         s.segment_registers[0] =
             vsid;
