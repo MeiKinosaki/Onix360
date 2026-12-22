@@ -1,6 +1,7 @@
 #include "onix360/machine/xenon_core.hpp"
 
-#include <array>\n#include <bit>
+#include <array>
+#include <bit>
 #include <cstdlib>
 #include <iostream>
 
