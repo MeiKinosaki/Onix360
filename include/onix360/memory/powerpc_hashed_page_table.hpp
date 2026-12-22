@@ -15,6 +15,53 @@ namespace onix360::memory {
 // It resolves mappings only; segment-key and PP access checks are a separate stage.
 class PowerPcHashedPageTable {
 public:
+    PowerPcHashedPageTable() = default;
+    PowerPcHashedPageTable(const PowerPcHashedPageTable&) = delete;
+    PowerPcHashedPageTable& operator=(const PowerPcHashedPageTable&) = delete;
+
+    // Atomic diagnostics make the implicit move operations unavailable.
+    // Transfer the guest HTAB configuration and take a consistent counter
+    // snapshot when XenonCore itself is moved between session objects.
+    PowerPcHashedPageTable(PowerPcHashedPageTable&& other) noexcept
+        : base_(other.base_), groups_(other.groups_),
+          configured_(other.configured_) {
+        lookup_count_.store(other.lookup_count_.load(std::memory_order_relaxed),
+                            std::memory_order_relaxed);
+        groups_scanned_.store(other.groups_scanned_.load(std::memory_order_relaxed),
+                              std::memory_order_relaxed);
+        pte_slots_examined_.store(
+            other.pte_slots_examined_.load(std::memory_order_relaxed),
+            std::memory_order_relaxed);
+        pte_words_read_.store(
+            other.pte_words_read_.load(std::memory_order_relaxed),
+            std::memory_order_relaxed);
+        other.base_ = 0U;
+        other.groups_ = 0U;
+        other.configured_ = false;
+        other.reset_lookup_counters();
+    }
+
+    PowerPcHashedPageTable& operator=(PowerPcHashedPageTable&& other) noexcept {
+        if (this == &other) return *this;
+        base_ = other.base_;
+        groups_ = other.groups_;
+        configured_ = other.configured_;
+        lookup_count_.store(other.lookup_count_.load(std::memory_order_relaxed),
+                            std::memory_order_relaxed);
+        groups_scanned_.store(other.groups_scanned_.load(std::memory_order_relaxed),
+                              std::memory_order_relaxed);
+        pte_slots_examined_.store(
+            other.pte_slots_examined_.load(std::memory_order_relaxed),
+            std::memory_order_relaxed);
+        pte_words_read_.store(
+            other.pte_words_read_.load(std::memory_order_relaxed),
+            std::memory_order_relaxed);
+        other.base_ = 0U;
+        other.groups_ = 0U;
+        other.configured_ = false;
+        other.reset_lookup_counters();
+        return *this;
+    }
     static constexpr std::size_t entries_per_group = 8;
     static constexpr std::size_t pte_size = 8;
     static constexpr std::size_t minimum_group_count = 1024; // 64 KiB HTAB.
