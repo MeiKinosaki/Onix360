@@ -2543,9 +2543,24 @@ int main() {
         check(callbacks.fetch(callbacks.context, effective, fetched) &&
               fetched[0] == 0x60U && fetched[3] == 0x00U,
               "instruction fetch resolves through segment VSID and HTAB PTE");
+        const auto fetch_pte = htab.lookup(vsid, effective, ram);
+        std::array<std::uint8_t,4> fetch_pte1{};
+        check(fetch_pte.result == onix360::memory::MemoryResult::Ok &&
+              ram.read(fetch_pte.pte_address + 4U, fetch_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (fetch_pte1[2] & 0x08U) != 0U &&
+              (fetch_pte1[2] & 0x04U) == 0U,
+              "instruction fetch sets PTE referenced bit without setting changed bit");
         const std::array<std::uint8_t,4> replacement{0x12U,0x34U,0x56U,0x78U};
         check(callbacks.write(callbacks.context, effective, replacement),
               "data write resolves through segment HTAB translation");
+        const auto write_pte = htab.lookup(vsid, effective, ram);
+        std::array<std::uint8_t,4> write_pte1{};
+        check(write_pte.result == onix360::memory::MemoryResult::Ok &&
+              ram.read(write_pte.pte_address + 4U, write_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (write_pte1[2] & 0x0CU) == 0x0CU,
+              "data write preserves referenced bit and sets PTE changed bit");
         std::array<std::uint8_t,4> readback{};
         check(callbacks.read(callbacks.context, effective, readback) &&
               readback == replacement,
