@@ -873,3 +873,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   This source-level test is committed but has not been executed. No build,
   benchmark, CI or game rendering validation is recorded; speedup remains
   unmeasured.
+
+### Reject occluded unshaded pixels before perspective interpolation
+
+- For the unshaded triangle path only, the existing depth comparison now
+  happens before reciprocal-W validation and per-channel perspective-correct
+  color interpolation. Pixels that already fail the depth test skip those
+  calculations entirely.
+- Fragment-shader paths retain their prior ordering: callbacks still run
+  before the fragment depth decision, preserving discard and depth-export
+  behavior.
+- The unshaded channel conversion helper is now created only after the
+  fragment-shader path has been bypassed. Color interpolation expressions,
+  clamping, blending and depth writes are unchanged for passing pixels.
+- Added a regression covering an occluded triangle pixel. The test has not
+  been executed. No build, benchmark, CI or gameplay validation is recorded;
+  the number of avoided interpolations depends on overdraw and is unmeasured.
