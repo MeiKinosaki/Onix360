@@ -1673,6 +1673,9 @@ public:
             return false;
 
         std::size_t packets_processed = 0;
+        // Bound aggregate indirect-buffer traffic for the entire ring service
+        // pass, not independently for each top-level IB packet.
+        std::size_t indirect_dwords_consumed = 0U;
         while (read_index != write_index) {
             const auto available_dwords = static_cast<std::uint32_t>(
                 (static_cast<std::uint64_t>(write_index) + size_dwords -
@@ -1752,7 +1755,6 @@ public:
             } else if (ring_packet.type == Pm4PacketType::Type3 &&
                        (ring_packet.opcode == native_pm4_indirect_buffer_opcode ||
                         ring_packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
-                std::size_t indirect_dwords_consumed = 0;
                 if (!execute_indirect_buffer(ring_packet, read_dword, 0U,
                                              indirect_dwords_consumed)) {
                     ring_scratch_.clear();
