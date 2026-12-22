@@ -143,6 +143,23 @@ int main(){
        "rasterizes triangle using row-hoisted edge setup");
  check(edge_setup_regression.pixels()[2U*8U+2U]==0xFF4080BFU,
        "row-hoisted edge setup preserves an interior pixel color");
+ onix360::gpu::XenosFramebuffer early_depth_reject;
+ check(early_depth_reject.resize(8,8),
+       "initializes early depth-rejection regression target");
+ const std::array<float,4> near_color{0.0F,1.0F,0.0F,1.0F};
+ const std::array<float,4> far_color{1.0F,0.0F,0.0F,1.0F};
+ check(early_depth_reject.draw_point_interpolated(
+       std::array<float,3>{2.0F,2.0F,0.1F},near_color),
+       "writes nearer depth before testing an occluded triangle");
+ const auto occlusion_pixel=early_depth_reject.pixels()[2U*8U+2U];
+ check(early_depth_reject.draw_triangle_interpolated(
+       std::array<float,3>{0.0F,0.0F,0.5F},
+       std::array<float,3>{5.0F,0.0F,0.5F},
+       std::array<float,3>{0.0F,5.0F,0.5F},
+       far_color,far_color,far_color),
+       "depth-rejected unshaded triangle completes successfully");
+ check(early_depth_reject.pixels()[2U*8U+2U]==occlusion_pixel,
+       "early depth rejection preserves the nearer pixel");
  onix360::gpu::XenosFramebuffer interpolated_adjacent;
  check(interpolated_adjacent.resize(8,8),
        "initializes interpolated adjacent-triangle coverage target");
