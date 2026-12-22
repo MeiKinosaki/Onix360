@@ -25,6 +25,21 @@ int main() {
     check(ram.fetch_u32(0x100, fetched) == MemoryResult::Ok,
           "fetch instruction from executable page");
     check(fetched == 0x38600001U, "instruction fetch uses PowerPC big-endian order");
+    std::uint32_t bus_word = 0U;
+    check(ram.read_u32_be(0x100U, bus_word) == MemoryResult::Ok &&
+          bus_word == 0x38600001U,
+          "direct DWORD bus read preserves big-endian guest byte order");
+    const auto before_bus_write = ram.write_generation();
+    check(ram.write_u32_be(0x104U, 0x11223344U) == MemoryResult::Ok &&
+          ram.write_generation() == before_bus_write + 1U,
+          "direct DWORD bus write advances tracked generation once");
+    check(ram.read_u32_be(0x104U, bus_word) == MemoryResult::Ok &&
+          bus_word == 0x11223344U,
+          "direct DWORD bus read observes the latest CPU/GPU-visible RAM value");
+    check(ram.read_u32_be(ram.size() - 2U, bus_word) ==
+              MemoryResult::OutOfRange,
+          "direct DWORD bus read rejects physical boundary crossing");
+    const auto before_denied_bus_write = ram.write_generation();
     check(ram.fetch_u32(0x101, fetched) == MemoryResult::AlignmentFault,
           "reject instruction fetch not aligned to four bytes");
 
@@ -38,6 +53,13 @@ int main() {
     const auto generation_before_denied_write = ram.write_generation();
     check(ram.write(0x100, instruction) == MemoryResult::PermissionDenied,
           "reject write to read-only page");
+    check(ram.write_u32_be(0x104U, 0xAABBCCDDU) ==
+              MemoryResult::PermissionDenied &&
+          ram.write_generation() == before_denied_bus_write,
+          "direct DWORD bus write honors guest page permissions without changing generation");
+    check(ram.read_u32_be(0x104U, bus_word) == MemoryResult::Ok &&
+          bus_word == 0x11223344U,
+          "direct DWORD bus read remains available on read-only pages");
     check(ram.write_generation() == generation_before_denied_write,
           "rejected write does not advance generation");
     const std::array<std::uint8_t, 2> image_patch{0xA5U, 0x5AU};
