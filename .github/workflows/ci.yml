@@ -2,7 +2,7 @@ name: Onix360 CI
 
 on:
   push:
-    branches: [ main, feature/xex-game-session ]
+    branches: [ main, feature/xex-game-session, gpu/native-control-flow-shader-loading ]
   pull_request:
   workflow_dispatch:
 
