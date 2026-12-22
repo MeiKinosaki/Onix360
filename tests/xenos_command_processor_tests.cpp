@@ -1585,5 +1585,68 @@ int main() {
               first_ring_success_usage.reserved_bytes,
           "repeated same-sized ring packet does not grow retained capacity");
 
+    // Aggregate indirect traffic is bounded across all IB packets handled
+    // during one ring service pass, not reset for each top-level packet.
+    struct RingIndirectBudgetMemory {
+        std::array<std::uint32_t, 6> ring{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x20000U, 600000U,
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x300000U, 500000U};
+        std::size_t first_reads{0U};
+        std::size_t second_reads{0U};
+    } ring_indirect_budget_memory{};
+    XenosCommandProcessor ring_indirect_budget_gpu;
+    constexpr std::uint32_t budget_ring_base = 0x1000U;
+    check(ring_indirect_budget_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, budget_ring_base) &&
+          ring_indirect_budget_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+          ring_indirect_budget_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          ring_indirect_budget_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 6U),
+          "configures ring for aggregate indirect traffic budget regression");
+    const auto read_ring_indirect_budget = [](
+        void* context, std::uint64_t address, std::uint32_t& value) noexcept {
+        auto* memory = static_cast<RingIndirectBudgetMemory*>(context);
+        if (address >= budget_ring_base &&
+            address < budget_ring_base + memory->ring.size() * 4U) {
+            value = memory->ring[(address - budget_ring_base) / 4U];
+            return true;
+        }
+        if (address >= 0x20000U &&
+            address < 0x20000U + 600000U * sizeof(std::uint32_t)) {
+            ++memory->first_reads;
+            value = 0x80000000U;
+            return true;
+        }
+        if (address >= 0x300000U &&
+            address < 0x300000U + 500000U * sizeof(std::uint32_t)) {
+            ++memory->second_reads;
+            value = 0x80000000U;
+            return true;
+        }
+        return false;
+    };
+    const auto write_ring_indirect_budget = [](
+        void*, std::uint64_t, std::uint32_t) noexcept { return true; };
+    ring_indirect_budget_gpu.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            return read_ring_indirect_budget(context, address, value);
+        }, &ring_indirect_budget_memory);
+    check(!ring_indirect_budget_gpu.process_ring_buffer(
+              [&](std::uint64_t address, std::uint32_t& value) noexcept {
+                  return read_ring_indirect_budget(
+                      &ring_indirect_budget_memory, address, value);
+              }, write_ring_indirect_budget) &&
+          ring_indirect_budget_memory.first_reads == 600000U &&
+          ring_indirect_budget_memory.second_reads == 0U &&
+          ring_indirect_budget_gpu.ring_buffer_read_pointer() == 3U,
+          "rejects second ring IB before fetching it when aggregate DWORD budget is exhausted");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
