@@ -916,3 +916,10 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Each triangle scanline now derives pixel and depth row pointers once from the row base. The inner loop indexes those rows by the already-bounded X coordinate instead of rebuilding a full framebuffer offset for every color/depth access.
 - The scanline base, coverage equations, top-left edge ownership, interpolation, depth comparisons, blending and pixel values are unchanged; this does not introduce incremental floating-point edge stepping.
 - Existing framebuffer regression coverage includes triangle interiors, shared edges, reversed winding, interpolation, blending paths and depth rejection. Those tests have not been run for this commit; no build, benchmark, CI or gameplay result is claimed.
+
+
+### Streamline nearest-neighbor framebuffer blits
+
+- The RGBA8 blit path now computes each destination row pointer and source row pointer once, then writes through row-local pointers rather than rebuilding full two-dimensional offsets for every pixel.
+- Horizontal nearest-neighbor source coordinates use an integer numerator advanced by source width. For each X, integer division by destination width yields the same floor(X * source_width / destination_width) mapping as the previous multiplication-and-division expression.
+- The source snapshot for overlapping self-blits, clipping bounds, validation, and source/destination pixel semantics are unchanged. No build, tests, benchmark, CI or gameplay validation is claimed for this change.
