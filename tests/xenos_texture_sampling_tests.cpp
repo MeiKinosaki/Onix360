@@ -120,6 +120,24 @@ int main() {
     check(memory.read_count-unaligned_reads_before==2U,
         "unaligned texel fetch reads exactly two aligned guest DWORDs");
 
+    // Four unaligned RGBA8 taps overlap aligned guest DWORD boundaries.
+    // Each callback word must be fetched once across all four bilinear reads.
+    put(memory,0x1040U,{
+        0xAA, 255,0,0,255, 0,255,0,255,
+        0,0,255,255, 255,255,255,255, 0xBB
+    });
+    check(texture.configure_linear(Texture::Format::RGBA8,0x1041U,
+        2U,2U,8U,1U,read_dword,&memory),
+        "configures an unaligned 2x2 RGBA8 texture for bilinear sampling");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Linear;
+    const auto unaligned_bilinear_reads=memory.read_count;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0.5F) && near(color[1],0.5F) &&
+        near(color[2],0.5F) && near(color[3],1.0F),
+        "unaligned RGBA8 bilinear taps preserve channel order across DWORD boundaries");
+    check(memory.read_count-unaligned_bilinear_reads==5U,
+        "unaligned RGBA8 bilinear taps reuse each overlapping guest DWORD once");
+
     put(memory, 0x1030U, {128,64});
     check(texture.configure_linear(Texture::Format::RG8,0x1030U,
         1U,1U,2U,1U,read_dword,&memory) &&
