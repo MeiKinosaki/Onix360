@@ -249,7 +249,11 @@ public:
         // Cohen-Sutherland style trivial tests avoid polygon clipping for
         // triangles wholly inside or wholly outside a common clip plane.
         if(combined_and!=0U){output_count=0U;return true;}
-        if(combined_or==0U){output=input;output_count=3U;return true;}
+        if(combined_or==0U){
+            std::copy(input.begin(), input.end(), output.begin());
+            output_count=3U;
+            return true;
+        }
         const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
             switch(plane){
                 case 0:return v.x+v.w;
