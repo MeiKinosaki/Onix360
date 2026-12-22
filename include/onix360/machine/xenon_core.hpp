@@ -334,12 +334,7 @@ struct XenonCore {
                 auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
                 const auto physical_address =
                     resolve_untranslated_guest_address(guest_address);
-                const std::array<std::uint8_t, 4> bytes{
-                    static_cast<std::uint8_t>(value >> 24U),
-                    static_cast<std::uint8_t>(value >> 16U),
-                    static_cast<std::uint8_t>(value >> 8U),
-                    static_cast<std::uint8_t>(value)};
-                return physical_ram.write(physical_address, bytes) ==
+                return physical_ram.write_u32_be(physical_address, value) ==
                     memory::MemoryResult::Ok;
             }, &ram);
         gpu.set_physical_writeback_range(
@@ -357,16 +352,9 @@ struct XenonCore {
                 auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
                 const auto physical_address =
                     resolve_untranslated_guest_address(guest_address);
-                std::array<std::uint8_t, 4> bytes{};
-                if (physical_ram.read(physical_address, bytes,
-                                      memory::Access::Read) !=
-                    memory::MemoryResult::Ok)
-                    return false;
-                value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                        (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                        (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                        static_cast<std::uint32_t>(bytes[3]);
-                return true;
+                return physical_ram.read_u32_be(
+                    physical_address, value, memory::Access::Read) ==
+                    memory::MemoryResult::Ok;
             }, &ram);
         gpu.set_interrupt_request(
             +[](void* opaque) noexcept {
@@ -379,28 +367,18 @@ struct XenonCore {
         bind_gpu_physical_writeback(ram);
         const auto read_dword = [this, &ram](std::uint64_t address,
                                              std::uint32_t& value) noexcept {
-            std::array<std::uint8_t, 4> bytes{};
             const auto physical_address =
                 resolve_untranslated_guest_address(address);
-            if (ram.read(physical_address, bytes, memory::Access::Read) !=
-                memory::MemoryResult::Ok)
-                return false;
-            value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                    static_cast<std::uint32_t>(bytes[3]);
-            return true;
+            return ram.read_u32_be(
+                physical_address, value, memory::Access::Read) ==
+                memory::MemoryResult::Ok;
         };
         const auto write_dword = [this, &ram](std::uint64_t address,
                                               std::uint32_t value) noexcept {
-            std::array<std::uint8_t, 4> bytes{
-                static_cast<std::uint8_t>(value >> 24U),
-                static_cast<std::uint8_t>(value >> 16U),
-                static_cast<std::uint8_t>(value >> 8U),
-                static_cast<std::uint8_t>(value)};
             const auto physical_address =
                 resolve_untranslated_guest_address(address);
-            return ram.write(physical_address, bytes) == memory::MemoryResult::Ok;
+            return ram.write_u32_be(physical_address, value) ==
+                memory::MemoryResult::Ok;
         };
         return gpu.process_ring_buffer(read_dword, write_dword);
     }
