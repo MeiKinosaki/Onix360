@@ -65,7 +65,7 @@ int main() {
     using namespace onix360::gpu;
     int failures = 0;
     const auto check = [&](bool ok, const char* label) {
-        if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
+        if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
     std::vector<std::uint32_t> small_idle_scratch;
     small_idle_scratch.reserve(4U);
