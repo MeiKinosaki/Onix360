@@ -63,6 +63,10 @@ static_assert(onix360::gpu::XenosCommandProcessor::cp_int_defined_bits == 0xEAE0
 
 int main() {
     using namespace onix360::gpu;
+    int failures = 0;
+    const auto check = [&](bool ok, const char* label) {
+        if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
+    };
     std::vector<std::uint32_t> small_idle_scratch;
     small_idle_scratch.reserve(4U);
     const auto small_capacity = small_idle_scratch.capacity();
@@ -104,11 +108,6 @@ int main() {
               singleton == std::vector<std::uint32_t>{9U},
               "single vertex index remains unchanged");
     }
-    int failures = 0;
-    const auto check = [&](bool ok, const char* label) {
-        if (!ok) { std::cerr << "FAIL: " << label << '\\n'; ++failures; }
-    };
-
     XenosVertexPipeline::Layout validated_layout{};
     validated_layout.element_count=1U;
     validated_layout.position_element=0U;
