@@ -914,8 +914,8 @@ public:
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
                         last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
-                        blend_state_supported_, alu_constant_written_,
-                        bool_constant_written_};
+                        event_write_completion_count_, blend_state_supported_,
+                        alu_constant_written_, bool_constant_written_};
     }
     [[nodiscard]] bool capture_snapshot(Snapshot& destination) const noexcept {
         if (!framebuffer_.capture_snapshot(destination.framebuffer)) return false;
