@@ -910,12 +910,17 @@ public:
         bool blend_state_supported{true};
         std::array<bool, 1024> alu_constant_written{};
         std::array<bool, 8> bool_constant_written{};
+        // Preserve the GPU-to-Xenon interrupt bridge across save states.
+        // The callback/context are host wiring and are deliberately not saved.
+        bool interrupt_enabled{false};
+        bool interrupt_pending{false};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
                         last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
                         event_write_completion_count_, blend_state_supported_,
-                        alu_constant_written_, bool_constant_written_};
+                        alu_constant_written_, bool_constant_written_,
+                        interrupt_enabled_, interrupt_pending_};
     }
     [[nodiscard]] bool capture_snapshot(Snapshot& destination) const noexcept {
         if (!framebuffer_.capture_snapshot(destination.framebuffer)) return false;
@@ -933,6 +938,8 @@ public:
         destination.blend_state_supported = blend_state_supported_;
         destination.alu_constant_written = alu_constant_written_;
         destination.bool_constant_written = bool_constant_written_;
+        destination.interrupt_enabled = interrupt_enabled_;
+        destination.interrupt_pending = interrupt_pending_;
         return true;
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
@@ -967,6 +974,10 @@ public:
         blend_state_supported_ = snapshot.blend_state_supported;
         alu_constant_written_ = snapshot.alu_constant_written;
         bool_constant_written_ = snapshot.bool_constant_written;
+        interrupt_enabled_ = snapshot.interrupt_enabled;
+        interrupt_pending_ = snapshot.interrupt_pending;
+        if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
+            interrupt_request_(interrupt_request_context_);
         return true;
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
