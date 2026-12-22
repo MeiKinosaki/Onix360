@@ -85,6 +85,44 @@ int main() {
     check(ram.write(ram.size(), instruction) == MemoryResult::OutOfRange,
           "reject write at end of physical RAM");
 
+    PhysicalMemory read_dma_ram(PhysicalMemory::page_size * 2U);
+    const std::array<std::uint8_t, 8> read_dma_source{
+        0x12U, 0x34U, 0x56U, 0x78U, 0x9AU, 0xBCU, 0xDEU, 0xF0U};
+    check(read_dma_ram.write(0x200U, read_dma_source) == MemoryResult::Ok,
+          "prepare contiguous source bytes for big-endian DMA read");
+    std::array<std::uint32_t, 2> read_dma_words{};
+    check(read_dma_ram.read_u32_be(0x200U, read_dma_words) == MemoryResult::Ok &&
+          read_dma_words == std::array<std::uint32_t, 2>{
+              0x12345678U, 0x9ABCDEF0U},
+          "range DMA read decodes consecutive DWORDs in guest big-endian order");
+    const std::array<std::uint32_t, 2> read_dma_sentinel{
+        0xA1A2A3A4U, 0xB1B2B3B4U};
+    read_dma_words = read_dma_sentinel;
+    check(read_dma_ram.read_u32_be(read_dma_ram.size() - 4U, read_dma_words) ==
+              MemoryResult::OutOfRange &&
+          read_dma_words == read_dma_sentinel,
+          "out-of-range range DMA read leaves the destination buffer unchanged");
+    check(read_dma_ram.set_page_permissions(PhysicalMemory::page_size,
+              PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(Access::Read) |
+              static_cast<std::uint8_t>(Access::Execute)) == MemoryResult::Ok,
+          "make second page non-writable but readable for DMA read test");
+    const std::array<std::uint32_t, 2> cross_page_read_words{
+        0x01020304U, 0x05060708U};
+    check(read_dma_ram.read_u32_be(PhysicalMemory::page_size - 4U,
+              std::span<std::uint32_t>(read_dma_words)) == MemoryResult::Ok,
+          "range DMA read can cross page boundary when both pages allow reads");
+    check(read_dma_ram.set_page_permissions(PhysicalMemory::page_size,
+              PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(Access::Execute)) == MemoryResult::Ok,
+          "remove read permission from second page for DMA read rejection");
+    read_dma_words = read_dma_sentinel;
+    check(read_dma_ram.read_u32_be(PhysicalMemory::page_size - 4U,
+              std::span<std::uint32_t>(read_dma_words)) ==
+              MemoryResult::PermissionDenied &&
+          read_dma_words == read_dma_sentinel,
+          "cross-page DMA read validates all permissions before publishing output");
+
     PhysicalMemory dma_ram(PhysicalMemory::page_size * 2U);
     const std::array<std::uint32_t, 2> dma_words{0x11223344U, 0x55667788U};
     const auto dma_generation = dma_ram.write_generation();
