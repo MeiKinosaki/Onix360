@@ -1174,6 +1174,39 @@ int main() {
               kernel::ThreadStatus::Ready,
           "restored event can release restored guest thread");
 
+    // Restore a machine checkpoint while a guest APC routine is active.
+    kernel::KernelRuntime active_apc_kernel;
+    machine::XenonCore active_apc_core;
+    active_apc_core.attach_kernel_runtime(active_apc_kernel);
+    cpu::XenonThreadState active_thread_context{};
+    active_thread_context.reset(0xA000U);
+    const auto active_thread_id =
+        active_apc_kernel.create_guest_thread(active_thread_context, 9);
+    check(active_thread_id && active_apc_core.schedule_guest_thread(),
+          "prepare running guest thread for global active APC snapshot");
+    auto active_apc_machine_snapshot =
+        active_apc_core.capture_snapshot(snapshot_ram);
+    cpu::XenonThreadState saved_apc_context =
+        active_apc_machine_snapshot.cpu;
+    saved_apc_context.pc = 0xA004U;
+    saved_apc_context.gpr[3] = kernel::KernelRuntime::kStatusUserApc;
+    active_apc_machine_snapshot.kernel->active_apcs[*active_thread_id] =
+        saved_apc_context;
+    active_apc_machine_snapshot.cpu.pc = 0xA800U;
+    active_apc_machine_snapshot.cpu.lr =
+        kernel::KernelRuntime::kApcReturnSentinel;
+    active_apc_core.state.pc = 0xB000U;
+    check(active_apc_core.restore_snapshot(
+              active_apc_machine_snapshot, snapshot_ram),
+          "global machine restore accepts active guest APC continuation");
+    check(active_apc_core.state.pc == 0xA800U &&
+          active_apc_core.kernel_runtime->complete_guest_apc(
+              active_apc_core.state) &&
+          active_apc_core.state.pc == 0xA004U &&
+          active_apc_core.state.gpr[3] ==
+              kernel::KernelRuntime::kStatusUserApc,
+          "global machine restore resumes Xenon context after active APC return");
+
     // A machine with an attached kernel must not execute a stale CPU
     // context when the scheduler has no runnable guest thread. A later event
     // signal must make the blocked context eligible for the next run batch.
