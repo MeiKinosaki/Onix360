@@ -59,7 +59,8 @@ private:
         return external_output_ ? *external_output_ : default_output_;
     }
     [[nodiscard]] const IPcmOutput& output() const noexcept {
-        return external_output_ ? *external_output_ : default_output_;
+        return external_output_ ? *external_output_
+                                : static_cast<const IPcmOutput&>(default_output_);
     }
 
     std::size_t max_frames_;
