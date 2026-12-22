@@ -342,7 +342,10 @@ public:
         if (image.header.has_import_libraries) {
             memory::AddressSpace staged_address_space;
             try {
-                staged_address_space = *guest_address_space;
+                const auto address_space_snapshot =
+                    guest_address_space->capture_snapshot();
+                if (!staged_address_space.restore_snapshot(address_space_snapshot))
+                    return fail();
             } catch (...) {
                 return fail();
             }
