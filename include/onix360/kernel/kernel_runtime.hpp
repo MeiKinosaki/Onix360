@@ -314,12 +314,30 @@ public:
             for (const auto waiter : waiters)
                 if (!validate_waiter(waiter, false)) return false;
         }
+
+        // Stage every allocating container before touching live scheduler or
+        // synchronization state. The final swaps are non-allocating with the
+        // standard allocators, so allocation failure cannot leave a half
+        // restored kernel runtime.
+        decltype(guest_event_objects_) restored_guest_event_objects;
+        decltype(guest_semaphore_objects_) restored_guest_semaphore_objects;
+        decltype(critical_section_waiters_) restored_critical_section_waiters;
+        decltype(critical_sections_) restored_critical_sections;
+        try {
+            restored_guest_event_objects = snapshot.guest_event_objects;
+            restored_guest_semaphore_objects = snapshot.guest_semaphore_objects;
+            restored_critical_section_waiters = snapshot.critical_section_waiters;
+            restored_critical_sections = snapshot.critical_sections;
+        } catch (...) {
+            return false;
+        }
+
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
-        guest_event_objects_ = snapshot.guest_event_objects;
-        guest_semaphore_objects_ = snapshot.guest_semaphore_objects;
-        critical_section_waiters_ = snapshot.critical_section_waiters;
-        critical_sections_ = snapshot.critical_sections;
+        guest_event_objects_.swap(restored_guest_event_objects);
+        guest_semaphore_objects_.swap(restored_guest_semaphore_objects);
+        critical_section_waiters_.swap(restored_critical_section_waiters);
+        critical_sections_.swap(restored_critical_sections);
         return true;
     }
 
