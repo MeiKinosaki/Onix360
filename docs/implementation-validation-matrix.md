@@ -6,6 +6,7 @@
 - **Interpretação:** estimativa de amplitude de código parcialmente implementado, não taxa de conclusão de requisitos, não taxa de testes e não compatibilidade. As notas são provisórias e serão recalibradas após auditoria funcional de cada subsistema.
 - **Aceitação formal:** 0/67 critérios aceitos. A aceitação continua exigindo as portas cumulativas abaixo e não é inferida pelo índice de implementação.
 - **Execução de jogos Xbox 360 comprovada:** 0 títulos.
+- **Save state global — APC ativo:** teste integrado adicionado em `tests/xenon_core_tests.cpp` para restaurar CPU/RAM/MMU/GPU/KernelRuntime com uma continuação de APC ativo e concluir a retomada do contexto. É cobertura escrita, ainda não executada; não altera a aceitação formal nem o índice estimado nesta rodada.
 - **PR #49:** branch de desenvolvimento; nenhum workflow de pull_request foi encontrado para o head consultado; portanto, testes/build dessa branch não são declarados aprovados.
 - **Base do inventário:** árvore de código inclui CPU PowerPC/VMX, GPU Xenos e renderers, kernel/scheduler/sincronização, memória/MMU, XEX, ISO, STFS/SVOD, áudio, entrada, UI, biblioteca e state slots. A presença de arquivos e testes não significa subsistema completo.
 
