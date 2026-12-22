@@ -863,6 +863,46 @@ int main() {
           !gpu_irq_core.gpu.acknowledge_interrupt(),
           "Xenos software interrupt latch acknowledges once and clears pending state");
 
+    // Exercise the documented CP source-status path through the real XenonCore
+    // interrupt callback, rather than raising only the generic GPU IRQ latch.
+    machine::XenonCore cp_irq_core;
+    check(data_ram.write(0xA00U, gpu_irq_nop) == memory::MemoryResult::Ok,
+          "write instruction for CP source IRQ integration test");
+    cp_irq_core.state.reset(0xA00U);
+    cp_irq_core.state.msr = 0x8000U;
+    cp_irq_core.bind_gpu_physical_writeback(data_ram);
+    check(cp_irq_core.gpu.write_register(
+              gpu::XenosCommandProcessor::cp_int_cntl_index,
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          cp_irq_core.gpu.raise_cp_interrupt(
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          cp_irq_core.state.external_interrupt_pending,
+          "enabled CP ring-buffer source reaches Xenon external IRQ bridge");
+    std::array<std::uint8_t, 4> cp_irq_status{};
+    check(cp_irq_core.gpu.read_mmio(
+              gpu::XenosCommandProcessor::mmio_base +
+                  static_cast<std::uint32_t>(
+                      gpu::XenosCommandProcessor::cp_int_status_index) * 4U,
+              cp_irq_status) &&
+          cp_irq_status == std::array<std::uint8_t, 4>{0x80U, 0U, 0U, 0U},
+          "XenonCore-integrated CP source remains visible in CP_INT_STATUS");
+    check(cp_irq_core.step(data_ram) == machine::RunResult::ExceptionTaken &&
+          cp_irq_core.state.pc == 0x500U &&
+          !cp_irq_core.state.external_interrupt_pending,
+          "XenonCore takes enabled external interrupt from CP source");
+    check(cp_irq_core.gpu.write_register(
+              gpu::XenosCommandProcessor::cp_int_ack_index,
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          cp_irq_core.gpu.read_mmio(
+              gpu::XenosCommandProcessor::mmio_base +
+                  static_cast<std::uint32_t>(
+                      gpu::XenosCommandProcessor::cp_int_status_index) * 4U,
+              cp_irq_status) &&
+          cp_irq_status == std::array<std::uint8_t, 4>{0U, 0U, 0U, 0U} &&
+          cp_irq_core.gpu.acknowledge_interrupt() &&
+          !cp_irq_core.gpu.interrupt_pending(),
+          "guest CP source ACK and Xenon external interrupt acknowledgement are independent");
+
     std::cerr << "CHECKPOINT 13\n";
     // CPU machine owns the audio producer queue; device output remains explicit.
     check(integrated_core.submit_audio_pcm16({321, -321, 123, -123}) &&
