@@ -527,11 +527,16 @@ public:
         for (std::uint32_t y = 0; y < copy_height; ++y) {
             const auto sy = static_cast<std::uint32_t>(
                 (static_cast<std::uint64_t>(y) * source_height) / dst_height);
+            auto* const destination_row =
+                pixels_.data() + static_cast<std::size_t>(dst_y + y) * width_ + dst_x;
+            const auto* const source_row =
+                source_pixels + static_cast<std::size_t>(sy) * source_width;
+            std::uint64_t source_x_numerator = 0;
             for (std::uint32_t x = 0; x < copy_width; ++x) {
                 const auto sx = static_cast<std::uint32_t>(
-                    (static_cast<std::uint64_t>(x) * source_width) / dst_width);
-                pixels_[static_cast<std::size_t>(dst_y + y) * width_ + dst_x + x] =
-                    source_pixels[static_cast<std::size_t>(sy) * source_width + sx];
+                    source_x_numerator / dst_width);
+                destination_row[x] = source_row[sx];
+                source_x_numerator += source_width;
             }
         }
         return true;
