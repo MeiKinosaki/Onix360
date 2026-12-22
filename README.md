@@ -4,7 +4,7 @@
 - **Versão oficial atual:** v0.1b.
 - **Regra de numeração:** avançar sequencialmente, sem saltos: v0.1b, v0.2b, v0.3b... Uma versão só é promovida depois que o marco correspondente estiver implementado, integrado e validado; commits intermediários e CI pendente não promovem versão.
 - **Histórico:** a antiga série v1.0.x foi encerrada e permanece abaixo apenas como registro histórico. A redefinição para v0.1b não apaga código, commits, testes ou marcos anteriores.
-- **Índice estimado de implementação:** **34%** (estimativa ponderada por subsistema; mede amplitude de implementação parcial, não conclusão funcional nem compatibilidade).
+- **Índice estimado de implementação:** **34,2%** (estimativa ponderada por subsistema; mede amplitude de implementação parcial, não conclusão funcional nem compatibilidade).
 - **Aceitação formal:** **0/67 critérios aceitos**. A matriz de aceitação é cumulativa e exige evidências específicas; não deve ser confundida com o índice estimado de implementação.
 - **Compatibilidade com jogos comprovada:** nenhum título com boot ou gameplay confirmado (0 títulos).
 - **CI comprovada na main:** PRs #35–#43 integrados em 18/12/2026 após workflows de Windows x64 e Ubuntu aprovados. Isso não valida automaticamente a branch atual.
@@ -18,14 +18,14 @@
 | CPU Xenon / PowerPC / VMX | 15% | 28% |
 | Loader XEX e inicialização | 10% | 42% |
 | Discos e Content (ISO, STFS, SVOD) | 8% | 30% |
-| Kernel Xbox 360 / XAM | 12% | 35% |
+| Kernel Xbox 360 / XAM | 12% | 36% |
 | GPU Xenos | 20% | 32% |
 | Áudio e entrada | 6% | 30% |
 | Save States | 8% | 28% |
 | Interface e biblioteca | 6% | 55% |
 | Memória e desempenho | 7% | 42% |
 | Integração, distribuição e plataformas | 8% | 30% |
-| **Índice global ponderado** | **100%** | **34%** |
+| **Índice global ponderado** | **100%** | **34,2%** |
 
 Os valores por subsistema são estimativas de engenharia baseadas no inventário de código e nas lacunas da matriz; serão revisados quando houver auditoria funcional mais profunda. A fórmula é a soma de (peso × estimativa) de cada subsistema. O índice não substitui os 67 critérios de aceitação nem a matriz de compatibilidade.
 
