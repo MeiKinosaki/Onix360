@@ -154,3 +154,13 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Releitura confirmou a presença do tradutor completo e que a entrada `load_native_vertex_alu_program()` o utiliza. A execução de shader IR já existente aplica a operação escalar e a vetorial no mesmo passo.
 - CI dos três commits ainda estava em andamento na consulta: runs `48509690572`, `48509726275` e `48509755295`; Ubuntu estava em build/configure e Windows ainda em configure/fila. Portanto, build/teste desta integração ainda não estão validados.
 - Escopo não inclui tradução de todos os opcodes escalares, resolução de constant banks, predicação nativa, endereçamento relativo, exports, controle de fluxo completo, pixel shader nativo nem compatibilidade de jogos. Não aceitar critério amplo de GPU com base nesta etapa.
+
+
+## Regressão integrada — bits R/C da HTAB no caminho CPU–memória
+
+- **Commit de teste:** `71f2844b9902d5f06feaf2ab7b4e9787cd26ce51`.
+- **Arquivo:** `tests/powerpc_interpreter_tests.cpp`.
+- **Cobertura adicionada:** após um fetch de instrução através de `AddressSpaceMemoryBus` e da HTAB, o teste consulta PTE1 e exige R=1/C=0; após uma escrita de dados na mesma tradução, exige R=1/C=1.
+- **Objetivo:** proteger a integração entre tradução por VSID/PTE, permissões físicas e atualização dos bits de referência/alteração, sem confundir fetch com escrita.
+- **Estado:** regressões adicionadas ao código-fonte; compilação e execução ainda não validadas nesta etapa. Nenhum critério formal é aceito por esta alteração.
+- **Limite:** fixture sintética de memória; não demonstra precisão temporal, cobertura completa da MMU Xenon ou compatibilidade com jogos.
