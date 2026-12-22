@@ -1,3 +1,16 @@
+# Auditoria de implementação — 22/12/2026
+
+- **Versão oficial:** v0.1b; sem promoção nesta auditoria.
+- **Índice estimado de implementação:** **34%**, calculado por média ponderada dos dez subsistemas documentados no README. Pesos: CPU 15, XEX/inicialização 10, discos/content 8, kernel/XAM 12, GPU 20, áudio/entrada 6, save states 8, interface/biblioteca 6, memória/desempenho 7, integração/plataformas 8.
+- **Estimativas por subsistema:** CPU 28%; XEX/inicialização 42%; discos/content 30%; kernel/XAM 35%; GPU 32%; áudio/entrada 30%; save states 28%; interface/biblioteca 55%; memória/desempenho 42%; integração/plataformas 30%.
+- **Interpretação:** estimativa de amplitude de código parcialmente implementado, não taxa de conclusão de requisitos, não taxa de testes e não compatibilidade. As notas são provisórias e serão recalibradas após auditoria funcional de cada subsistema.
+- **Aceitação formal:** 0/67 critérios aceitos. A aceitação continua exigindo as portas cumulativas abaixo e não é inferida pelo índice de implementação.
+- **Execução de jogos Xbox 360 comprovada:** 0 títulos.
+- **PR #49:** branch de desenvolvimento; nenhum workflow de pull_request foi encontrado para o head consultado; portanto, testes/build dessa branch não são declarados aprovados.
+- **Base do inventário:** árvore de código inclui CPU PowerPC/VMX, GPU Xenos e renderers, kernel/scheduler/sincronização, memória/MMU, XEX, ISO, STFS/SVOD, áudio, entrada, UI, biblioteca e state slots. A presença de arquivos e testes não significa subsistema completo.
+
+---
+
 # Atualização de integração — 18/12/2026
 
 - PRs #35–#43 integrados à `main` por squash: correção do campo de shift Xenon; execução transacional de ALU e control-flow Xenos; `STFIWX`; callback de leitura de `WAIT_REG_MEM`; validação de slots HTAB; proteção MSR[FP] para transferências FP indexadas; guardas de overflow do espaço de endereços; regressões de proteção de segmentos e direct-store.
