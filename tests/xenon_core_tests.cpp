@@ -706,6 +706,29 @@ int main() {
           integrated_core.gpu.register_value(0x4007U) == 0x40800000U,
           "Xenos constant DMA immediately observes Xenon guest RAM writes");
 
+    const std::array<std::uint32_t, 4> failed_cpu_to_gpu_dma_words{
+        cpu_to_gpu_dma_words[0], 0xFFFFFFF0U, 4U, 4U};
+    std::array<std::uint8_t, 16> failed_cpu_to_gpu_dma_bytes{};
+    for (std::size_t i = 0U; i < failed_cpu_to_gpu_dma_words.size(); ++i) {
+        failed_cpu_to_gpu_dma_bytes[i * 4U] =
+            static_cast<std::uint8_t>(failed_cpu_to_gpu_dma_words[i] >> 24U);
+        failed_cpu_to_gpu_dma_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(failed_cpu_to_gpu_dma_words[i] >> 16U);
+        failed_cpu_to_gpu_dma_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(failed_cpu_to_gpu_dma_words[i] >> 8U);
+        failed_cpu_to_gpu_dma_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(failed_cpu_to_gpu_dma_words[i]);
+    }
+    const auto dma_register_before_failure =
+        integrated_core.gpu.register_value(0x4004U);
+    check(data_ram.write(0x9C0U, failed_cpu_to_gpu_dma_bytes) ==
+              memory::MemoryResult::Ok &&
+          !integrated_core.execute_gpu_command_buffer(
+              data_ram, 0x9C0U, failed_cpu_to_gpu_dma_words.size()) &&
+          integrated_core.gpu.register_value(0x4004U) ==
+              dma_register_before_failure,
+          "failed Xenos constant DMA leaves destination constants unchanged");
+
     // EVENT_WRITE_SHD is modeled as a completion DWORD write, not as a
     // fabricated CPU IRQ. Verify that its documented memory side effect
     // traverses the same physical writeback bridge.
