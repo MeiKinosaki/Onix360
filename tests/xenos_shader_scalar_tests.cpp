@@ -147,6 +147,39 @@ int main() {
           yielding_pc.pc == 1U && yielding_pc.budget == 65535U,
           "control-flow budget exhaustion preserves resumable progress");
 
+    // Nested translated loops inside a subroutine exercise the shared
+    // call/loop stacks and verify that each lexical loop resumes correctly.
+    XenosShaderProgram::State nested_state{};
+    nested_state.registers[1] = {1.0F,1.0F,1.0F,1.0F};
+    XenosShaderProgram::Instruction increment{};
+    increment.opcode = XenosShaderProgram::Opcode::Add;
+    increment.destination = 5U;
+    increment.source_a = 5U;
+    increment.source_b = 1U;
+    const std::array<XenosShaderProgram::Instruction,1> nested_alu{increment};
+    const std::array<XenosShaderProgram::FlowInstruction,10> nested_flow{{
+        {XenosShaderProgram::FlowOpcode::Call,3U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::Nop,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopBegin,8U,0U,0U,0U,2U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopBegin,7U,0U,0U,0U,3U,0U},
+        {XenosShaderProgram::FlowOpcode::Alu,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopEnd,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopEnd,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::Return,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U}
+    }};
+    XenosShaderProgram::FlowState nested_pc{};
+    check(XenosShaderProgram::execute_control_flow(
+              nested_flow,nested_alu,nested_state,nested_pc,32U) &&
+          close(nested_state.registers[5][0],6.0F) &&
+          nested_pc.ended && nested_pc.call_depth==0U &&
+          nested_pc.loop_depth==0U && nested_pc.pc==1U,
+          "nested loops in a called shader block execute the expected six ALU iterations");
+    check(nested_state.instruction_budget==4090U &&
+          nested_pc.budget==65515U,
+          "nested loop and subroutine execution consume exact shader and flow budgets");
+
     scalar.scalar_component_a = 4U;
     const std::array<XenosShaderProgram::Instruction,1> invalid{scalar};
     check(!XenosShaderProgram::execute(invalid,state,0U,1U),
