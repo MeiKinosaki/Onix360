@@ -162,6 +162,19 @@ int main(){
        "interpolated shared diagonal is owned by exactly the first triangle");
  check(interpolated_adjacent.pixels()[4U*8U+1U]==0xFF00FF00U,
        "interpolated second triangle retains its non-shared interior coverage");
+ onix360::gpu::XenosFramebuffer reversed_interpolated_adjacent;
+ check(reversed_interpolated_adjacent.resize(8,8),
+       "initializes reversed-winding interpolated coverage target");
+ check(reversed_interpolated_adjacent.draw_triangle_interpolated(
+       ia,ib,ic,red,red,red),
+       "draws reference triangle before reversed-winding neighbor");
+ check(reversed_interpolated_adjacent.draw_triangle_interpolated(
+       id,ic,ia,green,green,green),
+       "draws adjacent interpolated triangle with reversed input winding");
+ check(reversed_interpolated_adjacent.pixels()[2U*8U+2U]==0xFFFF0000U,
+       "reversed-winding neighbor preserves unique shared-edge ownership");
+ check(reversed_interpolated_adjacent.pixels()[4U*8U+1U]==0xFF00FF00U,
+       "reversed-winding neighbor still shades its interior");
  const std::array<float,3> farther_point{4.0F,4.0F,0.6F};
  const auto pixel_before_depth_reject=
        fragment_primitives.pixels()[4U*8U+4U];
