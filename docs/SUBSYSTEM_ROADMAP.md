@@ -335,7 +335,9 @@ Cada alvo só será marcado como disponível após toolchain, build, testes e ar
 ## Regra de progresso
 
 - Código implementado, testes escritos, testes executados, build executado e compatibilidade de jogo são métricas distintas.
-- Não promover versão nem porcentagem por documentação ou commits isolados.
+- A porcentagem de implementação é um índice ponderado por subsistema, registrado no README e na matriz. Só muda quando a auditoria de código altera a estimativa de um subsistema; documentação/commits isolados não geram avanço artificial.
+- O índice estimado de implementação é distinto da aceitação formal (0/67 nesta auditoria), dos testes escritos/executados, dos builds e da compatibilidade por jogo.
+- Não promover versão por documentação ou commits isolados; versão só avança após marco funcional integrado e validado.
 - Não declarar build/teste/CI concluído sem resultado verificável.
 - Não declarar jogo funcional sem evidência específica de boot e gameplay.
 
