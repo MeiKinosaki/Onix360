@@ -247,6 +247,9 @@ public:
         const bool edge0_top_left=is_top_left((*v1)[0],(*v1)[1],(*v2)[0],(*v2)[1]);
         const bool edge1_top_left=is_top_left((*v2)[0],(*v2)[1],(*v0)[0],(*v0)[1]);
         const bool edge2_top_left=is_top_left((*v0)[0],(*v0)[1],(*v1)[0],(*v1)[1]);
+        // Callback presence is invariant for this primitive; evaluate it once
+        // rather than repeating two pointer comparisons for every pixel.
+        const bool has_fragment=fragment!=nullptr||fragment_depth!=nullptr;
         for(int y=min_y;y<=max_y;++y){
             const float py=static_cast<float>(y)+0.5F;
             const float edge0_row_y=py-(*v1)[1];
@@ -267,7 +270,6 @@ public:
             const float depth=w0*(*v0)[2]+w1*(*v1)[2]+w2*(*v2)[2];
             if(!std::isfinite(depth)||depth<0.0F||depth>1.0F)continue;
             const auto offset=row_offset+static_cast<std::size_t>(x);
-            const bool has_fragment=fragment!=nullptr||fragment_depth!=nullptr;
             if(!has_fragment&&depth>=depth_buffer_[offset])continue;
             // Share the perspective-correct barycentric coefficients across
             // every color and texture-coordinate component for this pixel.
