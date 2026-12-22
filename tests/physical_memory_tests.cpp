@@ -62,6 +62,54 @@ int main() {
           "reject read crossing physical RAM boundary");
     check(ram.write(ram.size(), instruction) == MemoryResult::OutOfRange,
           "reject write at end of physical RAM");
+
+    PhysicalMemory dma_ram(PhysicalMemory::page_size * 2U);
+    const std::array<std::uint32_t, 2> dma_words{0x11223344U, 0x55667788U};
+    const auto dma_generation = dma_ram.write_generation();
+    check(dma_ram.write_u32_be(0x100U, dma_words) == MemoryResult::Ok &&
+          dma_ram.write_generation() == dma_generation + 1U,
+          "atomic big-endian DWORD range write commits once");
+    const auto dma_bytes = static_cast<const PhysicalMemory&>(dma_ram).raw_bytes();
+    check(dma_bytes[0x100U] == 0x11U && dma_bytes[0x103U] == 0x44U &&
+          dma_bytes[0x104U] == 0x55U && dma_bytes[0x107U] == 0x88U,
+          "atomic DWORD range write preserves guest big-endian byte order");
+    const std::array<std::uint8_t, 4> dma_sentinel{0xA1U, 0xB2U, 0xC3U, 0xD4U};
+    check(dma_ram.write_backing(dma_ram.size() - 4U, dma_sentinel) ==
+              MemoryResult::Ok,
+          "prepare sentinel at end of RAM for rejected DMA range");
+    const auto generation_before_dma_oob = dma_ram.write_generation();
+    const auto last_word_before_dma_oob =
+        static_cast<const PhysicalMemory&>(dma_ram).raw_bytes().subspan(
+            dma_ram.size() - 4U, 4U);
+    const std::array<std::uint8_t, 4> sentinel_copy{
+        last_word_before_dma_oob[0], last_word_before_dma_oob[1],
+        last_word_before_dma_oob[2], last_word_before_dma_oob[3]};
+    check(dma_ram.write_u32_be(dma_ram.size() - 4U, dma_words) ==
+              MemoryResult::OutOfRange &&
+          dma_ram.write_generation() == generation_before_dma_oob,
+          "out-of-range DMA range is rejected without advancing generation");
+    const auto after_dma_oob =
+        static_cast<const PhysicalMemory&>(dma_ram).raw_bytes().subspan(
+            dma_ram.size() - 4U, 4U);
+    check(std::equal(sentinel_copy.begin(), sentinel_copy.end(),
+                     after_dma_oob.begin()),
+          "out-of-range DMA range leaves final valid DWORD untouched");
+    check(dma_ram.set_page_permissions(PhysicalMemory::page_size,
+              PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(Access::Read)) == MemoryResult::Ok,
+          "make second page read-only for cross-page DMA test");
+    const auto generation_before_dma_permission =
+        dma_ram.write_generation();
+    check(dma_ram.write_u32_be(PhysicalMemory::page_size - 4U, dma_words) ==
+              MemoryResult::PermissionDenied &&
+          dma_ram.write_generation() == generation_before_dma_permission,
+          "cross-page DMA validates all permissions before writing");
+    const auto cross_page_first_word =
+        static_cast<const PhysicalMemory&>(dma_ram).raw_bytes().subspan(
+            PhysicalMemory::page_size - 4U, 4U);
+    check(std::all_of(cross_page_first_word.begin(), cross_page_first_word.end(),
+                      [](std::uint8_t value) { return value == 0U; }),
+          "denied cross-page DMA does not partially modify first page");
     // Full physical-memory snapshot round trip: bytes and page permissions.
     const auto before_snapshot = ram.capture_snapshot();
     PhysicalMemory::Snapshot reusable_snapshot;
