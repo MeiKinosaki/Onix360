@@ -106,6 +106,20 @@ int main() {
         near(color[0],1.0F) && near(color[1],0.0F) && near(color[2],0.0F),
         "BGRA8 channels are reordered to RGBA");
 
+    // An unaligned four-byte texel spans two guest DWORDs. The byte reader
+    // must fetch each aligned word once and preserve big-endian byte order.
+    put(memory, 0x1010U, {0xAA, 0x11, 0x22, 0x33, 0x44, 0xBB, 0xCC, 0xDD});
+    check(texture.configure_linear(Texture::Format::RGBA8,0x1011U,
+        1U,1U,4U,1U,read_dword,&memory),
+        "configures an unaligned RGBA8 texel spanning two guest DWORDs");
+    const auto unaligned_reads_before=memory.read_count;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color) &&
+        near(color[0],0x11U/255.0F) && near(color[1],0x22U/255.0F) &&
+        near(color[2],0x33U/255.0F) && near(color[3],0x44U/255.0F),
+        "unaligned texel read preserves channel order across DWORD boundary");
+    check(memory.read_count-unaligned_reads_before==2U,
+        "unaligned texel fetch reads exactly two aligned guest DWORDs");
+
     put(memory, 0x1030U, {128,64});
     check(texture.configure_linear(Texture::Format::RG8,0x1030U,
         1U,1U,2U,1U,read_dword,&memory) &&
