@@ -339,6 +339,7 @@ int main() {
               XenosCommandProcessor::cp_int_rb_bit) &&
           irq_snapshot_gpu.capture_snapshot(irq_snapshot),
           "capture CP source and Xenon IRQ bridge state");
+    std::array<std::uint32_t, 1> restored_irq_status{};
     check(irq_snapshot_gpu.write_register(
               XenosCommandProcessor::cp_int_ack_index,
               XenosCommandProcessor::cp_int_rb_bit) &&
@@ -348,9 +349,10 @@ int main() {
           irq_snapshot_gpu.restore_snapshot(irq_snapshot) &&
           irq_snapshot_gpu.interrupt_enabled() &&
           irq_snapshot_gpu.interrupt_pending() &&
-          irq_snapshot_gpu.read_register(
-              XenosCommandProcessor::cp_int_status_index) ==
-              XenosCommandProcessor::cp_int_rb_bit,
+          irq_snapshot_gpu.read_register_range(
+              XenosCommandProcessor::cp_int_status_index,
+              restored_irq_status) &&
+          restored_irq_status[0] == XenosCommandProcessor::cp_int_rb_bit,
           "restore reinstates CP source mask, status and pending Xenon IRQ");
     const std::array<std::uint8_t, 1> rb_ack_byte{0x80U};
     check(irq_register_gpu.raise_cp_interrupt(XenosCommandProcessor::cp_int_rb_bit) &&
