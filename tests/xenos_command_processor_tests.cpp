@@ -1638,6 +1638,55 @@ int main() {
           writeback_attempts == 2U,
           "RPTR writeback retry publishes pointer without replaying consumed packet");
 
+    // A ring WAIT_REG_MEM remains at RPTR while its condition is false,
+    // then resumes exactly once after guest memory satisfies the comparison.
+    XenosCommandProcessor ring_wait_gpu;
+    constexpr std::uint32_t ring_wait_base = 0x7000U;
+    constexpr std::uint32_t ring_wait_poll_address = 0x1000U;
+    std::array<std::uint32_t, 6> ring_wait_words{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, ring_wait_poll_address, 0xA5A55A5AU, 0xFFFFFFFFU, 0U};
+    std::uint32_t ring_wait_memory_value = 0U;
+    std::size_t ring_wait_poll_reads = 0U;
+    check(ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, ring_wait_base) &&
+          ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 2U) &&
+          ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 6U),
+          "configures ring WAIT_REG_MEM retry regression");
+    const auto ring_wait_reader = [&](std::uint64_t address,
+                                      std::uint32_t& value) {
+        if (address >= ring_wait_base &&
+            address < ring_wait_base + ring_wait_words.size() * 4U) {
+            value = ring_wait_words[(address - ring_wait_base) / 4U];
+            return true;
+        }
+        if (address == ring_wait_poll_address) {
+            ++ring_wait_poll_reads;
+            value = ring_wait_memory_value;
+            return true;
+        }
+        return false;
+    };
+    const auto ring_wait_writer = [](std::uint64_t, std::uint32_t) {
+        return true;
+    };
+    check(ring_wait_gpu.process_ring_buffer(ring_wait_reader, ring_wait_writer) &&
+          ring_wait_gpu.wait_pending() &&
+          ring_wait_gpu.ring_buffer_read_pointer() == 0U &&
+          ring_wait_poll_reads == 1U,
+          "unsatisfied ring WAIT_REG_MEM keeps RPTR on the wait packet");
+    ring_wait_memory_value = 0xA5A55A5AU;
+    check(ring_wait_gpu.process_ring_buffer(ring_wait_reader, ring_wait_writer) &&
+          !ring_wait_gpu.wait_pending() &&
+          ring_wait_gpu.ring_buffer_read_pointer() == 6U &&
+          ring_wait_poll_reads == 2U,
+          "satisfied ring WAIT_REG_MEM resumes and consumes the packet once");
+
     // Aggregate indirect traffic is bounded across all IB packets handled
     // during one ring service pass, not reset for each top-level packet.
     struct RingIndirectBudgetMemory {
