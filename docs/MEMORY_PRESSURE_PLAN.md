@@ -979,3 +979,13 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   survive beyond one sample operation; no cross-call stale texture data is kept.
 - The regression is added but has not been compiled or executed. CI status must
   be checked against the resulting commit; no runtime or performance claim is made.
+
+
+### DXT3 bilinear block-reuse regression
+
+- Added a DXT3 bilinear test with all four taps inside one compressed block.
+- The test checks that the block is fetched as four DWORDs total and that
+  interpolated explicit alpha remains normalized to the [0, 1] range.
+- This complements the DXT1 and DXT5 same-block read-count checks. The test is
+  added only; compilation, execution, CI success and performance measurements
+  are not claimed.
