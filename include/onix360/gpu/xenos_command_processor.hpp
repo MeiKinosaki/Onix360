@@ -97,6 +97,8 @@ public:
     using PhysicalWritebackRange = bool (*)(
         void*, std::uint32_t, std::span<const std::uint32_t>) noexcept;
     using PhysicalRead = bool (*)(void*, std::uint32_t, std::uint32_t&) noexcept;
+    using PhysicalReadRange = bool (*)(
+        void*, std::uint32_t, std::span<std::uint32_t>) noexcept;
     using InterruptRequest = void (*)(void*) noexcept;
 
     // Estimates dynamic storage owned by this command processor's vectors.
@@ -193,6 +195,11 @@ public:
         physical_read_ = callback;
         physical_read_context_ = context;
     }
+    void set_physical_read_range(
+        PhysicalReadRange callback, void* context) noexcept {
+        physical_read_range_ = callback;
+        physical_read_range_context_ = context;
+    }
     // Xenon external-IRQ delivery latch. CP source status/masks live in
     // the Xenos register bank below; this latch records delivery to XenonCore
     // and must not be cleared by CP_INT_ACK. Native event routing is separate.
@@ -231,6 +238,8 @@ public:
         physical_writeback_range_context_ = nullptr;
         physical_read_ = nullptr;
         physical_read_context_ = nullptr;
+        physical_read_range_ = nullptr;
+        physical_read_range_context_ = nullptr;
         interrupt_request_ = nullptr;
         interrupt_request_context_ = nullptr;
         interrupt_enabled_ = false;
@@ -2365,7 +2374,8 @@ public:
     [[nodiscard]] bool execute_load_alu_constant(
         const Pm4PacketView& packet) noexcept {
         if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
-            packet.payload.size() != 3U || physical_read_ == nullptr)
+            packet.payload.size() != 3U ||
+            (physical_read_ == nullptr && physical_read_range_ == nullptr))
             return false;
         const std::uint32_t source =
             packet.payload[0] & 0x3FFFFFFFU;
@@ -2400,13 +2410,23 @@ public:
             (void)trim_idle_scratch(values, 64U * 1024U);
             return false;
         }
-        for (std::uint32_t i = 0; i < count; ++i) {
-            const auto address = source + i * 4U;
-            if (!physical_read_(physical_read_context_, address, values[i])) {
-                values.clear();
-                (void)trim_idle_scratch(values, 64U * 1024U);
-                return false;
+        bool source_read_ok = true;
+        if (physical_read_range_ != nullptr) {
+            source_read_ok = physical_read_range_(
+                physical_read_range_context_, source, values);
+        } else {
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const auto address = source + i * 4U;
+                if (!physical_read_(physical_read_context_, address, values[i])) {
+                    source_read_ok = false;
+                    break;
+                }
             }
+        }
+        if (!source_read_ok) {
+            values.clear();
+            (void)trim_idle_scratch(values, 64U * 1024U);
+            return false;
         }
         for (std::uint32_t i = 0; i < count; ++i)
             if (!write_register(static_cast<std::uint16_t>(destination + i),
@@ -2820,6 +2840,8 @@ private:
     void* physical_writeback_range_context_{nullptr};
     PhysicalRead physical_read_{nullptr};
     void* physical_read_context_{nullptr};
+    PhysicalReadRange physical_read_range_{nullptr};
+    void* physical_read_range_context_{nullptr};
     InterruptRequest interrupt_request_{nullptr};
     void* interrupt_request_context_{nullptr};
     bool interrupt_enabled_{true};
