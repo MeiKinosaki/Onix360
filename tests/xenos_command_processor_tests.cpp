@@ -329,6 +329,29 @@ int main() {
               XenosCommandProcessor::cp_int_status_index, 0U,
               0U, 3U, 0xBBU),
           "guest partial-byte writes leave hardware-produced CP_INT_STATUS unchanged");
+
+    XenosCommandProcessor irq_snapshot_gpu;
+    XenosCommandProcessor::Snapshot irq_snapshot{};
+    check(irq_snapshot_gpu.write_register(
+              XenosCommandProcessor::cp_int_cntl_index,
+              XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_snapshot_gpu.raise_cp_interrupt(
+              XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_snapshot_gpu.capture_snapshot(irq_snapshot),
+          "capture CP source and Xenon IRQ bridge state");
+    check(irq_snapshot_gpu.write_register(
+              XenosCommandProcessor::cp_int_ack_index,
+              XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_snapshot_gpu.acknowledge_interrupt() &&
+          irq_snapshot_gpu.write_register(
+              XenosCommandProcessor::cp_int_cntl_index, 0U) &&
+          irq_snapshot_gpu.restore_snapshot(irq_snapshot) &&
+          irq_snapshot_gpu.interrupt_enabled() &&
+          irq_snapshot_gpu.interrupt_pending() &&
+          irq_snapshot_gpu.read_register(
+              XenosCommandProcessor::cp_int_status_index) ==
+              XenosCommandProcessor::cp_int_rb_bit,
+          "restore reinstates CP source mask, status and pending Xenon IRQ");
     const std::array<std::uint8_t, 1> rb_ack_byte{0x80U};
     check(irq_register_gpu.raise_cp_interrupt(XenosCommandProcessor::cp_int_rb_bit) &&
           irq_register_gpu.write_mmio(
