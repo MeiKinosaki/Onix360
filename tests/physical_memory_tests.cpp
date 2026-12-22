@@ -107,8 +107,6 @@ int main() {
               static_cast<std::uint8_t>(Access::Read) |
               static_cast<std::uint8_t>(Access::Execute)) == MemoryResult::Ok,
           "make second page non-writable but readable for DMA read test");
-    const std::array<std::uint32_t, 2> cross_page_read_words{
-        0x01020304U, 0x05060708U};
     check(read_dma_ram.read_u32_be(PhysicalMemory::page_size - 4U,
               std::span<std::uint32_t>(read_dma_words)) == MemoryResult::Ok,
           "range DMA read can cross page boundary when both pages allow reads");
