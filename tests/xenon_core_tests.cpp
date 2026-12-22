@@ -1109,6 +1109,38 @@ int main() {
           restored_bytes == std::array<std::uint8_t,4>{1,2,3,4} &&
           snapshot_ram.page_permissions(0x5000).value_or(0) == 5U,
           "unified checkpoint restores CPU registers, mappings, RAM and permissions");
+    // A pending Xenos IRQ must survive the complete machine restore.
+    memory::PhysicalMemory gpu_irq_snapshot_ram(0x4000);
+    machine::XenonCore gpu_irq_snapshot_core;
+    gpu_irq_snapshot_core.state.reset(0x1000U);
+    gpu_irq_snapshot_core.state.msr = 0x8000U;
+    gpu_irq_snapshot_core.bind_gpu_physical_writeback(gpu_irq_snapshot_ram);
+    check(gpu_irq_snapshot_core.gpu.write_register(
+              gpu::XenosCommandProcessor::cp_int_cntl_index,
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          gpu_irq_snapshot_core.gpu.raise_cp_interrupt(
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          gpu_irq_snapshot_core.state.external_interrupt_pending,
+          "raise GPU CP interrupt before coordinated machine snapshot");
+    const auto gpu_irq_machine_snapshot =
+        gpu_irq_snapshot_core.capture_snapshot(gpu_irq_snapshot_ram);
+    check(gpu_irq_snapshot_core.gpu.write_register(
+              gpu::XenosCommandProcessor::cp_int_ack_index,
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          gpu_irq_snapshot_core.gpu.acknowledge_interrupt(),
+          "clear live GPU interrupt after capturing machine snapshot");
+    gpu_irq_snapshot_core.state.external_interrupt_pending = false;
+    check(gpu_irq_snapshot_core.restore_snapshot(
+              gpu_irq_machine_snapshot, gpu_irq_snapshot_ram) &&
+          gpu_irq_snapshot_core.gpu.interrupt_pending() &&
+          gpu_irq_snapshot_core.state.external_interrupt_pending,
+          "machine restore reconciles pending GPU IRQ with restored CPU context");
+    check(gpu_irq_snapshot_core.step(gpu_irq_snapshot_ram) ==
+              machine::RunResult::ExceptionTaken &&
+          gpu_irq_snapshot_core.state.exception_vector == 0x500U &&
+          !gpu_irq_snapshot_core.state.external_interrupt_pending,
+          "restored GPU IRQ is delivered through Xenon external interrupt vector");
+
     // The machine snapshot also carries the attached guest kernel runtime.
     kernel::KernelRuntime snapshot_kernel;
     machine::XenonCore kernel_snapshot_core;
