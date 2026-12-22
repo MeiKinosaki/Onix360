@@ -332,3 +332,13 @@ Cada alvo só será marcado como disponível após toolchain, build, testes e ar
 - Não promover versão nem porcentagem por documentação ou commits isolados.
 - Não declarar build/teste/CI concluído sem resultado verificável.
 - Não declarar jogo funcional sem evidência específica de boot e gameplay.
+
+### GPU Xenos — retry do writeback do RPTR do ring buffer
+
+- Adicionada regressão para a falha transitória da escrita do read pointer do
+  ring buffer na memória do convidado: o primeiro writeback falha depois que
+  o pacote já foi consumido; a chamada seguinte deve publicar o RPTR pendente
+  sem reler nem executar novamente o pacote.
+- O teste conta as leituras do ring e as tentativas de writeback para detectar
+  replay acidental e confirmar a publicação do índice final.
+- Código de teste registrado; build e execução ainda não confirmados.
