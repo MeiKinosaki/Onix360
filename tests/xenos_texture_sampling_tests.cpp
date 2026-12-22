@@ -170,6 +170,16 @@ int main() {
         near(color[1],1.0F) && near(color[3],8.0F/15.0F),
         "DXT3 expands explicit four-bit alpha per texel");
 
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Linear;
+    const auto dxt3_bilinear_reads_before=memory.read_count;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color),
+        "bilinear DXT3 sampling succeeds when all taps share one block");
+    check(memory.read_count-dxt3_bilinear_reads_before==4U,
+        "bilinear DXT3 sampling reuses the four DWORDs of its shared block");
+    check(color[3]>=0.0F && color[3]<=1.0F,
+        "bilinear DXT3 filtering keeps interpolated explicit alpha normalized");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
+
     // DXT5 alpha endpoints 255/0; selectors 0 and 1 address both endpoints.
     put(memory,0x10C0U,{0xFF,0x00,0x08,0x00,0x00,0x00,0x00,0x00,
                         0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
