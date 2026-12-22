@@ -342,6 +342,15 @@ struct XenonCore {
                 return physical_ram.write(physical_address, bytes) ==
                     memory::MemoryResult::Ok;
             }, &ram);
+        gpu.set_physical_writeback_range(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::span<const std::uint32_t> values) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                return physical_ram.write_u32_be(physical_address, values) ==
+                    memory::MemoryResult::Ok;
+            }, &ram);
         gpu.set_physical_read(
             +[](void* opaque, std::uint32_t guest_address,
                 std::uint32_t& value) noexcept {
