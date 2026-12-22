@@ -989,3 +989,19 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - This complements the DXT1 and DXT5 same-block read-count checks. The test is
   added only; compilation, execution, CI success and performance measurements
   are not claimed.
+
+
+### Direct decoding for aligned RGBA8/BGRA8 texels
+
+- Aligned 32-bit RGBA8 and BGRA8 reads now decode the callback's guest DWORD
+  directly, avoiding the temporary byte array and the generic byte-extraction
+  loop. Big-endian guest byte order and BGRA-to-RGBA channel reordering are
+  preserved.
+- Unaligned texels continue through the existing bounded byte-range reader;
+  sample-local DWORD reuse and callback failure behavior remain unchanged.
+- Added a 2x2 unaligned RGBA8 bilinear regression. Its four taps overlap five
+  aligned guest DWORDs; the test checks interpolated RGBA values and that each
+  DWORD is fetched only once. Existing BGRA8 coverage exercises aligned
+  channel reordering.
+- These are source and test changes only. Compilation, test execution, CI,
+  benchmarks, memory measurements and game compatibility remain unverified.
