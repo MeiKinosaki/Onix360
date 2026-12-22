@@ -131,6 +131,29 @@ public:
         return MemoryResult::Ok;
     }
 
+    // Atomically publish a contiguous sequence of big-endian guest DWORDs.
+    // Validate the entire destination first so an out-of-range or protected
+    // page cannot leave a partially committed DMA packet.
+    [[nodiscard]] MemoryResult write_u32_be(
+        std::uint64_t address, std::span<const std::uint32_t> values) noexcept {
+        if (values.empty()) return MemoryResult::Ok;
+        if (values.size() > std::numeric_limits<std::size_t>::max() / 4U)
+            return MemoryResult::OutOfRange;
+        const auto byte_count = values.size() * 4U;
+        const auto check = validate(address, byte_count, Access::Write);
+        if (check != MemoryResult::Ok) return check;
+        auto* destination = bytes_.data() + static_cast<std::size_t>(address);
+        for (std::size_t i = 0U; i < values.size(); ++i) {
+            const auto value = values[i];
+            destination[i * 4U] = static_cast<std::uint8_t>(value >> 24U);
+            destination[i * 4U + 1U] = static_cast<std::uint8_t>(value >> 16U);
+            destination[i * 4U + 2U] = static_cast<std::uint8_t>(value >> 8U);
+            destination[i * 4U + 3U] = static_cast<std::uint8_t>(value);
+        }
+        ++write_generation_;
+        return MemoryResult::Ok;
+    }
+
     // Privileged host-side image commit. It validates physical bounds but
     // intentionally bypasses guest page permissions; callers must complete
     // their own preflight and publish guest permissions only after the copy.
