@@ -131,6 +131,23 @@ int main() {
  check(!restored_apc_runtime.restore_snapshot(invalid_apc_snapshot) &&
        restored_apc_runtime.capture_snapshot().pending_apcs.size()==1,
        "rejects dangling APC thread ID without replacing live APC queue");
+ auto active_apc_snapshot = apc_snapshot;
+ active_apc_snapshot.pending_apcs.clear();
+ cpu::XenonThreadState saved_apc_continuation = apc_live;
+ saved_apc_continuation.pc = 0x900;
+ saved_apc_continuation.gpr[3] = kernel::KernelRuntime::kStatusUserApc;
+ active_apc_snapshot.active_apcs[*apc_thread_id] = saved_apc_continuation;
+ kernel::KernelRuntime restored_active_apc_runtime;
+ check(restored_active_apc_runtime.restore_snapshot(active_apc_snapshot) &&
+       restored_active_apc_runtime.capture_snapshot().active_apcs.size()==1,
+       "restores an already-dispatched APC continuation");
+ cpu::XenonThreadState apc_return_state{};
+ apc_return_state.pc = kernel::KernelRuntime::kApcReturnSentinel;
+ check(restored_active_apc_runtime.complete_guest_apc(apc_return_state) &&
+       apc_return_state.pc==0x900 &&
+       apc_return_state.gpr[3]==kernel::KernelRuntime::kStatusUserApc &&
+       restored_active_apc_runtime.capture_snapshot().active_apcs.empty(),
+       "completed restored APC resumes its saved guest continuation");
  const std::array<std::uint8_t,4> guest_file_data{0xDE,0xAD,0xBE,0xEF};
  // ExAllocatePoolWithTag is registered separately and consumes the guest
  // POOL_TYPE/size/tag argument registers without invoking a real XEX.
