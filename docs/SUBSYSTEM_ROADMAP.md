@@ -344,3 +344,16 @@ Cada alvo só será marcado como disponível após toolchain, build, testes e ar
 - O teste conta as leituras do ring e as tentativas de writeback para detectar
   replay acidental e confirmar a publicação do índice final.
 - Código de teste registrado; build e execução ainda não confirmados.
+
+### GPU Xenos — evento concluído antes da publicação do RPTR
+
+- Adicionada regressão integrada de ring buffer com `EVENT_WRITE_SHD`: a
+  escrita DMA de conclusão e o contador diagnóstico são confirmados uma vez,
+  mesmo quando a publicação posterior do RPTR falha.
+- A chamada seguinte deve publicar o RPTR já avançado sem reler o pacote,
+  repetir a escrita do evento ou incrementar novamente a sequência.
+- Isso documenta a ordem atualmente implementada: despacho síncrono do pacote,
+  avanço interno do RPTR e, depois, publicação do RPTR em memória guest.
+  Não representa fence de hardware, interrupção entregue nem execução GPU
+  assíncrona.
+- Teste adicionado; compilação e execução ainda não confirmadas.
