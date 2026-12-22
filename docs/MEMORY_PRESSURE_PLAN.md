@@ -952,3 +952,11 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - Source and test changes are committed but have not been compiled or run.
   No callback-latency benchmark, runtime speedup, CI success, or game texture
   compatibility is claimed.
+
+### Reuse guest DWORD reads within one texture sample
+
+- Added a fixed-size, stack-local guest read cache to each sample_level operation. Reads of the same aligned guest DWORD during nearest or bilinear filtering reuse the value already fetched for that sample.
+- The cache is scoped to one mip-level sample only; it is discarded before the next public texture sample, so guest writes between samples cannot leave stale cached texture data.
+- The 16-entry bound covers the aligned DWORDs needed by the four bilinear taps, including taps crossing compressed-block boundaries. Cache misses still use the configured guest-memory callback, and failed reads still abort sampling.
+- Added DXT1 and DXT5 bilinear regressions asserting that four taps inside one compressed block invoke the guest reader only twice and four times, respectively, rather than rereading that block for each tap.
+- Source and test changes are committed but have not been compiled or run. No runtime speedup, callback-latency measurement, CI success, or game texture compatibility is claimed.
