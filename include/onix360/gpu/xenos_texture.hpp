@@ -268,18 +268,22 @@ private:
     // repeating the same memory lookup for every channel or block byte.
     [[nodiscard]] bool read_guest_bytes(std::uint64_t address,
         std::span<std::uint8_t> output) const noexcept {
-        std::uint32_t cached_address=UINT32_MAX;
-        std::uint32_t cached_word{};
-        for(std::size_t i=0;i<output.size();++i){
-            const auto current=address+i;
+        std::size_t copied=0U;
+        while(copied<output.size()){
+            if(copied>UINT64_MAX-address)return false;
+            const auto current=address+copied;
             if(current>UINT32_MAX)return false;
+            const auto byte_in_word=static_cast<unsigned>(current&3U);
             const auto aligned=static_cast<std::uint32_t>(current)&~3U;
-            if(aligned!=cached_address){
-                if(!reader_(context_,aligned,cached_word))return false;
-                cached_address=aligned;
+            std::uint32_t word{};
+            if(!reader_(context_,aligned,word))return false;
+            const auto chunk=(std::min)(output.size()-copied,
+                static_cast<std::size_t>(4U-byte_in_word));
+            for(std::size_t i=0;i<chunk;++i){
+                const auto shift=24U-(byte_in_word+static_cast<unsigned>(i))*8U;
+                output[copied+i]=static_cast<std::uint8_t>(word>>shift);
             }
-            output[i]=static_cast<std::uint8_t>(cached_word>>
-                (24U-static_cast<unsigned>(current&3U)*8U));
+            copied+=chunk;
         }
         return true;
     }
