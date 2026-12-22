@@ -348,6 +348,26 @@ private:
             addr=static_cast<std::uint64_t>(l.address)+
                 static_cast<std::uint64_t>(y)*l.pitch+static_cast<std::uint64_t>(x)*bpp;
         }
+        // Aligned 32-bit texels already match the guest DWORD callback.
+        // Decode the word directly and avoid the temporary byte buffer and
+        // per-channel byte extraction used by the general unaligned path.
+        if((format_==Format::RGBA8||format_==Format::BGRA8)&&
+           (addr&3U)==0U){
+            const auto aligned=static_cast<std::uint32_t>(addr);
+            std::uint32_t word{};
+            if(cache==nullptr||!cache->find(aligned,word)){
+                if(!reader_(context_,aligned,word))return false;
+                if(cache!=nullptr)cache->store(aligned,word);
+            }
+            const float c0=static_cast<float>((word>>24U)&0xFFU)/255.0F;
+            const float c1=static_cast<float>((word>>16U)&0xFFU)/255.0F;
+            const float c2=static_cast<float>((word>>8U)&0xFFU)/255.0F;
+            const float c3=static_cast<float>(word&0xFFU)/255.0F;
+            out=format_==Format::RGBA8?
+                std::array<float,4>{c0,c1,c2,c3}:
+                std::array<float,4>{c2,c1,c0,c3};
+            return true;
+        }
         std::array<std::uint8_t,8> raw{};
         if(!read_guest_bytes(addr,std::span<std::uint8_t>(raw.data(),bpp),cache))
             return false;
