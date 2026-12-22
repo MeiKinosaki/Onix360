@@ -160,7 +160,7 @@ int main() {
     const std::array<XenosShaderProgram::FlowInstruction,10> nested_flow{{
         {XenosShaderProgram::FlowOpcode::Call,3U,0U,0U,0U,0U,0U},
         {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U},
-        {XenosShaderProgram::FlowOpcode::Nop,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U},
         {XenosShaderProgram::FlowOpcode::LoopBegin,8U,0U,0U,0U,2U,0U},
         {XenosShaderProgram::FlowOpcode::LoopBegin,7U,0U,0U,0U,3U,0U},
         {XenosShaderProgram::FlowOpcode::Alu,0U,0U,0U,0U,0U,0U},
