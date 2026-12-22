@@ -1585,6 +1585,59 @@ int main() {
               first_ring_success_usage.reserved_bytes,
           "repeated same-sized ring packet does not grow retained capacity");
 
+    // A failed RPTR memory writeback must be retryable without fetching and
+    // executing the already-consumed ring packet a second time.
+    XenosCommandProcessor writeback_retry_gpu;
+    constexpr std::uint32_t writeback_ring_base = 0x5000U;
+    constexpr std::uint32_t writeback_pointer_address = 0x6000U;
+    std::array<std::uint32_t, 3> writeback_ring_words{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U),
+        0U, 0U};
+    std::size_t writeback_ring_reads = 0U;
+    std::size_t writeback_attempts = 0U;
+    std::uint32_t published_read_pointer = 0U;
+    check(writeback_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, writeback_ring_base) &&
+          writeback_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+          writeback_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          writeback_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 3U) &&
+          writeback_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_addr_index,
+              writeback_pointer_address),
+          "configures ring RPTR writeback retry regression");
+    const auto read_writeback_ring = [&](std::uint64_t address,
+                                         std::uint32_t& value) {
+        if (address < writeback_ring_base ||
+            address >= writeback_ring_base + writeback_ring_words.size() * 4U)
+            return false;
+        ++writeback_ring_reads;
+        value = writeback_ring_words[(address - writeback_ring_base) / 4U];
+        return true;
+    };
+    const auto flaky_writeback = [&](std::uint64_t address,
+                                     std::uint32_t value) {
+        ++writeback_attempts;
+        if (address != writeback_pointer_address) return false;
+        if (writeback_attempts == 1U) return false;
+        published_read_pointer = value;
+        return true;
+    };
+    check(!writeback_retry_gpu.process_ring_buffer(
+              read_writeback_ring, flaky_writeback) &&
+          writeback_retry_gpu.ring_buffer_read_pointer() == 3U &&
+          writeback_ring_reads == 3U && published_read_pointer == 0U,
+          "failed RPTR writeback retains consumed position after one packet execution");
+    check(writeback_retry_gpu.process_ring_buffer(
+              read_writeback_ring, flaky_writeback) &&
+          writeback_retry_gpu.ring_buffer_read_pointer() == 3U &&
+          writeback_ring_reads == 3U && published_read_pointer == 3U &&
+          writeback_attempts == 2U,
+          "RPTR writeback retry publishes pointer without replaying consumed packet");
+
     // Aggregate indirect traffic is bounded across all IB packets handled
     // during one ring service pass, not reset for each top-level packet.
     struct RingIndirectBudgetMemory {
