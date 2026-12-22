@@ -804,6 +804,31 @@ int main() {
           "PM4_EVENT_WRITE_SHD completion DWORD is visible in physical RAM");
     check(!integrated_core.state.external_interrupt_pending,
           "shader completion memory write does not fabricate an external IRQ");
+    check(integrated_core.gpu.event_write_completion_count() == 1U,
+          "successful EVENT_WRITE_SHD advances the completion sequence once");
+
+    const std::array<std::uint32_t, 5> failed_gpu_event_write_words{
+        (3U << 30U) | (2U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, static_cast<std::uint32_t>(data_ram.size()), 0x2468ACE0U,
+        0x80000000U};
+    std::array<std::uint8_t, 20> failed_gpu_event_write_bytes{};
+    for (std::size_t i = 0U; i < failed_gpu_event_write_words.size(); ++i) {
+        failed_gpu_event_write_bytes[i * 4U] =
+            static_cast<std::uint8_t>(failed_gpu_event_write_words[i] >> 24U);
+        failed_gpu_event_write_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(failed_gpu_event_write_words[i] >> 16U);
+        failed_gpu_event_write_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(failed_gpu_event_write_words[i] >> 8U);
+        failed_gpu_event_write_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(failed_gpu_event_write_words[i]);
+    }
+    check(data_ram.write(0x980U, failed_gpu_event_write_bytes) ==
+              memory::MemoryResult::Ok &&
+          !integrated_core.execute_gpu_command_buffer(
+              data_ram, 0x980U, failed_gpu_event_write_words.size()) &&
+          integrated_core.gpu.event_write_completion_count() == 1U,
+          "failed EVENT_WRITE_SHD does not advance completion sequence");
 
     // The explicit Xenos interrupt bridge latches a Xenon external request.
     // It is independent from EVENT_WRITE_SHD until native event routing is
