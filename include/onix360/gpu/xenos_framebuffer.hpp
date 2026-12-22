@@ -269,15 +269,20 @@ public:
             const auto offset=row_offset+static_cast<std::size_t>(x);
             const bool has_fragment=fragment!=nullptr||fragment_depth!=nullptr;
             if(!has_fragment&&depth>=depth_buffer_[offset])continue;
-            const float reciprocal_w=w0*iw0+w1*iw1+w2*iw2;
+            // Share the perspective-correct barycentric coefficients across
+            // every color and texture-coordinate component for this pixel.
+            const float perspective0=w0*iw0;
+            const float perspective1=w1*iw1;
+            const float perspective2=w2*iw2;
+            const float reciprocal_w=perspective0+perspective1+perspective2;
             if(!std::isfinite(reciprocal_w)||reciprocal_w<=1.0e-20F)continue;
             if(has_fragment){
                 std::array<float,4> interpolated_color{},uv{},shaded{};
                 for(std::size_t k=0;k<4U;++k){
-                    interpolated_color[k]=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
-                                           w2*(*c2)[k]*iw2)/reciprocal_w;
-                    uv[k]=(w0*(*t0)[k]*iw0+w1*(*t1)[k]*iw1+
-                           w2*(*t2)[k]*iw2)/reciprocal_w;
+                    interpolated_color[k]=(perspective0*(*c0)[k]+
+                        perspective1*(*c1)[k]+perspective2*(*c2)[k])/reciprocal_w;
+                    uv[k]=(perspective0*(*t0)[k]+perspective1*(*t1)[k]+
+                           perspective2*(*t2)[k])/reciprocal_w;
                 }
                 float output_depth=depth;
                 const bool fragment_ok=fragment_depth!=nullptr
@@ -313,8 +318,9 @@ public:
                 continue;
             }
             const auto channel=[&](std::size_t k) noexcept {
-                const float value=(w0*(*c0)[k]*iw0+w1*(*c1)[k]*iw1+
-                                   w2*(*c2)[k]*iw2)/reciprocal_w;
+                const float value=(perspective0*(*c0)[k]+
+                                   perspective1*(*c1)[k]+
+                                   perspective2*(*c2)[k])/reciprocal_w;
                 if(!std::isfinite(value))return 0U;
                 return static_cast<std::uint32_t>(
                     (std::max)(0.0F,(std::min)(1.0F,value))*255.0F+0.5F);
