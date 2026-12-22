@@ -902,3 +902,10 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - The interpolated triangle rasterizer now determines once per primitive whether either fragment callback is present. The invariant pointer-presence check is no longer repeated for every candidate pixel.
 - Pixel coverage, edge evaluation, barycentric weights, interpolation arithmetic, depth-test ordering, callback invocation and framebuffer writes are unchanged.
 - This is a small source-level hot-loop cleanup. No runtime gain is claimed; build, tests, benchmark and gameplay validation remain unverified for this change.
+
+
+### Hoist triangle blend-state lookup out of the pixel loop
+
+- The interpolated triangle rasterizer snapshots the framebuffer's alpha-blend enable flag once per primitive and uses that local value in both shaded and unshaded pixel paths.
+- This removes repeated member-state reads from the per-pixel paths. Blending formulas, source/destination channels, depth decisions and write ordering are unchanged.
+- This is a source-level cleanup only. No measured speedup is claimed; build, tests, benchmark, CI and gameplay validation for this change remain unverified.
