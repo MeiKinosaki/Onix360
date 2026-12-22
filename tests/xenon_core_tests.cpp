@@ -660,6 +660,41 @@ int main() {
           "CPU submits native PM4_MEM_WRITE through XenonCore");
     check(data_ram.write_generation() == generation_before_gpu_mem_write + 2U,
           "PM4_MEM_WRITE command submission and GPU DMA each use tracked RAM writes");
+
+    const std::array<std::uint8_t, 4> dma_boundary_sentinel{
+        0xA1U, 0xB2U, 0xC3U, 0xD4U};
+    const auto dma_boundary_address =
+        static_cast<std::uint32_t>(data_ram.size() - 4U);
+    check(data_ram.write_backing(dma_boundary_address, dma_boundary_sentinel) ==
+              memory::MemoryResult::Ok,
+          "prepare final physical DWORD sentinel for GPU DMA boundary test");
+    const std::array<std::uint32_t, 4> out_of_range_gpu_mem_write_words{
+        gpu_mem_write_words[0], dma_boundary_address, 0x11223344U, 0x55667788U};
+    std::array<std::uint8_t, 16> out_of_range_gpu_mem_write_bytes{};
+    for (std::size_t i = 0U; i < out_of_range_gpu_mem_write_words.size(); ++i) {
+        out_of_range_gpu_mem_write_bytes[i * 4U] =
+            static_cast<std::uint8_t>(out_of_range_gpu_mem_write_words[i] >> 24U);
+        out_of_range_gpu_mem_write_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(out_of_range_gpu_mem_write_words[i] >> 16U);
+        out_of_range_gpu_mem_write_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(out_of_range_gpu_mem_write_words[i] >> 8U);
+        out_of_range_gpu_mem_write_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(out_of_range_gpu_mem_write_words[i]);
+    }
+    const auto generation_before_out_of_range_gpu_dma = data_ram.write_generation();
+    check(data_ram.write(0xA40U, out_of_range_gpu_mem_write_bytes) ==
+              memory::MemoryResult::Ok &&
+          !integrated_core.execute_gpu_command_buffer(
+              data_ram, 0xA40U, out_of_range_gpu_mem_write_words.size()),
+          "Xenos rejects a PM4_MEM_WRITE whose range crosses physical RAM end");
+    check(data_ram.write_generation() ==
+              generation_before_out_of_range_gpu_dma + 1U,
+          "rejected GPU DMA records command submission but commits no partial range");
+    std::array<std::uint8_t, 4> dma_boundary_after{};
+    check(data_ram.read(dma_boundary_address, dma_boundary_after,
+                        memory::Access::Read) == memory::MemoryResult::Ok &&
+          dma_boundary_after == dma_boundary_sentinel,
+          "out-of-range PM4_MEM_WRITE leaves final valid RAM DWORD unchanged");
     std::array<std::uint8_t, 4> gpu_writeback_result{};
     check(data_ram.read(0x1000U, gpu_writeback_result,
                         memory::Access::Read) == memory::MemoryResult::Ok &&
