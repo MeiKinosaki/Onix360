@@ -265,8 +265,16 @@ private:
     }
     struct GuestReadCache {
         static constexpr std::size_t capacity=16U;
+        struct DecodedBlock {
+            std::uint64_t address{};
+            Format format{};
+            bool valid{};
+            std::array<std::array<float,4>,4> color_palette{};
+            std::array<float,8> alpha_palette{};
+        };
         std::array<std::uint32_t,capacity> addresses{};
         std::array<std::uint32_t,capacity> words{};
+        std::array<DecodedBlock,4> decoded_blocks{};
         std::size_t count{};
         [[nodiscard]] bool find(std::uint32_t address,std::uint32_t& word) const noexcept {
             for(std::size_t i=0;i<count;++i){
@@ -276,6 +284,19 @@ private:
         }
         void store(std::uint32_t address,std::uint32_t word) noexcept {
             if(count<capacity){addresses[count]=address;words[count]=word;++count;}
+        }
+        [[nodiscard]] DecodedBlock* find_decoded(std::uint64_t address,Format format) noexcept {
+            for(auto& entry:decoded_blocks)
+                if(entry.valid&&entry.address==address&&entry.format==format)return &entry;
+            return nullptr;
+        }
+        [[nodiscard]] DecodedBlock* reserve_decoded(std::uint64_t address,Format format) noexcept {
+            for(auto& entry:decoded_blocks)if(!entry.valid){
+                entry.address=address;entry.format=format;entry.valid=true;return &entry;
+            }
+            auto& entry=decoded_blocks[static_cast<std::size_t>(
+                (address>>3U)%decoded_blocks.size())];
+            entry.address=address;entry.format=format;entry.valid=true;return &entry;
         }
     };
 
@@ -360,29 +381,46 @@ private:
         }
         std::array<std::uint8_t,8> block{};
         if(!read_guest_bytes(block_address,block,cache))return false;
-        const auto c0=static_cast<std::uint16_t>(block[0]|
-            (static_cast<std::uint16_t>(block[1])<<8U));
-        const auto c1=static_cast<std::uint16_t>(block[2]|
-            (static_cast<std::uint16_t>(block[3])<<8U));
-        const auto expand5=[](std::uint16_t v){return static_cast<float>((v<<3U)|(v>>2U))/255.0F;};
-        const auto expand6=[](std::uint16_t v){return static_cast<float>((v<<2U)|(v>>4U))/255.0F;};
-        std::array<std::array<float,4>,4> palette{};
-        const auto color=[&](std::uint16_t c){
-            return std::array<float,4>{expand5((c>>11U)&31U),
-                expand6((c>>5U)&63U),expand5(c&31U),1.0F};
-        };
-        palette[0]=color(c0);palette[1]=color(c1);
-        if(c0>c1){
-            for(std::size_t k=0;k<3U;++k){
-                palette[2][k]=(2.0F*palette[0][k]+palette[1][k])/3.0F;
-                palette[3][k]=(palette[0][k]+2.0F*palette[1][k])/3.0F;
+        auto* decoded=cache?cache->find_decoded(block_address,format_):nullptr;
+        if(decoded==nullptr){
+            decoded=cache?cache->reserve_decoded(block_address,format_):nullptr;
+            std::array<std::array<float,4>,4> palette{};
+            const auto c0=static_cast<std::uint16_t>(block[0]|
+                (static_cast<std::uint16_t>(block[1])<<8U));
+            const auto c1=static_cast<std::uint16_t>(block[2]|
+                (static_cast<std::uint16_t>(block[3])<<8U));
+            const auto expand5=[](std::uint16_t v){return static_cast<float>((v<<3U)|(v>>2U))/255.0F;};
+            const auto expand6=[](std::uint16_t v){return static_cast<float>((v<<2U)|(v>>4U))/255.0F;};
+            const auto color=[&](std::uint16_t value){
+                return std::array<float,4>{expand5((value>>11U)&31U),
+                    expand6((value>>5U)&63U),expand5(value&31U),1.0F};
+            };
+            palette[0]=color(c0);palette[1]=color(c1);
+            if(c0>c1){
+                for(std::size_t k=0;k<3U;++k){
+                    palette[2][k]=(2.0F*palette[0][k]+palette[1][k])/3.0F;
+                    palette[3][k]=(palette[0][k]+2.0F*palette[1][k])/3.0F;
+                }
+                palette[2][3]=palette[3][3]=1.0F;
+            }else{
+                for(std::size_t k=0;k<3U;++k)
+                    palette[2][k]=(palette[0][k]+palette[1][k])*0.5F;
+                palette[2][3]=1.0F;palette[3]={0.0F,0.0F,0.0F,0.0F};
             }
-            palette[2][3]=palette[3][3]=1.0F;
-        }else{
-            for(std::size_t k=0;k<3U;++k)
-                palette[2][k]=(palette[0][k]+palette[1][k])*0.5F;
-            palette[2][3]=1.0F;palette[3]={0.0F,0.0F,0.0F,0.0F};
+            if(decoded)decoded->color_palette=palette;
+            else {const auto pixel=(y&3U)*4U+(x&3U);
+                const auto selectors=static_cast<std::uint32_t>(block[4])|
+                    (static_cast<std::uint32_t>(block[5])<<8U)|
+                    (static_cast<std::uint32_t>(block[6])<<16U)|
+                    (static_cast<std::uint32_t>(block[7])<<24U);
+                out=palette[(selectors>>(pixel*2U))&3U];return true;}
         }
+        const auto pixel=(y&3U)*4U+(x&3U);
+        const auto selectors=static_cast<std::uint32_t>(block[4])|
+            (static_cast<std::uint32_t>(block[5])<<8U)|
+            (static_cast<std::uint32_t>(block[6])<<16U)|
+            (static_cast<std::uint32_t>(block[7])<<24U);
+        out=decoded->color_palette[(selectors>>(pixel*2U))&3U];
         const auto selectors=static_cast<std::uint32_t>(block[4])|
             (static_cast<std::uint32_t>(block[5])<<8U)|
             (static_cast<std::uint32_t>(block[6])<<16U)|
@@ -407,37 +445,56 @@ private:
         std::array<std::uint8_t,16> block{};
         if(!read_guest_bytes(block_address,block,cache))return false;
 
-        const auto c0=static_cast<std::uint16_t>(block[8]|
-            (static_cast<std::uint16_t>(block[9])<<8U));
-        const auto c1=static_cast<std::uint16_t>(block[10]|
-            (static_cast<std::uint16_t>(block[11])<<8U));
-        const auto expand5=[](std::uint16_t v){
-            return static_cast<float>((v<<3U)|(v>>2U))/255.0F;
-        };
-        const auto expand6=[](std::uint16_t v){
-            return static_cast<float>((v<<2U)|(v>>4U))/255.0F;
-        };
-        const auto color=[](std::uint16_t c){
-            return std::array<float,4>{
-                static_cast<float>((((c>>11U)&31U)<<3U)|(((c>>11U)&31U)>>2U))/255.0F,
-                static_cast<float>((((c>>5U)&63U)<<2U)|(((c>>5U)&63U)>>4U))/255.0F,
-                static_cast<float>(((c&31U)<<3U)|((c&31U)>>2U))/255.0F,1.0F};
-        };
-        (void)expand5;(void)expand6;
-        std::array<std::array<float,4>,4> palette{};
-        palette[0]=color(c0);palette[1]=color(c1);
-        // DXT3 and DXT5 always use the four-colour BC1 interpolation mode.
-        for(std::size_t k=0;k<3U;++k){
-            palette[2][k]=(2.0F*palette[0][k]+palette[1][k])/3.0F;
-            palette[3][k]=(palette[0][k]+2.0F*palette[1][k])/3.0F;
+        auto* decoded=cache?cache->find_decoded(block_address,format_):nullptr;
+        if(decoded==nullptr){
+            decoded=cache?cache->reserve_decoded(block_address,format_):nullptr;
+            const auto c0=static_cast<std::uint16_t>(block[8]|
+                (static_cast<std::uint16_t>(block[9])<<8U));
+            const auto c1=static_cast<std::uint16_t>(block[10]|
+                (static_cast<std::uint16_t>(block[11])<<8U));
+            const auto color=[](std::uint16_t value){
+                return std::array<float,4>{
+                    static_cast<float>((((value>>11U)&31U)<<3U)|(((value>>11U)&31U)>>2U))/255.0F,
+                    static_cast<float>((((value>>5U)&63U)<<2U)|(((value>>5U)&63U)>>4U))/255.0F,
+                    static_cast<float>(((value&31U)<<3U)|((value&31U)>>2U))/255.0F,1.0F};
+            };
+            std::array<std::array<float,4>,4> palette{};
+            palette[0]=color(c0);palette[1]=color(c1);
+            for(std::size_t k=0;k<3U;++k){
+                palette[2][k]=(2.0F*palette[0][k]+palette[1][k])/3.0F;
+                palette[3][k]=(palette[0][k]+2.0F*palette[1][k])/3.0F;
+            }
+            palette[2][3]=palette[3][3]=1.0F;
+            if(decoded)decoded->color_palette=palette;
+            if(decoded&&format_==Format::DXT5){
+                const std::uint8_t a0=block[0],a1=block[1];
+                auto& alpha=decoded->alpha_palette;
+                alpha[0]=static_cast<float>(a0)/255.0F;
+                alpha[1]=static_cast<float>(a1)/255.0F;
+                if(a0>a1){
+                    for(std::uint32_t i=1;i<=6U;++i)
+                        alpha[i+1U]=static_cast<float>((7U-i)*a0+i*a1)/(7.0F*255.0F);
+                }else{
+                    for(std::uint32_t i=1;i<=4U;++i)
+                        alpha[i+1U]=static_cast<float>((5U-i)*a0+i*a1)/(5.0F*255.0F);
+                    alpha[6]=0.0F;alpha[7]=1.0F;
+                }
+            }
+            if(!decoded){
+                const auto pixel=(y&3U)*4U+(x&3U);
+                const std::uint32_t selectors=static_cast<std::uint32_t>(block[12])|
+                    (static_cast<std::uint32_t>(block[13])<<8U)|
+                    (static_cast<std::uint32_t>(block[14])<<16U)|
+                    (static_cast<std::uint32_t>(block[15])<<24U);
+                out=palette[(selectors>>(pixel*2U))&3U];
+            }
         }
-        palette[2][3]=palette[3][3]=1.0F;
         const std::uint32_t pixel=(y&3U)*4U+(x&3U);
         const std::uint32_t selectors=static_cast<std::uint32_t>(block[12])|
             (static_cast<std::uint32_t>(block[13])<<8U)|
             (static_cast<std::uint32_t>(block[14])<<16U)|
             (static_cast<std::uint32_t>(block[15])<<24U);
-        out=palette[(selectors>>(pixel*2U))&3U];
+        if(decoded)out=decoded->color_palette[(selectors>>(pixel*2U))&3U];
 
         if(format_==Format::DXT3){
             const std::uint64_t alpha_bits=
@@ -454,17 +511,20 @@ private:
             return true;
         }
 
-        const std::uint8_t a0=block[0],a1=block[1];
         std::array<float,8> alpha{};
-        alpha[0]=static_cast<float>(a0)/255.0F;
-        alpha[1]=static_cast<float>(a1)/255.0F;
-        if(a0>a1){
-            for(std::uint32_t i=1;i<=6U;++i)
-                alpha[i+1U]=static_cast<float>((7U-i)*a0+i*a1)/(7.0F*255.0F);
-        }else{
-            for(std::uint32_t i=1;i<=4U;++i)
-                alpha[i+1U]=static_cast<float>((5U-i)*a0+i*a1)/(5.0F*255.0F);
-            alpha[6]=0.0F;alpha[7]=1.0F;
+        if(decoded)alpha=decoded->alpha_palette;
+        else{
+            const std::uint8_t a0=block[0],a1=block[1];
+            alpha[0]=static_cast<float>(a0)/255.0F;
+            alpha[1]=static_cast<float>(a1)/255.0F;
+            if(a0>a1){
+                for(std::uint32_t i=1;i<=6U;++i)
+                    alpha[i+1U]=static_cast<float>((7U-i)*a0+i*a1)/(7.0F*255.0F);
+            }else{
+                for(std::uint32_t i=1;i<=4U;++i)
+                    alpha[i+1U]=static_cast<float>((5U-i)*a0+i*a1)/(5.0F*255.0F);
+                alpha[6]=0.0F;alpha[7]=1.0F;
+            }
         }
         std::uint64_t alpha_indices=0U;
         for(std::uint32_t i=0;i<6U;++i)
