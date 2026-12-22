@@ -652,11 +652,14 @@ int main() {
         gpu_mem_write_bytes[i * 4U + 3U] =
             static_cast<std::uint8_t>(gpu_mem_write_words[i]);
     }
+    const auto generation_before_gpu_mem_write = data_ram.write_generation();
     check(data_ram.write(0x900U, gpu_mem_write_bytes) ==
               memory::MemoryResult::Ok &&
           integrated_core.execute_gpu_command_buffer(
               data_ram, 0x900U, gpu_mem_write_words.size()),
           "CPU submits native PM4_MEM_WRITE through XenonCore");
+    check(data_ram.write_generation() == generation_before_gpu_mem_write + 2U,
+          "PM4_MEM_WRITE command submission and GPU DMA each use tracked RAM writes");
     std::array<std::uint8_t, 4> gpu_writeback_result{};
     check(data_ram.read(0x1000U, gpu_writeback_result,
                         memory::Access::Read) == memory::MemoryResult::Ok &&
@@ -682,11 +685,14 @@ int main() {
         gpu_event_write_bytes[i * 4U + 3U] =
             static_cast<std::uint8_t>(gpu_event_write_words[i]);
     }
+    const auto generation_before_gpu_event_write = data_ram.write_generation();
     check(data_ram.write(0x940U, gpu_event_write_bytes) ==
               memory::MemoryResult::Ok &&
           integrated_core.execute_gpu_command_buffer(
               data_ram, 0x940U, gpu_event_write_words.size()),
           "CPU submits PM4_EVENT_WRITE_SHD completion through XenonCore");
+    check(data_ram.write_generation() == generation_before_gpu_event_write + 2U,
+          "PM4_EVENT_WRITE_SHD completion DMA uses tracked RAM write");
     std::array<std::uint8_t, 4> gpu_event_result{};
     check(data_ram.read(0x1004U, gpu_event_result,
                         memory::Access::Read) == memory::MemoryResult::Ok &&
