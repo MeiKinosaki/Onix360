@@ -56,3 +56,17 @@ not prove that a commercial game boots or is playable.
 
 Do not mark the GPU complete, publish game compatibility claims, or advance a
 release based solely on this implementation note.
+
+## CP interrupt bridge — integração sintética com XenonCore
+
+A regressão em `tests/xenon_core_tests.cpp` agora configura a máscara de
+`CP_INT_CNTL`, levanta a fonte RB por meio de
+`XenosCommandProcessor::raise_cp_interrupt`, confirma o bit em
+`CP_INT_STATUS` e verifica a entrega pela ponte de callback até a interrupção
+externa do XenonCore. O teste também separa o ACK da fonte CP (`CP_INT_ACK`)
+do reconhecimento do latch externo do processador.
+
+Isso valida a integração de software entre o estado CP modelado e a ponte IRQ
+do XenonCore em um cenário sintético. Não valida a condição física que gera
+RB/IB interrupts no Xenos, nem estabelece equivalência completa com o
+hardware Xbox 360. Execução do teste e CI continuam não confirmadas.
