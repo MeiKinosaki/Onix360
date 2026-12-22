@@ -1,19 +1,35 @@
 # Onix360
-## Estado atual — v0.1b
+## Estado atual — v0.1b (auditoria de progresso: 22/12/2026)
 
 - **Versão oficial atual:** v0.1b.
 - **Regra de numeração:** avançar sequencialmente, sem saltos: v0.1b, v0.2b, v0.3b... Uma versão só é promovida depois que o marco correspondente estiver implementado, integrado e validado; commits intermediários e CI pendente não promovem versão.
 - **Histórico:** a antiga série v1.0.x foi encerrada e permanece abaixo apenas como registro histórico. A redefinição para v0.1b não apaga código, commits, testes ou marcos anteriores.
-- **Aceitação formal:** 0/67 critérios completos (última matriz formal consultada; atualizar após nova auditoria).
-- **Código implementado globalmente:** percentual não mensurado de forma confiável.
-- **Integração na main (18/12/2026):** PRs #35–#43 integrados por squash; os nove workflows de PR passaram em Windows x64 e Ubuntu.
-- **CI da main após integração:** execução #50339176386 iniciada e ainda aguardando resultado no momento desta atualização.
+- **Índice estimado de implementação:** **34%** (estimativa ponderada por subsistema; mede amplitude de implementação parcial, não conclusão funcional nem compatibilidade).
+- **Aceitação formal:** **0/67 critérios aceitos**. A matriz de aceitação é cumulativa e exige evidências específicas; não deve ser confundida com o índice estimado de implementação.
 - **Compatibilidade com jogos comprovada:** nenhum título com boot ou gameplay confirmado (0 títulos).
-- **Nota:** build, testes automatizados e pacote portátil não comprovam inicialização ou gameplay de jogos.
+- **CI comprovada na main:** PRs #35–#43 integrados em 18/12/2026 após workflows de Windows x64 e Ubuntu aprovados. Isso não valida automaticamente a branch atual.
+- **Branch de desenvolvimento:** PR #49, ainda aberto e em rascunho; não há execução CI encontrada para o head atual nesta auditoria.
+- **Nota:** código escrito, testes existentes, testes executados, builds e gameplay são métricas distintas. Não declarar jogo funcional sem evidência de boot e execução.
 
 ## Desenvolvimento por subsistema
 
-O plano de trabalho paralelo para CPU Xenon, GPU Xenos, kernel/XAM, memória/MMU, integração e plataformas está em [`docs/SUBSYSTEM_ROADMAP.md`](docs/SUBSYSTEM_ROADMAP.md). A matriz separa código, testes escritos, testes executados, builds e compatibilidade real; PS2 permanece fora do escopo.
+| Subsistema | Peso | Implementação estimada |
+|---|---:|---:|
+| CPU Xenon / PowerPC / VMX | 15% | 28% |
+| Loader XEX e inicialização | 10% | 42% |
+| Discos e Content (ISO, STFS, SVOD) | 8% | 30% |
+| Kernel Xbox 360 / XAM | 12% | 35% |
+| GPU Xenos | 20% | 32% |
+| Áudio e entrada | 6% | 30% |
+| Save States | 8% | 28% |
+| Interface e biblioteca | 6% | 55% |
+| Memória e desempenho | 7% | 42% |
+| Integração, distribuição e plataformas | 8% | 30% |
+| **Índice global ponderado** | **100%** | **34%** |
+
+Os valores por subsistema são estimativas de engenharia baseadas no inventário de código e nas lacunas da matriz; serão revisados quando houver auditoria funcional mais profunda. A fórmula é a soma de (peso × estimativa) de cada subsistema. O índice não substitui os 67 critérios de aceitação nem a matriz de compatibilidade.
+
+O plano técnico está em [`docs/SUBSYSTEM_ROADMAP.md`](docs/SUBSYSTEM_ROADMAP.md), e a separação entre implementação, testes, builds e compatibilidade está em [`docs/implementation-validation-matrix.md`](docs/implementation-validation-matrix.md). PS2 permanece fora do escopo.
 
 ## Histórico técnico — antiga numeração v1.0.41b
 
