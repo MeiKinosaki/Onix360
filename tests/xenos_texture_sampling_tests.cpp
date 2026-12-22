@@ -144,6 +144,14 @@ int main() {
         near(color[0],0.0F) && near(color[1],1.0F) && near(color[3],1.0F),
         "DXT1 selector one decodes the green endpoint");
 
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Linear;
+    const auto dxt1_bilinear_reads_before=memory.read_count;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color),
+        "bilinear DXT1 sampling succeeds when all taps share one block");
+    check(memory.read_count-dxt1_bilinear_reads_before==2U,
+        "bilinear DXT1 sampling reuses the two DWORDs of its shared block");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
+
     // A 4x4 DXT1 level occupies one 8-byte block, not four pixel rows.
     check(texture.configure_linear(Texture::Format::DXT1,0xFFFFFFF8U,
         4U,4U,8U,1U,read_dword,&memory),
@@ -174,6 +182,14 @@ int main() {
     check(texture.sample(0.375F,0.125F,0.0F,sampler,color) &&
         near(color[1],1.0F) && near(color[3],0.0F),
         "DXT5 decodes the second alpha endpoint from three-bit indices");
+
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Linear;
+    const auto dxt5_bilinear_reads_before=memory.read_count;
+    check(texture.sample(0.5F,0.5F,0.0F,sampler,color),
+        "bilinear DXT5 sampling succeeds when all taps share one block");
+    check(memory.read_count-dxt5_bilinear_reads_before==4U,
+        "bilinear DXT5 sampling reuses the four DWORDs of its shared block");
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
 
     // Xenos tiled BC blocks use the 2D bank/pipe address mapping,
     // with coordinates and pitch expressed in 4x4 compression blocks.
