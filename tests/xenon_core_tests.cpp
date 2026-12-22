@@ -667,6 +667,45 @@ int main() {
               std::array<std::uint8_t, 4>{0x89U, 0xABU, 0xCDU, 0xEFU},
           "GPU physical writeback is visible to CPU physical RAM reads");
 
+    std::array<std::uint8_t, 4> cpu_guest_readback{};
+    check(integrated_core.read_guest(data_ram, 0x1000U, cpu_guest_readback) ==
+              memory::MemoryResult::Ok &&
+          cpu_guest_readback == gpu_writeback_result,
+          "Xenon guest reads immediately observe Xenos DMA writes");
+
+    // Conversely, guest CPU writes must be visible to Xenos physical DMA
+    // reads without a stale device-side copy.
+    const std::array<std::uint8_t, 16> cpu_dma_source{
+        0x3FU, 0x80U, 0x00U, 0x00U, 0x40U, 0x00U, 0x00U, 0x00U,
+        0x40U, 0x40U, 0x00U, 0x00U, 0x40U, 0x80U, 0x00U, 0x00U};
+    check(integrated_core.write_guest(data_ram, 0x1100U, cpu_dma_source) ==
+              memory::MemoryResult::Ok,
+          "Xenon guest writes source data for Xenos constant DMA");
+    const std::array<std::uint32_t, 4> cpu_to_gpu_dma_words{
+        (3U << 30U) | (2U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_load_alu_constant_opcode << 8U),
+        0x1100U, 4U, 4U};
+    std::array<std::uint8_t, 16> cpu_to_gpu_dma_bytes{};
+    for (std::size_t i = 0U; i < cpu_to_gpu_dma_words.size(); ++i) {
+        cpu_to_gpu_dma_bytes[i * 4U] =
+            static_cast<std::uint8_t>(cpu_to_gpu_dma_words[i] >> 24U);
+        cpu_to_gpu_dma_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(cpu_to_gpu_dma_words[i] >> 16U);
+        cpu_to_gpu_dma_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(cpu_to_gpu_dma_words[i] >> 8U);
+        cpu_to_gpu_dma_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(cpu_to_gpu_dma_words[i]);
+    }
+    check(data_ram.write(0x980U, cpu_to_gpu_dma_bytes) ==
+              memory::MemoryResult::Ok &&
+          integrated_core.execute_gpu_command_buffer(
+              data_ram, 0x980U, cpu_to_gpu_dma_words.size()) &&
+          integrated_core.gpu.register_value(0x4004U) == 0x3F800000U &&
+          integrated_core.gpu.register_value(0x4005U) == 0x40000000U &&
+          integrated_core.gpu.register_value(0x4006U) == 0x40400000U &&
+          integrated_core.gpu.register_value(0x4007U) == 0x40800000U,
+          "Xenos constant DMA immediately observes Xenon guest RAM writes");
+
     // EVENT_WRITE_SHD is modeled as a completion DWORD write, not as a
     // fabricated CPU IRQ. Verify that its documented memory side effect
     // traverses the same physical writeback bridge.
