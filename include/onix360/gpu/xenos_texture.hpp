@@ -263,11 +263,27 @@ private:
     [[nodiscard]] static float half_to_float(std::uint16_t h) noexcept {
         return detail::half_to_float(h);
     }
+    struct GuestReadCache {
+        static constexpr std::size_t capacity=16U;
+        std::array<std::uint32_t,capacity> addresses{};
+        std::array<std::uint32_t,capacity> words{};
+        std::size_t count{};
+        [[nodiscard]] bool find(std::uint32_t address,std::uint32_t& word) const noexcept {
+            for(std::size_t i=0;i<count;++i){
+                if(addresses[i]==address){word=words[i];return true;}
+            }
+            return false;
+        }
+        void store(std::uint32_t address,std::uint32_t word) noexcept {
+            if(count<capacity){addresses[count]=address;words[count]=word;++count;}
+        }
+    };
+
     // Read a contiguous byte range while fetching each aligned guest DWORD
     // only once. Texture callbacks can cross subsystem boundaries, so avoid
     // repeating the same memory lookup for every channel or block byte.
     [[nodiscard]] bool read_guest_bytes(std::uint64_t address,
-        std::span<std::uint8_t> output) const noexcept {
+        std::span<std::uint8_t> output,GuestReadCache* cache=nullptr) const noexcept {
         std::size_t copied=0U;
         while(copied<output.size()){
             if(copied>UINT64_MAX-address)return false;
@@ -276,7 +292,10 @@ private:
             const auto byte_in_word=static_cast<unsigned>(current&3U);
             const auto aligned=static_cast<std::uint32_t>(current)&~3U;
             std::uint32_t word{};
-            if(!reader_(context_,aligned,word))return false;
+            if(cache==nullptr||!cache->find(aligned,word)){
+                if(!reader_(context_,aligned,word))return false;
+                if(cache!=nullptr)cache->store(aligned,word);
+            }
             const auto chunk=(std::min)(output.size()-copied,
                 static_cast<std::size_t>(4U-byte_in_word));
             for(std::size_t i=0;i<chunk;++i){
@@ -289,10 +308,10 @@ private:
     }
 
     [[nodiscard]] bool read_pixel(const Level& l,std::uint32_t x,std::uint32_t y,
-                                  std::array<float,4>& out) const noexcept {
-        if(format_==Format::DXT1) return read_dxt1_pixel(l,x,y,out);
+        std::array<float,4>& out,GuestReadCache* cache=nullptr) const noexcept {
+        if(format_==Format::DXT1) return read_dxt1_pixel(l,x,y,out,cache);
         if(format_==Format::DXT3||format_==Format::DXT5)
-            return read_dxt35_pixel(l,x,y,out);
+            return read_dxt35_pixel(l,x,y,out,cache);
         const auto bpp=bytes_per_pixel(format_);
         std::uint64_t addr{};
         if(tiled_xenos_){
@@ -309,7 +328,7 @@ private:
                 static_cast<std::uint64_t>(y)*l.pitch+static_cast<std::uint64_t>(x)*bpp;
         }
         std::array<std::uint8_t,8> raw{};
-        if(!read_guest_bytes(addr,std::span<std::uint8_t>(raw.data(),bpp)))
+        if(!read_guest_bytes(addr,std::span<std::uint8_t>(raw.data(),bpp),cache))
             return false;
         out={0.0F,0.0F,0.0F,1.0F};
         switch(format_){
@@ -327,7 +346,7 @@ private:
         return true;
     }
     [[nodiscard]] bool read_dxt1_pixel(const Level& level,std::uint32_t x,
-        std::uint32_t y,std::array<float,4>& out) const noexcept {
+        std::uint32_t y,std::array<float,4>& out,GuestReadCache* cache) const noexcept {
         std::uint64_t block_address{};
         if(tiled_xenos_){
             std::uint64_t offset{};
@@ -340,7 +359,7 @@ private:
                 static_cast<std::uint64_t>(x/4U)*8U;
         }
         std::array<std::uint8_t,8> block{};
-        if(!read_guest_bytes(block_address,block))return false;
+        if(!read_guest_bytes(block_address,block,cache))return false;
         const auto c0=static_cast<std::uint16_t>(block[0]|
             (static_cast<std::uint16_t>(block[1])<<8U));
         const auto c1=static_cast<std::uint16_t>(block[2]|
@@ -373,7 +392,7 @@ private:
         return true;
     }
     [[nodiscard]] bool read_dxt35_pixel(const Level& level,std::uint32_t x,
-        std::uint32_t y,std::array<float,4>& out) const noexcept {
+        std::uint32_t y,std::array<float,4>& out,GuestReadCache* cache) const noexcept {
         std::uint64_t block_address{};
         if(tiled_xenos_){
             std::uint64_t offset{};
@@ -386,7 +405,7 @@ private:
                 static_cast<std::uint64_t>(x/4U)*16U;
         }
         std::array<std::uint8_t,16> block{};
-        if(!read_guest_bytes(block_address,block))return false;
+        if(!read_guest_bytes(block_address,block,cache))return false;
 
         const auto c0=static_cast<std::uint16_t>(block[8]|
             (static_cast<std::uint16_t>(block[9])<<8U));
@@ -464,12 +483,13 @@ private:
     [[nodiscard]] bool sample_level(const Level& l,float u,float v,const Sampler& s,
         Filter filter,std::array<float,4>& out) const noexcept {
         u=address_coord(u,s.u);v=address_coord(v,s.v);
+        GuestReadCache read_cache;
         const float fx=u*static_cast<float>(l.width)-0.5F;
         const float fy=v*static_cast<float>(l.height)-0.5F;
         if(filter==Filter::Nearest){
             const auto x=static_cast<std::uint32_t>(std::clamp(std::floor(fx+0.5F),0.0F,static_cast<float>(l.width-1U)));
             const auto y=static_cast<std::uint32_t>(std::clamp(std::floor(fy+0.5F),0.0F,static_cast<float>(l.height-1U)));
-            return read_pixel(l,x,y,out);
+            return read_pixel(l,x,y,out,&read_cache);
         }
         const float cx=std::clamp(fx,0.0F,static_cast<float>(l.width-1U));
         const float cy=std::clamp(fy,0.0F,static_cast<float>(l.height-1U));
@@ -478,14 +498,14 @@ private:
         const auto x1=(std::min)(x0+1U,l.width-1U),y1=(std::min)(y0+1U,l.height-1U);
         std::array<float,4> c00{},c10{},c01{},c11{};
         const float tx=cx-static_cast<float>(x0),ty=cy-static_cast<float>(y0);
-        if(!read_pixel(l,x0,y0,c00))return false;
+        if(!read_pixel(l,x0,y0,c00,&read_cache))return false;
         if(tx==0.0F)c10=c00;
-        else if(!read_pixel(l,x1,y0,c10))return false;
+        else if(!read_pixel(l,x1,y0,c10,&read_cache))return false;
         if(ty==0.0F)c01=c00;
-        else if(!read_pixel(l,x0,y1,c01))return false;
+        else if(!read_pixel(l,x0,y1,c01,&read_cache))return false;
         if(tx==0.0F)c11=c01;
         else if(ty==0.0F)c11=c10;
-        else if(!read_pixel(l,x1,y1,c11))return false;
+        else if(!read_pixel(l,x1,y1,c11,&read_cache))return false;
         for(std::size_t i=0;i<4U;++i){
             const float top=c00[i]+(c10[i]-c00[i])*tx;
             const float bottom=c01[i]+(c11[i]-c01[i])*tx;
