@@ -909,3 +909,10 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
 - The interpolated triangle rasterizer snapshots the framebuffer's alpha-blend enable flag once per primitive and uses that local value in both shaded and unshaded pixel paths.
 - This removes repeated member-state reads from the per-pixel paths. Blending formulas, source/destination channels, depth decisions and write ordering are unchanged.
 - This is a source-level cleanup only. No measured speedup is claimed; build, tests, benchmark, CI and gameplay validation for this change remain unverified.
+
+
+### Use row-local framebuffer pointers in triangle rasterization
+
+- Each triangle scanline now derives pixel and depth row pointers once from the row base. The inner loop indexes those rows by the already-bounded X coordinate instead of rebuilding a full framebuffer offset for every color/depth access.
+- The scanline base, coverage equations, top-left edge ownership, interpolation, depth comparisons, blending and pixel values are unchanged; this does not introduce incremental floating-point edge stepping.
+- Existing framebuffer regression coverage includes triangle interiors, shared edges, reversed winding, interpolation, blending paths and depth rejection. Those tests have not been run for this commit; no build, benchmark, CI or gameplay result is claimed.
