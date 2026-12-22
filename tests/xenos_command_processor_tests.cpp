@@ -246,6 +246,16 @@ int main() {
           irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U &&
           irq_register_gpu.interrupt_pending(),
           "CP_INT_ACK clears GPU source status without clearing Xenon's external IRQ latch");
+    check(irq_write_register(XenosCommandProcessor::cp_int_ack_index,
+                             XenosCommandProcessor::cp_int_rb_bit) &&
+          irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U &&
+          irq_register_gpu.interrupt_pending(),
+          "repeated CP_INT_ACK is idempotent and leaves the external Xenon IRQ latch untouched");
+    XenosCommandProcessor irq_unknown_source_gpu;
+    check(!irq_unknown_source_gpu.raise_cp_interrupt(0x00000001U) &&
+          !irq_unknown_source_gpu.interrupt_pending(),
+          "unknown CP source bits are discarded without creating status or IRQ");
+
     XenosCommandProcessor irq_multi_source_gpu;
     const auto multi_status_address = XenosCommandProcessor::mmio_base +
         static_cast<std::uint32_t>(
