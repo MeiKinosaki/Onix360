@@ -183,6 +183,19 @@ int main() {
         near(color[1],1.0F) && near(color[3],0.0F),
         "DXT5 decodes the second alpha endpoint from three-bit indices");
 
+    // A later sample must observe guest writes: the DWORD/decode caches are
+    // deliberately scoped to one sample_level call, never to the texture.
+    put(memory,0x10C8U,{0x1F,0x00,0xE0,0x07,0x04,0x00,0x00,0x00});
+    const auto dxt5_after_write_reads=memory.read_count;
+    sampler.min_filter=sampler.mag_filter=Texture::Filter::Nearest;
+    check(texture.sample(0.125F,0.125F,0.0F,sampler,color) &&
+        near(color[0],0.0F) && near(color[1],0.0F) &&
+        near(color[2],1.0F) && near(color[3],1.0F),
+        "a new DXT5 sample observes updated guest block colour data");
+    check(memory.read_count-dxt5_after_write_reads==4U,
+        "a new DXT5 sample reloads the four DWORDs after guest memory changes");
+    put(memory,0x10C8U,{0x00,0xF8,0xE0,0x07,0x04,0x00,0x00,0x00});
+
     sampler.min_filter=sampler.mag_filter=Texture::Filter::Linear;
     const auto dxt5_bilinear_reads_before=memory.read_count;
     check(texture.sample(0.5F,0.5F,0.0F,sampler,color),
