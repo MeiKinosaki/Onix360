@@ -204,6 +204,89 @@ int main() {
           alias_readback == alias_external_write,
           "STWCX through alias fails after physical-address write invalidates token");
 
+    // Exercise LWARX -> Xenos DMA -> STWCX through the hashed page table.
+    // CPU effective addresses map to non-contiguous physical pages, while the
+    // GPU command buffer is fetched through a third guest virtual page.
+    memory::PhysicalMemory hashed_reservation_ram(1U << 20U);
+    machine::XenonCore hashed_reservation_core;
+    constexpr std::uint32_t hashed_reservation_vsid = 0x23456U;
+    constexpr std::uint64_t hashed_code_ea = 0x234U;
+    constexpr std::uint64_t hashed_data_ea = 0x1234U;
+    constexpr std::uint64_t hashed_command_ea = 0x2234U;
+    constexpr std::uint32_t hashed_data_pa = 0x9000U;
+    constexpr std::uint32_t hashed_command_pa = 0xA000U;
+    check(hashed_reservation_core.configure_hashed_mmu(
+              0x00010000U, hashed_reservation_ram) == memory::MemoryResult::Ok &&
+          hashed_reservation_core.hashed_page_table.insert(
+              hashed_reservation_vsid, hashed_code_ea, 0x8000U, 0,
+              hashed_reservation_ram) == memory::MemoryResult::Ok &&
+          hashed_reservation_core.hashed_page_table.insert(
+              hashed_reservation_vsid, hashed_data_ea, hashed_data_pa, 0,
+              hashed_reservation_ram) == memory::MemoryResult::Ok &&
+          hashed_reservation_core.hashed_page_table.insert(
+              hashed_reservation_vsid, hashed_command_ea, hashed_command_pa, 0,
+              hashed_reservation_ram) == memory::MemoryResult::Ok,
+          "configures non-contiguous hashed pages for CPU and GPU reservation test");
+    hashed_reservation_core.state.segment_registers[0] =
+        hashed_reservation_vsid;
+    const auto hashed_lwarx = encode_instruction(
+        indexed_instruction(6U, 3U, 4U, 20U));
+    const auto hashed_stwcx = encode_instruction(
+        indexed_instruction(6U, 3U, 4U, 150U, true));
+    check(hashed_reservation_ram.write(0x8234U, hashed_lwarx) ==
+              memory::MemoryResult::Ok &&
+          hashed_reservation_ram.write(0x8238U, hashed_stwcx) ==
+              memory::MemoryResult::Ok,
+          "writes LWARX/STWCX program into translated code page");
+    const std::array<std::uint8_t, 4> hashed_initial_word{
+        0x11U, 0x22U, 0x33U, 0x44U};
+    check(hashed_reservation_ram.write(0x9234U, hashed_initial_word) ==
+              memory::MemoryResult::Ok,
+          "initializes translated physical data page");
+    hashed_reservation_core.state.reset(hashed_code_ea);
+    hashed_reservation_core.state.gpr[3] = 0x1000U;
+    hashed_reservation_core.state.gpr[4] = 0x234U;
+    check(hashed_reservation_core.step(hashed_reservation_ram) ==
+              machine::RunResult::Executed &&
+          hashed_reservation_core.state.gpr[6] == 0x11223344U &&
+          hashed_reservation_core.state.reservation_physical_valid &&
+          hashed_reservation_core.state.reservation_physical_address ==
+              0x9234U,
+          "LWARX captures physical reservation identity through hashed MMU");
+    const std::array<std::uint32_t, 4> hashed_dma_words{
+        (3U << 30U) | (1U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+        0x9234U, 0xDEADBEEFU, 0x80000000U};
+    std::array<std::uint8_t, 16> hashed_dma_bytes{};
+    for (std::size_t i = 0U; i < hashed_dma_words.size(); ++i) {
+        hashed_dma_bytes[i * 4U] =
+            static_cast<std::uint8_t>(hashed_dma_words[i] >> 24U);
+        hashed_dma_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(hashed_dma_words[i] >> 16U);
+        hashed_dma_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(hashed_dma_words[i] >> 8U);
+        hashed_dma_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(hashed_dma_words[i]);
+    }
+    check(hashed_reservation_ram.write(
+              hashed_command_pa + 0x234U, hashed_dma_bytes) ==
+              memory::MemoryResult::Ok &&
+          hashed_reservation_core.execute_gpu_command_buffer(
+              hashed_reservation_ram, hashed_command_ea, hashed_dma_words.size()),
+          "Xenos DMA command is fetched through hashed guest virtual mapping");
+    hashed_reservation_core.state.gpr[6] = 0x55667788U;
+    check(hashed_reservation_core.step(hashed_reservation_ram) ==
+              machine::RunResult::Executed &&
+          hashed_reservation_core.state.condition_field(0) == 0U &&
+          !hashed_reservation_core.state.reservation_valid,
+          "STWCX fails after Xenos DMA changes the translated physical granule");
+    std::array<std::uint8_t, 4> hashed_dma_readback{};
+    check(hashed_reservation_ram.read(0x9234U, hashed_dma_readback) ==
+              memory::MemoryResult::Ok &&
+          hashed_dma_readback ==
+              std::array<std::uint8_t, 4>{0xDEU, 0xADU, 0xBEU, 0xEFU},
+          "failed translated STWCX preserves the Xenos DMA value");
+
     // The real XenonCore step loop must use the segment/HTAB bus, not only
     // the standalone translation helper.
     memory::PhysicalMemory hashed_ram(1U << 20U);
