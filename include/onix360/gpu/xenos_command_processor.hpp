@@ -997,8 +997,9 @@ public:
         swap(bool_constant_written_, other.bool_constant_written_);
         swap(interrupt_enabled_, other.interrupt_enabled_);
         swap(interrupt_pending_, other.interrupt_pending_);
-        if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
-            interrupt_request_(interrupt_request_context_);
+        // IRQ delivery is intentionally not performed here. The machine
+        // owner publishes the CPU snapshot first, then reconciles the line;
+        // invoking a host callback mid-commit could mutate a half-restored CPU.
     }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
         return last_draw_;
