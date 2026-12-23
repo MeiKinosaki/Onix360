@@ -192,3 +192,12 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - **Resultado esperado no teste:** callback rejeita a escrita durante a pré-validação e os bytes sentinela do primeiro frame permanecem inalterados.
 - **Validação:** teste adicionado e relido no repositório; compilação, execução e CI ainda não confirmadas.
 - **Escopo:** regressão sintética de proteção por PTE; não comprova todas as combinações arquiteturais de Ks/Kp/PP nem a MMU completa do Xenon.
+
+
+## Regressão da matriz de permissões PTE Ks/Kp/PP (23/12/2026)
+
+- Commit de teste: `22b03ec5d33e5ca4e292990b8c63cc25081329a4`.
+- Acrescentada cobertura exaustiva do helper `AddressSpaceMemoryBus::pte_allows_access`: ambos os estados de chave (sem chave selecionada / chave selecionada), PP=00/01/10/11 e Read/Write/Execute, além de rejeição de PP reservado.
+- Contrato exercitado conforme o código atual: sem chave, PP=00/01/10 permitem escrita e PP=11 nega escrita; com chave, PP=00 nega tudo, PP=01 e PP=11 permitem leitura/execução mas negam escrita, PP=10 permite os três acessos. Execute usa a mesma regra PP de Read; o bit N do segmento é uma verificação separada no tradutor.
+- Limite da cobertura: o novo bloco testa diretamente a tabela de permissões PTE. Não substitui testes integrados da seleção real de Ks/Kp via MSR[PR], nem prova a entrega arquitetural de exceções para todos os acessos.
+- Estado: teste adicionado; compilação, execução local/cloud e CI ainda não confirmadas. Nenhum gate da MMU é promovido a aprovado.
