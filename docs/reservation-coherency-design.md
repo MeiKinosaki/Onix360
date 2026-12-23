@@ -2,13 +2,13 @@
 
 ## Current behavior
 
-The interpreter models `LWARX`/`LDARX` and `STWCX.`/`STDCX.` with a 32-byte reservation granule. Successful CPU-interpreter stores invalidate a reservation when their effective-address range overlaps that granule. Failed stores do not invalidate it.
+The interpreter models `LWARX`/`LDARX` and `STWCX.`/`STDCX.` with a 32-byte reservation granule. Successful CPU-interpreter stores invalidate a reservation when their effective-address range overlaps that granule. When the memory bus provides physical reservation tokens, LWARX/LDARX also capture the translated physical address and its 32-byte generation; STWCX./STDCX. require the same effective address, physical granule, and unchanged generation. Failed stores do not invalidate it.
 
 This is not yet a machine-wide coherence model. Xenos PM4 memory-write paths are connected to callbacks in `XenonCore`; those callbacks resolve the GPU-visible guest address/alias and write directly to `PhysicalMemory::write_u32_be`. The interpreter's local store wrapper is therefore bypassed by those device writes.
 
-There is also an address-domain mismatch to solve: the CPU reservation currently records an effective address, while the GPU callback writes a resolved physical address. Comparing those values directly would be incorrect for translated or aliased memory.
+The address-domain mismatch is now handled by a reservation-generation callback on `MemoryAccess`. XenonCore resolves untranslated aliases or uses the configured address-space/hashed-page-table translator before querying the physical-memory generation. Effective and physical addresses are retained separately; they are never compared as if they belonged to the same address domain.
 
-## Required design before implementation
+## Remaining integration and validation work
 
 Use physical 32-byte reservation-granule identity and per-granule write generations, not the existing global `PhysicalMemory::write_generation()` as a direct reservation token.
 
@@ -16,12 +16,11 @@ A global generation would make an unrelated write anywhere in RAM invalidate eve
 
 The implementation should provide the following:
 
-1. On successful `LWARX`/`LDARX`, retain the effective address for the architectural exact-address check and capture the translated physical granule identity plus its generation.
-2. On `STWCX.`/`STDCX.`, preserve the existing alignment and effective-address checks, then verify that the current translation still identifies the reserved physical granule and that its generation has not changed.
-3. Every successful physical write path—including CPU bus writes, Xenos PM4 memory writes, event writes, scratch writebacks, and future DMA/device agents—must advance generations for every touched 32-byte physical granule.
-4. Failed or zero-length writes must not advance any granule generation. Range validation must finish before publication so a rejected multi-DWORD DMA write cannot partially change memory or reservation metadata.
-5. Snapshot restore must invalidate stale reservation tokens or restore coherent generation metadata transactionally. A token captured before RAM replacement must never validate against unrelated restored contents.
-6. Effective-to-physical translation failure must fail closed for reservation capture/validation; never compare an effective address to a physical address as a fallback.
+1. **Implemented:** On successful `LWARX`/`LDARX`, retain the effective address and capture the translated physical address plus its generation when the bus callback is available.
+2. **Implemented:** `STWCX.`/`STDCX.` preserve alignment and exact effective-address checks, then compare physical granule identity and generation. A missing/failed physical token query fails the conditional store closed.
+3. **Foundational path implemented:** successful `PhysicalMemory` writes advance every touched physical 32-byte granule, including the existing Xenos PM4 and writeback paths that call those write APIs.
+4. **Implemented at RAM layer:** failed or zero-length writes do not advance tokens; snapshot restore/publication invalidates old tokens.
+5. **Remaining:** explicit end-to-end tests are still needed for Xenos PM4 writes, event/scratch writebacks, alias mappings, and hashed-page-table translations. Review multi-page write atomicity separately.
 
 ## Tests required
 
@@ -35,7 +34,7 @@ The implementation should provide the following:
 
 ## Acceptance boundary
 
-This document is an implementation design record, not executable functionality. Until the physical-granule generation path and the tests above are implemented, integrated, built, and run, external DMA/device reservation coherence remains **not implemented / not validated**. No compatibility or formal acceptance credit is awarded by this design note.
+CPU reservation capture/validation and XenonCore translation wiring are now present in code, and focused interpreter regressions have been authored. End-to-end DMA/device coherence is **implemented in the underlying RAM generation path but not yet proven by integration tests**. No build or test execution is currently verified, and no compatibility or formal acceptance credit is awarded until CI/build/tests pass.
 
 
 ## Foundational physical-memory tracking added
@@ -46,4 +45,4 @@ This document is an implementation design record, not executable functionality. 
 - Snapshot restore and snapshot-state publication advance all live granule tokens, preventing a pre-restore token from silently validating against replaced RAM contents.
 - The public `reservation_generation(physical_address)` query returns no token for an out-of-range address.
 
-This is now implemented at the physical-memory layer. The CPU interpreter does **not yet capture/compare these physical tokens** during LWARX/LDARX and STWCX./STDCX.; consequently the machine-wide CPU/DMA reservation-coherence feature remains incomplete. Per-granule storage cost is one 64-bit counter per 32 bytes of RAM (approximately 3.125% of RAM capacity before allocator overhead). Tests were added but remain uncompiled/unexecuted until CI evidence exists.
+This is implemented at the physical-memory layer and connected to CPU LWARX/LDARX and STWCX./STDCX. through the bus callback. XenonCore resolves direct aliases and configured MMU translations before querying tokens. Tests now cover token capture, external-generation change, and physical-granule identity change in the interpreter; they are authored but remain uncompiled/unexecuted. Per-granule storage cost is one 64-bit counter per 32 bytes of RAM (approximately 3.125% of RAM capacity before allocator overhead).
