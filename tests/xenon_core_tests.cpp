@@ -784,6 +784,50 @@ int main() {
               second_granule_before_dma->granule_generation + 1U,
           "cross-granule Xenos DMA invalidates both physical reservation tokens");
 
+    // A single native PM4_MEM_WRITE range crossing a reservation-granule
+    // boundary must advance both physical tokens exactly once.
+    const std::array<std::uint32_t, 4> cross_granule_gpu_words{
+        (3U << 30U) | (1U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+        0x121CU, 0xA1B2C3D4U, 0xE5F60718U};
+    std::array<std::uint8_t, 16> cross_granule_gpu_bytes{};
+    for (std::size_t i = 0U; i < cross_granule_gpu_words.size(); ++i) {
+        cross_granule_gpu_bytes[i * 4U] =
+            static_cast<std::uint8_t>(cross_granule_gpu_words[i] >> 24U);
+        cross_granule_gpu_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(cross_granule_gpu_words[i] >> 16U);
+        cross_granule_gpu_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(cross_granule_gpu_words[i] >> 8U);
+        cross_granule_gpu_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(cross_granule_gpu_words[i]);
+    }
+    const auto first_cross_granule_token =
+        data_ram.reservation_generation(0x121CU);
+    const auto second_cross_granule_token =
+        data_ram.reservation_generation(0x1220U);
+    check(first_cross_granule_token.has_value() &&
+          second_cross_granule_token.has_value() &&
+          data_ram.write(0xA20U, cross_granule_gpu_bytes) ==
+              memory::MemoryResult::Ok &&
+          integrated_core.execute_gpu_command_buffer(
+              data_ram, 0xA20U, cross_granule_gpu_words.size()),
+          "Xenos accepts one contiguous PM4_MEM_WRITE across a reservation-granule boundary");
+    const auto first_cross_granule_after =
+        data_ram.reservation_generation(0x121CU);
+    const auto second_cross_granule_after =
+        data_ram.reservation_generation(0x1220U);
+    check(first_cross_granule_after.has_value() &&
+          second_cross_granule_after.has_value() &&
+          first_cross_granule_after->page_epoch ==
+              first_cross_granule_token->page_epoch &&
+          second_cross_granule_after->page_epoch ==
+              second_cross_granule_token->page_epoch &&
+          first_cross_granule_after->granule_generation ==
+              first_cross_granule_token->granule_generation + 1U &&
+          second_cross_granule_after->granule_generation ==
+              second_cross_granule_token->granule_generation + 1U,
+          "cross-granule Xenos DMA advances both touched reservation tokens exactly once");
+
     const std::array<std::uint8_t, 4> dma_boundary_sentinel{
         0xA1U, 0xB2U, 0xC3U, 0xD4U};
     const auto dma_boundary_address =
