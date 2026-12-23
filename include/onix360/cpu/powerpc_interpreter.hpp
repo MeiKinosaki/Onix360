@@ -1948,6 +1948,20 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             state.reservation_valid = true;
             state.reservation_address = address;
+            state.reservation_physical_valid = false;
+            state.reservation_physical_address = 0U;
+            state.reservation_generation = 0U;
+            if (bus && bus->reservation_generation) {
+                std::uint64_t physical = 0U;
+                std::uint64_t generation = 0U;
+                state.reservation_physical_valid =
+                    bus->reservation_generation(bus->context, address,
+                                                physical, generation);
+                if (state.reservation_physical_valid) {
+                    state.reservation_physical_address = physical;
+                    state.reservation_generation = generation;
+                }
+            }
             break;
         }
         case 150: case 214: { // stwcx. / stdcx.: conditional word or doubleword store.
@@ -1960,9 +1974,20 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
-            const bool success = state.reservation_valid &&
+            bool success = state.reservation_valid &&
                 state.reservation_address == address;
+            if (success && bus && bus->reservation_generation) {
+                std::uint64_t physical = 0U;
+                std::uint64_t generation = 0U;
+                success = state.reservation_physical_valid &&
+                    bus->reservation_generation(bus->context, address,
+                                                 physical, generation) &&
+                    (physical & ~std::uint64_t{31}) ==
+                        (state.reservation_physical_address & ~std::uint64_t{31}) &&
+                    generation == state.reservation_generation;
+            }
             state.reservation_valid = false;
+            state.reservation_physical_valid = false;
             if (success) {
                 const std::uint64_t value = state.gpr[d.rt];
                 std::array<std::uint8_t, 8> bytes{};
