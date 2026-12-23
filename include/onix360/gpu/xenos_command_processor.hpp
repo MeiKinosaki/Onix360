@@ -2765,7 +2765,10 @@ private:
     [[nodiscard]] bool execute_indirect_buffer(
         const Pm4PacketView& packet, ReadDword&& read_dword,
         unsigned depth, std::size_t& total_dwords) noexcept {
-        constexpr unsigned kMaximumIndirectDepth = 8U;
+        // execute_stream enters this helper at depth 0 for the first
+        // top-level indirect-buffer packet. Permit that packet plus eight
+        // recursively nested indirect-buffer levels (depths 0 through 8).
+        constexpr unsigned kMaximumIndirectDepth = 9U;
         constexpr std::size_t kMaximumIndirectDwords = 1U << 20U;
         if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
             (packet.opcode != native_pm4_indirect_buffer_opcode &&
