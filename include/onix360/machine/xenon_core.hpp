@@ -508,7 +508,9 @@ struct XenonCore {
             return false;
         if (snapshot.kernel)
             kernel_runtime->swap_snapshot_state(validated_kernel);
-        if (!gpu.restore_snapshot(snapshot.gpu)) return false;
+        // The staged GPU snapshot was fully restored and validated above.
+        // Exchange only guest-visible state; preserve live host callback wiring.
+        gpu.swap_snapshot_state(validated_gpu);
         address_space = std::move(validated_address_space);
         // The HTAB configuration was already validated against the staged RAM
         // snapshot above. Publish that validated walker with its noexcept move
