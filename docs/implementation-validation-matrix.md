@@ -271,3 +271,6 @@ CPU snapshot round-trip coverage: added a machine-level regression that mutates 
 
 
 Reservation-coherence regression coverage: added interpreter tests proving that a successful ordinary store anywhere in the same 32-byte reservation granule invalidates the reservation, a successful store in a different granule preserves it, and a failed store does not invalidate it. Existing LWARX/LDARX and STWCX/STDCX tests remain. This covers CPU-interpreter memory operations only; writes by independent DMA/device agents are not yet proven to participate in reservation invalidation. Tests are authored but not compiled or executed.
+
+
+Reservation-coherence architecture note: `docs/reservation-coherency-design.md` records why external Xenos writes cannot safely invalidate the current effective-address reservation directly, and specifies physical 32-byte granule generations plus required CPU/DMA/alias/snapshot regressions. This is a design record only; external DMA/device reservation invalidation remains unimplemented and unvalidated.
