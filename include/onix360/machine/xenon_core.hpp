@@ -510,10 +510,11 @@ struct XenonCore {
             kernel_runtime->swap_snapshot_state(validated_kernel);
         if (!gpu.restore_snapshot(snapshot.gpu)) return false;
         address_space = std::move(validated_address_space);
-        // The HTAB walker owns atomic diagnostic counters and is intentionally
-        // non-copyable. Restore its small architectural configuration instead.
-        if (!hashed_page_table.restore_snapshot(snapshot.hashed_page_table, ram))
-            return false;
+        // The HTAB configuration was already validated against the staged RAM
+        // snapshot above. Publish that validated walker with its noexcept move
+        // assignment; do not introduce a new failure point after RAM, kernel,
+        // and GPU state have begun to be committed.
+        hashed_page_table = std::move(validated_hashed_table);
         state = snapshot.cpu;
         // GPU restore replays its pending IRQ through the host callback, but
         // the CPU assignment above replaces that live state. Reconcile the
