@@ -77,8 +77,23 @@ public:
     // PhysicalMemory object address stays stable, so GPU and guest bus host
     // callbacks bound to this object remain valid across restore.
     void swap_snapshot_state(PhysicalMemory& other) noexcept {
+        // Preserve invalidation across publication even when the staging
+        // object has been written independently and has its own token epochs.
+        // For shared pages, advance from the larger epoch so neither object's
+        // pre-publication reservations can become valid again.
+        const auto shared_pages = (std::min)(reservation_page_epochs_.size(),
+                                             other.reservation_page_epochs_.size());
+        for (std::size_t page = 0U; page < shared_pages; ++page) {
+            const auto epoch = (std::max)(reservation_page_epochs_[page],
+                                          other.reservation_page_epochs_[page]);
+            reservation_page_epochs_[page] = epoch;
+            other.reservation_page_epochs_[page] = epoch;
+        }
         bytes_.swap(other.bytes_);
         page_permissions_.swap(other.page_permissions_);
+        reservation_granule_generations_.swap(
+            other.reservation_granule_generations_);
+        reservation_page_epochs_.swap(other.reservation_page_epochs_);
         // The generation belongs to this live RAM object, not to the staged
         // backing image. Keep it monotonic for observers bound to this object.
         ++write_generation_;
