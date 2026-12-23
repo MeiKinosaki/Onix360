@@ -2619,6 +2619,26 @@ int main() {
         (void)ram.read(0x12FFCU, sentinel_after);
         check(sentinel_after == protected_sentinel,
               "failed HTAB cross-page store leaves first frame unchanged");
+
+        // The first page permits user writes, but the second page denies
+        // them through PP=11. The whole range must be rejected in preflight.
+        check(htab.insert(vsid, 0x7000U, 0x14000U, 2, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab.insert(vsid, 0x8000U, 0x16000U, 3, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps cross-page store with a protected second PTE");
+        const std::array<std::uint8_t, 4> permission_sentinel{
+            0x6BU,0x6BU,0x6BU,0x6BU};
+        (void)ram.write_backing(0x14FFCU, permission_sentinel);
+        s.segment_registers[0] = segment_key_problem_mask | vsid;
+        s.msr = (1ULL << 14U); // Problem state selects Kp.
+        check(!callbacks.write(callbacks.context, 0x7FFCU, scattered),
+              "HTAB cross-page store rejects PP=11 on the second page");
+        std::array<std::uint8_t, 4> permission_after{};
+        (void)ram.read(0x14FFCU, permission_after);
+        check(permission_after == permission_sentinel,
+              "permission fault on second page leaves first frame unchanged");
+
         s.segment_registers[0] =
             segment_key_problem_mask | vsid;
         s.msr = (1ULL << 14U); // Problem state selects Kp.
