@@ -374,6 +374,22 @@ public:
         return true;
     }
 
+    // Publish an already validated snapshot without rebuilding containers.
+    // Service registries, host callbacks, heap bindings and guest memory
+    // bindings stay attached to the live runtime; only snapshotted state moves.
+    void swap_snapshot_state(KernelRuntime& other) noexcept {
+        using std::swap;
+        swap(threads_, other.threads_);
+        swap(synchronization_, other.synchronization_);
+        guest_event_objects_.swap(other.guest_event_objects_);
+        guest_semaphore_objects_.swap(other.guest_semaphore_objects_);
+        critical_section_waiters_.swap(other.critical_section_waiters_);
+        critical_sections_.swap(other.critical_sections_);
+        alertable_apc_waiters_.swap(other.alertable_apc_waiters_);
+        pending_apcs_.swap(other.pending_apcs_);
+        active_apcs_.swap(other.active_apcs_);
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> create_guest_event(
         bool manual_reset, bool initially_signaled = false) {
         return synchronization_.create_event(manual_reset, initially_signaled);
