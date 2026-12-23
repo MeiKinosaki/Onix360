@@ -497,10 +497,24 @@ struct XenonCore {
         gpu::XenosCommandProcessor validated_gpu;
         if (!validated_gpu.restore_snapshot(snapshot.gpu))
             return false;
+        const auto invalidate_reservation = [](cpu::XenonThreadState& context) noexcept {
+            // PhysicalMemory restore advances every reservation generation.
+            // A saved effective address alone cannot recreate a valid
+            // lwarx/ldarx token, so restored execution must issue a new reserve.
+            context.reservation_valid = false;
+            context.reservation_address = 0;
+            context.reservation_physical_valid = false;
+            context.reservation_physical_address = 0;
+            context.reservation_page_epoch = 0;
+            context.reservation_generation = 0;
+        };
         kernel::KernelRuntime validated_kernel;
         if (snapshot.kernel) {
-            if (!kernel_runtime ||
-                !validated_kernel.restore_snapshot(*snapshot.kernel))
+            if (!kernel_runtime) return false;
+            auto staged_kernel_snapshot = *snapshot.kernel;
+            for (auto& thread : staged_kernel_snapshot.threads.threads)
+                invalidate_reservation(thread.context);
+            if (!validated_kernel.restore_snapshot(staged_kernel_snapshot))
                 return false;
         }
 
@@ -519,6 +533,9 @@ struct XenonCore {
         // assignment is noexcept, as is AddressSpace's move assignment.
         hashed_page_table = std::move(validated_hashed_table);
         state = snapshot.cpu;
+        // RAM publication invalidated every physical reservation generation;
+        // never resurrect a stale CPU reservation from the saved context.
+        invalidate_reservation(state);
         // GPU snapshot publication deliberately suppresses host callbacks.
         // Reconcile the restored device line only after installing the saved
         // CPU context, so no IRQ can mutate a partially restored machine.
