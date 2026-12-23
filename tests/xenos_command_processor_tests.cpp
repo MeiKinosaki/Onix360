@@ -422,6 +422,16 @@ int main() {
           physical_write_probe.last_address == 0xFFFFFFFCU,
           "accepts a single PM4 memory write at the final aligned physical DWORD");
 
+    const std::array<std::uint32_t, 4> multi_dword_without_range_callback{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+        0x1000U, 0x11223344U, 0x55667788U};
+    check(!physical_write_processor.execute_stream(
+              multi_dword_without_range_callback) &&
+          physical_write_probe.writes == 1U &&
+          physical_write_probe.last_address == 0xFFFFFFFCU,
+          "rejects multi-DWORD PM4 write without atomic range callback before any scalar write");
+
     const std::array<std::uint32_t, 8> stream{
         (0U << 30U) | (1U << 16U) | 0x123U, 0xAABBCCDDU, 0x01020304U,
         (2U << 30U),
