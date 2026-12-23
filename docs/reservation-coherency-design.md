@@ -20,8 +20,8 @@ The implementation should provide the following:
 2. **Implemented:** `STWCX.`/`STDCX.` preserve alignment and exact effective-address checks, then compare physical granule identity and generation. A missing/failed physical token query fails the conditional store closed.
 3. **Foundational path implemented:** successful `PhysicalMemory` writes advance every touched physical 32-byte granule, including the existing Xenos PM4 and writeback paths that call those write APIs.
 4. **Implemented at RAM layer:** failed or zero-length writes do not advance tokens; snapshot restore/publication invalidates old tokens.
-5. **Implemented test coverage (authored, not executed):** XenonCore integration tests inspect physical reservation tokens before and after native PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD. A contiguous PM4_MEM_WRITE crossing a 32-byte boundary checks that both touched tokens advance exactly once. An end-to-end CPU/GPU test executes LWARX, submits PM4_MEM_WRITE to the reserved physical word, then verifies STWCX. fails without overwriting the GPU's newer value. A separate alias-to-physical CPU reservation regression is also present.
-6. **Remaining:** explicit end-to-end tests are still needed for Xenos scratch-register writebacks and hashed-page-table translations. Review multi-page write atomicity separately.
+5. **Implemented test coverage (authored, not executed):** XenonCore integration tests inspect physical reservation tokens before and after native PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD. A contiguous PM4_MEM_WRITE crossing a 32-byte boundary checks that both touched tokens advance exactly once. End-to-end CPU/GPU tests exercise LWARX → PM4_MEM_WRITE → STWCX through both direct physical addressing and a non-contiguous hashed-page-table mapping; a separate test confirms that an unrelated adjacent 32-byte granule write does not spuriously invalidate the reservation. A separate alias-to-physical CPU reservation regression is also present.
+6. **Remaining:** explicit end-to-end tests are still needed for Xenos scratch-register writebacks. Review multi-page write atomicity separately.
 
 ## Tests required
 
@@ -29,6 +29,7 @@ The implementation should provide the following:
 - Xenos PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD writebacks invalidate the touched physical reservation granule.
 - A contiguous PM4_MEM_WRITE crossing a 32-byte boundary advances both touched granule tokens.
 - The same DMA writes through an alias or a translated mapping invalidate the same physical reservation.
+- A write to a different physical 32-byte granule preserves the reservation, including under hashed-page-table translation.
 - A failed or out-of-range DMA write leaves both RAM and reservation generation unchanged.
 - A DMA write in a different physical granule preserves the reservation.
 - Snapshot restore cannot accidentally preserve a stale reservation token.
@@ -36,7 +37,7 @@ The implementation should provide the following:
 
 ## Acceptance boundary
 
-CPU reservation capture/validation, XenonCore translation wiring, and the native Xenos PM4 writeback path are present in code. Integration regressions now cover PM4_MEM_WRITE, PM4_EVENT_WRITE_SHD, cross-granule DMA, and a LWARX → GPU write → STWCX sequence. These tests are authored but remain uncompiled/unexecuted; scratch-register writeback and hashed-page-table end-to-end cases remain. No build or test execution is currently verified, and no compatibility or formal acceptance credit is awarded until CI/build/tests pass.
+CPU reservation capture/validation, XenonCore translation wiring, and the native Xenos PM4 writeback path are present in code. Integration regressions now cover PM4_MEM_WRITE, PM4_EVENT_WRITE_SHD, cross-granule DMA, direct-alias reservations, and hashed-page-table LWARX → GPU write → STWCX behavior including an unrelated-granule positive control. These tests are authored but remain uncompiled/unexecuted; scratch-register writeback remains. No build or test execution is currently verified, and no compatibility or formal acceptance credit is awarded until CI/build/tests pass.
 
 
 ## Foundational physical-memory tracking added
