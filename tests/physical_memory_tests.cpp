@@ -4,7 +4,8 @@
 
 #include <array>
 #include <cstdlib>
-#include <iostream>\n#include <limits>
+#include <iostream>
+#include <limits>
 
 namespace {
 int failures = 0;
