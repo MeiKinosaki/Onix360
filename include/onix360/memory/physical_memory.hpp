@@ -92,9 +92,8 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
 
-    // Changes for successful writes through write(), write_backing(), and
-    // snapshot restore. This is diagnostic only: callers must still account
-    // for any future mutation path before using it for cache invalidation.
+    // Monotonic diagnostic counter for successful writes and RAM publication.
+    // Reservation correctness uses the separate per-32-byte-granule tokens.
     [[nodiscard]] std::uint64_t write_generation() const noexcept {
         return write_generation_;
     }
