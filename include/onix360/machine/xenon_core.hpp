@@ -580,16 +580,22 @@ struct XenonCore {
         return guest_address;
     }
 
+    [[nodiscard]] static bool xenos_mmio_range_contains(
+        std::uint64_t guest_address, std::size_t length) noexcept {
+        if (guest_address > 0xFFFFFFFFULL || length == 0U ||
+            guest_address < gpu::XenosCommandProcessor::mmio_base)
+            return false;
+        const auto offset = guest_address -
+            gpu::XenosCommandProcessor::mmio_base;
+        return offset < gpu::XenosCommandProcessor::mmio_size &&
+            length <= gpu::XenosCommandProcessor::mmio_size -
+                static_cast<std::size_t>(offset);
+    }
+
     [[nodiscard]] static bool xenos_mmio_access(
         XenonCore& core, std::uint64_t guest_address,
         std::span<std::uint8_t> output) noexcept {
-        if (guest_address > 0xFFFFFFFFULL || output.empty() ||
-            guest_address < gpu::XenosCommandProcessor::mmio_base ||
-            guest_address - gpu::XenosCommandProcessor::mmio_base >=
-                gpu::XenosCommandProcessor::mmio_size ||
-            output.size() > gpu::XenosCommandProcessor::mmio_size -
-                static_cast<std::size_t>(guest_address -
-                    gpu::XenosCommandProcessor::mmio_base))
+        if (!xenos_mmio_range_contains(guest_address, output.size()))
             return false;
         std::size_t offset = 0;
         while (offset < output.size()) {
@@ -682,7 +688,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
-        if (xenos_mmio_access(core, guest_address, std::span<std::uint8_t>{}))
+        if (xenos_mmio_range_contains(guest_address, 1U))
             return false;
         const auto alias_address = resolve_untranslated_guest_address(guest_address);
         if (alias_address != guest_address) {
