@@ -497,17 +497,17 @@ struct XenonCore {
         gpu::XenosCommandProcessor validated_gpu;
         if (!validated_gpu.restore_snapshot(snapshot.gpu))
             return false;
+        kernel::KernelRuntime validated_kernel;
         if (snapshot.kernel) {
-            if (!kernel_runtime) return false;
-            kernel::KernelRuntime validated_kernel;
-            if (!validated_kernel.restore_snapshot(*snapshot.kernel))
+            if (!kernel_runtime ||
+                !validated_kernel.restore_snapshot(*snapshot.kernel))
                 return false;
         }
 
         if (!ram.restore_snapshot(snapshot.physical_memory))
             return false;
-        if (snapshot.kernel && !kernel_runtime->restore_snapshot(*snapshot.kernel))
-            return false;
+        if (snapshot.kernel)
+            kernel_runtime->swap_snapshot_state(validated_kernel);
         if (!gpu.restore_snapshot(snapshot.gpu)) return false;
         address_space = std::move(validated_address_space);
         // The HTAB walker owns atomic diagnostic counters and is intentionally
