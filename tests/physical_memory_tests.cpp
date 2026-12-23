@@ -207,5 +207,30 @@ int main() {
     check(!different_layout.restore_snapshot(before_snapshot),
           "reject snapshot from a different physical-memory layout");
     if (failures == 0) std::cout << "Onix360 physical memory tests passed\n";
+
+    {
+        PhysicalMemory active(PhysicalMemory::page_size);
+        PhysicalMemory staged(PhysicalMemory::page_size);
+        const std::array<std::uint8_t, 4> active_bytes{1U, 2U, 3U, 4U};
+        const std::array<std::uint8_t, 4> staged_bytes{9U, 8U, 7U, 6U};
+        (void)active.write_backing(0U, active_bytes);
+        (void)staged.write_backing(0U, staged_bytes);
+        (void)staged.set_page_permissions(0U, PhysicalMemory::page_size,
+            static_cast<std::uint8_t>(Access::Read) |
+            static_cast<std::uint8_t>(Access::Execute));
+        const auto* stable_object_address = &active;
+        active.swap_snapshot_state(staged);
+        const auto now_active = active.raw_bytes();
+        check(&active == stable_object_address &&
+              std::equal(now_active.begin(), now_active.begin() + 4,
+                         staged_bytes.begin()),
+              "snapshot publication swaps physical bytes without changing RAM object address");
+        check(active.page_permissions(0U).has_value() &&
+              *active.page_permissions(0U) ==
+                  (static_cast<std::uint8_t>(Access::Read) |
+                   static_cast<std::uint8_t>(Access::Execute)),
+              "snapshot publication swaps page permissions with physical bytes");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
