@@ -10,6 +10,16 @@
 
 namespace onix360::memory {
 
+// Concurrency contract: PhysicalMemory is currently a single-owner execution
+// object, not a thread-safe shared-memory container. Callers must serialize
+// reads, writes, permission changes, snapshots, and reservation-token queries
+// against one another. In particular, preflight validation followed by a copy
+// is failure-atomic for invalid ranges, but is not an atomic transaction with
+// respect to concurrent host threads. The machine currently schedules guest
+// CPU execution and Xenos command processing synchronously; a future parallel
+// GPU/device worker must introduce synchronization at the memory-owner boundary
+// before accessing this object concurrently.
+
 enum class Access : std::uint8_t { Read = 1, Write = 2, Execute = 4 };
 
 enum class MemoryResult : std::uint8_t {
