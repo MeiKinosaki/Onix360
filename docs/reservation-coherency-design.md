@@ -20,7 +20,8 @@ The implementation should provide the following:
 2. **Implemented:** `STWCX.`/`STDCX.` preserve alignment and exact effective-address checks, then compare physical granule identity and generation. A missing/failed physical token query fails the conditional store closed.
 3. **Foundational path implemented:** successful `PhysicalMemory` writes advance every touched physical 32-byte granule, including the existing Xenos PM4 and writeback paths that call those write APIs.
 4. **Implemented at RAM layer:** failed or zero-length writes do not advance tokens; snapshot restore/publication invalidates old tokens.
-5. **Remaining:** explicit end-to-end tests are still needed for Xenos PM4 writes, event/scratch writebacks, alias mappings, and hashed-page-table translations. Review multi-page write atomicity separately.
+5. **Implemented test coverage:** XenonCore integration tests now inspect physical reservation tokens before and after native PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD submissions, verifying that each successful Xenos destination write advances the touched 32-byte granule token. These tests are authored but remain uncompiled/unexecuted.
+6. **Remaining:** explicit end-to-end tests are still needed for Xenos scratch-register writebacks, alias mappings, and hashed-page-table translations. Review multi-page write atomicity separately.
 
 ## Tests required
 
