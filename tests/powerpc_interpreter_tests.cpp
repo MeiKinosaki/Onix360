@@ -2687,6 +2687,56 @@ int main() {
         check(callbacks.read(callbacks.context, user_rw_ea, readback) &&
               readback == replacement,
               "user key can read PP=10 mapping");
+        // Exercise the complete MSR[PR] -> SR Ks/Kp -> PTE PP path.
+        // Each PTE is mapped to a distinct physical frame to prevent aliasing.
+        {
+            constexpr std::uint64_t matrix_ea_base = 0x9000U;
+            constexpr std::uint64_t matrix_pa_base = 0x18000U;
+            const std::array<std::uint8_t, 4> instruction{
+                0x60U, 0x00U, 0x00U, 0x00U};
+            const std::array<std::uint8_t, 4> data{
+                0xA1U, 0xB2U, 0xC3U, 0xD4U};
+            for (unsigned pr = 0; pr < 2U; ++pr) {
+                for (unsigned selected_key = 0; selected_key < 2U;
+                     ++selected_key) {
+                    const auto key_mask = selected_key == 0U
+                        ? segment_key_supervisor_mask
+                        : segment_key_problem_mask;
+                    s.msr = pr != 0U ? (1ULL << 14U) : 0U;
+                    s.segment_registers[0] = vsid | key_mask;
+                    for (std::uint8_t pp = 0; pp < 4U; ++pp) {
+                        const auto ea = matrix_ea_base +
+                            static_cast<std::uint64_t>(pp) * 0x1000U;
+                        const auto pa = matrix_pa_base +
+                            static_cast<std::uint64_t>(pp) * 0x1000U;
+                        check(htab.insert(vsid, ea, static_cast<std::uint32_t>(pa),
+                                          pp, ram) ==
+                                  onix360::memory::MemoryResult::Ok,
+                              "installs integrated Ks/Kp permission matrix PTE");
+                        (void)ram.write_backing(pa, instruction);
+                        const bool active_key = selected_key == 0U
+                            ? (pr == 0U) : (pr != 0U);
+                        const bool expected_read = !active_key || pp != 0U;
+                        const bool expected_write = !active_key
+                            ? pp != 3U : pp == 2U;
+                        const bool expected_execute = expected_read;
+                        std::array<std::uint8_t, 4> actual{};
+                        check(callbacks.read(callbacks.context, ea, actual) ==
+                                  expected_read,
+                              "MSR[PR] selects the expected key for PTE reads");
+                        check(callbacks.write(callbacks.context, ea, data) ==
+                                  expected_write,
+                              "MSR[PR] selects the expected key for PTE writes");
+                        check(callbacks.fetch(callbacks.context, ea, actual) ==
+                                  expected_execute,
+                              "MSR[PR] selects the expected key for PTE fetches");
+                    }
+                }
+            }
+            s.msr = 0U;
+            s.segment_registers[0] = vsid;
+        }
+
         // N=1 inhibits instruction fetch for this segment but does not
         // revoke ordinary data access to a valid PTE mapping.
         s.segment_registers[0] = segment_no_execute_mask | vsid;
