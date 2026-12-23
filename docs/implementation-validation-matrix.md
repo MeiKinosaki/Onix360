@@ -280,3 +280,6 @@ Physical reservation-granule tracking: `PhysicalMemory` now owns 64-bit generati
 
 
 Physical reservation-token integration: `MemoryAccess` now exposes an optional callback returning the translated physical address and its 32-byte generation. `AddressSpaceMemoryBus` resolves the token through the same address-space/HTAB translation path; XenonCore handles untranslated physical aliases and configured MMU translation. LWARX/LDARX retain effective address plus physical identity/generation; STWCX./STDCX. require exact effective-address equality, matching physical granule, and unchanged generation. Interpreter regressions cover external generation changes and physical-granule remapping. Xenos PM4/event/scratch end-to-end tests and alias/HTAB integration regressions remain outstanding. Code/tests are committed but have not been compiled or executed.
+
+
+Reservation-token memory optimization: replaced the 64-bit counter-per-32-byte design (25% RAM metadata overhead) with a 16-bit local counter per 32-byte granule plus a 64-bit epoch per 4-KiB page (approximately 6.45% overhead). Local-counter wrap advances the containing page epoch and resets its local counters; snapshot publication advances page epochs. The CPU reservation token now compares both epoch and local counter. Wraparound and snapshot invalidation regressions still require execution in CI.
