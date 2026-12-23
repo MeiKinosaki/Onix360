@@ -245,6 +245,25 @@ int main() {
 
 
     {
+        PhysicalMemory active(PhysicalMemory::page_size);
+        PhysicalMemory staged(PhysicalMemory::page_size * 2U);
+        const auto active_stale = active.reservation_generation(0U);
+        const auto staged_stale = staged.reservation_generation(0U);
+        const std::array<std::uint8_t, 1> staged_patch{0xC7U};
+        check(staged.write_backing(PhysicalMemory::page_size + 8U,
+                                   staged_patch) == MemoryResult::Ok,
+              "prepare staged RAM with a larger physical layout");
+        active.swap_snapshot_state(staged);
+        check(active.size() == PhysicalMemory::page_size * 2U &&
+              active.reservation_generation(PhysicalMemory::page_size + 8U).has_value(),
+              "snapshot publication swaps reservation metadata with a differently sized RAM image");
+        check(active_stale.has_value() && staged_stale.has_value() &&
+              active.reservation_generation(0U)->page_epoch != active_stale->page_epoch &&
+              active.reservation_generation(0U)->page_epoch != staged_stale->page_epoch,
+              "snapshot publication invalidates tokens from both live and staged RAM objects");
+    }
+
+    {
         PhysicalMemory reservation_ram(128U);
         const std::array<std::uint8_t, 1> patch{0x5AU};
         const auto initial_g0 = reservation_ram.reservation_generation(0U);
