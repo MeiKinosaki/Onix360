@@ -90,6 +90,17 @@ int main() {
     }
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
+    s.reservation_valid = true;
+    s.reservation_address = 0x1234U;
+    s.reservation_physical_valid = true;
+    s.reservation_physical_address = 0x5678U;
+    s.reservation_generation = 42U;
+    s.reset(0x2000U);
+    check(!s.reservation_valid && !s.reservation_physical_valid &&
+          s.reservation_address == 0U &&
+          s.reservation_physical_address == 0U &&
+          s.reservation_generation == 0U,
+          "thread reset clears effective and translated physical reservation state");
 
     // mcrxr transfers XER[SO,OV,CA] into the selected CR field and clears
     // the three source bits without disturbing unrelated XER state.
