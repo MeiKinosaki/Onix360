@@ -53,3 +53,14 @@ CPU reservation capture/validation, XenonCore translation wiring, and native Xen
 - The public `reservation_generation(physical_address)` query returns no token for an out-of-range address.
 
 This is implemented at the physical-memory layer and connected to CPU LWARX/LDARX and STWCX./STDCX. through the bus callback. XenonCore resolves direct aliases and configured MMU translations before querying tokens. Tests now cover token capture, external-generation change, and physical-granule identity change in the interpreter; they are authored but remain uncompiled/unexecuted. Metadata was compacted to a 16-bit counter per 32-byte granule plus one 64-bit epoch per 4-KiB page. This costs approximately 6.45% of RAM capacity before allocator overhead (rather than 25% for the original 64-bit-per-granule design). A local-counter wrap advances the page epoch and resets that page's local counters, so stale tokens cannot silently become valid again.
+
+
+## Host-thread ownership and atomicity boundary
+
+The current XenonCore execution path is serialized: `step()` polls a pending Xenos WAIT_REG_MEM condition and processes the command ring inline, while CPU MMIO writes can synchronously invoke that same ring-buffer path. The command-buffer entry point also executes the GPU stream directly through the owning XenonCore object. This establishes ordered CPU/device effects on the machine execution thread; it is not evidence of a parallel GPU worker or a thread-safe RAM implementation.
+
+`PhysicalMemory` therefore has an explicit single-owner contract. Callers must serialize reads, writes, permission changes, snapshot capture/restore/publication, and reservation-token queries for a given object. Whole-range validation prevents partial changes on rejected operations, but a successful multi-byte copy is not guaranteed to be indivisible to a concurrently executing host thread. Adding a mutex only around individual RAM methods would not automatically make multi-call CPU reservation sequences, snapshot publication, or callback-driven GPU operations transactional; synchronization must be designed at the machine ownership/scheduling boundary.
+
+**Implemented now:** source-level ownership contracts in `physical_memory.hpp` and `xenon_core.hpp`, consistent with the synchronous execution path.
+
+**Still required before parallel execution:** define one synchronization/ownership policy for the complete XenonCore + PhysicalMemory pair; cover CPU instruction execution, GPU command submission, interrupts, snapshot operations, and front-end calls; then add deterministic multithreaded stress tests and run them under a race detector where supported. No concurrent-access safety is claimed.
