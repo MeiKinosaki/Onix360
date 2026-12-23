@@ -518,9 +518,9 @@ struct XenonCore {
         // and GPU state have begun to be committed.
         hashed_page_table = std::move(validated_hashed_table);
         state = snapshot.cpu;
-        // GPU restore replays its pending IRQ through the host callback, but
-        // the CPU assignment above replaces that live state. Reconcile the
-        // restored device line after installing the saved CPU context.
+        // GPU snapshot publication deliberately suppresses host callbacks.
+        // Reconcile the restored device line only after installing the saved
+        // CPU context, so no IRQ can mutate a partially restored machine.
         if (snapshot.gpu.interrupt_enabled && snapshot.gpu.interrupt_pending)
             state.request_external_interrupt();
         mmu_enabled = snapshot.mmu_enabled;
