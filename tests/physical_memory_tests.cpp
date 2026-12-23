@@ -232,8 +232,8 @@ int main() {
         check(active.write_generation() == generation_before_publication + 1U,
               "snapshot publication advances the live RAM generation monotonically");
         check(reservation_before_publication.has_value() &&
-              active.reservation_generation(0U) == reservation_before_publication->page_epoch + 1U ==
-                  active.reservation_generation(0U)->page_epoch,
+              active.reservation_generation(0U)->page_epoch ==
+                  reservation_before_publication->page_epoch + 1U,
               "snapshot publication invalidates pre-publication reservation tokens");
         check(active.page_permissions(0U).has_value() &&
               *active.page_permissions(0U) ==
