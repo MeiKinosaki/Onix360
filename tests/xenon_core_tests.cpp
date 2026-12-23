@@ -703,6 +703,45 @@ int main() {
               memory::MemoryResult::Ok && gpu_visible_word == 0x80000000U,
           "CPU physical RAM reads observe both contiguous DWORDs written by Xenos DMA");
 
+    // Exercise the actual PM4 DMA path across a 32-byte reservation boundary.
+    // The two DWORDs begin at 0x101C, so they touch the 0x1000 and 0x1020
+    // physical reservation granules respectively.
+    const std::array<std::uint32_t, 4> crossing_granule_dma_words{
+        gpu_mem_write_words[0], 0x101CU, 0x01020304U, 0xA1B2C3D4U};
+    std::array<std::uint8_t, 16> crossing_granule_dma_bytes{};
+    for (std::size_t i = 0U; i < crossing_granule_dma_words.size(); ++i) {
+        crossing_granule_dma_bytes[i * 4U] =
+            static_cast<std::uint8_t>(crossing_granule_dma_words[i] >> 24U);
+        crossing_granule_dma_bytes[i * 4U + 1U] =
+            static_cast<std::uint8_t>(crossing_granule_dma_words[i] >> 16U);
+        crossing_granule_dma_bytes[i * 4U + 2U] =
+            static_cast<std::uint8_t>(crossing_granule_dma_words[i] >> 8U);
+        crossing_granule_dma_bytes[i * 4U + 3U] =
+            static_cast<std::uint8_t>(crossing_granule_dma_words[i]);
+    }
+    const auto first_granule_before_dma =
+        data_ram.reservation_generation(0x101CU);
+    const auto second_granule_before_dma =
+        data_ram.reservation_generation(0x1020U);
+    check(data_ram.write(0x920U, crossing_granule_dma_bytes) ==
+              memory::MemoryResult::Ok &&
+          integrated_core.execute_gpu_command_buffer(
+              data_ram, 0x920U, crossing_granule_dma_words.size()),
+          "Xenos DMA commits a DWORD range crossing a physical reservation boundary");
+    const auto first_granule_after_dma =
+        data_ram.reservation_generation(0x101CU);
+    const auto second_granule_after_dma =
+        data_ram.reservation_generation(0x1020U);
+    check(first_granule_before_dma.has_value() &&
+          second_granule_before_dma.has_value() &&
+          first_granule_after_dma.has_value() &&
+          second_granule_after_dma.has_value() &&
+          first_granule_after_dma->granule_generation ==
+              first_granule_before_dma->granule_generation + 1U &&
+          second_granule_after_dma->granule_generation ==
+              second_granule_before_dma->granule_generation + 1U,
+          "cross-granule Xenos DMA invalidates both physical reservation tokens");
+
     const std::array<std::uint8_t, 4> dma_boundary_sentinel{
         0xA1U, 0xB2U, 0xC3U, 0xD4U};
     const auto dma_boundary_address =
