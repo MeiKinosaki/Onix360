@@ -162,6 +162,48 @@ int main() {
           alias_readback == alias_bytes,
           "XenonCore resolves 64 KiB and 16 MiB physical aliases to shared RAM");
 
+    // LWARX through the Xenon 0xA0000000 alias must retain the same
+    // physical reservation identity as a later write through the RAM address.
+    const auto indexed_instruction = [](unsigned rt, unsigned ra,
+                                        unsigned rb, unsigned xo,
+                                        bool record = false) {
+        return (31U << 26U) | (rt << 21U) | (ra << 16U) |
+               (rb << 11U) | (xo << 1U) | static_cast<unsigned>(record);
+    };
+    const auto encode_instruction = [](std::uint32_t word) {
+        return std::array<std::uint8_t, 4>{
+            static_cast<std::uint8_t>(word >> 24U),
+            static_cast<std::uint8_t>(word >> 16U),
+            static_cast<std::uint8_t>(word >> 8U),
+            static_cast<std::uint8_t>(word)};
+    };
+    const auto alias_lwarx = encode_instruction(
+        indexed_instruction(6U, 3U, 4U, 20U));
+    const auto alias_stwcx = encode_instruction(
+        indexed_instruction(6U, 3U, 4U, 150U, true));
+    check(ram.write(0x300U, alias_lwarx) == memory::MemoryResult::Ok &&
+          ram.write(0x304U, alias_stwcx) == memory::MemoryResult::Ok,
+          "places LWARX/STWCX pair for Xenon physical-alias reservation test");
+    machine::XenonCore alias_reservation_core;
+    alias_reservation_core.state.reset(0x300U);
+    alias_reservation_core.state.gpr[3] = 0xA0000000U;
+    alias_reservation_core.state.gpr[4] = 0x200U;
+    check(alias_reservation_core.step(ram) == machine::RunResult::Executed &&
+          alias_reservation_core.state.reservation_valid &&
+          alias_reservation_core.state.reservation_physical_valid &&
+          alias_reservation_core.state.reservation_physical_address == 0x200U,
+          "LWARX through 0xA0000000 alias captures physical RAM address");
+    const std::array<std::uint8_t, 4> alias_external_write{
+        0xDEU, 0xADU, 0xBEU, 0xEFU};
+    check(ram.write(0x200U, alias_external_write) == memory::MemoryResult::Ok,
+          "external physical write changes the aliased reservation granule");
+    alias_reservation_core.state.gpr[6] = 0x11223344U;
+    check(alias_reservation_core.step(ram) == machine::RunResult::Executed &&
+          alias_reservation_core.state.condition_field(0) == 0U &&
+          ram.read(0x200U, alias_readback) == memory::MemoryResult::Ok &&
+          alias_readback == alias_external_write,
+          "STWCX through alias fails after physical-address write invalidates token");
+
     // The real XenonCore step loop must use the segment/HTAB bus, not only
     // the standalone translation helper.
     memory::PhysicalMemory hashed_ram(1U << 20U);
