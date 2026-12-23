@@ -1112,6 +1112,56 @@ int main() {
           integrated_core.gpu.event_write_completion_count() == 1U,
           "failed EVENT_WRITE_SHD does not advance completion sequence");
 
+    // Xenos CP scratch-register writeback must participate in the same
+    // physical reservation-generation tracking as PM4 DMA writes.
+    {
+        memory::PhysicalMemory scratch_ram(0x4000U);
+        machine::XenonCore scratch_core;
+        const std::array<std::uint8_t, 4> initial_scratch_word{
+            0x00U, 0x00U, 0x00U, 0x00U};
+        check(scratch_ram.write(0x1300U, initial_scratch_word) ==
+                  memory::MemoryResult::Ok,
+              "initialize Xenos scratch-register writeback destination");
+        const auto before_scratch_write =
+            scratch_ram.reservation_generation(0x1300U);
+        const std::array<std::uint32_t, 6> scratch_write_words{
+            0x000001DCU, 0x00000001U, // SCRATCH_ADDR mask: enable SCRATCH0
+            0x000001DDU, 0x00001300U, // SCRATCH_ADDR: physical writeback base
+            0x00000578U, 0xC0DEC0DEU  // SCRATCH0: value written to guest RAM
+        };
+        std::array<std::uint8_t, 24> scratch_write_bytes{};
+        for (std::size_t i = 0U; i < scratch_write_words.size(); ++i) {
+            scratch_write_bytes[i * 4U] =
+                static_cast<std::uint8_t>(scratch_write_words[i] >> 24U);
+            scratch_write_bytes[i * 4U + 1U] =
+                static_cast<std::uint8_t>(scratch_write_words[i] >> 16U);
+            scratch_write_bytes[i * 4U + 2U] =
+                static_cast<std::uint8_t>(scratch_write_words[i] >> 8U);
+            scratch_write_bytes[i * 4U + 3U] =
+                static_cast<std::uint8_t>(scratch_write_words[i]);
+        }
+        check(scratch_ram.write(0x340U, scratch_write_bytes) ==
+                  memory::MemoryResult::Ok &&
+              scratch_core.execute_gpu_command_buffer(
+                  scratch_ram, 0x340U, scratch_write_words.size()),
+              "Xenos CP scratch-register write commits through XenonCore writeback");
+        const auto after_scratch_write =
+            scratch_ram.reservation_generation(0x1300U);
+        std::array<std::uint8_t, 4> scratch_readback{};
+        check(scratch_ram.read(0x1300U, scratch_readback) ==
+                  memory::MemoryResult::Ok &&
+              scratch_readback ==
+                  std::array<std::uint8_t, 4>{0xC0U, 0xDEU, 0xC0U, 0xDEU},
+              "Xenos scratch-register writeback stores the expected big-endian DWORD");
+        check(before_scratch_write.has_value() &&
+              after_scratch_write.has_value() &&
+              after_scratch_write->page_epoch ==
+                  before_scratch_write->page_epoch &&
+              after_scratch_write->granule_generation ==
+                  before_scratch_write->granule_generation + 1U,
+              "Xenos scratch-register writeback advances its physical reservation token");
+    }
+
     // End-to-end reservation coherence: PowerPC LWARX observes RAM,
     // Xenos PM4_MEM_WRITE changes the same physical word, and STWCX must fail.
     {
