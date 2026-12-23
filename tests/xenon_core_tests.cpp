@@ -1173,6 +1173,11 @@ int main() {
     kernel_snapshot_core.attach_kernel_runtime(snapshot_kernel);
     cpu::XenonThreadState kernel_thread_context{};
     kernel_thread_context.reset(0xA000);
+    kernel_thread_context.reservation_valid = true;
+    kernel_thread_context.reservation_address = 0x82002000U;
+    kernel_thread_context.reservation_physical_valid = true;
+    kernel_thread_context.reservation_physical_address = 0x2000U;
+    kernel_thread_context.reservation_generation = 7U;
     const auto kernel_thread_id = snapshot_kernel.create_guest_thread(kernel_thread_context, 9);
     const auto kernel_event_id = snapshot_kernel.create_guest_event(true, false);
     check(kernel_thread_id && kernel_event_id &&
@@ -1191,8 +1196,12 @@ int main() {
           "mutate live kernel after machine snapshot");
     check(kernel_snapshot_core.restore_snapshot(full_kernel_machine_snapshot, snapshot_ram) &&
           snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->status ==
-              kernel::ThreadStatus::Blocked,
-          "machine restore reinstates blocked guest thread and kernel wait state");
+              kernel::ThreadStatus::Blocked &&
+          !snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->context.reservation_valid &&
+          !snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->context.reservation_physical_valid &&
+          snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->context.reservation_address == 0U &&
+          snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->context.reservation_generation == 0U,
+          "machine restore reinstates blocked guest thread and invalidates stale thread reservations");
     check(snapshot_kernel.set_guest_event(*kernel_event_id) &&
           snapshot_kernel.thread_scheduler().find(*kernel_thread_id)->status ==
               kernel::ThreadStatus::Ready,
