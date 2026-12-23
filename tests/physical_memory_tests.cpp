@@ -301,6 +301,36 @@ int main() {
     }
 
     {
+        // Privileged image commits are also used by host-side DMA/image
+        // publication paths. They must invalidate CPU reservations just like
+        // ordinary guest stores, including when the write crosses a granule.
+        PhysicalMemory dma_commit_ram(PhysicalMemory::page_size * 2U);
+        const auto before_dma_commit = dma_commit_ram.reservation_generation(32U);
+        const std::array<std::uint8_t, 4> dma_commit_bytes{
+            0xDEU, 0xADU, 0xBEU, 0xEFU};
+        check(before_dma_commit.has_value() &&
+              dma_commit_ram.write_backing(31U, dma_commit_bytes) ==
+                  MemoryResult::Ok,
+              "privileged DMA-style backing commit succeeds across reservation granules");
+        const auto after_first_granule =
+            dma_commit_ram.reservation_generation(0U);
+        const auto after_second_granule =
+            dma_commit_ram.reservation_generation(32U);
+        check(after_first_granule.has_value() &&
+              after_second_granule.has_value() &&
+              after_first_granule->granule_generation == 1U &&
+              after_second_granule->granule_generation == 1U,
+              "privileged DMA-style commit invalidates every touched reservation granule");
+        const auto before_rejected_commit =
+            dma_commit_ram.reservation_generation(32U);
+        check(dma_commit_ram.write_backing(dma_commit_ram.size() - 1U,
+                  dma_commit_bytes) == MemoryResult::OutOfRange &&
+              dma_commit_ram.reservation_generation(32U) ==
+                  before_rejected_commit,
+              "rejected privileged DMA-style commit preserves reservation tokens");
+    }
+
+    {
         PhysicalMemory wrap_ram(PhysicalMemory::page_size);
         const std::array<std::uint8_t, 1> byte{0xA5U};
         const auto stale_token = wrap_ram.reservation_generation(0U);
