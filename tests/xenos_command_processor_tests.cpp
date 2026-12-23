@@ -67,6 +67,28 @@ int main() {
     const auto check = [&](bool ok, const char* label) {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
+
+    {
+        struct InterruptProbe { std::size_t calls{0U}; };
+        const auto request = [](void* opaque) noexcept {
+            ++static_cast<InterruptProbe*>(opaque)->calls;
+        };
+        XenosCommandProcessor live_gpu;
+        XenosCommandProcessor staged_gpu;
+        InterruptProbe live_probe{};
+        live_gpu.set_interrupt_request(request, &live_probe);
+        auto pending_snapshot = live_gpu.capture_snapshot();
+        pending_snapshot.interrupt_enabled = true;
+        pending_snapshot.interrupt_pending = true;
+        check(staged_gpu.restore_snapshot(pending_snapshot),
+              "stages pending GPU interrupt snapshot");
+        live_gpu.swap_snapshot_state(staged_gpu);
+        check(live_probe.calls == 0U && live_gpu.interrupt_enabled() &&
+              live_gpu.interrupt_pending(),
+              "GPU snapshot publication preserves callback without delivering IRQ mid-commit");
+        check(live_gpu.request_interrupt() && live_probe.calls == 1U,
+              "live GPU callback remains wired after snapshot-state swap");
+    }
     std::vector<std::uint32_t> small_idle_scratch;
     small_idle_scratch.reserve(4U);
     const auto small_capacity = small_idle_scratch.capacity();
