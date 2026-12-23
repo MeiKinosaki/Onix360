@@ -22,9 +22,13 @@ struct XenonThreadState {
  bool external_interrupt_pending{false};
  // Decrementer exception request, raised by the machine timer/scheduler.
  bool decrementer_interrupt_pending{false};
- // Single-core load-reserve/store-conditional tracking (effective address).
+ // Load-reserve/store-conditional tracks the effective address plus its
+ // translated physical reservation granule generation when a bus supplies it.
  bool reservation_valid{false};
  std::uint64_t reservation_address{0};
+ bool reservation_physical_valid{false};
+ std::uint64_t reservation_physical_address{0};
+ std::uint64_t reservation_generation{0};
  // PowerPC DEC register; decremented by explicit emulated timebase ticks.
  std::uint32_t decrementer{0xFFFFFFFFU};
  // Monotonic emulated PowerPC time-base counter; frequency is configured by the machine.
