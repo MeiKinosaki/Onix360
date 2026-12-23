@@ -30,6 +30,11 @@ class PhysicalMemory {
 public:
     static constexpr std::size_t page_size = 4096;
     static constexpr std::size_t reservation_granule_size = 32;
+    struct ReservationGeneration {
+        std::uint64_t page_epoch{};
+        std::uint16_t granule_generation{};
+        friend bool operator==(const ReservationGeneration&, const ReservationGeneration&) = default;
+    };
 
     // Captures guest-visible physical bytes and per-page access permissions.
     // Host pointers and allocator internals are deliberately excluded.
@@ -88,7 +93,9 @@ public:
               static_cast<std::uint8_t>(Access::Execute)),
           reservation_granule_generations_(
               size_bytes / reservation_granule_size +
-              (size_bytes % reservation_granule_size != 0U ? 1U : 0U), 0U) {}
+              (size_bytes % reservation_granule_size != 0U ? 1U : 0U), 0U),
+          reservation_page_epochs_(
+              size_bytes / page_size + (size_bytes % page_size != 0U ? 1U : 0U), 0U) {}
 
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
 
@@ -98,13 +105,18 @@ public:
         return write_generation_;
     }
 
-    // Generation token for the physical 32-byte granule containing address.
-    // Every successful write path advances all granules it touches.
-    [[nodiscard]] std::optional<std::uint64_t> reservation_generation(
+    // Compact token for the physical 32-byte granule containing address.
+    // A 16-bit local counter is paired with a 64-bit 4-KiB page epoch. On
+    // local-counter wrap, the page epoch advances and that page's counters
+    // reset, preventing an old token from becoming valid again.
+    [[nodiscard]] std::optional<ReservationGeneration> reservation_generation(
         std::uint64_t address) const noexcept {
         if (address >= bytes_.size()) return std::nullopt;
-        return reservation_granule_generations_[
-            static_cast<std::size_t>(address) / reservation_granule_size];
+        const auto offset = static_cast<std::size_t>(address);
+        const auto granule = offset / reservation_granule_size;
+        const auto page = offset / page_size;
+        return ReservationGeneration{reservation_page_epochs_[page],
+                                     reservation_granule_generations_[granule]};
     }
 
     // Expose backing storage for inspection only. All mutations must pass
@@ -272,13 +284,26 @@ private:
                            reservation_granule_size;
         const auto last = (static_cast<std::size_t>(address) + length - 1U) /
                           reservation_granule_size;
-        for (std::size_t granule = first; granule <= last; ++granule)
-            ++reservation_granule_generations_[granule];
+        for (std::size_t granule = first; granule <= last; ++granule) {
+            auto& generation = reservation_granule_generations_[granule];
+            if (generation == std::numeric_limits<std::uint16_t>::max()) {
+                const auto page = (granule * reservation_granule_size) / page_size;
+                ++reservation_page_epochs_[page];
+                const auto page_first = (page * page_size) / reservation_granule_size;
+                const auto page_last = (std::min)(reservation_granule_generations_.size(),
+                    page_first + page_size / reservation_granule_size);
+                std::fill(reservation_granule_generations_.begin() + page_first,
+                          reservation_granule_generations_.begin() + page_last, 0U);
+            } else {
+                ++generation;
+            }
+        }
     }
 
     void invalidate_all_reservation_generations() noexcept {
-        for (auto& generation : reservation_granule_generations_)
-            ++generation;
+        std::fill(reservation_granule_generations_.begin(),
+                  reservation_granule_generations_.end(), 0U);
+        for (auto& epoch : reservation_page_epochs_) ++epoch;
     }
 
     [[nodiscard]] MemoryResult validate(
@@ -300,7 +325,10 @@ private:
     std::vector<std::uint8_t> bytes_;
     std::vector<std::uint8_t> page_permissions_;
     std::uint64_t write_generation_{};
-    std::vector<std::uint64_t> reservation_granule_generations_;
+    // 16-bit counters: 6.25% of RAM; one 64-bit epoch per 4-KiB page adds
+    // about 0.195%, for approximately 6.45% total metadata overhead.
+    std::vector<std::uint16_t> reservation_granule_generations_;
+    std::vector<std::uint64_t> reservation_page_epochs_;
 };
 
 } // namespace onix360::memory
