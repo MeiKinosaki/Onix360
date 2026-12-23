@@ -617,23 +617,23 @@ int main() {
     // CPU-submitted primary command buffers are guest virtual accesses and
     // must pass through the active MMU before the GPU parses their DWORDs.
     machine::XenonCore translated_gpu_core;
-    check(translated_gpu_core.map_guest_page(0x9000U, 0x800U,
+    check(translated_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Read)) ==
               memory::MemoryResult::Ok,
-          "map virtual primary GPU command buffer to physical backing");
+          "map aligned virtual GPU command page to physical backing");
     check(data_ram.write(0x800U, gpu_bytes) == memory::MemoryResult::Ok &&
           translated_gpu_core.execute_gpu_command_buffer(
-              data_ram, 0x9000U, gpu_words.size()),
+              data_ram, 0x9800U, gpu_words.size()),
           "primary GPU command submission reads through guest MMU translation");
     check(translated_gpu_core.gpu.framebuffer().front_buffer().size() == 16U &&
           translated_gpu_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
           "translated primary command buffer reaches Xenos packet execution");
     machine::XenonCore denied_gpu_core;
-    check(denied_gpu_core.map_guest_page(0x9000U, 0x800U,
+    check(denied_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Write)) ==
               memory::MemoryResult::Ok &&
           !denied_gpu_core.execute_gpu_command_buffer(
-              data_ram, 0x9000U, gpu_words.size()),
+              data_ram, 0x9800U, gpu_words.size()),
           "primary GPU command submission respects guest MMU read permissions");
 
     // PM4_MEM_WRITE is a GPU physical writeback: submit it through the
@@ -1192,7 +1192,10 @@ int main() {
     saved_apc_context.gpr[3] = kernel::KernelRuntime::kStatusUserApc;
     active_apc_machine_snapshot.kernel->active_apcs[*active_thread_id] =
         saved_apc_context;
-    active_apc_machine_snapshot.cpu.pc = 0xA800U;
+    // Model the APC routine having branched through LR to the sentinel;
+    // complete_guest_apc consumes the return sentinel from the live PC.
+    active_apc_machine_snapshot.cpu.pc =
+        kernel::KernelRuntime::kApcReturnSentinel;
     active_apc_machine_snapshot.cpu.lr =
         kernel::KernelRuntime::kApcReturnSentinel;
     active_apc_core.state.pc = 0xB000U;
