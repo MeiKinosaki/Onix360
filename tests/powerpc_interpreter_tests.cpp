@@ -2155,6 +2155,12 @@ int main() {
               s.reservation_physical_address == 0x2000U &&
               s.reservation_generation == 7U,
               "LWARX captures translated physical granule and generation token");
+        s.gpr[7] = 0x01020304U;
+        check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.condition_field(0) == 0x2U &&
+              token_ram[0] == 0x01U && token_ram[3] == 0x04U,
+              "STWCX succeeds when physical reservation identity and generation remain unchanged");
         token_context.generation++;
         s.gpr[7] = 0xAABBCCDDU;
         check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
