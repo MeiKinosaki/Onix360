@@ -34,6 +34,7 @@ The implementation should provide the following:
 - The same DMA writes through an alias or a translated mapping invalidate the same physical reservation.
 - A write to a different physical 32-byte granule preserves the reservation, including under hashed-page-table translation.
 - A failed or out-of-range DMA write leaves both RAM and reservation generation unchanged.
+- A range DMA spanning three pages, with write permission removed only from the final page, is rejected without changing any prefix bytes, the global write counter, or reservation tokens on the touched pages.
 - A DMA write in a different physical granule preserves the reservation.
 - Snapshot restore cannot accidentally preserve a stale reservation token.
 - Multi-page/translated writes update all touched granules exactly once or with equivalent monotonic semantics.
