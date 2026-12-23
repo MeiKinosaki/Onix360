@@ -221,12 +221,15 @@ int main() {
             static_cast<std::uint8_t>(Access::Read) |
             static_cast<std::uint8_t>(Access::Execute));
         const auto* stable_object_address = &active;
+        const auto generation_before_publication = active.write_generation();
         active.swap_snapshot_state(staged);
         const auto now_active = active.raw_bytes();
         check(&active == stable_object_address &&
               std::equal(now_active.begin(), now_active.begin() + 4,
                          staged_bytes.begin()),
               "snapshot publication swaps physical bytes without changing RAM object address");
+        check(active.write_generation() == generation_before_publication + 1U,
+              "snapshot publication advances the live RAM generation monotonically");
         check(active.page_permissions(0U).has_value() &&
               *active.page_permissions(0U) ==
                   (static_cast<std::uint8_t>(Access::Read) |
