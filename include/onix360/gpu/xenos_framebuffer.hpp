@@ -98,6 +98,19 @@ public:
         alpha_blend_enabled_ = snapshot.alpha_blend_enabled;
         return true;
     }
+    // Exchange only guest-visible framebuffer state. Vector swaps are
+    // noexcept with the standard allocator and keep publication allocation-free.
+    void swap_snapshot_state(XenosFramebuffer& other) noexcept {
+        using std::swap;
+        swap(width_, other.width_);
+        swap(height_, other.height_);
+        pixels_.swap(other.pixels_);
+        front_buffer_.swap(other.front_buffer_);
+        depth_buffer_.swap(other.depth_buffer_);
+        swap(present_count_, other.present_count_);
+        swap(generation_, other.generation_);
+        swap(alpha_blend_enabled_, other.alpha_blend_enabled_);
+    }
     [[nodiscard]] bool resize(std::uint32_t width,std::uint32_t height) {
         if(width==0||height==0||width>1920||height>1080) return false;
         const std::uint64_t count=static_cast<std::uint64_t>(width)*height;
