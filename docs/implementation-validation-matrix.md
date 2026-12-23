@@ -268,3 +268,6 @@ Global restore rejection coverage: added a malformed staged HTAB snapshot case t
 
 
 CPU snapshot round-trip coverage: added a machine-level regression that mutates and restores representative GPR/FPR/VMX state, LR/CTR/XER/CR/MSR, segment registers, FPSCR/VSCR, exception-save/fault registers, pending exception and interrupt latches, reservation state, decrementer, timebase, and exception vector. The implementation copies the complete `XenonThreadState`; this change adds coverage rather than claiming new CPU emulation functionality. The test has not yet been compiled or executed.
+
+
+Reservation-coherence regression coverage: added interpreter tests proving that a successful ordinary store anywhere in the same 32-byte reservation granule invalidates the reservation, a successful store in a different granule preserves it, and a failed store does not invalidate it. Existing LWARX/LDARX and STWCX/STDCX tests remain. This covers CPU-interpreter memory operations only; writes by independent DMA/device agents are not yet proven to participate in reservation invalidation. Tests are authored but not compiled or executed.
