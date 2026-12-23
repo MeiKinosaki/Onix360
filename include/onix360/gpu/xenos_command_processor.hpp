@@ -1668,6 +1668,13 @@ public:
     // Xenia's Xenos register table; field positions and basic mask/status/ack
     // behavior are cross-checked against public Yamato definitions and drivers.
     // Exact Xenos source-generation conditions remain to be validated.
+    // Scratch-register writeback window, cross-checked against Xenia's
+    // Xenos register table and CommandProcessor::WriteRegister behavior.
+    static constexpr std::uint16_t scratch_umsk_index = 0x01DCU;
+    static constexpr std::uint16_t scratch_addr_index = 0x01DDU;
+    static constexpr std::uint16_t scratch_reg0_index = 0x0578U;
+    static constexpr std::uint16_t scratch_reg7_index = 0x057FU;
+
     static constexpr std::uint16_t cp_int_cntl_index = 0x01F2U;
     static constexpr std::uint16_t cp_int_status_index = 0x01F3U;
     static constexpr std::uint16_t cp_int_ack_index = 0x01F4U;
@@ -2589,6 +2596,25 @@ public:
             return true;
         }
         registers_[index] = value;
+        // Each enabled scratch register mirrors its DWORD to SCRATCH_ADDR
+        // plus its four-byte slot offset. This uses the same tracked physical
+        // writeback callback as PM4_MEM_WRITE so CPU reservations observe it.
+        if (index >= scratch_reg0_index && index <= scratch_reg7_index) {
+            const auto scratch_slot =
+                static_cast<std::uint32_t>(index - scratch_reg0_index);
+            const auto enabled_mask = std::uint32_t{1} << scratch_slot;
+            if ((registers_[scratch_umsk_index] & enabled_mask) != 0U &&
+                physical_writeback_ != nullptr) {
+                const auto address =
+                    static_cast<std::uint64_t>(registers_[scratch_addr_index]) +
+                    static_cast<std::uint64_t>(scratch_slot) * 4U;
+                if (address > (std::numeric_limits<std::uint32_t>::max)() ||
+                    (address & 3U) != 0U ||
+                    !physical_writeback_(physical_writeback_context_,
+                        static_cast<std::uint32_t>(address), value))
+                    return false;
+            }
+        }
         // Keep the live vertex constant bank coherent with PM4 register writes.
         // Xenos ALU constants occupy four consecutive DWORD registers per
         // float4, beginning at 0x4000. Updating on every write means shaders
