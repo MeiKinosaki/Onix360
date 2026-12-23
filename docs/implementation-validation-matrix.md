@@ -259,3 +259,6 @@ Toda alteração de status deve registrar: ID do critério, evidência, commit, 
 
 
 GPU snapshot publication: staged Xenos state is swapped into the live command processor without allocation, host interrupt callback/context remain attached, and pending IRQ delivery is deferred until XenonCore has installed the restored CPU state. A regression test is written; compile/run status remains unverified.
+
+
+Physical RAM restore publication: staged RAM bytes, page permissions, and write-generation metadata are now exchanged through a noexcept vector swap while retaining the `PhysicalMemory` object address. XenonCore no longer performs a second live RAM copy after validation. A focused regression test was added; compile/run status is unverified. Concurrent-reader atomic visibility and allocation-failure injection remain unverified.
