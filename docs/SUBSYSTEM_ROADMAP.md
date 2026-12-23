@@ -373,3 +373,6 @@ GPU snapshot publication now swaps only staged guest-visible Xenos state while r
 
 
 Physical RAM snapshot publication now uses `PhysicalMemory::swap_snapshot_state`: validated bytes, page permissions, and write-generation metadata are exchanged without allocation while preserving the RAM object's address (and therefore host callback bindings). `XenonCore::restore_snapshot` stages the full RAM image and publishes it by swap before the already-staged kernel/GPU/MMU/CPU state. The physical-memory swap regression is written but has not been compiled or executed. This improves failure safety after commit begins; it does not provide thread-level atomic visibility to concurrent observers.
+
+
+A global-restore regression now corrupts the staged PowerPC hashed-page-table configuration after changing a staged RAM byte. It asserts that the rejected restore leaves live CPU state, RAM contents, and the active software MMU translation intact. This covers the validation-failure boundary after RAM and AddressSpace staging but before publication. The test is authored only; it has not been compiled or run. The generic PowerPC HTAB remains experimental and is not evidence of Xbox 360 hypervisor/MMU compatibility.
