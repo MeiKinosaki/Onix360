@@ -29,6 +29,7 @@ struct Fault {
 class PhysicalMemory {
 public:
     static constexpr std::size_t page_size = 4096;
+    static constexpr std::size_t reservation_granule_size = 32;
 
     // Captures guest-visible physical bytes and per-page access permissions.
     // Host pointers and allocator internals are deliberately excluded.
@@ -63,6 +64,7 @@ public:
         std::copy(snapshot.page_permissions.begin(), snapshot.page_permissions.end(),
                   page_permissions_.begin());
         ++write_generation_;
+        invalidate_all_reservation_generations();
         return true;
     }
 
@@ -75,6 +77,7 @@ public:
         // The generation belongs to this live RAM object, not to the staged
         // backing image. Keep it monotonic for observers bound to this object.
         ++write_generation_;
+        invalidate_all_reservation_generations();
     }
 
     explicit PhysicalMemory(std::size_t size_bytes)
@@ -82,7 +85,10 @@ public:
               size_bytes / page_size + (size_bytes % page_size != 0U ? 1U : 0U),
               static_cast<std::uint8_t>(Access::Read) |
               static_cast<std::uint8_t>(Access::Write) |
-              static_cast<std::uint8_t>(Access::Execute)) {}
+              static_cast<std::uint8_t>(Access::Execute)),
+          reservation_granule_generations_(
+              size_bytes / reservation_granule_size +
+              (size_bytes % reservation_granule_size != 0U ? 1U : 0U), 0U) {}
 
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
 
@@ -91,6 +97,15 @@ public:
     // for any future mutation path before using it for cache invalidation.
     [[nodiscard]] std::uint64_t write_generation() const noexcept {
         return write_generation_;
+    }
+
+    // Generation token for the physical 32-byte granule containing address.
+    // Every successful write path advances all granules it touches.
+    [[nodiscard]] std::optional<std::uint64_t> reservation_generation(
+        std::uint64_t address) const noexcept {
+        if (address >= bytes_.size()) return std::nullopt;
+        return reservation_granule_generations_[
+            static_cast<std::size_t>(address) / reservation_granule_size];
     }
 
     // Expose backing storage for inspection only. All mutations must pass
@@ -160,7 +175,10 @@ public:
         if (input.empty()) return MemoryResult::Ok;
         std::copy(input.begin(), input.end(),
                   bytes_.begin() + static_cast<std::size_t>(address));
-        if (!input.empty()) ++write_generation_;
+        if (!input.empty()) {
+            ++write_generation_;
+            advance_reservation_generations(address, input.size());
+        }
         return MemoryResult::Ok;
     }
 
@@ -184,6 +202,7 @@ public:
             destination[i * 4U + 3U] = static_cast<std::uint8_t>(value);
         }
         ++write_generation_;
+        advance_reservation_generations(address, byte_count);
         return MemoryResult::Ok;
     }
 
@@ -199,6 +218,7 @@ public:
         std::copy(input.begin(), input.end(),
                   bytes_.begin() + static_cast<std::size_t>(address));
         ++write_generation_;
+        advance_reservation_generations(address, input.size());
         return MemoryResult::Ok;
     }
 
@@ -228,6 +248,7 @@ public:
         bytes_[offset + 2U] = static_cast<std::uint8_t>(value >> 8U);
         bytes_[offset + 3U] = static_cast<std::uint8_t>(value);
         ++write_generation_;
+        advance_reservation_generations(address, sizeof(std::uint32_t));
         return MemoryResult::Ok;
     }
 
@@ -245,6 +266,22 @@ public:
     }
 
 private:
+    void advance_reservation_generations(
+        std::uint64_t address, std::size_t length) noexcept {
+        if (length == 0U) return;
+        const auto first = static_cast<std::size_t>(address) /
+                           reservation_granule_size;
+        const auto last = (static_cast<std::size_t>(address) + length - 1U) /
+                          reservation_granule_size;
+        for (std::size_t granule = first; granule <= last; ++granule)
+            ++reservation_granule_generations_[granule];
+    }
+
+    void invalidate_all_reservation_generations() noexcept {
+        for (auto& generation : reservation_granule_generations_)
+            ++generation;
+    }
+
     [[nodiscard]] MemoryResult validate(
         std::uint64_t address, std::size_t length, Access access) const noexcept {
         if (length == 0) return MemoryResult::Ok;
@@ -264,6 +301,7 @@ private:
     std::vector<std::uint8_t> bytes_;
     std::vector<std::uint8_t> page_permissions_;
     std::uint64_t write_generation_{};
+    std::vector<std::uint64_t> reservation_granule_generations_;
 };
 
 } // namespace onix360::memory
