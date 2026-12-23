@@ -72,8 +72,9 @@ public:
     void swap_snapshot_state(PhysicalMemory& other) noexcept {
         bytes_.swap(other.bytes_);
         page_permissions_.swap(other.page_permissions_);
-        using std::swap;
-        swap(write_generation_, other.write_generation_);
+        // The generation belongs to this live RAM object, not to the staged
+        // backing image. Keep it monotonic for observers bound to this object.
+        ++write_generation_;
     }
 
     explicit PhysicalMemory(std::size_t size_bytes)
