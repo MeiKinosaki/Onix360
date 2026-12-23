@@ -301,5 +301,27 @@ int main(){
        clipped_blit.pixels()[3U*4U+2U]==0xFF000001U &&
        clipped_blit.pixels()[3U*4U+3U]==0xFF000001U,
        "clipped blit keeps source mapping relative to the full destination rectangle");
+ // Snapshot restore must validate before changing any live framebuffer state.
+ onix360::gpu::XenosFramebuffer::Snapshot restore_snapshot;
+ check(fb.capture_snapshot(restore_snapshot),
+       "captures source state for framebuffer restore regression");
+ onix360::gpu::XenosFramebuffer restore_target;
+ check(restore_target.resize(2,2), "initializes framebuffer restore target");
+ restore_target.clear(0xFFABCDEFU);
+ check(!restore_target.restore_snapshot(
+       [&] { auto invalid=restore_snapshot; invalid.front_buffer.push_back(1U);
+             return invalid; }()),
+       "rejects malformed framebuffer snapshot");
+ check(restore_target.width()==2U && restore_target.height()==2U &&
+       restore_target.pixels().size()==4U &&
+       restore_target.pixels()[0]==0xFFABCDEFU,
+       "invalid framebuffer restore preserves all live buffers and dimensions");
+ check(restore_target.restore_snapshot(restore_snapshot),
+       "restores a valid framebuffer snapshot");
+ check(restore_target.width()==fb.width() &&
+       restore_target.height()==fb.height() &&
+       restore_target.pixels()==fb.pixels() &&
+       restore_target.front_buffer()==fb.front_buffer(),
+       "valid restore publishes pixels and front buffer together");
  return failures?EXIT_FAILURE:EXIT_SUCCESS;
 }
