@@ -1202,7 +1202,8 @@ int main() {
     check(active_apc_core.restore_snapshot(
               active_apc_machine_snapshot, snapshot_ram),
           "global machine restore accepts active guest APC continuation");
-    check(active_apc_core.state.pc == 0xA800U &&
+    check(active_apc_core.state.pc ==
+              kernel::KernelRuntime::kApcReturnSentinel &&
           active_apc_core.kernel_runtime->complete_guest_apc(
               active_apc_core.state) &&
           active_apc_core.state.pc == 0xA004U &&
