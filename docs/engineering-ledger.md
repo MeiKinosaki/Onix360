@@ -183,3 +183,12 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - **Testes adicionados:** leitura e escrita atravessando duas páginas virtuais adjacentes que apontam para frames físicos não contíguos; store com segunda PTE ausente deve falhar sem alterar o primeiro frame.
 - **Validação:** código e testes gravados e commits retornados pelo GitHub. Build, execução dos testes e CI ainda não confirmados. Nenhum critério formal aceito por esta etapa.
 - **Limite:** fixture sintética do walker HTAB; não demonstra precisão integral da MMU Xenon nem compatibilidade com jogos.
+
+
+## Proteção da segunda página em stores HTAB (23/12/2026)
+
+- **Commit de regressão:** `e76f0ad4690752d46abab86280d8d46b50cc133d`.
+- **Caso coberto:** uma escrita que começa em uma página PP=10, permitida para Kp, e atravessa para uma página PP=11, negada para Kp em problem state.
+- **Resultado esperado no teste:** callback rejeita a escrita durante a pré-validação e os bytes sentinela do primeiro frame permanecem inalterados.
+- **Validação:** teste adicionado e relido no repositório; compilação, execução e CI ainda não confirmadas.
+- **Escopo:** regressão sintética de proteção por PTE; não comprova todas as combinações arquiteturais de Ks/Kp/PP nem a MMU completa do Xenon.
