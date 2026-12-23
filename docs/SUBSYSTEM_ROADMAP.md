@@ -370,3 +370,6 @@ Cada alvo só será marcado como disponível após toolchain, build, testes e ar
 
 
 GPU snapshot publication now swaps only staged guest-visible Xenos state while retaining live host callback wiring. The swap deliberately does not dispatch a pending IRQ; XenonCore reconciles the restored line only after publishing the saved CPU context, avoiding host callbacks during a partially committed machine restore. Regression coverage was added for callback preservation and deferred delivery; it has not yet been compiled or executed.
+
+
+Physical RAM snapshot publication now uses `PhysicalMemory::swap_snapshot_state`: validated bytes, page permissions, and write-generation metadata are exchanged without allocation while preserving the RAM object's address (and therefore host callback bindings). `XenonCore::restore_snapshot` stages the full RAM image and publishes it by swap before the already-staged kernel/GPU/MMU/CPU state. The physical-memory swap regression is written but has not been compiled or executed. This improves failure safety after commit begins; it does not provide thread-level atomic visibility to concurrent observers.
