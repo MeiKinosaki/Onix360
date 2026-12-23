@@ -265,3 +265,6 @@ Physical RAM restore publication: staged RAM bytes, page permissions, and write-
 
 
 Global restore rejection coverage: added a malformed staged HTAB snapshot case that also changes a staged RAM byte, then checks that live RAM, CPU register state, and active address-space translation remain unchanged. This is a written regression, not yet compiled/executed. HTAB path remains generic experimental PowerPC OEA, not the Xbox 360-specific translation mechanism.
+
+
+CPU snapshot round-trip coverage: added a machine-level regression that mutates and restores representative GPR/FPR/VMX state, LR/CTR/XER/CR/MSR, segment registers, FPSCR/VSCR, exception-save/fault registers, pending exception and interrupt latches, reservation state, decrementer, timebase, and exception vector. The implementation copies the complete `XenonThreadState`; this change adds coverage rather than claiming new CPU emulation functionality. The test has not yet been compiled or executed.
