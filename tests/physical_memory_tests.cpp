@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -171,6 +172,41 @@ int main() {
     check(std::all_of(cross_page_first_word.begin(), cross_page_first_word.end(),
                       [](std::uint8_t value) { return value == 0U; }),
           "denied cross-page DMA does not partially modify first page");
+    // A later failure on the third page must not publish any prefix of a
+    // multi-page DMA range or invalidate CPU reservations in touched granules.
+    PhysicalMemory three_page_dma_ram(PhysicalMemory::page_size * 3U);
+    const auto three_page_start = PhysicalMemory::page_size - 4U;
+    const std::vector<std::uint32_t> three_page_words(
+        PhysicalMemory::page_size / 4U + 2U, 0xC0DEC0DEU);
+    const auto first_page_token =
+        three_page_dma_ram.reservation_generation(three_page_start);
+    const auto middle_page_token =
+        three_page_dma_ram.reservation_generation(PhysicalMemory::page_size + 32U);
+    const auto final_page_token =
+        three_page_dma_ram.reservation_generation(PhysicalMemory::page_size * 2U);
+    const auto three_page_generation = three_page_dma_ram.write_generation();
+    check(three_page_dma_ram.set_page_permissions(
+              PhysicalMemory::page_size * 2U, PhysicalMemory::page_size,
+              static_cast<std::uint8_t>(Access::Read)) == MemoryResult::Ok,
+          "make final page read-only for three-page DMA atomicity test");
+    check(three_page_dma_ram.write_u32_be(three_page_start, three_page_words) ==
+              MemoryResult::PermissionDenied &&
+          three_page_dma_ram.write_generation() == three_page_generation,
+          "third-page DMA permission failure rejects the entire range");
+    const auto three_page_bytes =
+        static_cast<const PhysicalMemory&>(three_page_dma_ram).raw_bytes();
+    check(std::all_of(three_page_bytes.begin() + three_page_start,
+                      three_page_bytes.end(),
+                      [](std::uint8_t value) { return value == 0U; }),
+          "third-page DMA failure leaves every earlier and final byte unchanged");
+    check(three_page_dma_ram.reservation_generation(three_page_start) ==
+              first_page_token &&
+          three_page_dma_ram.reservation_generation(PhysicalMemory::page_size + 32U) ==
+              middle_page_token &&
+          three_page_dma_ram.reservation_generation(PhysicalMemory::page_size * 2U) ==
+              final_page_token,
+          "rejected three-page DMA leaves all CPU reservation tokens unchanged");
+
     // Full physical-memory snapshot round trip: bytes and page permissions.
     const auto before_snapshot = ram.capture_snapshot();
     PhysicalMemory::Snapshot reusable_snapshot;
