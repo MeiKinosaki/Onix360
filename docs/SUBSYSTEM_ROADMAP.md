@@ -363,3 +363,5 @@ Cada alvo só será marcado como disponível após toolchain, build, testes e ar
   Não representa fence de hardware, interrupção entregue nem execução GPU
   assíncrona.
 - Teste adicionado; compilação e execução ainda não confirmadas.
+
+**Restauração transacional do framebuffer (23/12/2026):** `XenosFramebuffer::restore_snapshot()` agora copia pixels, front buffer e depth buffer para vetores temporários e só publica o conjunto por `swap` depois que todas as alocações terminam. Uma falha de alocação durante a preparação retorna `false` sem misturar buffers antigos e novos. A regressão verifica rejeição de snapshot estruturalmente inválido preservando dimensões e pixels e restauração válida. **Limite:** o teste não injeta falha real do alocador; esta melhoria torna transacional apenas a restauração interna do framebuffer. O restore global CPU/RAM/kernel/GPU ainda pode falhar entre commits de subsistemas e continua não atômico. Teste escrito; build e execução não confirmados.
