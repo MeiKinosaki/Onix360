@@ -20,13 +20,14 @@ The implementation should provide the following:
 2. **Implemented:** `STWCX.`/`STDCX.` preserve alignment and exact effective-address checks, then compare physical granule identity and generation. A missing/failed physical token query fails the conditional store closed.
 3. **Foundational path implemented:** successful `PhysicalMemory` writes advance every touched physical 32-byte granule, including the existing Xenos PM4 and writeback paths that call those write APIs.
 4. **Implemented at RAM layer:** failed or zero-length writes do not advance tokens; snapshot restore/publication invalidates old tokens.
-5. **Implemented test coverage (authored, not executed):** XenonCore integration tests inspect physical reservation tokens before and after native PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD submissions. A further end-to-end CPU test executes LWARX through the Xenon 0xA0000000 physical alias, performs a write through the underlying physical RAM address, and checks that STWCX. fails without overwriting the newer data. This exercises the XenonCore reservation callback and alias-to-physical identity path.
+5. **Implemented test coverage (authored, not executed):** XenonCore integration tests inspect physical reservation tokens before and after native PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD. A contiguous PM4_MEM_WRITE crossing a 32-byte boundary checks that both touched tokens advance exactly once. An end-to-end CPU/GPU test executes LWARX, submits PM4_MEM_WRITE to the reserved physical word, then verifies STWCX. fails without overwriting the GPU's newer value. A separate alias-to-physical CPU reservation regression is also present.
 6. **Remaining:** explicit end-to-end tests are still needed for Xenos scratch-register writebacks and hashed-page-table translations. Review multi-page write atomicity separately.
 
 ## Tests required
 
 - CPU store to the same physical granule invalidates; a different granule does not.
-- Xenos PM4 memory write and event/scratch writeback to the reserved physical granule invalidate.
+- Xenos PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD writebacks invalidate the touched physical reservation granule.
+- A contiguous PM4_MEM_WRITE crossing a 32-byte boundary advances both touched granule tokens.
 - The same DMA writes through an alias or a translated mapping invalidate the same physical reservation.
 - A failed or out-of-range DMA write leaves both RAM and reservation generation unchanged.
 - A DMA write in a different physical granule preserves the reservation.
@@ -35,7 +36,7 @@ The implementation should provide the following:
 
 ## Acceptance boundary
 
-CPU reservation capture/validation and XenonCore translation wiring are now present in code, and focused interpreter regressions have been authored. End-to-end DMA/device coherence is **implemented in the underlying RAM generation path but not yet proven by integration tests**. No build or test execution is currently verified, and no compatibility or formal acceptance credit is awarded until CI/build/tests pass.
+CPU reservation capture/validation, XenonCore translation wiring, and the native Xenos PM4 writeback path are present in code. Integration regressions now cover PM4_MEM_WRITE, PM4_EVENT_WRITE_SHD, cross-granule DMA, and a LWARX → GPU write → STWCX sequence. These tests are authored but remain uncompiled/unexecuted; scratch-register writeback and hashed-page-table end-to-end cases remain. No build or test execution is currently verified, and no compatibility or formal acceptance credit is awarded until CI/build/tests pass.
 
 
 ## Foundational physical-memory tracking added
