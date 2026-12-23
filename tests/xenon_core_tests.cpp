@@ -628,6 +628,30 @@ int main() {
     check(translated_gpu_core.gpu.framebuffer().front_buffer().size() == 16U &&
           translated_gpu_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
           "translated primary command buffer reaches Xenos packet execution");
+
+    // A primary command buffer may cross a virtual-page boundary whose
+    // adjacent guest pages are backed by non-contiguous physical RAM.
+    machine::XenonCore split_page_gpu_core;
+    check(split_page_gpu_core.map_guest_page(0x9000U, 0x0000U,
+              static_cast<std::uint8_t>(memory::Access::Read)) ==
+              memory::MemoryResult::Ok &&
+          split_page_gpu_core.map_guest_page(0xA000U, 0x2000U,
+              static_cast<std::uint8_t>(memory::Access::Read)) ==
+              memory::MemoryResult::Ok,
+          "map adjacent virtual GPU command pages to non-contiguous physical backing");
+    check(data_ram.write(0x0FFCU,
+              std::span<const std::uint8_t>(gpu_bytes.data(), 4U)) ==
+              memory::MemoryResult::Ok &&
+          data_ram.write(0x2000U,
+              std::span<const std::uint8_t>(gpu_bytes.data() + 4U, 12U)) ==
+              memory::MemoryResult::Ok &&
+          split_page_gpu_core.execute_gpu_command_buffer(
+              data_ram, 0x9FFCU, gpu_words.size()),
+          "primary GPU command submission reads DWORDs across non-contiguous MMU pages");
+    check(split_page_gpu_core.gpu.framebuffer().front_buffer().size() == 16U &&
+          split_page_gpu_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
+          "cross-page translated command buffer reaches Xenos packet execution");
+
     machine::XenonCore denied_gpu_core;
     check(denied_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Write)) ==
