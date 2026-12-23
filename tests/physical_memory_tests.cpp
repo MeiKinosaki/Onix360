@@ -1,5 +1,7 @@
 #include "onix360/memory/physical_memory.hpp"
 
+#include <algorithm>
+
 #include <array>
 #include <cstdlib>
 #include <iostream>
