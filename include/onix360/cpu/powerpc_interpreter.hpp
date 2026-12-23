@@ -30,6 +30,7 @@ struct MemoryAccess {
     bool (*read)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
     bool (*write)(void*, std::uint64_t, std::span<const std::uint8_t>) noexcept{};
     bool (*fetch)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
+    bool (*reservation_generation)(void*, std::uint64_t, std::uint64_t&, std::uint64_t&) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -265,6 +266,19 @@ struct AddressSpaceMemoryBus {
                     !segment_allows_instruction_fetch(*b.thread_state, a))
                     return false;
                 return b.read_guest(a, out, memory::Access::Execute);
+            },
+            +[](void* c, std::uint64_t a, std::uint64_t& physical,
+                std::uint64_t& generation) noexcept {
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                if (!b.physical_memory) return false;
+                const auto translated = b.translate(a, 1U, memory::Access::Read);
+                if (translated.result != memory::MemoryResult::Ok) return false;
+                const auto token = b.physical_memory->reservation_generation(
+                    translated.physical_address);
+                if (!token) return false;
+                physical = translated.physical_address;
+                generation = *token;
+                return true;
             }};
     }
 };
