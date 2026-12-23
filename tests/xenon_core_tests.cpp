@@ -1162,6 +1162,67 @@ int main() {
               "Xenos scratch-register writeback advances its physical reservation token");
     }
 
+    // End-to-end CPU/GPU reservation coherence for the CP scratch writeback
+    // path: this is distinct from merely checking the RAM generation counter.
+    {
+        memory::PhysicalMemory scratch_reservation_ram(0x4000U);
+        machine::XenonCore scratch_reservation_core;
+        const auto lwarx =
+            (31U << 26U) | (7U << 21U) | (3U << 16U) |
+            (5U << 11U) | (20U << 1U);
+        const auto stwcx =
+            (31U << 26U) | (7U << 21U) | (3U << 16U) |
+            (5U << 11U) | (150U << 1U) | 1U;
+        const std::array<std::uint32_t, 2> reservation_program{lwarx, stwcx};
+        const std::array<std::uint32_t, 6> scratch_words{
+            0x000001DCU, 0x00000001U, // enable SCRATCH0 writeback
+            0x000001DDU, 0x00001200U, // physical destination
+            0x00000578U, 0x76543210U  // SCRATCH0 payload
+        };
+        const auto write_words = [&scratch_reservation_ram](
+            std::uint32_t address, std::span<const std::uint32_t> words) {
+            std::vector<std::uint8_t> bytes(words.size() * 4U);
+            for (std::size_t i = 0U; i < words.size(); ++i) {
+                bytes[i * 4U] = static_cast<std::uint8_t>(words[i] >> 24U);
+                bytes[i * 4U + 1U] = static_cast<std::uint8_t>(words[i] >> 16U);
+                bytes[i * 4U + 2U] = static_cast<std::uint8_t>(words[i] >> 8U);
+                bytes[i * 4U + 3U] = static_cast<std::uint8_t>(words[i]);
+            }
+            return scratch_reservation_ram.write(address, bytes) ==
+                   memory::MemoryResult::Ok;
+        };
+        const std::array<std::uint8_t, 4> initial_word{
+            0x10U, 0x20U, 0x30U, 0x40U};
+        check(write_words(0x200U, reservation_program) &&
+              scratch_reservation_ram.write(0x1200U, initial_word) ==
+                  memory::MemoryResult::Ok &&
+              write_words(0x340U, scratch_words),
+              "prepare CPU program, reserved word and Xenos scratch command");
+        scratch_reservation_core.state.reset(0x200U);
+        scratch_reservation_core.state.gpr[3] = 0x1200U;
+        scratch_reservation_core.state.gpr[5] = 0U;
+        check(scratch_reservation_core.step(scratch_reservation_ram) ==
+                  machine::RunResult::Executed &&
+              scratch_reservation_core.state.gpr[7] == 0x10203040U &&
+              scratch_reservation_core.state.reservation_valid,
+              "LWARX reserves the physical word before Xenos scratch writeback");
+        check(scratch_reservation_core.execute_gpu_command_buffer(
+                  scratch_reservation_ram, 0x340U, scratch_words.size()),
+              "Xenos SCRATCH0 writes the CPU-reserved physical word");
+        scratch_reservation_core.state.gpr[7] = 0xAABBCCDDU;
+        check(scratch_reservation_core.step(scratch_reservation_ram) ==
+                  machine::RunResult::Executed &&
+              scratch_reservation_core.state.condition_field(0U) == 0U &&
+              !scratch_reservation_core.state.reservation_valid,
+              "STWCX fails and clears reservation after CP scratch writeback");
+        std::array<std::uint8_t, 4> scratch_result{};
+        check(scratch_reservation_ram.read(0x1200U, scratch_result) ==
+                  memory::MemoryResult::Ok &&
+              scratch_result ==
+                  std::array<std::uint8_t, 4>{0x76U, 0x54U, 0x32U, 0x10U},
+              "failed STWCX preserves the value written by CP scratch writeback");
+    }
+
     // End-to-end reservation coherence: PowerPC LWARX observes RAM,
     // Xenos PM4_MEM_WRITE changes the same physical word, and STWCX must fail.
     {
