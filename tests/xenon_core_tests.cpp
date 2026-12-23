@@ -287,6 +287,35 @@ int main() {
               std::array<std::uint8_t, 4>{0xDEU, 0xADU, 0xBEU, 0xEFU},
           "failed translated STWCX preserves the Xenos DMA value");
 
+    // Positive control: an external write to the next 32-byte physical
+    // granule must not invalidate the reservation made through the same HTAB.
+    hashed_reservation_core.state.reset(hashed_code_ea);
+    hashed_reservation_core.state.segment_registers[0] =
+        hashed_reservation_vsid;
+    hashed_reservation_core.state.gpr[3] = 0x1000U;
+    hashed_reservation_core.state.gpr[4] = 0x234U;
+    check(hashed_reservation_core.step(hashed_reservation_ram) ==
+              machine::RunResult::Executed &&
+          hashed_reservation_core.state.reservation_physical_valid &&
+          hashed_reservation_core.state.reservation_physical_address ==
+              0x9234U,
+          "HTAB LWARX re-establishes the translated physical reservation");
+    const std::array<std::uint8_t, 4> unrelated_granule_write{
+        0xCAU, 0xFEU, 0xBAU, 0xBEU};
+    check(hashed_reservation_ram.write(0x9254U, unrelated_granule_write) ==
+              memory::MemoryResult::Ok,
+          "external write changes only the adjacent physical reservation granule");
+    hashed_reservation_core.state.gpr[6] = 0xA1B2C3D4U;
+    check(hashed_reservation_core.step(hashed_reservation_ram) ==
+              machine::RunResult::Executed &&
+          hashed_reservation_core.state.condition_field(0) == 2U &&
+          !hashed_reservation_core.state.reservation_valid &&
+          hashed_reservation_ram.read(0x9234U, hashed_dma_readback) ==
+              memory::MemoryResult::Ok &&
+          hashed_dma_readback ==
+              std::array<std::uint8_t, 4>{0xA1U, 0xB2U, 0xC3U, 0xD4U},
+          "STWCX succeeds when only a different physical granule changed");
+
     // The real XenonCore step loop must use the segment/HTAB bus, not only
     // the standalone translation helper.
     memory::PhysicalMemory hashed_ram(1U << 20U);
