@@ -173,3 +173,13 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - **Cobertura:** uma leitura LWZ com VSID válido, HTAB configurada e PTE ausente deve retornar `MemoryFault`, entrar no vetor de data-storage `0x300`, salvar o PC da instrução em SRR0 e registrar o endereço efetivo original em DAR.
 - **Limite:** teste sintético da integração entre walker HTAB, callback de memória e wrapper de exceções; não prova conformidade integral do MMU PowerPC nem execução de jogos.
 - **Validação:** teste adicionado e relido no repositório; compilação e execução ainda não confirmadas.
+
+
+## Transferências HTAB entre frames físicos não contíguos (23/12/2026)
+
+- **Commits:** implementação `3f339507bf520feebb0857be7d78becaf02ed4bf`; regressões `4212c7126cfa75a1829f1f5f66ff406c8a10bb38`.
+- **Implementação:** callbacks de leitura, escrita e fetch passam a dividir acessos HTAB nos limites de páginas virtuais e traduzir cada fragmento separadamente. O caminho de tradução simples, que devolve um único endereço físico, continua exigindo contiguidade.
+- **Proteção contra stores parciais por falta de mapeamento/permissão:** a faixa inteira é pré-validada antes da cópia; só depois os fragmentos físicos são transferidos. Isso não promete atomicidade contra mutações concorrentes da HTAB ou falhas externas durante a segunda passagem.
+- **Testes adicionados:** leitura e escrita atravessando duas páginas virtuais adjacentes que apontam para frames físicos não contíguos; store com segunda PTE ausente deve falhar sem alterar o primeiro frame.
+- **Validação:** código e testes gravados e commits retornados pelo GitHub. Build, execução dos testes e CI ainda não confirmados. Nenhum critério formal aceito por esta etapa.
+- **Limite:** fixture sintética do walker HTAB; não demonstra precisão integral da MMU Xenon nem compatibilidade com jogos.
