@@ -2087,6 +2087,37 @@ int main() {
           "ordinary store executes while reservation is active");
     check(!s.reservation_valid, "overlapping ordinary store invalidates reservation");
 
+    // Reservation invalidation is based on the architectural 32-byte
+    // granule, not exact byte overlap.
+    s.reset(0x3050);
+    s.gpr[3] = 0; s.gpr[5] = 0;
+    check(execute(s, indexed(7, 3, 5, 20), indexed_ram) == StepResult::Executed,
+          "LWARX establishes reservation before granule-boundary checks");
+    s.gpr[8] = 0xCAFEBABEU;
+    check(execute(s, d_form(36, 8, 3, 16), indexed_ram) == StepResult::Executed &&
+          !s.reservation_valid,
+          "ordinary store elsewhere in the same 32-byte granule invalidates reservation");
+
+    s.reset(0x3060);
+    s.gpr[3] = 0; s.gpr[5] = 0;
+    check(execute(s, indexed(7, 3, 5, 20), indexed_ram) == StepResult::Executed,
+          "LWARX establishes reservation before unrelated-granule store");
+    s.gpr[8] = 0x10203040U;
+    check(execute(s, d_form(36, 8, 3, 32), indexed_ram) == StepResult::Executed &&
+          s.reservation_valid,
+          "ordinary store in a different 32-byte granule preserves reservation");
+
+    s.reset(0x3070);
+    s.gpr[3] = 0; s.gpr[5] = 0;
+    check(execute(s, indexed(7, 3, 5, 20), indexed_ram) == StepResult::Executed,
+          "LWARX establishes reservation before failed write");
+    s.gpr[8] = 0x55667788U;
+    const auto failed_store = execute(s, d_form(36, 8, 3, 0),
+                                      std::span<std::uint8_t>{});
+    check(failed_store == StepResult::MemoryFault && s.reservation_valid,
+          "failed ordinary store does not invalidate reservation");
+
+
     // 64-bit reservation instructions use the same 32-byte reservation granule.
     s.reset(0x3100);
     s.gpr[3] = 8; s.gpr[5] = 0;
