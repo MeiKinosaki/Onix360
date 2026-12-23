@@ -36,12 +36,15 @@ constexpr std::uint32_t x_form(unsigned rt, unsigned ra, unsigned rb, unsigned x
 }
 struct ReservationTokenContext {
     std::uint64_t physical_base{0x2000U};
-    std::uint64_t generation{7U};
+    std::uint64_t page_epoch{3U};
+    std::uint16_t generation{7U};
 };
 bool reservation_token(void* opaque, std::uint64_t effective_address,
-                       std::uint64_t& physical, std::uint64_t& generation) noexcept {
+                       std::uint64_t& physical, std::uint64_t& page_epoch,
+                       std::uint16_t& generation) noexcept {
     const auto& context = *static_cast<ReservationTokenContext*>(opaque);
     physical = context.physical_base + effective_address;
+    page_epoch = context.page_epoch;
     generation = context.generation;
     return true;
 }
@@ -2153,7 +2156,7 @@ int main() {
                       &token_bus) == StepResult::Executed &&
               s.reservation_physical_valid &&
               s.reservation_physical_address == 0x2000U &&
-              s.reservation_generation == 7U,
+              s.reservation_page_epoch == 3U && s.reservation_generation == 7U,
               "LWARX captures translated physical granule and generation token");
         s.gpr[7] = 0x01020304U;
         check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
@@ -2169,6 +2172,7 @@ int main() {
               "STWCX fails after an external physical write changes reservation generation");
 
         token_context.generation = 9U;
+        token_context.page_epoch = 4U;
         token_context.physical_base = 0x3000U;
         s.reset(0x30E4U);
         s.gpr[3] = 0U; s.gpr[5] = 0U;
