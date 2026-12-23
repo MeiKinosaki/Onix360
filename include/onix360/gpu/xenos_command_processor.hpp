@@ -1830,9 +1830,31 @@ public:
     // Bound one submitted primary command stream to 4 MiB of DWORD data.
     static constexpr std::size_t maximum_command_stream_dwords = 1U << 20U;
 
-    // Executes a complete bounded stream; unsupported packets fail closed.
+    // Executes a complete bounded stream. When a guest-memory reader is
+    // installed, route the submission through the memory-aware interpreter so
+    // indirect buffers, WAIT_REG_MEM and DMA packets use the same bus view.
+    // Without a reader, retain the lightweight host-owned synthetic path.
     [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream) noexcept {
         if (stream.size() > maximum_command_stream_dwords) return false;
+        if (physical_read_ != nullptr || physical_read_range_ != nullptr) {
+            const auto read_dword = [this](std::uint64_t address,
+                                           std::uint32_t& value) noexcept {
+                if (address > (std::numeric_limits<std::uint32_t>::max)() ||
+                    (address & 3U) != 0U)
+                    return false;
+                const auto guest_address = static_cast<std::uint32_t>(address);
+                if (physical_read_range_ != nullptr) {
+                    std::array<std::uint32_t, 1> word{};
+                    if (!physical_read_range_(physical_read_range_context_,
+                                              guest_address, word))
+                        return false;
+                    value = word[0];
+                    return true;
+                }
+                return physical_read_(physical_read_context_, guest_address, value);
+            };
+            return execute_stream(stream, read_dword);
+        }
         std::size_t cursor = 0;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
