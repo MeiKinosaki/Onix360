@@ -262,3 +262,6 @@ GPU snapshot publication: staged Xenos state is swapped into the live command pr
 
 
 Physical RAM restore publication: staged RAM bytes, page permissions, and write-generation metadata are now exchanged through a noexcept vector swap while retaining the `PhysicalMemory` object address. XenonCore no longer performs a second live RAM copy after validation. A focused regression test was added; compile/run status is unverified. Concurrent-reader atomic visibility and allocation-failure injection remain unverified.
+
+
+Global restore rejection coverage: added a malformed staged HTAB snapshot case that also changes a staged RAM byte, then checks that live RAM, CPU register state, and active address-space translation remain unchanged. This is a written regression, not yet compiled/executed. HTAB path remains generic experimental PowerPC OEA, not the Xbox 360-specific translation mechanism.
