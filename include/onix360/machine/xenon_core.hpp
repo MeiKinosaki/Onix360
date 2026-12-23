@@ -826,6 +826,13 @@ struct XenonCore {
         return LaunchResult::Started;
     }
 
+    // Execution ownership contract: step() is the serialized machine-thread
+    // entry point. WAIT_REG_MEM polling and CP ring-buffer processing happen
+    // inline on this call path; GPU callbacks therefore share the same RAM
+    // owner and do not imply a concurrent GPU worker. Frontends must not call
+    // step(), execute_gpu_command_buffer(), or RAM mutation APIs concurrently
+    // for the same XenonCore/PhysicalMemory pair until an explicit scheduler
+    // and memory synchronization layer is introduced.
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
         ++performance_counters.step_calls;
         if (execution_paused) return RunResult::Paused;
