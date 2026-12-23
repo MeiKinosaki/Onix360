@@ -1326,12 +1326,15 @@ int main() {
           cpu_context.exception_pending &&
           cpu_context.external_interrupt_pending &&
           cpu_context.decrementer_interrupt_pending &&
-          cpu_context.reservation_valid &&
-          cpu_context.reservation_address == 0xABC0U &&
+          !cpu_context.reservation_valid &&
+          !cpu_context.reservation_physical_valid &&
+          cpu_context.reservation_address == 0U &&
+          cpu_context.reservation_physical_address == 0U &&
+          cpu_context.reservation_generation == 0U &&
           cpu_context.decrementer == 0x80000001U &&
           cpu_context.timebase_ticks == 0x123456789ABCDEF0ULL &&
           cpu_context.exception_vector == 0x700U,
-          "snapshot round-trip preserves FPU, VMX, MMU, exception and timer state");
+          "snapshot round-trip preserves FPU, VMX, MMU, exception and timer state while invalidating stale reservations");
 
     auto corrupt_machine_snapshot = machine_snapshot;
     corrupt_machine_snapshot.address_space.pages[0].permissions = 0x80U;
