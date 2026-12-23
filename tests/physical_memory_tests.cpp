@@ -237,5 +237,43 @@ int main() {
               "snapshot publication swaps page permissions with physical bytes");
     }
 
+
+    {
+        PhysicalMemory reservation_ram(128U);
+        const std::array<std::uint8_t, 1> patch{0x5AU};
+        const auto initial_g0 = reservation_ram.reservation_generation(0U);
+        const auto initial_g1 = reservation_ram.reservation_generation(32U);
+        check(initial_g0 == 0U && initial_g1 == 0U,
+              "physical reservation granules start with generation zero");
+        check(reservation_ram.write(4U, patch) == MemoryResult::Ok &&
+              reservation_ram.reservation_generation(0U) == 1U &&
+              reservation_ram.reservation_generation(31U) == 1U &&
+              reservation_ram.reservation_generation(32U) == 0U,
+              "byte write advances only the touched physical 32-byte granule");
+        check(reservation_ram.write_u32_be(36U, 0x11223344U) == MemoryResult::Ok &&
+              reservation_ram.reservation_generation(32U) == 1U &&
+              reservation_ram.reservation_generation(0U) == 1U,
+              "big-endian DMA DWORD write advances its physical granule");
+        const auto before_failed = reservation_ram.reservation_generation(32U);
+        check(reservation_ram.write_u32_be(126U, 0xAABBCCDDU) ==
+                  MemoryResult::OutOfRange &&
+              reservation_ram.reservation_generation(32U) == before_failed,
+              "failed out-of-range DMA leaves reservation generation unchanged");
+        const std::array<std::uint32_t, 2> crossing_words{
+            0x01020304U, 0x05060708U};
+        check(reservation_ram.write_u32_be(28U, crossing_words) ==
+                  MemoryResult::Ok &&
+              reservation_ram.reservation_generation(0U) == 2U &&
+              reservation_ram.reservation_generation(32U) == 2U,
+              "cross-granule DMA advances every touched physical granule");
+        const auto reservation_snapshot = reservation_ram.capture_snapshot();
+        const auto before_restore_g0 = reservation_ram.reservation_generation(0U);
+        const auto before_restore_g2 = reservation_ram.reservation_generation(64U);
+        check(reservation_ram.restore_snapshot(reservation_snapshot) &&
+              reservation_ram.reservation_generation(0U) == before_restore_g0.value() + 1U &&
+              reservation_ram.reservation_generation(64U) == before_restore_g2.value() + 1U,
+              "snapshot restore invalidates reservation tokens across physical RAM");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
