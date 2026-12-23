@@ -254,3 +254,4 @@ Toda alteração de status deve registrar: ID do critério, evidência, commit, 
 - **Restrições deliberadas:** proteção executável e modificadores não modelados são rejeitados; regiões que cruzam alocações ou BATs não são alteradas.
 - **Testes adicionados:** proteção read-only, PAGE_NOACCESS, restauração read-write, falha de faixa parcial sem mutação, serviço de kernel e rejeição de proteção executável.
 - **Estado:** código gravado; CI da revisão integrada ainda em execução. Não aceitar critério até build/testes passarem e a assinatura/semântica ser confirmada com vetores independentes.
+- **Save state — framebuffer:** restauração prepara pixels/front/depth em buffers temporários e publica por `swap`; teste escrito para rejeição de snapshot inválido e preservação do estado ativo. Sem falha de alocador injetada; sem build/teste executado. Não implica atomicidade do restore global.
