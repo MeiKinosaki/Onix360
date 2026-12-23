@@ -504,18 +504,19 @@ struct XenonCore {
                 return false;
         }
 
-        if (!ram.restore_snapshot(snapshot.physical_memory))
-            return false;
+        // Every component below has already been validated in staging
+        // objects. Publish physical bytes/permissions by vector swap so the
+        // RAM object address remains stable for host callbacks and no second
+        // allocation or validation failure can occur during commit.
+        ram.swap_snapshot_state(validated_ram);
         if (snapshot.kernel)
             kernel_runtime->swap_snapshot_state(validated_kernel);
         // The staged GPU snapshot was fully restored and validated above.
         // Exchange only guest-visible state; preserve live host callback wiring.
         gpu.swap_snapshot_state(validated_gpu);
         address_space = std::move(validated_address_space);
-        // The HTAB configuration was already validated against the staged RAM
-        // snapshot above. Publish that validated walker with its noexcept move
-        // assignment; do not introduce a new failure point after RAM, kernel,
-        // and GPU state have begun to be committed.
+        // The HTAB configuration was validated against staged RAM. Its move
+        // assignment is noexcept, as is AddressSpace's move assignment.
         hashed_page_table = std::move(validated_hashed_table);
         state = snapshot.cpu;
         // GPU snapshot publication deliberately suppresses host callbacks.
