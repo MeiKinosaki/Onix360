@@ -274,3 +274,6 @@ Reservation-coherence regression coverage: added interpreter tests proving that 
 
 
 Reservation-coherence architecture note: `docs/reservation-coherency-design.md` records why external Xenos writes cannot safely invalidate the current effective-address reservation directly, and specifies physical 32-byte granule generations plus required CPU/DMA/alias/snapshot regressions. This is a design record only; external DMA/device reservation invalidation remains unimplemented and unvalidated.
+
+
+Physical reservation-granule tracking: `PhysicalMemory` now owns 64-bit generations per 32-byte physical granule. Successful `write`, scalar/range `write_u32_be`, and `write_backing` operations advance touched granules; failed/empty writes do not. Snapshot restore/publication invalidates all live granule tokens. Regression tests cover same/different granules, cross-granule DMA range, rejected out-of-range write, restore, and snapshot publication. The CPU interpreter has not yet been wired to capture and validate these physical tokens, so external DMA invalidation of LWARX/LDARX reservations is still incomplete. Code and tests are committed; compile/test execution is not verified.
