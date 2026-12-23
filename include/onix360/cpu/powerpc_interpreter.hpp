@@ -167,31 +167,104 @@ struct AddressSpaceMemoryBus {
             effective_address, length, access, *physical_memory);
     }
 
+    // A guest access may span virtual pages whose PTEs point at unrelated
+    // physical frames. Preflight every page before copying any bytes so a
+    // missing/protected later page cannot leave a partially completed store.
+    [[nodiscard]] bool validate_htab_range(
+        std::uint64_t effective_address, std::size_t length,
+        memory::Access access) const noexcept {
+        if (length == 0) return true;
+        if (length - 1U > std::numeric_limits<std::uint64_t>::max() -
+                              effective_address)
+            return false;
+        std::size_t completed = 0;
+        while (completed < length) {
+            const auto current = effective_address + completed;
+            const auto page_remaining = memory::PhysicalMemory::page_size -
+                static_cast<std::size_t>(current & 0xFFFU);
+            const auto chunk = (std::min)(length - completed, page_remaining);
+            if (translate(current, chunk, access).result != memory::MemoryResult::Ok)
+                return false;
+            completed += chunk;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool read_guest(
+        std::uint64_t effective_address, std::span<std::uint8_t> output,
+        memory::Access access = memory::Access::Read) noexcept {
+        if (!physical_memory) return false;
+        if (output.empty()) return true;
+        if (!hashed_page_table || !hashed_page_table->configured()) {
+            const auto translated = translate(effective_address, output.size(), access);
+            return translated.result == memory::MemoryResult::Ok &&
+                physical_memory->read(translated.physical_address, output, access) ==
+                    memory::MemoryResult::Ok;
+        }
+        if (!validate_htab_range(effective_address, output.size(), access))
+            return false;
+        std::size_t completed = 0;
+        while (completed < output.size()) {
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(output.size() - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate(current, chunk, access);
+            if (translated.result != memory::MemoryResult::Ok ||
+                physical_memory->read(translated.physical_address,
+                    output.subspan(completed, chunk), access) != memory::MemoryResult::Ok)
+                return false;
+            completed += chunk;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool write_guest(
+        std::uint64_t effective_address,
+        std::span<const std::uint8_t> input) noexcept {
+        if (!physical_memory) return false;
+        if (input.empty()) return true;
+        if (!hashed_page_table || !hashed_page_table->configured()) {
+            const auto translated = translate(effective_address, input.size(),
+                                               memory::Access::Write);
+            return translated.result == memory::MemoryResult::Ok &&
+                physical_memory->write(translated.physical_address, input) ==
+                    memory::MemoryResult::Ok;
+        }
+        if (!validate_htab_range(effective_address, input.size(),
+                                 memory::Access::Write))
+            return false;
+        std::size_t completed = 0;
+        while (completed < input.size()) {
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(input.size() - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate(current, chunk, memory::Access::Write);
+            if (translated.result != memory::MemoryResult::Ok ||
+                physical_memory->write(translated.physical_address,
+                    input.subspan(completed, chunk)) != memory::MemoryResult::Ok)
+                return false;
+            completed += chunk;
+        }
+        return true;
+    }
+
     [[nodiscard]] MemoryAccess callbacks() noexcept {
         return {this,
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
-                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
-                const auto p = b.translate(a, out.size(), memory::Access::Read);
-                return p.result == memory::MemoryResult::Ok &&
-                    b.physical_memory->read(p.physical_address, out) ==
-                        memory::MemoryResult::Ok;
+                return static_cast<AddressSpaceMemoryBus*>(c)->read_guest(
+                    a, out, memory::Access::Read);
             },
             +[](void* c, std::uint64_t a, std::span<const std::uint8_t> in) noexcept {
-                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
-                const auto p = b.translate(a, in.size(), memory::Access::Write);
-                return p.result == memory::MemoryResult::Ok &&
-                    b.physical_memory->write(p.physical_address, in) ==
-                        memory::MemoryResult::Ok;
+                return static_cast<AddressSpaceMemoryBus*>(c)->write_guest(a, in);
             },
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 if (!b.thread_state ||
                     !segment_allows_instruction_fetch(*b.thread_state, a))
                     return false;
-                const auto p = b.translate(a, out.size(), memory::Access::Execute);
-                return p.result == memory::MemoryResult::Ok &&
-                    b.physical_memory->read(p.physical_address, out,
-                        memory::Access::Execute) == memory::MemoryResult::Ok;
+                return b.read_guest(a, out, memory::Access::Execute);
             }};
     }
 };
