@@ -1255,5 +1255,23 @@ int main() {
           snapshot_core.state.gpr[7] == 0x55U,
           "invalid unified checkpoint is rejected without changing live CPU state");
 
+    auto corrupt_htab_machine_snapshot = machine_snapshot;
+    corrupt_htab_machine_snapshot.physical_memory.bytes[0x5234U] = 0xEEU;
+    corrupt_htab_machine_snapshot.hashed_page_table.configured = true;
+    corrupt_htab_machine_snapshot.hashed_page_table.physical_base = 0x1000U;
+    corrupt_htab_machine_snapshot.hashed_page_table.group_count = 3U;
+    snapshot_core.state.gpr[7] = 0x66U;
+    std::array<std::uint8_t, 4> ram_before_rejected_htab{};
+    check(snapshot_ram.read(0x5234U, ram_before_rejected_htab) ==
+              memory::MemoryResult::Ok,
+          "capture live RAM before rejecting malformed HTAB snapshot");
+    check(!snapshot_core.restore_snapshot(corrupt_htab_machine_snapshot, snapshot_ram) &&
+          snapshot_core.state.gpr[7] == 0x66U &&
+          snapshot_ram.read(0x5234U, restored_bytes) == memory::MemoryResult::Ok &&
+          restored_bytes == ram_before_rejected_htab &&
+          snapshot_core.address_space.translate(0x80000U, memory::Access::Read,
+              snapshot_ram).result == memory::MemoryResult::Ok,
+          "invalid staged HTAB rejects full restore without publishing staged RAM, CPU or MMU");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
