@@ -43,6 +43,40 @@ int main() {
                (vb << 11U) | ((xo & 0x7FFU) | (record ? 1U : 0U));
     };
     using namespace onix360::cpu;
+
+    // Exhaustively cover the PTE PP permission helper for both segment keys.
+    // Execute follows the read permission in this adapter; segment N is
+    // checked separately by AddressSpaceMemoryBus::translate().
+    {
+        using onix360::memory::Access;
+        constexpr std::array<Access, 3> accesses{
+            Access::Read, Access::Write, Access::Execute};
+        constexpr std::array<const char*, 3> access_names{
+            "read", "write", "execute"};
+        for (unsigned key_value = 0; key_value < 2U; ++key_value) {
+            const bool key = key_value != 0U;
+            for (std::uint8_t pp = 0; pp < 4U; ++pp) {
+                for (std::size_t access_index = 0;
+                     access_index < accesses.size(); ++access_index) {
+                    const auto access = accesses[access_index];
+                    const bool expected = access == Access::Write
+                        ? (key ? pp == 2U : pp != 3U)
+                        : (key ? pp != 0U : true);
+                    check(AddressSpaceMemoryBus::pte_allows_access(
+                              pp, key, access) == expected,
+                          key ? (pp == 0U
+                              ? "Kp PP=00 denies all access"
+                              : access_names[access_index])
+                              : (pp == 3U && access == Access::Write
+                                  ? "Ks PP=11 denies writes"
+                                  : access_names[access_index]));
+                }
+            }
+        }
+        check(!AddressSpaceMemoryBus::pte_allows_access(
+                  4U, false, Access::Read),
+              "reserved PP value is rejected");
+    }
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
 
