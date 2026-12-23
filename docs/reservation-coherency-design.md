@@ -21,8 +21,8 @@ The implementation should provide the following:
 3. **Foundational path implemented:** successful `PhysicalMemory` writes advance every touched physical 32-byte granule, including the existing Xenos PM4 and writeback paths that call those write APIs.
 4. **Implemented at RAM layer:** failed or zero-length writes do not advance tokens; snapshot restore/publication invalidates old tokens.
 5. **Implemented test coverage (authored, not executed):** XenonCore integration tests inspect physical reservation tokens before and after native PM4_MEM_WRITE and PM4_EVENT_WRITE_SHD. A contiguous PM4_MEM_WRITE crossing a 32-byte boundary checks that both touched tokens advance exactly once. End-to-end CPU/GPU tests exercise LWARX → PM4_MEM_WRITE → STWCX through both direct physical addressing and a non-contiguous hashed-page-table mapping; a separate test confirms that an unrelated adjacent 32-byte granule write does not spuriously invalidate the reservation. A separate alias-to-physical CPU reservation regression is also present.
-6. **Implemented test coverage (authored, not executed):** a XenonCore integration test programs the CP scratch mask/base registers, writes SCRATCH0, verifies the big-endian guest-RAM DWORD, and checks that the destination physical reservation token advances exactly once.
-7. **Remaining:** review multi-page write atomicity separately and add a CPU LWARX → scratch-register writeback → STWCX end-to-end regression.
+6. **Implemented:** enabled CP scratch-register writes (SCRATCH_REG0–7) now mirror the selected DWORD to SCRATCH_ADDR plus the register slot offset through XenonCore's tracked physical-writeback callback. The register indices and mask/base behavior are cross-checked against Xenia's Xenos register table and command-processor implementation. An integration test checks the SCRATCH0 big-endian RAM write and one-step reservation-token advance; CI validation is pending.
+7. **Remaining:** add a CPU LWARX → scratch-register writeback → STWCX end-to-end regression and review multi-page write atomicity separately.
 
 ## Tests required
 
@@ -38,7 +38,7 @@ The implementation should provide the following:
 
 ## Acceptance boundary
 
-CPU reservation capture/validation, XenonCore translation wiring, and the native Xenos PM4 writeback path are present in code. Integration regressions now cover PM4_MEM_WRITE, PM4_EVENT_WRITE_SHD, cross-granule DMA, direct-alias reservations, and hashed-page-table LWARX → GPU write → STWCX behavior including an unrelated-granule positive control. These tests are authored but remain uncompiled/unexecuted; scratch-register token invalidation is now covered by an authored integration test; its CPU store-conditional end-to-end variant and multi-page write atomicity review remain. No build or test execution is currently verified, and no compatibility or formal acceptance credit is awarded until CI/build/tests pass.
+CPU reservation capture/validation, XenonCore translation wiring, and native Xenos PM4 writeback paths are present in code. Integration regressions cover PM4_MEM_WRITE, PM4_EVENT_WRITE_SHD, cross-granule DMA, direct-alias reservations, and hashed-page-table LWARX → GPU write → STWCX behavior including an unrelated-granule positive control. Enabled scratch-register memory writeback is now implemented through the tracked physical callback, with an integration test authored. CI is pending for that implementation; older Linux CI runs exposed failures in XenonCore memory integration, Xenos command processing, and PowerPC interpreter tests, so no complete validation or compatibility credit is awarded. The CPU store-conditional scratch-writeback variant and multi-page write atomicity review remain.
 
 
 ## Foundational physical-memory tracking added
