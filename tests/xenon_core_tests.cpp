@@ -875,6 +875,80 @@ int main() {
           integrated_core.gpu.event_write_completion_count() == 1U,
           "failed EVENT_WRITE_SHD does not advance completion sequence");
 
+    // End-to-end reservation coherence: PowerPC LWARX observes RAM,
+    // Xenos PM4_MEM_WRITE changes the same physical word, and STWCX must fail.
+    {
+        memory::PhysicalMemory reservation_gpu_ram(0x4000U);
+        machine::XenonCore reservation_gpu_core;
+        const auto lwarx =
+            (31U << 26U) | (7U << 21U) | (3U << 16U) |
+            (5U << 11U) | (20U << 1U);
+        const auto stwcx =
+            (31U << 26U) | (7U << 21U) | (3U << 16U) |
+            (5U << 11U) | (150U << 1U) | 1U;
+        const std::array<std::uint32_t, 2> reservation_program{
+            lwarx, stwcx};
+        std::array<std::uint8_t, 8> reservation_program_bytes{};
+        for (std::size_t i = 0U; i < reservation_program.size(); ++i) {
+            reservation_program_bytes[i * 4U] =
+                static_cast<std::uint8_t>(reservation_program[i] >> 24U);
+            reservation_program_bytes[i * 4U + 1U] =
+                static_cast<std::uint8_t>(reservation_program[i] >> 16U);
+            reservation_program_bytes[i * 4U + 2U] =
+                static_cast<std::uint8_t>(reservation_program[i] >> 8U);
+            reservation_program_bytes[i * 4U + 3U] =
+                static_cast<std::uint8_t>(reservation_program[i]);
+        }
+        const std::array<std::uint8_t, 4> initial_reserved_word{
+            0x11U, 0x22U, 0x33U, 0x44U};
+        check(reservation_gpu_ram.write(0x200U, reservation_program_bytes) ==
+                  memory::MemoryResult::Ok &&
+              reservation_gpu_ram.write(0x1200U, initial_reserved_word) ==
+                  memory::MemoryResult::Ok,
+              "prepare PowerPC reservation program and target RAM word");
+        reservation_gpu_core.state.reset(0x200U);
+        reservation_gpu_core.state.gpr[3] = 0x1200U;
+        reservation_gpu_core.state.gpr[5] = 0U;
+        check(reservation_gpu_core.step(reservation_gpu_ram) ==
+                  machine::RunResult::Executed &&
+              reservation_gpu_core.state.gpr[7] == 0x11223344U &&
+              reservation_gpu_core.state.reservation_valid,
+              "XenonCore LWARX establishes a reservation on physical RAM");
+
+        const std::array<std::uint32_t, 4> reservation_gpu_dma_words{
+            (3U << 30U) | (1U << 16U) |
+                (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
+            0x1200U, 0x89ABCDEFU, 0x80000000U};
+        std::array<std::uint8_t, 16> reservation_gpu_dma_bytes{};
+        for (std::size_t i = 0U; i < reservation_gpu_dma_words.size(); ++i) {
+            reservation_gpu_dma_bytes[i * 4U] =
+                static_cast<std::uint8_t>(reservation_gpu_dma_words[i] >> 24U);
+            reservation_gpu_dma_bytes[i * 4U + 1U] =
+                static_cast<std::uint8_t>(reservation_gpu_dma_words[i] >> 16U);
+            reservation_gpu_dma_bytes[i * 4U + 2U] =
+                static_cast<std::uint8_t>(reservation_gpu_dma_words[i] >> 8U);
+            reservation_gpu_dma_bytes[i * 4U + 3U] =
+                static_cast<std::uint8_t>(reservation_gpu_dma_words[i]);
+        }
+        check(reservation_gpu_ram.write(0x300U, reservation_gpu_dma_bytes) ==
+                  memory::MemoryResult::Ok &&
+              reservation_gpu_core.execute_gpu_command_buffer(
+                  reservation_gpu_ram, 0x300U, reservation_gpu_dma_words.size()),
+              "Xenos PM4_MEM_WRITE updates the reserved PowerPC physical word");
+        reservation_gpu_core.state.gpr[7] = 0x55667788U;
+        check(reservation_gpu_core.step(reservation_gpu_ram) ==
+                  machine::RunResult::Executed &&
+              reservation_gpu_core.state.condition_field(0U) == 0U &&
+              !reservation_gpu_core.state.reservation_valid,
+              "STWCX fails and clears reservation after an intervening Xenos DMA write");
+        std::array<std::uint8_t, 4> gpu_written_reserved_word{};
+        check(reservation_gpu_ram.read(0x1200U, gpu_written_reserved_word,
+                  memory::Access::Read) == memory::MemoryResult::Ok &&
+              gpu_written_reserved_word ==
+                  std::array<std::uint8_t, 4>{0x89U, 0xABU, 0xCDU, 0xEFU},
+              "failed STWCX preserves the newer value written by the Xenos GPU");
+    }
+
     // The explicit Xenos interrupt bridge latches a Xenon external request.
     // It is independent from EVENT_WRITE_SHD until native event routing is
     // specified, and delivery remains governed by MSR[EE] at CPU boundaries.
