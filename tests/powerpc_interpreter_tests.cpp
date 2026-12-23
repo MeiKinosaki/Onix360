@@ -2576,6 +2576,49 @@ int main() {
         check(crossing.result == onix360::memory::MemoryResult::Ok &&
               crossing.physical_address == 0xAFFCU,
               "hashed MMU translates an access spanning adjacent pages");
+
+        // Virtual adjacency does not imply physical-frame adjacency. Bus
+        // callbacks must gather/scatter each page independently.
+        constexpr std::uint64_t discontiguous_ea = 0x4FFCU;
+        check(htab.insert(vsid, 0x4000U, 0xC000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab.insert(vsid, 0x5000U, 0xE000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps adjacent virtual pages to discontiguous physical frames");
+        const std::array<std::uint8_t, 4> first_frame{0x10U,0x11U,0x12U,0x13U};
+        const std::array<std::uint8_t, 4> second_frame{0x20U,0x21U,0x22U,0x23U};
+        (void)ram.write_backing(0xCFFCU, first_frame);
+        (void)ram.write_backing(0xE000U, second_frame);
+        std::array<std::uint8_t, 8> gathered{};
+        check(callbacks.read(callbacks.context, discontiguous_ea, gathered) &&
+              gathered == std::array<std::uint8_t,8>{
+                  0x10U,0x11U,0x12U,0x13U,0x20U,0x21U,0x22U,0x23U},
+              "HTAB read gathers bytes across noncontiguous physical frames");
+        const std::array<std::uint8_t, 8> scattered{
+            0xA0U,0xA1U,0xA2U,0xA3U,0xB0U,0xB1U,0xB2U,0xB3U};
+        check(callbacks.write(callbacks.context, discontiguous_ea, scattered),
+              "HTAB write scatters bytes across noncontiguous physical frames");
+        std::array<std::uint8_t, 4> first_after{}, second_after{};
+        (void)ram.read(0xCFFCU, first_after);
+        (void)ram.read(0xE000U, second_after);
+        check(first_after == std::array<std::uint8_t,4>{0xA0U,0xA1U,0xA2U,0xA3U} &&
+              second_after == std::array<std::uint8_t,4>{0xB0U,0xB1U,0xB2U,0xB3U},
+              "HTAB cross-frame store writes each physical fragment");
+
+        // A missing second PTE must be discovered during preflight, before
+        // the first physical fragment is changed.
+        check(htab.insert(vsid, 0x6000U, 0x12000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps first page of a deliberately incomplete cross-page range");
+        const std::array<std::uint8_t, 4> protected_sentinel{
+            0x5AU,0x5AU,0x5AU,0x5AU};
+        (void)ram.write_backing(0x12FFCU, protected_sentinel);
+        check(!callbacks.write(callbacks.context, 0x6FFCU, scattered),
+              "HTAB cross-page store rejects an unmapped second page");
+        std::array<std::uint8_t, 4> sentinel_after{};
+        (void)ram.read(0x12FFCU, sentinel_after);
+        check(sentinel_after == protected_sentinel,
+              "failed HTAB cross-page store leaves first frame unchanged");
         s.segment_registers[0] =
             segment_key_problem_mask | vsid;
         s.msr = (1ULL << 14U); // Problem state selects Kp.
