@@ -661,7 +661,7 @@ struct XenonCore {
 
     [[nodiscard]] static bool interpreter_reservation_generation(
         void* opaque, std::uint64_t guest_address, std::uint64_t& physical,
-        std::uint64_t& generation) noexcept {
+        std::uint64_t& page_epoch, std::uint16_t& generation) noexcept {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
@@ -683,7 +683,8 @@ struct XenonCore {
         }
         const auto token = ram.reservation_generation(physical);
         if (!token) return false;
-        generation = *token;
+        page_epoch = token->page_epoch;
+        generation = token->granule_generation;
         return true;
     }
 
