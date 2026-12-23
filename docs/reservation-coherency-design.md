@@ -36,3 +36,14 @@ The implementation should provide the following:
 ## Acceptance boundary
 
 This document is an implementation design record, not executable functionality. Until the physical-granule generation path and the tests above are implemented, integrated, built, and run, external DMA/device reservation coherence remains **not implemented / not validated**. No compatibility or formal acceptance credit is awarded by this design note.
+
+
+## Foundational physical-memory tracking added
+
+- `PhysicalMemory` now allocates one generation token per physical 32-byte granule.
+- Successful byte writes, big-endian DWORD/range writes, and privileged backing writes advance every touched granule.
+- Failed and zero-length writes leave the per-granule tokens unchanged.
+- Snapshot restore and snapshot-state publication advance all live granule tokens, preventing a pre-restore token from silently validating against replaced RAM contents.
+- The public `reservation_generation(physical_address)` query returns no token for an out-of-range address.
+
+This is now implemented at the physical-memory layer. The CPU interpreter does **not yet capture/compare these physical tokens** during LWARX/LDARX and STWCX./STDCX.; consequently the machine-wide CPU/DMA reservation-coherence feature remains incomplete. Per-granule storage cost is one 64-bit counter per 32 bytes of RAM (approximately 3.125% of RAM capacity before allocator overhead). Tests were added but remain uncompiled/unexecuted until CI evidence exists.
