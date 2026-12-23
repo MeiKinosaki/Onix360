@@ -39,10 +39,10 @@ CPU reservation capture/validation and XenonCore translation wiring are now pres
 
 ## Foundational physical-memory tracking added
 
-- `PhysicalMemory` now allocates one generation token per physical 32-byte granule.
+- `PhysicalMemory` now allocates a compact generation token per physical 32-byte granule (16-bit local counter paired with a 64-bit 4-KiB page epoch).
 - Successful byte writes, big-endian DWORD/range writes, and privileged backing writes advance every touched granule.
 - Failed and zero-length writes leave the per-granule tokens unchanged.
 - Snapshot restore and snapshot-state publication advance all live granule tokens, preventing a pre-restore token from silently validating against replaced RAM contents.
 - The public `reservation_generation(physical_address)` query returns no token for an out-of-range address.
 
-This is implemented at the physical-memory layer and connected to CPU LWARX/LDARX and STWCX./STDCX. through the bus callback. XenonCore resolves direct aliases and configured MMU translations before querying tokens. Tests now cover token capture, external-generation change, and physical-granule identity change in the interpreter; they are authored but remain uncompiled/unexecuted. Per-granule storage cost is one 64-bit counter per 32 bytes of RAM (approximately 3.125% of RAM capacity before allocator overhead).
+This is implemented at the physical-memory layer and connected to CPU LWARX/LDARX and STWCX./STDCX. through the bus callback. XenonCore resolves direct aliases and configured MMU translations before querying tokens. Tests now cover token capture, external-generation change, and physical-granule identity change in the interpreter; they are authored but remain uncompiled/unexecuted. Metadata was compacted to a 16-bit counter per 32-byte granule plus one 64-bit epoch per 4-KiB page. This costs approximately 6.45% of RAM capacity before allocator overhead (rather than 25% for the original 64-bit-per-granule design). A local-counter wrap advances the page epoch and resets that page's local counters, so stale tokens cannot silently become valid again.
