@@ -256,3 +256,6 @@ Toda alteração de status deve registrar: ID do critério, evidência, commit, 
 - **Estado:** código gravado; CI da revisão integrada ainda em execução. Não aceitar critério até build/testes passarem e a assinatura/semântica ser confirmada com vetores independentes.
 - **Save state — framebuffer:** restauração prepara pixels/front/depth em buffers temporários e publica por `swap`; teste escrito para rejeição de snapshot inválido e preservação do estado ativo. Sem falha de alocador injetada; sem build/teste executado. Não implica atomicidade do restore global.
 - **Restore global — KernelRuntime:** validação e cópia do estado de scheduler/sincronização/APCs ocorrem uma vez numa instância temporária; o commit no runtime ativo usa `swap_snapshot_state()` e preserva registries/callbacks/bindings host. Teste integrado de APC global já escrito; sem compilação ou execução confirmada. GPU ainda repete restore e pode alocar, portanto a transação global permanece incompleta.
+
+
+GPU snapshot publication: staged Xenos state is swapped into the live command processor without allocation, host interrupt callback/context remain attached, and pending IRQ delivery is deferred until XenonCore has installed the restored CPU state. A regression test is written; compile/run status remains unverified.
