@@ -201,3 +201,11 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Contrato exercitado conforme o código atual: sem chave, PP=00/01/10 permitem escrita e PP=11 nega escrita; com chave, PP=00 nega tudo, PP=01 e PP=11 permitem leitura/execução mas negam escrita, PP=10 permite os três acessos. Execute usa a mesma regra PP de Read; o bit N do segmento é uma verificação separada no tradutor.
 - Limite da cobertura: o novo bloco testa diretamente a tabela de permissões PTE. Não substitui testes integrados da seleção real de Ks/Kp via MSR[PR], nem prova a entrega arquitetural de exceções para todos os acessos.
 - Estado: teste adicionado; compilação, execução local/cloud e CI ainda não confirmadas. Nenhum gate da MMU é promovido a aprovado.
+
+
+## Regressão integrada da seleção Ks/Kp pelo MSR[PR] (23/12/2026)
+
+- **Commit de teste:** `2819d3cb6b92eae586809c37e50ba8f34beff012`.
+- **Cobertura:** percorre MSR[PR]=0/1, as chaves Ks/Kp no registrador de segmento e PP=00/01/10/11, exercitando callbacks reais de leitura, escrita e fetch através de `AddressSpaceMemoryBus` e HTAB.
+- **Oráculo:** a chave efetiva é Ks em supervisor (PR=0) e Kp em problem state (PR=1); a outra chave do SR é selecionada no fixture como controle negativo. As permissões esperadas seguem a tabela já documentada na regressão isolada.
+- **Estado:** teste adicionado e commit registrado; ainda não compilado nem executado. Não declarar a seleção arquitetural validada até execução e revisão dos resultados.
