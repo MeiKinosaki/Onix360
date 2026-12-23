@@ -30,7 +30,7 @@ struct MemoryAccess {
     bool (*read)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
     bool (*write)(void*, std::uint64_t, std::span<const std::uint8_t>) noexcept{};
     bool (*fetch)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
-    bool (*reservation_generation)(void*, std::uint64_t, std::uint64_t&, std::uint64_t&) noexcept{};
+    bool (*reservation_generation)(void*, std::uint64_t, std::uint64_t&, std::uint64_t&, std::uint16_t&) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -1950,15 +1950,17 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             state.reservation_address = address;
             state.reservation_physical_valid = false;
             state.reservation_physical_address = 0U;
+            state.reservation_page_epoch = 0U;
             state.reservation_generation = 0U;
             if (bus && bus->reservation_generation) {
-                std::uint64_t physical = 0U;
-                std::uint64_t generation = 0U;
+                std::uint64_t physical = 0U, page_epoch = 0U;
+                std::uint16_t generation = 0U;
                 state.reservation_physical_valid =
                     bus->reservation_generation(bus->context, address,
-                                                physical, generation);
+                                                physical, page_epoch, generation);
                 if (state.reservation_physical_valid) {
                     state.reservation_physical_address = physical;
+                    state.reservation_page_epoch = page_epoch;
                     state.reservation_generation = generation;
                 }
             }
@@ -1977,13 +1979,14 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             bool success = state.reservation_valid &&
                 state.reservation_address == address;
             if (success && bus && bus->reservation_generation) {
-                std::uint64_t physical = 0U;
-                std::uint64_t generation = 0U;
+                std::uint64_t physical = 0U, page_epoch = 0U;
+                std::uint16_t generation = 0U;
                 success = state.reservation_physical_valid &&
                     bus->reservation_generation(bus->context, address,
-                                                 physical, generation) &&
+                                                 physical, page_epoch, generation) &&
                     (physical & ~std::uint64_t{31}) ==
                         (state.reservation_physical_address & ~std::uint64_t{31}) &&
+                    page_epoch == state.reservation_page_epoch &&
                     generation == state.reservation_generation;
             }
             state.reservation_valid = false;
