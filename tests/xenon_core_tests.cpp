@@ -621,7 +621,7 @@ int main() {
               static_cast<std::uint8_t>(memory::Access::Read)) ==
               memory::MemoryResult::Ok,
           "map aligned virtual GPU command page to physical backing");
-    check(data_ram.write(0x800U, gpu_bytes) == memory::MemoryResult::Ok &&
+    check(data_ram.write(0x0000U, gpu_bytes) == memory::MemoryResult::Ok &&
           translated_gpu_core.execute_gpu_command_buffer(
               data_ram, 0x9800U, gpu_words.size()),
           "primary GPU command submission reads through guest MMU translation");
