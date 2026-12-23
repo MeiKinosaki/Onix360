@@ -1248,6 +1248,66 @@ int main() {
           idle_core.state.pc == 0x1004,
           "resumes signaled guest thread on the next execution batch");
 
+    // The unified machine checkpoint must preserve the complete architectural
+    // CPU context, not only the integer registers and program counter.
+    memory::PhysicalMemory cpu_context_ram(0x4000U);
+    machine::XenonCore cpu_context_core;
+    auto& cpu_context = cpu_context_core.state;
+    cpu_context.reset(0x12345678U);
+    cpu_context.gpr[31] = 0xFEDCBA9876543210ULL;
+    cpu_context.fpr[17] = 0x400921FB54442D18ULL;
+    cpu_context.vr[93].lane = {0x01234567U, 0x89ABCDEFU,
+                               0x13579BDFU, 0x2468ACE0U};
+    cpu_context.lr = 0x1111222233334444ULL;
+    cpu_context.ctr = 0x5555666677778888ULL;
+    cpu_context.xer = 0x80000000ULL;
+    cpu_context.cr = 0xA5C369F0U;
+    cpu_context.msr = 0x8000U;
+    cpu_context.segment_registers[7] = 0x61234567U;
+    cpu_context.fpscr = 0xA5A500F8U;
+    cpu_context.vscr = 0x00010001U;
+    cpu_context.srr0 = 0x2222333344445555ULL;
+    cpu_context.srr1 = 0x8000U;
+    cpu_context.dar = 0xDEADBEEFU;
+    cpu_context.exception_pending = true;
+    cpu_context.external_interrupt_pending = true;
+    cpu_context.decrementer_interrupt_pending = true;
+    cpu_context.reservation_valid = true;
+    cpu_context.reservation_address = 0xABC0U;
+    cpu_context.decrementer = 0x80000001U;
+    cpu_context.timebase_ticks = 0x123456789ABCDEF0ULL;
+    cpu_context.exception_vector = 0x700U;
+    const auto full_cpu_context_snapshot =
+        cpu_context_core.capture_snapshot(cpu_context_ram);
+    cpu_context.reset(0x2000U);
+    check(cpu_context_core.restore_snapshot(full_cpu_context_snapshot,
+                                             cpu_context_ram),
+          "restore complete CPU architectural context snapshot");
+    check(cpu_context.pc == 0x12345678U &&
+          cpu_context.gpr[31] == 0xFEDCBA9876543210ULL &&
+          cpu_context.fpr[17] == 0x400921FB54442D18ULL &&
+          cpu_context.vr[93].lane ==
+              std::array<std::uint32_t,4>{0x01234567U, 0x89ABCDEFU,
+                                          0x13579BDFU, 0x2468ACE0U} &&
+          cpu_context.lr == 0x1111222233334444ULL &&
+          cpu_context.ctr == 0x5555666677778888ULL &&
+          cpu_context.xer == 0x80000000ULL &&
+          cpu_context.cr == 0xA5C369F0U && cpu_context.msr == 0x8000U &&
+          cpu_context.segment_registers[7] == 0x61234567U &&
+          cpu_context.fpscr == 0xA5A500F8U &&
+          cpu_context.vscr == 0x00010001U &&
+          cpu_context.srr0 == 0x2222333344445555ULL &&
+          cpu_context.srr1 == 0x8000U && cpu_context.dar == 0xDEADBEEFU &&
+          cpu_context.exception_pending &&
+          cpu_context.external_interrupt_pending &&
+          cpu_context.decrementer_interrupt_pending &&
+          cpu_context.reservation_valid &&
+          cpu_context.reservation_address == 0xABC0U &&
+          cpu_context.decrementer == 0x80000001U &&
+          cpu_context.timebase_ticks == 0x123456789ABCDEF0ULL &&
+          cpu_context.exception_vector == 0x700U,
+          "snapshot round-trip preserves FPU, VMX, MMU, exception and timer state");
+
     auto corrupt_machine_snapshot = machine_snapshot;
     corrupt_machine_snapshot.address_space.pages[0].permissions = 0x80U;
     snapshot_core.state.gpr[7] = 0x55U;
