@@ -268,7 +268,7 @@ struct AddressSpaceMemoryBus {
                 return b.read_guest(a, out, memory::Access::Execute);
             },
             +[](void* c, std::uint64_t a, std::uint64_t& physical,
-                std::uint64_t& generation) noexcept {
+                std::uint64_t& page_epoch, std::uint16_t& generation) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 if (!b.physical_memory) return false;
                 const auto translated = b.translate(a, 1U, memory::Access::Read);
@@ -277,7 +277,8 @@ struct AddressSpaceMemoryBus {
                     translated.physical_address);
                 if (!token) return false;
                 physical = translated.physical_address;
-                generation = *token;
+                page_epoch = token->page_epoch;
+                generation = token->granule_generation;
                 return true;
             }};
     }
