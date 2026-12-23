@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstdlib>
 #include <iostream>
+#include <span>
 
 namespace {
 void kernel_test_service(onix360::cpu::XenonThreadState& state) noexcept {
@@ -1180,15 +1181,17 @@ int main() {
             0x00000578U, 0x76543210U  // SCRATCH0 payload
         };
         const auto write_words = [&scratch_reservation_ram](
-            std::uint32_t address, std::span<const std::uint32_t> words) {
-            std::vector<std::uint8_t> bytes(words.size() * 4U);
+            std::uint32_t address, const auto& words) {
+            std::array<std::uint8_t, 24> bytes{};
             for (std::size_t i = 0U; i < words.size(); ++i) {
                 bytes[i * 4U] = static_cast<std::uint8_t>(words[i] >> 24U);
                 bytes[i * 4U + 1U] = static_cast<std::uint8_t>(words[i] >> 16U);
                 bytes[i * 4U + 2U] = static_cast<std::uint8_t>(words[i] >> 8U);
                 bytes[i * 4U + 3U] = static_cast<std::uint8_t>(words[i]);
             }
-            return scratch_reservation_ram.write(address, bytes) ==
+            return scratch_reservation_ram.write(
+                address, std::span<const std::uint8_t>(bytes.data(),
+                                                       words.size() * 4U)) ==
                    memory::MemoryResult::Ok;
         };
         const std::array<std::uint8_t, 4> initial_word{
