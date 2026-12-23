@@ -659,6 +659,34 @@ struct XenonCore {
         return callbacks.write(callbacks.context, guest_address, input);
     }
 
+    [[nodiscard]] static bool interpreter_reservation_generation(
+        void* opaque, std::uint64_t guest_address, std::uint64_t& physical,
+        std::uint64_t& generation) noexcept {
+        auto& context = *static_cast<InterpreterBusContext*>(opaque);
+        auto& core = *context.core;
+        auto& ram = *context.ram;
+        if (xenos_mmio_access(core, guest_address, std::span<std::uint8_t>{}))
+            return false;
+        const auto alias_address = resolve_untranslated_guest_address(guest_address);
+        if (alias_address != guest_address) {
+            physical = alias_address;
+        } else if (!core.mmu_enabled && !core.hashed_mmu_enabled) {
+            physical = guest_address;
+        } else {
+            ++core.performance_counters.mmu_translation_requests;
+            cpu::AddressSpaceMemoryBus translated_bus{&core.address_space, &ram,
+                &core.state, core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
+            const auto translated = translated_bus.translate(
+                guest_address, 1U, memory::Access::Read);
+            if (translated.result != memory::MemoryResult::Ok) return false;
+            physical = translated.physical_address;
+        }
+        const auto token = ram.reservation_generation(physical);
+        if (!token) return false;
+        generation = *token;
+        return true;
+    }
+
     [[nodiscard]] static bool interpreter_fetch(
         void* opaque, std::uint64_t guest_address,
         std::span<std::uint8_t> output) noexcept {
@@ -811,7 +839,8 @@ struct XenonCore {
         InterpreterBusContext bus_context{this, &ram};
         const cpu::MemoryAccess bus{&bus_context, &XenonCore::interpreter_read,
                                     &XenonCore::interpreter_write,
-                                    &XenonCore::interpreter_fetch};
+                                    &XenonCore::interpreter_fetch,
+                                    &XenonCore::interpreter_reservation_generation};
         std::uint32_t instruction = 0;
         const auto fetched = cpu::fetch_virtual_instruction(state.pc, bus, instruction);
         if (fetched != cpu::StepResult::Executed) {
