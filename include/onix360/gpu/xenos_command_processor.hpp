@@ -980,6 +980,26 @@ public:
             interrupt_request_(interrupt_request_context_);
         return true;
     }
+    // Publish prevalidated guest-visible GPU state without allocation.
+    // Host interrupt callback wiring remains attached to the live processor.
+    void swap_snapshot_state(XenosCommandProcessor& other) noexcept {
+        using std::swap;
+        registers_.swap(other.registers_);
+        swap(wait_pending_, other.wait_pending_);
+        framebuffer_.swap_snapshot_state(other.framebuffer_);
+        swap(last_draw_, other.last_draw_);
+        swap(vertex_layout_, other.vertex_layout_);
+        swap(vertex_layout_valid_, other.vertex_layout_valid_);
+        swap(draw_count_, other.draw_count_);
+        swap(event_write_completion_count_, other.event_write_completion_count_);
+        swap(blend_state_supported_, other.blend_state_supported_);
+        swap(alu_constant_written_, other.alu_constant_written_);
+        swap(bool_constant_written_, other.bool_constant_written_);
+        swap(interrupt_enabled_, other.interrupt_enabled_);
+        swap(interrupt_pending_, other.interrupt_pending_);
+        if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
+            interrupt_request_(interrupt_request_context_);
+    }
     [[nodiscard]] const DrawSubmission& last_draw() const noexcept {
         return last_draw_;
     }
