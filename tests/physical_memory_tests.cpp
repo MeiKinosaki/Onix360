@@ -232,7 +232,8 @@ int main() {
         check(active.write_generation() == generation_before_publication + 1U,
               "snapshot publication advances the live RAM generation monotonically");
         check(reservation_before_publication.has_value() &&
-              active.reservation_generation(0U) == reservation_before_publication.value() + 1U,
+              active.reservation_generation(0U) == reservation_before_publication->page_epoch + 1U ==
+                  active.reservation_generation(0U)->page_epoch,
               "snapshot publication invalidates pre-publication reservation tokens");
         check(active.page_permissions(0U).has_value() &&
               *active.page_permissions(0U) ==
@@ -247,16 +248,16 @@ int main() {
         const std::array<std::uint8_t, 1> patch{0x5AU};
         const auto initial_g0 = reservation_ram.reservation_generation(0U);
         const auto initial_g1 = reservation_ram.reservation_generation(32U);
-        check(initial_g0 == 0U && initial_g1 == 0U,
+        check(initial_g0->granule_generation == 0U && initial_g1->granule_generation == 0U,
               "physical reservation granules start with generation zero");
         check(reservation_ram.write(4U, patch) == MemoryResult::Ok &&
-              reservation_ram.reservation_generation(0U) == 1U &&
-              reservation_ram.reservation_generation(31U) == 1U &&
-              reservation_ram.reservation_generation(32U) == 0U,
+              reservation_ram.reservation_generation(0U)->granule_generation == 1U &&
+              reservation_ram.reservation_generation(31U)->granule_generation == 1U &&
+              reservation_ram.reservation_generation(32U)->granule_generation == 0U,
               "byte write advances only the touched physical 32-byte granule");
         check(reservation_ram.write_u32_be(36U, 0x11223344U) == MemoryResult::Ok &&
-              reservation_ram.reservation_generation(32U) == 1U &&
-              reservation_ram.reservation_generation(0U) == 1U,
+              reservation_ram.reservation_generation(32U)->granule_generation == 1U &&
+              reservation_ram.reservation_generation(0U)->granule_generation == 1U,
               "big-endian DMA DWORD write advances its physical granule");
         const auto before_failed = reservation_ram.reservation_generation(32U);
         check(reservation_ram.write_u32_be(126U, 0xAABBCCDDU) ==
@@ -267,15 +268,15 @@ int main() {
             0x01020304U, 0x05060708U};
         check(reservation_ram.write_u32_be(28U, crossing_words) ==
                   MemoryResult::Ok &&
-              reservation_ram.reservation_generation(0U) == 2U &&
-              reservation_ram.reservation_generation(32U) == 2U,
+              reservation_ram.reservation_generation(0U)->granule_generation == 2U &&
+              reservation_ram.reservation_generation(32U)->granule_generation == 2U,
               "cross-granule DMA advances every touched physical granule");
         const auto reservation_snapshot = reservation_ram.capture_snapshot();
         const auto before_restore_g0 = reservation_ram.reservation_generation(0U);
         const auto before_restore_g2 = reservation_ram.reservation_generation(64U);
         check(reservation_ram.restore_snapshot(reservation_snapshot) &&
-              reservation_ram.reservation_generation(0U) == before_restore_g0.value() + 1U &&
-              reservation_ram.reservation_generation(64U) == before_restore_g2.value() + 1U,
+              reservation_ram.reservation_generation(0U)->page_epoch == before_restore_g0->page_epoch + 1U &&
+              reservation_ram.reservation_generation(64U)->page_epoch == before_restore_g2->page_epoch + 1U,
               "snapshot restore invalidates reservation tokens across physical RAM");
     }
 
