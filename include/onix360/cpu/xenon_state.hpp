@@ -28,7 +28,8 @@ struct XenonThreadState {
  std::uint64_t reservation_address{0};
  bool reservation_physical_valid{false};
  std::uint64_t reservation_physical_address{0};
- std::uint64_t reservation_generation{0};
+ std::uint64_t reservation_page_epoch{0};
+ std::uint16_t reservation_generation{0};
  // PowerPC DEC register; decremented by explicit emulated timebase ticks.
  std::uint32_t decrementer{0xFFFFFFFFU};
  // Monotonic emulated PowerPC time-base counter; frequency is configured by the machine.
