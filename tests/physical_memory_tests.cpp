@@ -331,6 +331,60 @@ int main() {
     }
 
     {
+        // A range crossing into a protected page must fail before changing
+        // any byte, write counter, or reservation token in the first page.
+        PhysicalMemory atomic_range_ram(PhysicalMemory::page_size * 2U);
+        const std::array<std::uint8_t, 4> original{
+            0x11U, 0x22U, 0x33U, 0x44U};
+        const std::array<std::uint8_t, 4> replacement{
+            0xAAU, 0xBBU, 0xCCU, 0xDDU};
+        check(atomic_range_ram.write(PhysicalMemory::page_size - 2U,
+                  original) == MemoryResult::Ok,
+              "initialize bytes spanning two physical pages");
+        check(atomic_range_ram.set_page_permissions(
+                  PhysicalMemory::page_size, PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(Access::Read) |
+                  static_cast<std::uint8_t>(Access::Execute)) ==
+                  MemoryResult::Ok,
+              "make second physical page read-only");
+        const auto before_write_generation = atomic_range_ram.write_generation();
+        const auto before_first_token =
+            atomic_range_ram.reservation_generation(PhysicalMemory::page_size - 2U);
+        const auto before_second_token =
+            atomic_range_ram.reservation_generation(PhysicalMemory::page_size);
+        check(atomic_range_ram.write(PhysicalMemory::page_size - 2U,
+                  replacement) == MemoryResult::PermissionDenied,
+              "cross-page byte write rejects protected second page");
+        std::array<std::uint8_t, 4> after_rejected_write{};
+        const auto after_first_token =
+            atomic_range_ram.reservation_generation(PhysicalMemory::page_size - 2U);
+        const auto after_second_token =
+            atomic_range_ram.reservation_generation(PhysicalMemory::page_size);
+        check(atomic_range_ram.read(PhysicalMemory::page_size - 2U,
+                  after_rejected_write) == MemoryResult::Ok &&
+              after_rejected_write == original &&
+              atomic_range_ram.write_generation() == before_write_generation &&
+              after_first_token == before_first_token &&
+              after_second_token == before_second_token,
+              "rejected cross-page byte write leaves data and reservation metadata unchanged");
+
+        check(atomic_range_ram.write_u32_be(
+                  PhysicalMemory::page_size - 2U, 0xA1B2C3D4U) ==
+                  MemoryResult::PermissionDenied,
+              "cross-page big-endian DWORD write rejects protected second page");
+        after_rejected_write.fill(0U);
+        check(atomic_range_ram.read(PhysicalMemory::page_size - 2U,
+                  after_rejected_write) == MemoryResult::Ok &&
+              after_rejected_write == original &&
+              atomic_range_ram.write_generation() == before_write_generation &&
+              atomic_range_ram.reservation_generation(
+                  PhysicalMemory::page_size - 2U) == before_first_token &&
+              atomic_range_ram.reservation_generation(
+                  PhysicalMemory::page_size) == before_second_token,
+              "rejected cross-page DWORD write commits no partial bytes or tokens");
+    }
+
+    {
         PhysicalMemory wrap_ram(PhysicalMemory::page_size);
         const std::array<std::uint8_t, 1> byte{0xA5U};
         const auto stale_token = wrap_ram.reservation_generation(0U);
