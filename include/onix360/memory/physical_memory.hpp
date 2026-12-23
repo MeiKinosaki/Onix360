@@ -66,6 +66,16 @@ public:
         return true;
     }
 
+    // Publish a fully validated memory image without allocation. The
+    // PhysicalMemory object address stays stable, so GPU and guest bus host
+    // callbacks bound to this object remain valid across restore.
+    void swap_snapshot_state(PhysicalMemory& other) noexcept {
+        bytes_.swap(other.bytes_);
+        page_permissions_.swap(other.page_permissions_);
+        using std::swap;
+        swap(write_generation_, other.write_generation_);
+    }
+
     explicit PhysicalMemory(std::size_t size_bytes)
         : bytes_(size_bytes, 0), page_permissions_(
               size_bytes / page_size + (size_bytes % page_size != 0U ? 1U : 0U),
