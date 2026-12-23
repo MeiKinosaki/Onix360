@@ -222,6 +222,7 @@ int main() {
             static_cast<std::uint8_t>(Access::Execute));
         const auto* stable_object_address = &active;
         const auto generation_before_publication = active.write_generation();
+        const auto reservation_before_publication = active.reservation_generation(0U);
         active.swap_snapshot_state(staged);
         const auto now_active = active.raw_bytes();
         check(&active == stable_object_address &&
@@ -230,6 +231,9 @@ int main() {
               "snapshot publication swaps physical bytes without changing RAM object address");
         check(active.write_generation() == generation_before_publication + 1U,
               "snapshot publication advances the live RAM generation monotonically");
+        check(reservation_before_publication.has_value() &&
+              active.reservation_generation(0U) == reservation_before_publication.value() + 1U,
+              "snapshot publication invalidates pre-publication reservation tokens");
         check(active.page_permissions(0U).has_value() &&
               *active.page_permissions(0U) ==
                   (static_cast<std::uint8_t>(Access::Read) |
