@@ -4,7 +4,7 @@
 
 #include <array>
 #include <cstdlib>
-#include <iostream>
+#include <iostream>\n#include <limits>
 
 namespace {
 int failures = 0;
@@ -278,6 +278,24 @@ int main() {
               reservation_ram.reservation_generation(0U)->page_epoch == before_restore_g0->page_epoch + 1U &&
               reservation_ram.reservation_generation(64U)->page_epoch == before_restore_g2->page_epoch + 1U,
               "snapshot restore invalidates reservation tokens across physical RAM");
+    }
+
+    {
+        PhysicalMemory wrap_ram(PhysicalMemory::page_size);
+        const std::array<std::uint8_t, 1> byte{0xA5U};
+        const auto stale_token = wrap_ram.reservation_generation(0U);
+        const auto untouched_granule = wrap_ram.reservation_generation(32U);
+        for (std::uint32_t i = 0U; i <=
+             std::numeric_limits<std::uint16_t>::max(); ++i)
+            check(wrap_ram.write(0U, byte) == MemoryResult::Ok,
+                  "repeated writes succeed while exercising reservation counter wrap");
+        const auto wrapped_token = wrap_ram.reservation_generation(0U);
+        const auto reset_neighbor = wrap_ram.reservation_generation(32U);
+        check(wrapped_token->page_epoch == stale_token->page_epoch + 1U &&
+              wrapped_token->granule_generation == 0U &&
+              reset_neighbor->page_epoch == untouched_granule->page_epoch + 1U &&
+              reset_neighbor->granule_generation == 0U,
+              "16-bit granule counter wrap advances page epoch and resets page tokens");
     }
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
