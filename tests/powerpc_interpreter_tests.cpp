@@ -34,6 +34,17 @@ constexpr std::uint32_t x_form(unsigned rt, unsigned ra, unsigned rb, unsigned x
     return (31U << 26U) | (rt << 21U) | (ra << 16U) |
            (rb << 11U) | (xo << 1U) | (rc ? 1U : 0U);
 }
+struct ReservationTokenContext {
+    std::uint64_t physical_base{0x2000U};
+    std::uint64_t generation{7U};
+};
+bool reservation_token(void* opaque, std::uint64_t effective_address,
+                       std::uint64_t& physical, std::uint64_t& generation) noexcept {
+    const auto& context = *static_cast<ReservationTokenContext*>(opaque);
+    physical = context.physical_base + effective_address;
+    generation = context.generation;
+    return true;
+}
 }
 
 int main() {
@@ -2117,6 +2128,43 @@ int main() {
     check(failed_store == StepResult::MemoryFault && s.reservation_valid,
           "failed ordinary store does not invalidate reservation");
 
+
+    // External writes are detected through the translated physical granule token,
+    // even when the interpreter's local write wrapper did not observe the write.
+    {
+        ReservationTokenContext token_context{};
+        const MemoryAccess token_bus{&token_context, nullptr, nullptr, nullptr,
+                                     &reservation_token};
+        std::array<std::uint8_t, 64> token_ram{};
+        s.reset(0x30E0U);
+        s.gpr[3] = 0U; s.gpr[5] = 0U;
+        check(execute(s, indexed(7, 3, 5, 20), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.reservation_physical_valid &&
+              s.reservation_physical_address == 0x2000U &&
+              s.reservation_generation == 7U,
+              "LWARX captures translated physical granule and generation token");
+        token_context.generation++;
+        s.gpr[7] = 0xAABBCCDDU;
+        check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.condition_field(0) == 0U && token_ram[0] == 0U,
+              "STWCX fails after an external physical write changes reservation generation");
+
+        token_context.generation = 9U;
+        token_context.physical_base = 0x3000U;
+        s.reset(0x30E4U);
+        s.gpr[3] = 0U; s.gpr[5] = 0U;
+        check(execute(s, indexed(7, 3, 5, 20), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed,
+              "LWARX captures a new physical reservation identity");
+        token_context.physical_base = 0x3020U;
+        s.gpr[7] = 0x11223344U;
+        check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.condition_field(0) == 0U && token_ram[0] == 0U,
+              "STWCX rejects a changed physical reservation granule even at the same effective address");
+    }
 
     // 64-bit reservation instructions use the same 32-byte reservation granule.
     s.reset(0x3100);
