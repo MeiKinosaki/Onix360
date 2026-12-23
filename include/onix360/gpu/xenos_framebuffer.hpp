@@ -71,13 +71,26 @@ public:
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (!valid_snapshot(snapshot)) return false;
-        pixels_ = snapshot.pixels;
-        front_buffer_ = snapshot.front_buffer;
-        depth_buffer_ = snapshot.depth_buffer;
-        const auto expected = static_cast<std::uint64_t>(snapshot.width) *
-                              snapshot.height;
-        if (depth_buffer_.empty() && expected != 0U)
-            depth_buffer_.assign(static_cast<std::size_t>(expected), 1.0F);
+        // Allocate and populate every replacement before touching live state.
+        // Vector swaps are noexcept with the standard allocator, so allocation
+        // failure leaves all three active buffers and their metadata intact.
+        std::vector<std::uint32_t> restored_pixels;
+        std::vector<std::uint32_t> restored_front;
+        std::vector<float> restored_depth;
+        try {
+            restored_pixels = snapshot.pixels;
+            restored_front = snapshot.front_buffer;
+            restored_depth = snapshot.depth_buffer;
+            const auto expected = static_cast<std::uint64_t>(snapshot.width) *
+                                  snapshot.height;
+            if (restored_depth.empty() && expected != 0U)
+                restored_depth.assign(static_cast<std::size_t>(expected), 1.0F);
+        } catch (...) {
+            return false;
+        }
+        pixels_.swap(restored_pixels);
+        front_buffer_.swap(restored_front);
+        depth_buffer_.swap(restored_depth);
         width_ = snapshot.width;
         height_ = snapshot.height;
         present_count_ = snapshot.present_count;
