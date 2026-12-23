@@ -2286,15 +2286,13 @@ public:
         if (physical_writeback_range_)
             return physical_writeback_range_(physical_writeback_range_context_,
                                              encoded_address, values);
-        // Compatibility path for standalone users that only supply a DWORD
-        // callback. XenonCore binds the atomic range callback below.
-        auto address = encoded_address;
-        for (const auto value : values) {
-            if (!physical_writeback_(physical_writeback_context_, address, value))
-                return false;
-            address += 4U;
-        }
-        return true;
+        // A scalar callback cannot preflight the whole destination range.
+        // Keep compatibility for a single DWORD, but fail closed for a packet
+        // containing multiple values instead of risking a partial DMA commit.
+        if (values.size() != 1U || physical_writeback_ == nullptr)
+            return false;
+        return physical_writeback_(physical_writeback_context_,
+                                   encoded_address, values.front());
     }
 
     // PM4_EVENT_WRITE_SHD reports shader completion by writing a guest
