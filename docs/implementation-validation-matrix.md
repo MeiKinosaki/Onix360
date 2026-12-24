@@ -462,3 +462,6 @@ Instruction-storage exception integration: `powerpc_exception_delivery_tests` no
 - Outra verificação ativa o bit segmentar no-execute e exige `PermissionDenied` para fetch; ao limpar o bit, o fetch volta a ser permitido usando a mesma tradução em cache.
 - Isso valida que o cache armazena a tradução, não uma decisão de autorização: privilégios, chaves e no-execute são reavaliados a cada acesso.
 - **Limite:** regressões adicionadas ao código-fonte; não compiladas nem executadas nesta etapa.
+
+
+Instruction-storage handler round-trip: `powerpc_exception_delivery_tests` now runs a mapped guest handler through the real fetch/execute boundary. A segment-N fetch fault enters vector `0x400` and saves `SRR0`/`SRR1`; the handler executes privileged `MTSR` to clear N for the faulting segment, then executes `RFI`. The test checks that `RFI` restores the interrupted PC and MSR, preserves the handler's updated segment register (segment registers are not implicitly restored by RFI), clears the pending exception, and allows the original guest instruction to execute. Source-only regression; not compiled or run.
