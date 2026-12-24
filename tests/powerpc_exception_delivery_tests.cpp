@@ -749,6 +749,80 @@ int main() {
               "hashed-translation miss delivers data-storage exception with EA in DAR");
     }
 
+    // LMW/STMW are scalar word transfers, but their register window can
+    // cross a virtual page. Verify that the bus gathers/scatters noncontiguous
+    // physical frames and that a later-page fault is delivered precisely.
+    {
+        onix360::memory::AddressSpace multi_space;
+        check(multi_space.map_page(0xC0000000U, 0xA000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              multi_space.map_page(0xC0001000U, 0xC000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps noncontiguous readable/writable pages for LMW/STMW");
+        onix360::cpu::AddressSpaceMemoryBus multi_bus{
+            &multi_space, &physical, &state};
+        const auto multi_callbacks = multi_bus.callbacks();
+        const std::array<std::uint8_t, 8> multi_seed{
+            0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U, 0x70U, 0x80U};
+        check(physical.write(0xAFFCU,
+                  std::span<const std::uint8_t>(multi_seed).first(4U)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0xC000U,
+                  std::span<const std::uint8_t>(multi_seed).subspan(4U)) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds LMW window across two physical frames");
+
+        state.reset(0x31E0U);
+        state.gpr[6] = 0xC0001000U;
+        const auto lmw_cross_page =
+            d_form(46U, 30U, 6U, 0xFFFCU);
+        check(execute_with_exception_delivery(state, lmw_cross_page,
+                  {}, nullptr, &multi_callbacks) == StepResult::Executed &&
+              state.gpr[30] == 0x10203040U &&
+              state.gpr[31] == 0x50607080U &&
+              state.pc == 0x31E4U,
+              "LMW loads GPR30-GPR31 across noncontiguous virtual pages");
+
+        state.gpr[30] = 0xA1B2C3D4U;
+        state.gpr[31] = 0xE5F60718U;
+        check(execute_with_exception_delivery(state,
+                  d_form(47U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &multi_callbacks) == StepResult::Executed,
+              "STMW stores GPR30-GPR31 across noncontiguous virtual pages");
+        std::array<std::uint8_t, 4> multi_first{}, multi_second{};
+        check(physical.read(0xAFFCU, multi_first) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.read(0xC000U, multi_second) ==
+                  onix360::memory::MemoryResult::Ok &&
+              multi_first == std::array<std::uint8_t,4>{
+                  0xA1U,0xB2U,0xC3U,0xD4U} &&
+              multi_second == std::array<std::uint8_t,4>{
+                  0xE5U,0xF6U,0x07U,0x18U},
+              "STMW scatters both big-endian words to their mapped frames");
+
+        onix360::memory::AddressSpace denied_multi_space;
+        check(denied_multi_space.map_page(0xD0000000U, 0xA000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_multi_space.map_page(0xD0001000U, 0xC000U, 4U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps LMW first page readable and second page inaccessible");
+        onix360::cpu::AddressSpaceMemoryBus denied_multi_bus{
+            &denied_multi_space, &physical, &state};
+        const auto denied_multi_callbacks = denied_multi_bus.callbacks();
+        state.reset(0x3200U);
+        state.gpr[6] = 0xD0001000U;
+        state.gpr[30] = 0xAAAAAAAAU;
+        state.gpr[31] = 0xBBBBBBBBU;
+        check(execute_with_exception_delivery(state,
+                  d_form(46U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &denied_multi_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x300U &&
+              state.srr0 == 0x3200U && state.dar == 0xD0000FFCU &&
+              state.gpr[30] == 0xAAAAAAAAU &&
+              state.gpr[31] == 0xBBBBBBBBU,
+              "cross-page LMW fault preserves the complete destination window");
+    }
+
     // RFI restores the saved instruction address and machine state,
     // then clears the pending exception marker.
     state.reset(0x700U);
