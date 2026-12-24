@@ -283,3 +283,6 @@ Indexed Xenos draw DMA: added a regression that allows the first 32-bit index DW
 
 
 Xenos draw framebuffer transaction: the command processor now copies the active color/depth/front-buffer state into reusable staging storage, rasterizes triangles/lines/points there, and publishes the completed frame by noexcept state swap only after the entire draw succeeds. A framebuffer-level regression verifies staging isolation and publication swap; it does not yet simulate a late GPU fragment fault end-to-end. Scratch framebuffer memory is included in GPU memory accounting. Source and test are committed; compile/build/test execution remains unverified.
+
+
+Late fragment-failure regression: the framebuffer test now injects a fragment callback that succeeds for the first covered pixel and fails on the second. It verifies that the staging target contains a partial write while the live framebuffer remains unchanged, matching the command processor's discard-on-failure publication flow. This is a framebuffer-level failure-injection test, not yet a complete PM4-to-render integration test; source is committed and has not been compiled or executed.
