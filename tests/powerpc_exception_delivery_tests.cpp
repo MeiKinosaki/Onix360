@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 int main() {
     using namespace onix360::cpu;
@@ -1244,7 +1245,7 @@ int main() {
               "HTAB overlap excludes a range starting at table end");
         check(!overlap_table.overlaps_storage(0x10000U, 0U),
               "HTAB overlap treats empty ranges as disjoint");
-        check(overlap_table.overlaps_storage(UINT64_MAX, 1U),
+        check(overlap_table.overlaps_storage(std::numeric_limits<std::uint64_t>::max(), 1U),
               "HTAB overlap conservatively rejects overflowing physical range");
     }
 
