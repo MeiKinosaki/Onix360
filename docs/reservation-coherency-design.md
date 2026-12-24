@@ -82,3 +82,6 @@ The topology regression now covers both directions: a kernel-less checkpoint is 
 
 
 **GPU snapshot allocation atomicity:** `XenosCommandProcessor::restore_snapshot()` now stages the framebuffer, register bank, and retained draw submission before publishing any live state. The commit phase uses swaps and scalar assignments, then reconciles the interrupt callback after the saved GPU state is installed. This closes the prior partial-publication window where framebuffer restoration could succeed before a later register/draw vector copy failed. A malformed indexed-draw regression also verifies that rejected GPU snapshots leave live registers and draw state unchanged. The regression is authored but has not been compiled or executed.
+
+
+**Xenos ring checkpoint continuity:** the ring base/control and RPTR/WPTR registers are part of the saved CP register bank, while the blocked `WAIT_REG_MEM` condition is represented by `wait_pending`. A regression now checkpoints an unmatched ring WAIT, mutates the live ring configuration, restores the checkpoint, then satisfies the guest-memory condition and verifies that the original packet resumes and advances RPTR. This checks state continuity at the command-processor boundary; it does not establish full hardware timing or ring-buffer compatibility. The test is authored but has not been compiled or executed.
