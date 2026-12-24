@@ -1193,6 +1193,35 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_unrelated_write,
               "unrelated physical page write preserves the warmed HTAB translation");
+
+        const auto page_before_crossing_a =
+            htab_physical.mapping_page_generation(0x5FFFU);
+        const auto page_before_crossing_b =
+            htab_physical.mapping_page_generation(0x6000U);
+        const std::array<std::uint8_t, 2> crossing_page_write{0x5AU, 0xA5U};
+        check(htab_physical.write(0x5FFFU, crossing_page_write) ==
+                  onix360::memory::MemoryResult::Ok,
+              "writes a range spanning two physical pages");
+        const auto page_after_crossing_a =
+            htab_physical.mapping_page_generation(0x5FFFU);
+        const auto page_after_crossing_b =
+            htab_physical.mapping_page_generation(0x6000U);
+        check(page_before_crossing_a && page_before_crossing_b &&
+                  page_after_crossing_a && page_after_crossing_b &&
+                  *page_after_crossing_a == *page_before_crossing_a + 1U &&
+                  *page_after_crossing_b == *page_before_crossing_b + 1U,
+              "cross-page physical write advances both touched page generations");
+
+        const auto snapshot_before_restore = htab_physical.capture_snapshot();
+        const auto page_before_restore =
+            htab_physical.mapping_page_generation(0x5000U);
+        check(htab_physical.restore_snapshot(snapshot_before_restore),
+              "restores physical RAM snapshot");
+        const auto page_after_restore =
+            htab_physical.mapping_page_generation(0x5000U);
+        check(page_before_restore && page_after_restore &&
+                  *page_after_restore == *page_before_restore + 1U,
+              "snapshot restore invalidates cached mappings on every physical page");
         htab_only_bus.invalidate_hashed_translation_page(htab_ea);
         const auto invalidated_translation = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Read);
