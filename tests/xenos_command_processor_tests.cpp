@@ -2648,6 +2648,60 @@ int main() {
           malformed_indirect_child_memory.event_writes == 0U,
           "malformed trailing indirect-child packet is rejected before earlier event side effects");
 
+    
+    // A valid parent command followed by a malformed nested child must also
+    // be rejected before the parent's event write is dispatched.
+    struct MalformedNestedIndirectMemory {
+        std::array<std::uint32_t, 7> parent{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x17000U, 0xFACEB00CU,
+            (3U << 30U) | (1U << 16U) |
+                XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U,
+            0x16000U, 1U};
+        std::uint32_t malformed_child{
+            (3U << 30U) | (4U << 16U) |
+                XenosCommandProcessor::native_pm4_nop_opcode};
+        std::size_t event_writes{0U};
+    } malformed_nested_indirect_memory;
+    XenosCommandProcessor malformed_nested_indirect_gpu;
+    constexpr std::uint32_t malformed_nested_parent_address = 0x15000U;
+    malformed_nested_indirect_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory =
+                static_cast<MalformedNestedIndirectMemory*>(context);
+            if (address != 0x17000U) return false;
+            ++memory->event_writes;
+            return true;
+        }, &malformed_nested_indirect_memory);
+    const auto read_malformed_nested_indirect =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= malformed_nested_parent_address &&
+                address < malformed_nested_parent_address +
+                    malformed_nested_indirect_memory.parent.size() * 4U) {
+                value = malformed_nested_indirect_memory.parent[
+                    (address - malformed_nested_parent_address) / 4U];
+                return true;
+            }
+            if (address == 0x16000U) {
+                value = malformed_nested_indirect_memory.malformed_child;
+                return true;
+            }
+            return false;
+        };
+    const std::array<std::uint32_t, 3> malformed_nested_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        malformed_nested_parent_address,
+        static_cast<std::uint32_t>(
+            malformed_nested_indirect_memory.parent.size())};
+    check(!malformed_nested_indirect_gpu.execute_stream_with_memory(
+              malformed_nested_submission,
+              read_malformed_nested_indirect) &&
+          malformed_nested_indirect_memory.event_writes == 0U,
+          "malformed nested indirect child is rejected before parent event side effects");
+
     // Exercise every WAIT_REG_MEM comparison selector through the public
     // evaluator. Use register space here so the test isolates comparison
     // semantics from guest-memory addressing and endian conversion.
