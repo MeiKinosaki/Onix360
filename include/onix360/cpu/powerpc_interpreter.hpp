@@ -3094,11 +3094,17 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     XenonThreadState& state, std::uint32_t instruction,
     std::span<std::uint8_t> memory = {},
     std::uint64_t* fault_address = nullptr,
-    const MemoryAccess* bus = nullptr) noexcept {
+    const MemoryAccess* bus = nullptr,
+    GuestMemoryAccessResult* access_result = nullptr) noexcept {
     std::uint64_t local_fault = 0;
     auto* fault = fault_address ? fault_address : &local_fault;
     const auto result = execute(state, instruction, memory, fault, bus);
     if (result == StepResult::MemoryFault) {
+        if (access_result) {
+            *access_result = {};
+            if (bus && bus->last_access_result)
+                *access_result = bus->last_access_result(bus->context);
+        }
         const unsigned primary_opcode = instruction >> 26U;
         // D-form integer stores supported by this interpreter. DSISR[6]
         // identifies a store; detailed cause bits require a richer bus result.
