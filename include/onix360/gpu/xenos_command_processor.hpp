@@ -1803,7 +1803,10 @@ public:
             } catch (...) {
                 return false;
             }
-            for (std::size_t i = 0; i < packet_dwords; ++i) {
+            // The header was already fetched to determine packet length.
+            // Reuse it instead of issuing a second guest-memory read.
+            ring_scratch_[0] = header;
+            for (std::size_t i = 1; i < packet_dwords; ++i) {
                 const auto ring_index =
                     (static_cast<std::uint64_t>(read_index) + i) % size_dwords;
                 const auto address = static_cast<std::uint64_t>(base) +
