@@ -359,6 +359,21 @@ struct AddressSpaceMemoryBus {
         if (!validate_htab_range(effective_address, input.size(),
                                  memory::Access::Write))
             return false;
+        struct HashedWriteChunk {
+            std::uint64_t physical{};
+            std::size_t offset{};
+            std::size_t size{};
+        };
+        std::vector<HashedWriteChunk> chunks;
+        try {
+            chunks.reserve(input.size() / memory::PhysicalMemory::page_size + 2U);
+        } catch (...) {
+            return false;
+        }
+
+        // Complete all translations and R/C metadata updates before changing
+        // guest data. A later PTE metadata-write failure must not leave an
+        // earlier physical page partially modified.
         std::size_t completed = 0;
         bool modified_htab_storage = false;
         while (completed < input.size()) {
@@ -367,14 +382,20 @@ struct AddressSpaceMemoryBus {
                 memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current & 0xFFFU));
             const auto translated = translate(current, chunk, memory::Access::Write);
-            if (translated.result != memory::MemoryResult::Ok ||
-                physical_memory->write(translated.physical_address,
-                    input.subspan(completed, chunk)) != memory::MemoryResult::Ok)
+            if (translated.result != memory::MemoryResult::Ok)
                 return false;
+            chunks.push_back({translated.physical_address, completed, chunk});
             if (hashed_page_table->overlaps_storage(
                     translated.physical_address, chunk))
                 modified_htab_storage = true;
             completed += chunk;
+        }
+
+        for (const auto& chunk : chunks) {
+            if (physical_memory->write(chunk.physical,
+                    input.subspan(chunk.offset, chunk.size)) !=
+                memory::MemoryResult::Ok)
+                return false;
         }
         // Guest stores into the HTAB can change RPN/PP/valid/hash fields.
         // Discard cached translations after the complete, prevalidated store.
