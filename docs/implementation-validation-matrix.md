@@ -596,3 +596,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Em operações HTAB que atravessam páginas, o diagnóstico detalhado do preflight identifica a segunda página protegida; os testes de `STMW` e `LMW` verificam o endereço, o tipo de acesso, `PermissionDenied` e a correspondência entre o endereço reportado e DAR.
 - A mudança não inventa novos bits de DSISR: apenas o indicador de operação de armazenamento já existente continua sendo definido. Códigos de causa/síndrome adicionais aguardam documentação arquitetural específica.
 - Validação: testes-fonte e implementação publicados; ainda sem compilação, execução ou evidência de CI.
+
+## Xenon — gravação multi-página bem-sucedida e bits R/C HTAB (24/12/2026)
+
+- `powerpc_exception_delivery_tests` agora inclui o caminho positivo complementar à revogação de permissão: `STSWI` grava oito bytes atravessando duas páginas virtuais mapeadas para frames físicos não contíguos.
+- O teste pré-valida cada página separadamente com `update_reference_bits=false`, confirma R/C inicialmente limpos, executa a instrução e verifica os quatro bytes em cada frame físico.
+- Após o sucesso, ambos os PTE1 devem apresentar R=1 e C=1, pois as duas páginas foram efetivamente usadas para escrita.
+- A regressão complementa o cenário negativo, no qual uma falha de pré-validação mantém os bits R/C limpos nas duas páginas.
+- Teste-fonte adicionado; compilação, execução e CI ainda não confirmadas.
+
