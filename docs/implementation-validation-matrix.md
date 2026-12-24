@@ -559,3 +559,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Falhas de staging/alocação são representadas conservadoramente como Unmapped porque MemoryResult ainda não possui um valor OutOfMemory. Não é uma classificação arquitetural definitiva.
 - A validação HTAB ainda usa preflight e, em falhas desse preflight, uma sondagem diagnóstica para localizar o trecho; o caminho pode ser refinado para retornar o resultado diretamente sem nova tradução.
 - Testes previamente adicionados cobrem PermissionDenied no callback de store/fetch e sua propagação até exceções; esta alteração não foi compilada nem executada. Nenhuma CI foi observada para o head.
+
+## Xenon — revogação de permissão HTAB após pré-validação (24/12/2026)
+
+- `powerpc_exception_delivery_tests` agora pré-valida uma página gravável com atualização R/C desativada e aquece a tradução de escrita no TLB de software.
+- Após a pré-validação, o teste altera PTE1 de PP=10 para PP=01 e ativa a chave de supervisor Ks. A gravação guest `STW` subsequente deve ser recusada, mesmo com a tradução anterior em cache.
+- A regressão verifica exceção Data Storage (vetor `0x300`), SRR0 no PC da instrução, DAR no endereço efetivo, preservação do registrador-fonte e bytes físicos inalterados.
+- A consulta posterior deve retornar `PermissionDenied`, confirmando que a permissão revogada não permanece utilizável no TLB.
+- O cenário cobre alteração sequencial de PTE entre pré-validação e instrução de gravação; não prova atomicidade contra alterações concorrentes durante a própria tradução/transferência.
+- Teste-fonte adicionado, ainda não compilado nem executado. Nenhuma execução de CI foi confirmada.
+
