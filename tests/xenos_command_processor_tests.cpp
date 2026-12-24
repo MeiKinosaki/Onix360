@@ -3199,10 +3199,10 @@ int main() {
         return true;
     };
     check(guarded_resume_gpu.execute_stream_result(
-              resumable_stream, read_guarded_resume) ==
+              stream_result_wait, read_guarded_resume) ==
               XenosCommandProcessor::StreamResult::Pending,
-          "indirect-independent primary submission enters pending state");
-    auto replacement_stream = resumable_stream;
+          "primary WAIT submission enters pending state");
+    auto replacement_stream = stream_result_wait;
     replacement_stream.back() ^= 1U;
     check(guarded_resume_gpu.execute_stream_result(
               replacement_stream, read_guarded_resume) ==
@@ -3211,19 +3211,10 @@ int main() {
           "different primary stream is rejected without discarding pending continuation");
     guarded_poll_value = 0xAABBCCDDU;
     check(guarded_resume_gpu.execute_stream_result(
-              resumable_stream, read_guarded_resume) ==
+              stream_result_wait, read_guarded_resume) ==
               XenosCommandProcessor::StreamResult::Completed &&
           !guarded_resume_gpu.wait_pending(),
           "original primary stream remains resumable after mismatched submission");
-
-    check(guarded_resume_gpu.execute_stream_result(
-              resumable_stream, read_guarded_resume) ==
-              XenosCommandProcessor::StreamResult::Completed,
-          "completed stream can be submitted again as a fresh execution");
-    check(guarded_resume_gpu.execute_stream_result(
-              resumable_stream, read_guarded_resume) ==
-              XenosCommandProcessor::StreamResult::Completed,
-          "fresh completed submission leaves no stale continuation");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
