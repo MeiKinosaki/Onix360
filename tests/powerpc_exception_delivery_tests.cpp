@@ -1366,6 +1366,72 @@ int main() {
           state.msr == 0x9030U && state.dar == 0xDEADBEEFU,
           "RFI resumes guest context restored from guest exception-frame memory");
 
+    // A software handler validates every page of its complete exception frame
+    // before issuing any STW. This supports non-contiguous physical mappings.
+    {
+        using onix360::memory::Access;
+        using onix360::memory::MemoryResult;
+        onix360::memory::AddressSpace stack_space;
+        check(stack_space.map_page(0xF1000000U, 0x6000U, 3U) == MemoryResult::Ok &&
+              stack_space.map_page(0xF1001000U, 0x9000U, 1U) == MemoryResult::Ok,
+              "maps exception stack across non-contiguous writable/read-only pages");
+        onix360::cpu::AddressSpaceMemoryBus stack_bus{
+            &stack_space, &physical, &state};
+        const auto stack_callbacks = stack_bus.callbacks();
+        const auto validate_frame = [&](std::uint64_t address, std::size_t length) {
+            constexpr std::uint64_t page_size = 4096U;
+            while (length != 0U) {
+                const auto offset = address & (page_size - 1U);
+                const auto chunk = std::min<std::size_t>(
+                    length, static_cast<std::size_t>(page_size - offset));
+                if (stack_space.translate(address, Access::Write, physical).result !=
+                    MemoryResult::Ok) return false;
+                address += chunk;
+                length -= chunk;
+            }
+            return true;
+        };
+        const std::array<std::uint8_t, 4> first_page_seed{
+            0xA5U, 0xA5U, 0xA5U, 0xA5U};
+        check(physical.write(0x6FFCU, first_page_seed) == MemoryResult::Ok,
+              "seeds first physical exception-stack page");
+        state.reset(0x780U);
+        state.gpr[20] = 0x81234560U;
+        state.gpr[21] = 0x00009030U;
+        state.gpr[22] = 0xDEADBEEFU;
+        state.gpr[23] = 0xF1000FF8U;
+        check(!validate_frame(state.gpr[23], 12U),
+              "preflight rejects frame when its second virtual page is read-only");
+        check(execute_with_exception_delivery(state, d_form(32U, 24U, 0U, 0x6FFCU),
+                  {}, nullptr, &stack_callbacks) == StepResult::Executed &&
+              state.gpr[24] == 0xA5A5A5A5U,
+              "preflight rejection leaves first physical stack word untouched");
+        check(physical.read(0x6FFCU, boundary_observed) == MemoryResult::Ok &&
+              boundary_observed == first_page_seed,
+              "failed full-frame preflight preserves first-page bytes");
+
+        check(stack_space.map_page(0xF1001000U, 0x9000U, 3U) == MemoryResult::Ok,
+              "remaps second exception-stack page writable");
+        check(validate_frame(state.gpr[23], 12U),
+              "preflight accepts complete frame across non-contiguous writable pages");
+        check(execute_with_exception_delivery(state, d_form(36U, 20U, 23U, 0U),
+                  {}, nullptr, &stack_callbacks) == StepResult::Executed &&
+              execute_with_exception_delivery(state, d_form(36U, 21U, 23U, 4U),
+                  {}, nullptr, &stack_callbacks) == StepResult::Executed &&
+              execute_with_exception_delivery(state, d_form(36U, 22U, 23U, 8U),
+                  {}, nullptr, &stack_callbacks) == StepResult::Executed,
+              "validated exception frame stores across non-contiguous physical pages");
+        std::array<std::uint8_t, 8> frame_first{};
+        std::array<std::uint8_t, 4> frame_second{};
+        check(physical.read(0x6FF8U, frame_first) == MemoryResult::Ok &&
+              physical.read(0x9000U, frame_second) == MemoryResult::Ok &&
+              frame_first == std::array<std::uint8_t, 8>{
+                  0x81U, 0x23U, 0x45U, 0x60U, 0x00U, 0x00U, 0x90U, 0x30U} &&
+              frame_second == std::array<std::uint8_t, 4>{
+                  0xDEU, 0xADU, 0xBEU, 0xEFU},
+              "exception frame bytes scatter to both mapped physical pages");
+    }
+
     // A fault while writing the final word of a software exception frame
     // must report the failing effective address and leave prior words visible.
     std::array<std::uint8_t, 8> truncated_exception_stack{};
