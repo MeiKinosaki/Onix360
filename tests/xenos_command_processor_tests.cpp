@@ -630,6 +630,55 @@ int main() {
           invalid_nested_state.event_writes == 0U,
           "indirect preflight rejects invalid nested descriptor before parent side effects");
 
+    // The child stream itself must be decoded during preflight, not only
+    // its descriptor. A malformed child tail must not follow a committed
+    // parent EVENT_WRITE_SHD.
+    struct MalformedNestedStreamState {
+        std::array<std::uint32_t, 7> parent{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x7200U, 0xFACE1234U,
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x7500U, 1U};
+        std::size_t event_writes{0U};
+        std::size_t child_reads{0U};
+    } malformed_nested_state{};
+    XenosCommandProcessor malformed_nested_processor;
+    malformed_nested_processor.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* state = static_cast<MalformedNestedStreamState*>(context);
+            if (address >= 0x7600U && address < 0x761CU &&
+                (address & 3U) == 0U) {
+                value = state->parent[(address - 0x7600U) / 4U];
+                return true;
+            }
+            if (address == 0x7500U) {
+                ++state->child_reads;
+                value = 0xFFFFFFFFU; // Type-3 packet declares absent payload.
+                return true;
+            }
+            return false;
+        }, &malformed_nested_state);
+    malformed_nested_processor.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* state = static_cast<MalformedNestedStreamState*>(context);
+            if (address != 0x7200U) return false;
+            ++state->event_writes;
+            return true;
+        }, &malformed_nested_state);
+    const std::array<std::uint32_t, 3> malformed_nested_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x7600U, 7U};
+    check(!malformed_nested_processor.execute_stream(
+              malformed_nested_submission) &&
+          malformed_nested_state.event_writes == 0U &&
+          malformed_nested_state.child_reads == 1U,
+          "recursive preflight decodes child contents before parent side effects");
+
     // A parent indirect stream contains a child indirect call followed
     // by another packet. The child uses a separate recursion-level buffer;
     // the trailing parent packet proves the parent cursor/data survived it.
