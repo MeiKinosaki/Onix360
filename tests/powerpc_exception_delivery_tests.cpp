@@ -1117,6 +1117,21 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_sdr1_reconfigure + 1U,
               "SDR1 reconfiguration flushes stale software TLB entries");
+
+        // A configuration change made directly on the HTAB object must also
+        // invalidate this bus's cache, even when it bypasses the SDR1 helper.
+        const auto lookups_before_direct_reconfigure =
+            htab.lookup_counters().lookups;
+        check(htab.configure(0x10000U, 1024U, htab_physical) ==
+                  onix360::memory::MemoryResult::Ok,
+              "direct HTAB reconfiguration succeeds");
+        const auto direct_reconfigured_translation = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(direct_reconfigured_translation.result ==
+                  onix360::memory::MemoryResult::Ok &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_direct_reconfigure + 1U,
+              "HTAB configuration generation rejects stale cached translation");
         onix360::cpu::AddressSpaceMemoryBus htab_without_thread_state{
             nullptr, &htab_physical, nullptr, &htab};
         check(htab_without_thread_state.translate(
