@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <vector>
+#include <string>
 static_assert([] {
     std::uint32_t output = 0U;
     return onix360::gpu::apply_xenos_endian(0x11223344U, 0U, output) &&
@@ -675,7 +676,7 @@ int main() {
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x7600U, 7U};
     check(!malformed_nested_processor.execute_stream(
-              malformed_nested_submission) &&
+              malformed_nested_submission_late) &&
           malformed_nested_state.event_writes == 0U &&
           malformed_nested_state.child_reads == 1U,
           "recursive preflight decodes child contents before parent side effects");
@@ -2954,14 +2955,14 @@ int main() {
             }
             return false;
         };
-    const std::array<std::uint32_t, 3> malformed_nested_submission{
+    const std::array<std::uint32_t, 3> malformed_nested_submission_late{
         (3U << 30U) | (1U << 16U) |
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         malformed_nested_parent_address,
         static_cast<std::uint32_t>(
             malformed_nested_indirect_memory.parent.size())};
     check(!malformed_nested_indirect_gpu.execute_stream_with_memory(
-              malformed_nested_submission,
+              malformed_nested_submission_late,
               read_malformed_nested_indirect) &&
           malformed_nested_indirect_memory.event_writes == 0U,
           "malformed nested indirect child is rejected before parent event side effects");
