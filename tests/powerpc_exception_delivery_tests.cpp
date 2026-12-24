@@ -2709,6 +2709,122 @@ int main() {
               "STSWI fails atomically when second PTE1 cannot accept R/C metadata");
     }
 
+    // LSWI reads across pages must preflight the PTE1 write needed to set
+    // R on every page before publishing any destination GPR.
+    {
+        onix360::memory::PhysicalMemory read_pte_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable read_pte_htab;
+        onix360::cpu::XenonThreadState read_pte_state;
+        constexpr std::uint32_t vsid = 0x456789U;
+        constexpr std::uint64_t segment_base = 0xE0000000ULL;
+        std::uint64_t first_ea = 0U;
+        std::uint64_t second_ea = 0U;
+        bool found_distinct_pte_pages = false;
+        for (std::uint64_t page = 0U; page < 4096U; ++page) {
+            const auto candidate = segment_base + page * 0x1000U;
+            const auto first_group =
+                onix360::memory::PowerPcHashedPageTable::page_hash(
+                    vsid, candidate) & 1023U;
+            const auto second_group =
+                onix360::memory::PowerPcHashedPageTable::page_hash(
+                    vsid, candidate + 0x1000U) & 1023U;
+            if (first_group / 64U != second_group / 64U) {
+                first_ea = candidate;
+                second_ea = candidate + 0x1000U;
+                found_distinct_pte_pages = true;
+                break;
+            }
+        }
+        check(read_pte_htab.configure(0x10000U, 1024U, read_pte_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  found_distinct_pte_pages &&
+                  read_pte_htab.insert(vsid, first_ea, 0x30000U, 2U,
+                                       read_pte_ram) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_pte_htab.insert(vsid, second_ea, 0x50000U, 2U,
+                                       read_pte_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures adjacent readable pages with PTEs on distinct HTAB backing pages");
+        const auto first_pte = read_pte_htab.lookup(vsid, first_ea,
+                                                    read_pte_ram);
+        const auto second_pte = read_pte_htab.lookup(vsid, second_ea,
+                                                     read_pte_ram);
+        check(first_pte.result == onix360::memory::MemoryResult::Ok &&
+                  second_pte.result == onix360::memory::MemoryResult::Ok &&
+                  (first_pte.pte_address & ~0xFFFULL) !=
+                      (second_pte.pte_address & ~0xFFFULL),
+              "locates both LSWI PTE1 words on separate physical backing pages");
+        const std::array<std::uint8_t, 4> first_data{
+            0x11U, 0x22U, 0x33U, 0x44U};
+        const std::array<std::uint8_t, 4> second_data{
+            0x55U, 0x66U, 0x77U, 0x88U};
+        check(read_pte_ram.write(0x30FFCU, first_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  read_pte_ram.write(0x50000U, second_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  read_pte_ram.set_page_permissions(
+                      second_pte.pte_address + 4U, 4U,
+                      static_cast<std::uint8_t>(onix360::memory::Access::Read)) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds cross-page LSWI data and makes second PTE1 read-only");
+        read_pte_state.reset(0x3900U);
+        read_pte_state.segment_registers[14] = vsid;
+        read_pte_state.gpr[6] = static_cast<std::uint32_t>(first_ea + 0xFFCU);
+        read_pte_state.gpr[8] = 0xDEADBEEFU;
+        read_pte_state.gpr[9] = 0xCAFEBABEU;
+        onix360::cpu::AddressSpaceMemoryBus read_pte_bus{
+            nullptr, &read_pte_ram, &read_pte_state, &read_pte_htab};
+        const auto callbacks = read_pte_bus.callbacks();
+        const auto first_preflight = read_pte_bus.translate(
+            first_ea + 0xFFCU, 4U, onix360::memory::Access::Read, false);
+        const auto second_preflight = read_pte_bus.translate(
+            second_ea, 4U, onix360::memory::Access::Read, false);
+        std::uint32_t first_pte1_before = 0U;
+        std::uint32_t second_pte1_before = 0U;
+        check(first_preflight.result == onix360::memory::MemoryResult::Ok &&
+                  second_preflight.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  read_pte_ram.read_u32_be(first_pte.pte_address + 4U,
+                                           first_pte1_before) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_pte_ram.read_u32_be(second_pte.pte_address + 4U,
+                                           second_pte1_before) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  (first_pte1_before & 0x0CU) == 0U &&
+                  (second_pte1_before & 0x0CU) == 0U,
+              "LSWI read preflight rejects protected second PTE1 without setting first-page R");
+        constexpr std::uint32_t lswi =
+            (31U << 26U) | (8U << 21U) | (6U << 16U) |
+            (8U << 11U) | (597U << 1U);
+        const auto result = execute_with_exception_delivery(
+            read_pte_state, lswi, {}, nullptr, &callbacks);
+        std::array<std::uint8_t, 4> first_after{};
+        std::array<std::uint8_t, 4> second_after{};
+        std::uint32_t first_pte1_after = 0U;
+        std::uint32_t second_pte1_after = 0U;
+        check(result == StepResult::MemoryFault &&
+                  read_pte_state.exception_pending &&
+                  read_pte_state.pc == 0x300U &&
+                  read_pte_state.srr0 == 0x3900U &&
+                  read_pte_state.dar == first_ea + 0xFFCU &&
+                  read_pte_state.gpr[8] == 0xDEADBEEFU &&
+                  read_pte_state.gpr[9] == 0xCAFEBABEU &&
+                  read_pte_ram.read(0x30FFCU, first_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_pte_ram.read(0x50000U, second_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_pte_ram.read_u32_be(first_pte.pte_address + 4U,
+                                           first_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_pte_ram.read_u32_be(second_pte.pte_address + 4U,
+                                           second_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  first_after == first_data && second_after == second_data &&
+                  (first_pte1_after & 0x0CU) == 0U &&
+                  (second_pte1_after & 0x0CU) == 0U,
+              "LSWI read fault preserves destination GPRs, data, and both PTE R/C fields");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
