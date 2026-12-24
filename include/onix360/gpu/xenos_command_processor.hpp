@@ -2925,6 +2925,17 @@ private:
                 return fail_staging();
         }
 
+        // Validate every packet boundary in this level before dispatching
+        // any command. Otherwise a malformed trailing packet could make a
+        // retry replay side effects from valid commands at the front.
+        std::size_t validation_cursor = 0U;
+        while (validation_cursor < stream.size()) {
+            Pm4PacketView validated{};
+            if (decode_one(stream, validation_cursor, validated) !=
+                Pm4DecodeResult::Ok)
+                return fail_staging();
+        }
+
         std::size_t cursor = 0;
         while (cursor < stream.size()) {
             Pm4PacketView nested{};
