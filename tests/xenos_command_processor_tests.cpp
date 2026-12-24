@@ -1264,8 +1264,17 @@ int main() {
               std::vector<std::uint32_t>{1U, 2U, 3U},
           "preserves decoded indexed draw state in GPU snapshots");
     indexed_snapshot.last_draw.indices.push_back(4U);
-    check(!indexed_restored.restore_snapshot(indexed_snapshot),
-          "rejects inconsistent indexed draw snapshot data");
+    indexed_snapshot.registers[0x123U] = 0xDEADBEEFU;
+    const auto indexed_state_before_rejected_restore =
+        indexed_restored.capture_snapshot();
+    check(!indexed_restored.restore_snapshot(indexed_snapshot) &&
+          indexed_restored.draw_count() ==
+              indexed_state_before_rejected_restore.draw_count &&
+          indexed_restored.last_draw().indices ==
+              indexed_state_before_rejected_restore.last_draw.indices &&
+          indexed_restored.register_value(0x123U) ==
+              indexed_state_before_rejected_restore.registers[0x123U],
+          "rejects inconsistent indexed draw snapshot without changing live GPU registers or draw state");
 
     const std::array<std::uint32_t, 4> malformed_index_draw{
         (3U << 30U) | (2U << 16U) |
