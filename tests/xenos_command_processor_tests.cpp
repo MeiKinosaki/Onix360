@@ -2310,6 +2310,57 @@ int main() {
           ring_wait_poll_reads == 2U,
           "satisfied ring WAIT_REG_MEM resumes and consumes the packet once");
 
+    // A WAIT packet may straddle the physical end of the ring. Its staged
+    // payload and retry cursor must preserve the wrapped packet boundary.
+    XenosCommandProcessor wrapped_ring_wait_gpu;
+    constexpr std::uint32_t wrapped_ring_wait_base = 0x7200U;
+    constexpr std::uint32_t wrapped_ring_wait_poll_address = 0x1800U;
+    const std::array<std::uint32_t, 8> wrapped_ring_wait_words{
+        0xA5A55A5AU, 0xFFFFFFFFU, 0U, 0U, 0U, 0U,
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U};
+    std::uint32_t wrapped_ring_wait_memory_value = 0U;
+    std::size_t wrapped_ring_wait_poll_reads = 0U;
+    check(wrapped_ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index,
+              wrapped_ring_wait_base) &&
+          wrapped_ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 2U) &&
+          wrapped_ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 6U) &&
+          wrapped_ring_wait_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 4U),
+          "configures wrapped ring WAIT_REG_MEM regression");
+    const auto read_wrapped_ring_wait =
+        [&](std::uint64_t address, std::uint32_t& value) {
+            if (address >= wrapped_ring_wait_base &&
+                address < wrapped_ring_wait_base + 8U * 4U) {
+                value = wrapped_ring_wait_words[
+                    (address - wrapped_ring_wait_base) / 4U];
+                return true;
+            }
+            if (address == wrapped_ring_wait_poll_address) {
+                ++wrapped_ring_wait_poll_reads;
+                value = wrapped_ring_wait_memory_value;
+                return true;
+            }
+            return false;
+        };
+    check(wrapped_ring_wait_gpu.process_ring_buffer(
+              read_wrapped_ring_wait, ring_wait_writer) &&
+          wrapped_ring_wait_gpu.wait_pending() &&
+          wrapped_ring_wait_gpu.ring_buffer_read_pointer() == 6U &&
+          wrapped_ring_wait_poll_reads == 1U,
+          "wrapped ring WAIT stays at its header while condition is pending");
+    wrapped_ring_wait_memory_value = 0xA5A55A5AU;
+    check(wrapped_ring_wait_gpu.process_ring_buffer(
+              read_wrapped_ring_wait, ring_wait_writer) &&
+          !wrapped_ring_wait_gpu.wait_pending() &&
+          wrapped_ring_wait_gpu.ring_buffer_read_pointer() == 4U &&
+          wrapped_ring_wait_poll_reads == 2U,
+          "wrapped ring WAIT resumes across boundary and consumes all six DWORDs");
+
     // A failed guest RPTR publication must not commit the scheduler's
     // WAIT-pending latch. The read cursor remains on the packet for retry.
     XenosCommandProcessor failed_wait_writeback_gpu;
