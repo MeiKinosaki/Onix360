@@ -468,6 +468,46 @@ int main() {
               state.srr0 == 0x3360U && state.dar == 0xF0000121U &&
               state.gpr[6] == 0xCAFEBABEU,
               "unaligned LHZX raises alignment exception and preserves destination");
+
+        const std::array<std::uint8_t, 2> signed_half_seed{0x80U, 0x01U};
+        const std::array<std::uint8_t, 1> byte_seed{0xE7U};
+        check(physical.write(0x6130U, signed_half_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0x6132U, byte_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds signed halfword and indexed byte operands");
+
+        state.reset(0x3370U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x30U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 343U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0xFFFFFFFFFFFF8001ULL && state.pc == 0x3374U,
+              "LHAX sign-extends indexed halfword into 64-bit GPR");
+
+        state.reset(0x3380U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x32U;
+        state.gpr[6] = 0xFFFFFFFFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 87U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0xE7U && state.pc == 0x3384U,
+              "LBZX zero-extends indexed byte into destination GPR");
+
+        state.reset(0x3390U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x33U;
+        state.gpr[6] = 0x12345678U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 247U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[4] == 0xF0000133U && state.pc == 0x3394U,
+              "STBUX stores indexed byte and updates base register");
+        std::array<std::uint8_t, 1> indexed_byte{};
+        check(physical.read(0x6133U, indexed_byte) ==
+                  onix360::memory::MemoryResult::Ok &&
+              indexed_byte[0] == 0x78U,
+              "STBUX writes least-significant source byte");
     }
 
     // Instruction fetch is separately permission-checked (execute bit = 4).
