@@ -1824,6 +1824,7 @@ int main() {
                   onix360::memory::MemoryResult::Ok,
               "seeds both physical pages at cross-page store boundary");
         htab_state.reset(0xC180U);
+        htab_state.dsisr = 0xFFFFFFFFU; // stale syndrome must be replaced on fault
         htab_state.segment_registers[12] = htab_vsid;
         htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea + 0xFFCU);
         htab_state.gpr[30] = 0x11223344U;
@@ -1835,6 +1836,7 @@ int main() {
                   htab_state.exception_pending && htab_state.pc == 0x300U &&
                   htab_state.srr0 == 0xC180U &&
                   htab_state.dar == htab_ea + 0xFFCU &&
+                  htab_state.dsisr == 0x02000000U &&
                   htab_state.gpr[30] == 0x11223344U &&
                   htab_state.gpr[31] == 0x55667788U,
               "cross-page HTAB store delivers data-storage exception and preserves source GPR");
@@ -1852,6 +1854,7 @@ int main() {
                           htab_physical) == onix360::memory::MemoryResult::Ok,
               "changes second HTAB page to deny problem-key reads for LMW");
         htab_state.reset(0xC1C0U);
+        htab_state.dsisr = 0xFFFFFFFFU; // load fault must clear stale store syndrome
         htab_state.msr = (1ULL << 14U);
         htab_state.segment_registers[12] =
             htab_vsid | onix360::cpu::segment_key_problem_mask;
@@ -1865,6 +1868,7 @@ int main() {
                   htab_state.exception_pending && htab_state.pc == 0x300U &&
                   htab_state.srr0 == 0xC1C0U &&
                   htab_state.dar == htab_ea + 0xFFCU &&
+                  htab_state.dsisr == 0U &&
                   htab_state.gpr[30] == 0xAABBCCDDU &&
                   htab_state.gpr[31] == 0xEEFF0011U,
               "cross-page HTAB LMW denial delivers data-storage exception and preserves destination GPRs");
