@@ -2170,6 +2170,70 @@ int main() {
               "cached HTAB no-execute denial delivers instruction-storage exception");
     }
 
+    // A guest PTE remap after software preflight must be observed by the
+    // subsequent store; the bus must not use the translation cached before
+    // the mapping generation changed.
+    {
+        onix360::memory::PhysicalMemory remap_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable remap_htab;
+        onix360::cpu::XenonThreadState remap_state;
+        constexpr std::uint32_t remap_vsid = 0x45678U;
+        constexpr std::uint64_t remap_first_ea = 0xC0000000ULL;
+        constexpr std::uint64_t remap_second_ea = 0xC0001000ULL;
+        check(remap_htab.configure(0x10000U, 1024U, remap_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  remap_htab.insert(remap_vsid, remap_first_ea, 0x30000U, 2U,
+                                    remap_ram) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  remap_htab.insert(remap_vsid, remap_second_ea, 0x50000U, 2U,
+                                    remap_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures adjacent writable HTAB pages for post-preflight remap");
+        remap_state.reset(0x3400U);
+        remap_state.segment_registers[12] = remap_vsid;
+        onix360::cpu::AddressSpaceMemoryBus remap_bus{
+            nullptr, &remap_ram, &remap_state, &remap_htab};
+        const auto remap_callbacks = remap_bus.callbacks();
+        const auto first_preflight = remap_bus.translate(
+            remap_first_ea, 4U, onix360::memory::Access::Write, false);
+        const auto second_preflight = remap_bus.translate(
+            remap_second_ea, 4U, onix360::memory::Access::Write, false);
+        check(first_preflight.result == onix360::memory::MemoryResult::Ok &&
+                  second_preflight.result == onix360::memory::MemoryResult::Ok,
+              "software preflight accepts both pages before PTE mutation");
+        const auto warmed_second = remap_bus.translate(
+            remap_second_ea, 4U, onix360::memory::Access::Write);
+        check(warmed_second.result == onix360::memory::MemoryResult::Ok &&
+                  warmed_second.physical_address == 0x50000U,
+              "warms the original second-page translation before remap");
+        const auto second_mapping = remap_htab.lookup(
+            remap_vsid, remap_second_ea, remap_ram);
+        check(second_mapping.result == onix360::memory::MemoryResult::Ok &&
+                  remap_ram.write_u32_be(second_mapping.pte_address + 4U,
+                                         0x00070002U) ==
+                      onix360::memory::MemoryResult::Ok,
+              "changes the preflighted second-page PTE to a new writable frame");
+        const std::array<std::uint8_t, 4> remap_payload{
+            0xDEU, 0xADU, 0xBEU, 0xEFU};
+        check(remap_callbacks.write(remap_callbacks.context, remap_second_ea,
+                                    remap_payload),
+              "guest store after PTE remap succeeds through refreshed translation");
+        std::array<std::uint8_t, 4> old_frame_bytes{};
+        std::array<std::uint8_t, 4> new_frame_bytes{};
+        check(remap_ram.read(0x50000U, old_frame_bytes) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  remap_ram.read(0x70000U, new_frame_bytes) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  old_frame_bytes == std::array<std::uint8_t, 4>{} &&
+                  new_frame_bytes == remap_payload,
+              "post-preflight store targets the remapped frame, not stale cached frame");
+        const auto refreshed_second = remap_bus.translate(
+            remap_second_ea, 4U, onix360::memory::Access::Write);
+        check(refreshed_second.result == onix360::memory::MemoryResult::Ok &&
+                  refreshed_second.physical_address == 0x70000U,
+              "subsequent translation reports the new physical frame");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
