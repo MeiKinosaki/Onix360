@@ -2442,6 +2442,8 @@ int main() {
             multi_revoke_state, stswi, {}, nullptr, &callbacks);
         std::array<std::uint8_t, 4> first_page_after{};
         std::array<std::uint8_t, 4> second_page_after{};
+        std::uint32_t first_pte1_after = 0U;
+        std::uint32_t second_pte1_after = 0U;
         check(result == StepResult::MemoryFault &&
                   multi_revoke_state.exception_pending &&
                   multi_revoke_state.pc == 0x300U &&
@@ -2453,10 +2455,19 @@ int main() {
                       onix360::memory::MemoryResult::Ok &&
                   multi_revoke_ram.read(0x50000U, second_page_after) ==
                       onix360::memory::MemoryResult::Ok &&
+                  multi_revoke_ram.read_u32_be(
+                      multi_revoke_htab.lookup(vsid, first_ea,
+                                               multi_revoke_ram).pte_address + 4U,
+                      first_pte1_after) == onix360::memory::MemoryResult::Ok &&
+                  multi_revoke_ram.read_u32_be(second_pte.pte_address + 4U,
+                                               second_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
                   first_page_after == first_page_before &&
                   second_page_after ==
-                      std::array<std::uint8_t, 4>{0U, 0U, 0U, 0U},
-              "revoked second-page permission rejects STSWI before any physical prefix is written");
+                      std::array<std::uint8_t, 4>{0U, 0U, 0U, 0U} &&
+                  (first_pte1_after & 0x0CU) == 0U &&
+                  (second_pte1_after & 0x0CU) == 0U,
+              "revoked second-page permission rejects STSWI without data writes or PTE R/C updates");
     }
 
     // HTAB storage overlap checks use half-open ranges. A range ending
