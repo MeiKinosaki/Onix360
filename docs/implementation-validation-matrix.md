@@ -361,3 +361,12 @@ HTAB PTE coherence: `PowerPcHashedPageTable::overlaps_storage` detects writes in
 
 
 Additional HTAB fault regression: LMW now has a source test where the first effective page is mapped and readable but the second-page PTE is absent. The test requires a data-storage exception, the original faulting PC and effective address in SRR0/DAR, and preservation of the entire destination GPR window even though the first physical word is accessible. This exercises the hashed walker’s missing-PTE path and the existing staged LMW register publication. Test source is committed but has not been compiled or executed.
+
+
+## Regressões HTAB — preservação dos bits R/C em falha (24/12/2026)
+
+- `AddressSpaceMemoryBus::translate` agora permite validar traduções HTAB sem atualizar os bits R/C; a pré-validação de todos os segmentos de uma operação multic página usa esse modo sem efeitos colaterais.
+- Após a pré-validação, a transferência efetiva continua marcando R nas leituras e R/C nas escritas por meio das traduções usadas para acessar cada página.
+- `tests/powerpc_exception_delivery_tests.cpp` adiciona regressões de LMW e STMW que atravessam páginas físicas não contíguas e falham por permissão na segunda página. Além de verificar exceção, DAR/SRR0 e preservação de GPRs/memória, os testes conferem que o primeiro PTE não recebeu R/C apenas por ter sido inspecionado na pré-validação.
+- A proteção de leitura é exercitada com a chave de supervisor ativa e PP=0 na segunda PTE; a proteção de escrita usa PTE com PP=3.
+- **Limites:** os testes são código-fonte ainda não compilado nem executado nesta branch. A alteração não prova atomicidade contra remapeamento concorrente ou falhas físicas inesperadas durante a fase de transferência; o modelo continua sem coerência multiprocessador/ciclo-a-ciclo.
