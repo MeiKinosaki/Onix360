@@ -98,6 +98,23 @@ public:
         alpha_blend_enabled_ = snapshot.alpha_blend_enabled;
         return true;
     }
+    // Copy the current guest-visible frame into reusable staging storage.
+    // Allocation failures may change only the staging object, never the live frame.
+    [[nodiscard]] bool copy_state_from(const XenosFramebuffer& source) noexcept {
+        try {
+            pixels_ = source.pixels_;
+            front_buffer_ = source.front_buffer_;
+            depth_buffer_ = source.depth_buffer_;
+        } catch (...) {
+            return false;
+        }
+        width_ = source.width_;
+        height_ = source.height_;
+        present_count_ = source.present_count_;
+        generation_ = source.generation_;
+        alpha_blend_enabled_ = source.alpha_blend_enabled_;
+        return true;
+    }
     // Exchange only guest-visible framebuffer state. Vector swaps are
     // noexcept with the standard allocator and keep publication allocation-free.
     void swap_snapshot_state(XenosFramebuffer& other) noexcept {
