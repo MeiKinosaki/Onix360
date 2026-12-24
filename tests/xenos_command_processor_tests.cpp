@@ -2314,8 +2314,8 @@ int main() {
     }
     check(!top_level_indirect_budget_processor.execute_stream(
               many_top_level_indirects) &&
-          top_level_indirect_budget_memory.reads == maximum_indirect_nodes + 1U,
-          "enforces one indirect-node budget across separate top-level calls");
+          top_level_indirect_budget_memory.reads == maximum_indirect_nodes,
+          "rejects the next top-level indirect call before reading its buffer");
 
     // Aggregate indirect traffic is bounded across all IB packets handled
     // during one ring service pass, not reset for each top-level packet.
