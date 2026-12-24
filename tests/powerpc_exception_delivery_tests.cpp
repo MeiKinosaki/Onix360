@@ -1973,17 +1973,25 @@ int main() {
         htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea + 0xFFCU);
         htab_state.gpr[30] = 0x11223344U;
         htab_state.gpr[31] = 0x55667788U;
+        onix360::cpu::GuestMemoryAccessResult cross_page_store_access{};
         const auto cross_page_htab_store = execute_with_exception_delivery(
             htab_state, d_form(47U, 30U, 6U, 0U), {}, nullptr,
-            &htab_only_callbacks);
+            &htab_only_callbacks, &cross_page_store_access);
         check(cross_page_htab_store == StepResult::MemoryFault &&
                   htab_state.exception_pending && htab_state.pc == 0x300U &&
                   htab_state.srr0 == 0xC180U &&
-                  htab_state.dar == htab_ea + 0xFFCU &&
+                  htab_state.dar == htab_second_page &&
                   htab_state.dsisr == 0x02000000U &&
                   htab_state.gpr[30] == 0x11223344U &&
                   htab_state.gpr[31] == 0x55667788U,
               "cross-page HTAB store delivers data-storage exception and preserves source GPR");
+        check(cross_page_store_access.effective_address == htab_second_page &&
+                  cross_page_store_access.length == 4U &&
+                  cross_page_store_access.access == onix360::memory::Access::Write &&
+                  cross_page_store_access.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  htab_state.dar == cross_page_store_access.effective_address,
+              "data-storage DAR and structured result identify the exact failing HTAB page");
         const auto cross_page_store_diagnostic = htab_only_bus.last_access();
         check(cross_page_store_diagnostic.effective_address == htab_second_page &&
                   cross_page_store_diagnostic.length == 4U &&
@@ -2014,17 +2022,25 @@ int main() {
         htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea + 0xFFCU);
         htab_state.gpr[30] = 0xAABBCCDDU;
         htab_state.gpr[31] = 0xEEFF0011U;
+        onix360::cpu::GuestMemoryAccessResult cross_page_load_access{};
         const auto cross_page_htab_load = execute_with_exception_delivery(
             htab_state, d_form(46U, 30U, 6U, 0U), {}, nullptr,
-            &htab_only_callbacks);
+            &htab_only_callbacks, &cross_page_load_access);
         check(cross_page_htab_load == StepResult::MemoryFault &&
                   htab_state.exception_pending && htab_state.pc == 0x300U &&
                   htab_state.srr0 == 0xC1C0U &&
-                  htab_state.dar == htab_ea + 0xFFCU &&
+                  htab_state.dar == htab_second_page &&
                   htab_state.dsisr == 0U &&
                   htab_state.gpr[30] == 0xAABBCCDDU &&
                   htab_state.gpr[31] == 0xEEFF0011U,
               "cross-page HTAB LMW denial delivers data-storage exception and preserves destination GPRs");
+        check(cross_page_load_access.effective_address == htab_second_page &&
+                  cross_page_load_access.length == 4U &&
+                  cross_page_load_access.access == onix360::memory::Access::Read &&
+                  cross_page_load_access.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  htab_state.dar == cross_page_load_access.effective_address,
+              "load data-storage DAR and structured result identify the exact failing HTAB page");
         const auto cross_page_load_diagnostic = htab_only_bus.last_access();
         check(cross_page_load_diagnostic.effective_address == htab_second_page &&
                   cross_page_load_diagnostic.length == 4U &&
