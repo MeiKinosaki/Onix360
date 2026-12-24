@@ -286,3 +286,5 @@ Xenos draw framebuffer transaction: the command processor now copies the active 
 
 
 Late fragment-failure regression: the framebuffer test now injects a fragment callback that succeeds for the first covered pixel and fails on the second. It verifies that the staging target contains a partial write while the live framebuffer remains unchanged, matching the command processor's discard-on-failure publication flow. This is a framebuffer-level failure-injection test, not yet a complete PM4-to-render integration test; source is committed and has not been compiled or executed.
+
+PM4-to-render rollback integration: the indexed native DRAW_INDX_2 test now installs a deliberately invalid fragment control-flow target, submits a draw through the command processor, and checks that failed fragment execution preserves active pixels, the presented front buffer, and present count. This covers the command-processor transaction boundary through PM4 submission; the separate framebuffer callback test still covers a failure after one fragment has already written to staging. Both are authored source tests only; compile/build/CI execution remains unverified.
