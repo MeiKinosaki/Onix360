@@ -1716,6 +1716,63 @@ int main() {
               first_ring_success_usage.reserved_bytes,
           "repeated same-sized ring packet does not grow retained capacity");
 
+    // A blocked WAIT_REG_MEM is guest-visible ring state: preserve its
+    // RPTR/WPTR configuration and pending flag across a GPU checkpoint.
+    XenosCommandProcessor waiting_ring_gpu;
+    constexpr std::uint32_t waiting_ring_base = 0x7000U;
+    constexpr std::uint32_t waiting_ring_target = 0x7100U;
+    std::array<std::uint32_t, 6> waiting_ring_words{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, waiting_ring_target, 0xA5A55A5AU, 0xFFFFFFFFU, 0U};
+    std::uint32_t waiting_memory_value = 0x11223344U;
+    const auto read_waiting_ring = [&](std::uint64_t address,
+                                       std::uint32_t& value) {
+        if (address == waiting_ring_target) {
+            value = waiting_memory_value;
+            return true;
+        }
+        if (address < waiting_ring_base ||
+            address >= waiting_ring_base + waiting_ring_words.size() * 4U ||
+            (address & 3U) != 0U)
+            return false;
+        value = waiting_ring_words[(address - waiting_ring_base) / 4U];
+        return true;
+    };
+    const auto write_waiting_ring = [](std::uint64_t, std::uint32_t) {
+        return true;
+    };
+    check(waiting_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, waiting_ring_base) &&
+          waiting_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+          waiting_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          waiting_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 6U) &&
+          waiting_ring_gpu.process_ring_buffer(
+              read_waiting_ring, write_waiting_ring) &&
+          waiting_ring_gpu.wait_pending() &&
+          waiting_ring_gpu.ring_buffer_read_pointer() == 0U,
+          "unmatched ring WAIT_REG_MEM remains pending at its packet");
+    const auto waiting_ring_snapshot = waiting_ring_gpu.capture_snapshot();
+    check(waiting_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, 0x7200U) &&
+          waiting_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 0U) &&
+          waiting_ring_gpu.restore_snapshot(waiting_ring_snapshot) &&
+          waiting_ring_gpu.wait_pending() &&
+          waiting_ring_gpu.ring_buffer_base() == waiting_ring_base &&
+          waiting_ring_gpu.ring_buffer_read_pointer() == 0U &&
+          waiting_ring_gpu.ring_buffer_write_pointer() == 6U,
+          "GPU snapshot restores pending WAIT and ring pointers/configuration");
+    waiting_memory_value = 0xA5A55A5AU;
+    check(waiting_ring_gpu.process_ring_buffer(
+              read_waiting_ring, write_waiting_ring) &&
+          !waiting_ring_gpu.wait_pending() &&
+          waiting_ring_gpu.ring_buffer_read_pointer() == 6U,
+          "restored pending ring WAIT resumes and consumes packet when condition matches");
+
     // A failed RPTR memory writeback must be retryable without fetching and
     // executing the already-consumed ring packet a second time.
     XenosCommandProcessor writeback_retry_gpu;
