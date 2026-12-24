@@ -870,6 +870,36 @@ int main() {
           indexed_fp_exception_state.srr0 == 0x10F0U &&
           indexed_fp_ram == indexed_fp_exception_memory_before,
           "indexed STFIWX delivers vector 0x800 and preserves guest memory when MSR[FP] is clear");
+
+    const std::array<std::uint32_t, 3> indexed_fp_unavailable_ops{
+        x_form(2U, 4U, 5U, 727U), // STFDX
+        x_form(2U, 4U, 5U, 599U), // LFDX
+        x_form(2U, 4U, 5U, 631U)  // LFDUX
+    };
+    const std::array<const char*, 3> indexed_fp_unavailable_names{
+        "STFDX", "LFDX", "LFDUX"
+    };
+    for (std::size_t op = 0; op < indexed_fp_unavailable_ops.size(); ++op) {
+        XenonThreadState unavailable_state{};
+        unavailable_state.reset(0x1200U + op * 4U);
+        unavailable_state.gpr[4] = 8U;
+        unavailable_state.gpr[5] = 8U;
+        unavailable_state.fpr[2] = 0xA1B2C3D4E5F60718ULL;
+        const auto memory_before = indexed_fp_ram;
+        const auto fpr_before = unavailable_state.fpr[2];
+        const auto base_before = unavailable_state.gpr[4];
+        const auto result = execute_with_exception_delivery(
+            unavailable_state, indexed_fp_unavailable_ops[op], indexed_fp_ram);
+        check(result == StepResult::FloatingPointUnavailable &&
+              unavailable_state.exception_pending &&
+              unavailable_state.exception_vector == 0x800U &&
+              unavailable_state.srr0 == 0x1200U + op * 4U &&
+              unavailable_state.fpr[2] == fpr_before &&
+              unavailable_state.gpr[4] == base_before &&
+              indexed_fp_ram == memory_before,
+              std::string(indexed_fp_unavailable_names[op]) +
+                  " delivers vector 0x800 without changing FPR, base register, or memory");
+    }
     // Keep MSR[FP] clear for the following unavailable-instruction checks.
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
