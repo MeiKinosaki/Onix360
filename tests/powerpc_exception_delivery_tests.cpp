@@ -1840,6 +1840,26 @@ int main() {
                   callback_fetch_fault.result ==
                       onix360::memory::MemoryResult::PermissionDenied,
               "memory callback exposes execute-inhibit as a permission failure");
+        XenonThreadState fetch_fault_state{};
+        fetch_fault_state.reset(htab_ea);
+        fetch_fault_state.segment_registers[12] =
+            htab_vsid | onix360::cpu::segment_no_execute_mask;
+        onix360::cpu::AddressSpaceMemoryBus fetch_fault_bus{
+            nullptr, &htab_physical, &fetch_fault_state, &htab};
+        const auto fetch_fault_callbacks = fetch_fault_bus.callbacks();
+        onix360::cpu::GuestMemoryAccessResult delivered_fetch_fault{};
+        check(fetch_and_execute_with_exception_delivery(
+                  fetch_fault_state, fetch_fault_callbacks,
+                  &delivered_fetch_fault) == StepResult::MemoryFault &&
+              fetch_fault_state.exception_pending &&
+              fetch_fault_state.exception_vector == 0x400U &&
+              fetch_fault_state.srr0 == htab_ea &&
+              delivered_fetch_fault.effective_address == htab_ea &&
+              delivered_fetch_fault.access ==
+                  onix360::memory::Access::Execute &&
+              delivered_fetch_fault.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "instruction-storage exception returns execute-inhibit cause and faulting guest PC");
         htab_state.segment_registers[12] =
             htab_vsid | (std::uint32_t{1} << 28U);
         const auto detailed_fetch = htab_only_bus.translate_detailed(
