@@ -2831,6 +2831,53 @@ private:
     // memory. Bound both recursion and aggregate traffic so a corrupt title
     // cannot turn one ring-buffer submission into unbounded host work.
     template <typename ReadDword>
+    [[nodiscard]] bool preflight_indirect_tree(
+        const Pm4PacketView& packet, ReadDword&& read_dword,
+        unsigned depth, std::size_t& total_dwords) const noexcept {
+        constexpr unsigned kMaximumDepth = 8U;
+        constexpr std::size_t kMaximumDwords = 1U << 20U;
+        if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
+            (packet.opcode != native_pm4_indirect_buffer_opcode &&
+             packet.opcode != native_pm4_indirect_buffer_pfd_opcode) ||
+            packet.payload.size() != 2U || depth >= kMaximumDepth)
+            return false;
+        const auto address = packet.payload[0];
+        const auto count = packet.payload[1];
+        if ((address & 3U) != 0U || count == 0U ||
+            (count & ~0x000FFFFFU) != 0U ||
+            count > kMaximumDwords - total_dwords ||
+            static_cast<std::uint64_t>(address) +
+                static_cast<std::uint64_t>(count) * sizeof(std::uint32_t) >
+                (std::uint64_t{1} << 32U))
+            return false;
+        total_dwords += count;
+        std::vector<std::uint32_t> staged;
+        try {
+            staged.resize(count);
+        } catch (...) {
+            return false;
+        }
+        for (std::size_t i = 0; i < staged.size(); ++i) {
+            if (!read_dword(static_cast<std::uint64_t>(address) +
+                            i * sizeof(std::uint32_t), staged[i]))
+                return false;
+        }
+        std::size_t cursor = 0U;
+        while (cursor < staged.size()) {
+            Pm4PacketView nested{};
+            if (decode_one(staged, cursor, nested) != Pm4DecodeResult::Ok)
+                return false;
+            if (nested.type == Pm4PacketType::Type3 &&
+                (nested.opcode == native_pm4_indirect_buffer_opcode ||
+                 nested.opcode == native_pm4_indirect_buffer_pfd_opcode) &&
+                !preflight_indirect_tree(nested, read_dword, depth + 1U,
+                                         total_dwords))
+                return false;
+        }
+        return true;
+    }
+
+    template <typename ReadDword>
     [[nodiscard]] bool execute_indirect_buffer(
         const Pm4PacketView& packet, ReadDword&& read_dword,
         unsigned depth, std::size_t& total_dwords) noexcept {
@@ -2928,6 +2975,12 @@ private:
         // Validate every packet boundary in this level before dispatching
         // any command. Otherwise a malformed trailing packet could make a
         // retry replay side effects from valid commands at the front.
+        // Preflight the complete descendant tree as well. A malformed child
+        // must not be discovered only after earlier parent commands commit.
+        std::size_t preflight_total_dwords = total_dwords;
+        if (!preflight_indirect_tree(packet, read_dword, depth,
+                                     preflight_total_dwords))
+            return fail_staging();
         std::size_t validation_cursor = 0U;
         while (validation_cursor < stream.size()) {
             Pm4PacketView validated{};
