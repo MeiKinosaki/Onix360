@@ -846,6 +846,105 @@ int main() {
               "cross-page STMW permission fault leaves first physical frame unchanged");
     }
 
+    // Exercise LMW/STMW through the Xenon hashed-page-table walker itself.
+    // The two adjacent effective pages deliberately map to unrelated frames.
+    {
+        onix360::memory::PhysicalMemory hashed_ram(0x200000U);
+        onix360::memory::AddressSpace unused_space;
+        onix360::memory::PowerPcHashedPageTable hashed_table;
+        check(hashed_table.configure(0x10000U, 1024U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB for LMW/STMW cross-page integration");
+        constexpr std::uint32_t hashed_vsid = 0x654321U;
+        constexpr std::uint64_t hashed_ea = 0xC0000000ULL;
+        check(hashed_table.insert(hashed_vsid, hashed_ea, 0x30000U, 2U,
+                                  hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              hashed_table.insert(hashed_vsid, hashed_ea + 0x1000U,
+                                  0x50000U, 2U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps adjacent HTAB pages to noncontiguous writable physical frames");
+        XenonThreadState hashed_state{};
+        hashed_state.reset(0x3300U);
+        hashed_state.segment_registers[12] = hashed_vsid;
+        onix360::cpu::AddressSpaceMemoryBus hashed_bus{
+            nullptr, &hashed_ram, &hashed_state, &hashed_table};
+        const auto hashed_callbacks = hashed_bus.callbacks();
+        const std::array<std::uint8_t, 8> hashed_seed{
+            0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U, 0x77U, 0x88U};
+        check(hashed_ram.write(0x30FFCU,
+                  std::span<const std::uint8_t>(hashed_seed).first(4U)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              hashed_ram.write(0x50000U,
+                  std::span<const std::uint8_t>(hashed_seed).subspan(4U)) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds hashed LMW data across noncontiguous physical frames");
+        hashed_state.gpr[6] = 0xC0001000U;
+        check(execute_with_exception_delivery(hashed_state,
+                  d_form(46U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &hashed_callbacks) == StepResult::Executed &&
+              hashed_state.gpr[30] == 0x11223344U &&
+              hashed_state.gpr[31] == 0x55667788U &&
+              hashed_state.pc == 0x3304U,
+              "LMW reads GPR30-GPR31 across noncontiguous HTAB mappings");
+
+        hashed_state.gpr[30] = 0xA1B2C3D4U;
+        hashed_state.gpr[31] = 0xE5F60718U;
+        check(execute_with_exception_delivery(hashed_state,
+                  d_form(47U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &hashed_callbacks) == StepResult::Executed,
+              "STMW writes GPR30-GPR31 across noncontiguous HTAB mappings");
+        std::array<std::uint8_t, 4> hashed_first{}, hashed_second{};
+        check(hashed_ram.read(0x30FFCU, hashed_first) ==
+                  onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(0x50000U, hashed_second) ==
+                  onix360::memory::MemoryResult::Ok &&
+              hashed_first == std::array<std::uint8_t, 4>{
+                  0xA1U, 0xB2U, 0xC3U, 0xD4U} &&
+              hashed_second == std::array<std::uint8_t, 4>{
+                  0xE5U, 0xF6U, 0x07U, 0x18U},
+              "STMW scatters big-endian words through HTAB page translations");
+
+        onix360::memory::PowerPcHashedPageTable denied_table;
+        check(denied_table.configure(0x10000U, 1024U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_table.insert(hashed_vsid, hashed_ea, 0x30000U, 2U,
+                                  hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_table.insert(hashed_vsid, hashed_ea + 0x1000U,
+                                  0x50000U, 3U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps HTAB first page writable and second page store-protected");
+        XenonThreadState denied_state{};
+        denied_state.reset(0x3340U);
+        denied_state.segment_registers[12] = hashed_vsid;
+        denied_state.gpr[6] = 0xC0001000U;
+        denied_state.gpr[30] = 0x01020304U;
+        denied_state.gpr[31] = 0x05060708U;
+        onix360::cpu::AddressSpaceMemoryBus denied_bus{
+            nullptr, &hashed_ram, &denied_state, &denied_table};
+        const auto denied_callbacks = denied_bus.callbacks();
+        const std::array<std::uint8_t, 4> before_denied{
+            0xCAU, 0xFEU, 0xBAU, 0xBEU};
+        std::array<std::uint8_t, 4> after_denied{};
+        check(hashed_ram.write(0x30FFCU, before_denied) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds first HTAB frame before second-page store denial");
+        check(execute_with_exception_delivery(denied_state,
+                  d_form(47U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &denied_callbacks) == StepResult::MemoryFault &&
+              denied_state.exception_pending && denied_state.pc == 0x300U &&
+              denied_state.srr0 == 0x3340U &&
+              denied_state.dar == 0xC0000FFCU &&
+              denied_state.gpr[30] == 0x01020304U &&
+              denied_state.gpr[31] == 0x05060708U,
+              "HTAB second-page STMW permission fault preserves exception and GPR state");
+        check(hashed_ram.read(0x30FFCU, after_denied) ==
+                  onix360::memory::MemoryResult::Ok &&
+              after_denied == before_denied,
+              "HTAB second-page STMW denial leaves first physical frame unchanged");
+    }
+
     // RFI restores the saved instruction address and machine state,
     // then clears the pending exception marker.
     state.reset(0x700U);
