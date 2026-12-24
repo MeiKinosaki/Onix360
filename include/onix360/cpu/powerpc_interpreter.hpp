@@ -3014,11 +3014,25 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         const unsigned primary_opcode = instruction >> 26U;
         // D-form integer stores supported by this interpreter. DSISR[6]
         // identifies a store; detailed cause bits require a richer bus result.
-        const bool store_access =
+        bool store_access =
             primary_opcode == 36U || primary_opcode == 37U ||
             primary_opcode == 38U || primary_opcode == 39U ||
             primary_opcode == 44U || primary_opcode == 45U ||
             primary_opcode == 47U;
+        if (primary_opcode == 31U) {
+            const unsigned xo = (instruction >> 1U) & 0x3FFU;
+            // Indexed integer stores implemented by the X-form decoder.
+            // Keep this list aligned with its store classification.
+            switch (xo) {
+            case 149U: case 181U: case 151U: case 183U:
+            case 215U: case 247U: case 407U: case 439U:
+            case 662U: case 918U:
+                store_access = true;
+                break;
+            default:
+                break;
+            }
+        }
         state.raise_data_storage_exception(*fault, store_access);
     } else if (result == StepResult::AlignmentFault)
         state.raise_exception(0x600U, *fault);
