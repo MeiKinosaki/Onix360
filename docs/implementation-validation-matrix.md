@@ -465,3 +465,6 @@ Instruction-storage exception integration: `powerpc_exception_delivery_tests` no
 
 
 Instruction-storage handler round-trip: `powerpc_exception_delivery_tests` now runs a mapped guest handler through the real fetch/execute boundary. A segment-N fetch fault enters vector `0x400` and saves `SRR0`/`SRR1`; the handler executes privileged `MTSR` to clear N for the faulting segment, then executes `RFI`. The test checks that `RFI` restores the interrupted PC and MSR, preserves the handler's updated segment register (segment registers are not implicitly restored by RFI), clears the pending exception, and allows the original guest instruction to execute. Source-only regression; not compiled or run.
+
+
+Nested synchronous exception semantics: `powerpc_exception_delivery_tests` now starts with an active instruction-storage exception handler and triggers a synchronous system-call exception from that handler. It verifies that the architectural single `SRR0`/`SRR1` pair is overwritten with the nested handler context (`SRR0` after the SC instruction, `SRR1` containing the handler MSR), and that `RFI` returns to the handler continuation. This is not a hardware-managed nested exception stack: software handlers must save the prior SRR pair themselves before enabling or invoking nested exception paths. Source test only; not compiled or executed.
