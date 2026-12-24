@@ -414,3 +414,6 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - O teste verifica que as duas entradas coexistem no cache, restaura o VSID original e confirma que sua tradução remapeada continua correta.
 - O mesmo ciclo é repetido usando `MTSRIN`, com RB selecionando SR0.
 - **Limites:** regressão de integração adicionada ao código-fonte, ainda não compilada nem executada. Isso verifica a separação de cache por VSID e a seleção dos registradores de segmento no modelo atual; não valida todos os formatos de SR, os efeitos completos de proteção/chaves, ou coerência multicore.
+
+
+- Ajuste da regressão: a tradução original é aquecida novamente depois da inserção da PTE alternativa, para que ambas as entradas comparem a mesma geração de metadados HTAB. Os bytes esperados ao restaurar o VSID original são os do frame original, antes do teste separado de remapeamento PTE.
