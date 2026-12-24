@@ -386,3 +386,12 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - `PowerPcHashedPageTable::mark_access` agora evita reescrever PTE1 quando os bits R/C solicitados já estão definidos, preservando o comportamento de cache sem writes redundantes.
 - `tests/powerpc_interpreter_tests.cpp` aquece uma tradução, verifica que uma atualização apenas de R/C não força nova caminhada HTAB e, em seguida, modifica PTE1 para apontar para outro frame físico. A leitura seguinte deve observar os bytes do novo frame e provocar uma nova caminhada.
 - **Limites:** regressões adicionadas ao código-fonte, ainda sem compilação/execução ou resultado de CI confirmado. A geração é global à RAM: uma escrita comum pode invalidar mais traduções que o estritamente necessário. Isso prioriza correção sobre granularidade de desempenho; não representa TLB multicore ou coerência de hardware ciclo-a-ciclo.
+
+
+## Instruções de manutenção TLB com cache HTAB real (24/12/2026)
+
+- `tests/powerpc_interpreter_tests.cpp` exercita `tlbie` usando o callback real do `AddressSpaceMemoryBus`: duas páginas ficam no cache; a instrução invalida somente a página efetiva selecionada por RB e mantém a outra válida.
+- O teste confirma que a tradução invalidada pode ser preenchida novamente.
+- `tlbia` é testada contra o mesmo cache real e deve invalidar todas as entradas válidas; uma tradução pode ser preenchida novamente depois do flush.
+- `tlbsync` executa a barreira de ordenação e não deve descartar uma tradução válida.
+- **Limites:** testes adicionados ao código-fonte, ainda não compilados nem executados. A cobertura valida o modelo de cache software e o despacho das instruções; não prova temporização, broadcast entre núcleos, nem todas as variantes arquiteturais de TLB do Xenon.
