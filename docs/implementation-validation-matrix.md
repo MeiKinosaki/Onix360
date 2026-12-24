@@ -532,3 +532,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Verifica o endereço físico atualizado e compara os bytes dos dois frames para detectar uso de tradução obsoleta.
 - Isso cobre remapeamento entre pré-validação e transferência em execução sequencial; não prova segurança contra remapeamento concorrente entre a tradução efetiva e a escrita física.
 - Teste-fonte adicionado, mas não compilado nem executado. Nenhuma validação de CI foi confirmada.
+
+
+## Propagação de falhas detalhadas até a exceção — 24/12/2026
+
+- MemoryAccess agora oferece um callback opcional para consultar o último resultado detalhado do barramento; o campo foi acrescentado ao fim da estrutura para preservar inicializadores agregados anteriores.
+- AddressSpaceMemoryBus registra falhas de leitura, escrita e fetch com endereço efetivo, comprimento, tipo de acesso e MemoryResult. A investigação percorre as páginas em ordem para localizar a primeira tradução/permite negada que falhou.
+- execute_with_exception_delivery aceita um parâmetro de saída opcional e propaga esse resultado quando ocorre MemoryFault. O DAR arquitetural permanece no fluxo existente; a nova informação diagnóstica não inventa bits de causa para DSISR.
+- Testes de fonte cobrem escrita HTAB negada por permissão, fetch negado por execute-inhibit e propagação da falha de escrita até o wrapper de exceção.
+- Limitação: falhas de operação física posteriores a uma tradução bem-sucedida ainda são classificadas conservadoramente como Unmapped quando a API de baixo nível não expõe causa mais específica. O callback de reserva atômica ainda não atualiza esse registro.
+- Validação: alterações e testes estão no branch, mas não há build, execução de testes ou CI confirmados para este head. Nenhum critério formal foi aceito.
