@@ -794,5 +794,72 @@ int main() {
               "STWBRX stores indexed word with reversed byte order");
     }
 
+    // Integrate the PowerPC hashed page table with Xenon segment keys,
+    // PP permissions, execute-inhibit, and PTE reference/change tracking.
+    {
+        onix360::memory::PhysicalMemory htab_physical(0x200000U);
+        onix360::memory::AddressSpace htab_address_space;
+        onix360::memory::PowerPcHashedPageTable htab;
+        check(htab.configure(0x10000U, 1024U, htab_physical) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB for segment and PP permission integration");
+        constexpr std::uint32_t htab_vsid = 0x123456U;
+        constexpr std::uint64_t htab_ea = 0xC0000000ULL;
+        check(htab.insert(htab_vsid, htab_ea, 0x2000U, 3U,
+                          htab_physical) == onix360::memory::MemoryResult::Ok,
+              "installs PP=3 mapping for supervisor/problem-key checks");
+        const std::array<std::uint8_t, 4> htab_seed{
+            0x12U, 0x34U, 0x56U, 0x78U};
+        check(htab_physical.write(0x2000U, htab_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds physical data behind hashed mapping");
+        XenonThreadState htab_state{};
+        htab_state.reset(0x7000U);
+        htab_state.segment_registers[12] = htab_vsid;
+        onix360::cpu::AddressSpaceMemoryBus htab_bus{
+            &htab_address_space, &htab_physical, &htab_state, &htab};
+        const auto htab_callbacks = htab_bus.callbacks();
+        std::array<std::uint8_t, 4> htab_observed{};
+        check(htab_callbacks.read(htab_callbacks.context, htab_ea,
+                                  htab_observed) &&
+                  htab_observed == htab_seed,
+              "hashed mapping permits supervisor-key read with PP=3");
+        auto htab_entry = htab.lookup(htab_vsid, htab_ea, htab_physical);
+        std::array<std::uint8_t, 4> htab_pte1{};
+        check(htab_entry.result == onix360::memory::MemoryResult::Ok &&
+                  htab_physical.read(htab_entry.pte_address + 4U, htab_pte1) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  (htab_pte1[2] & 0x08U) != 0U &&
+                  (htab_pte1[2] & 0x04U) == 0U,
+              "successful hashed read sets PTE referenced bit without changed bit");
+
+        const std::array<std::uint8_t, 4> htab_replacement{
+            0xAAU, 0xBBU, 0xCCU, 0xDDU};
+        check(!htab_callbacks.write(htab_callbacks.context, htab_ea,
+                                   htab_replacement) &&
+                  htab_physical.read(0x2000U, htab_observed) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  htab_observed == htab_seed,
+              "PP=3 denies supervisor-key store without changing physical memory");
+
+        htab_state.msr = std::uint64_t{1} << 14U;
+        htab_state.segment_registers[12] =
+            htab_vsid | (std::uint32_t{1} << 29U);
+        check(htab_callbacks.read(htab_callbacks.context, htab_ea,
+                                  htab_observed) &&
+                  htab_observed == htab_seed,
+              "hashed mapping permits problem-key read when PP=3");
+        check(!htab_callbacks.write(htab_callbacks.context, htab_ea,
+                                   htab_replacement),
+              "PP=3 denies problem-key store");
+
+        htab_state.segment_registers[12] =
+            htab_vsid | (std::uint32_t{1} << 28U);
+        std::array<std::uint8_t, 4> fetched_instruction{};
+        check(!htab_callbacks.fetch(htab_callbacks.context, htab_ea,
+                                    fetched_instruction),
+              "segment no-execute bit blocks instruction fetch on hashed mapping");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
