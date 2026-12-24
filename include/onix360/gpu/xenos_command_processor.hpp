@@ -961,6 +961,20 @@ public:
             return false;
         if (!XenosFramebuffer::valid_snapshot(snapshot.framebuffer))
             return false;
+        // A configured ring must restore with both cursors inside the
+        // capacity decoded from CP_RB_CNTL. An unconfigured (zero-base) ring
+        // remains valid during device initialization.
+        const auto snapshot_ring_base =
+            snapshot.registers[cp_rb_base_index] & 0xFFFFFFFCU;
+        const auto snapshot_ring_size_log2 =
+            snapshot.registers[cp_rb_cntl_index] & 0x3FU;
+        const auto snapshot_ring_size = snapshot_ring_size_log2 <= 1U ? 8U :
+            (snapshot_ring_size_log2 > 22U ? (1U << 23U) :
+             (1U << (snapshot_ring_size_log2 + 1U)));
+        if (snapshot_ring_base != 0U &&
+            (snapshot.registers[cp_rb_rptr_index] >= snapshot_ring_size ||
+             snapshot.registers[cp_rb_wptr_index] >= snapshot_ring_size))
+            return false;
         if (snapshot.vertex_layout_valid &&
             !XenosVertexPipeline::valid(snapshot.vertex_layout))
             return false;
