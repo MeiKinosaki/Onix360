@@ -425,3 +425,12 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - Foi acrescentada uma regressão de restauração de snapshot: a geração da página física consultada deve avançar após a publicação dos bytes restaurados, invalidando traduções que poderiam depender de PTEs nessa página.
 - A regressão anterior continua verificando que uma escrita em página física não relacionada preserva a tradução HTAB aquecida.
 - **Limites:** estes casos estão apenas no código-fonte. Ainda não houve compilação nem execução, e a publicação via swap_snapshot_state ainda precisa de uma regressão específica de cache HTAB para fechar a cobertura do caminho usado por restauração transacional.
+
+
+## Exceções de instruções convidadas para permissões Ks/Kp do segmento (24/12/2026)
+
+- `tests/powerpc_exception_delivery_tests.cpp` acrescenta integração do HTAB com instruções guest `STW` e `LWZ`.
+- Em supervisor, SR.Ks=1 com PTE PP=01 rejeita `STW`; o teste exige exceção Data Storage (vetor 0x300), SRR0 no PC da instrução, DAR no endereço efetivo e preservação do registrador fonte e da memória.
+- Em problem state, MSR[PR]=1 seleciona Kp, não Ks. Com Kp=0 e PP=01, o mesmo `STW` é permitido e os bytes físicos são verificados.
+- Com Kp=1 e PP=00, `LWZ` é rejeitado; o teste verifica vetor, SRR0, DAR e preservação do GPR destino.
+- **Limites:** testes adicionados ao código-fonte; não compilados nem executados nesta etapa. A matriz de PP para Ks/Kp e a proibição de fetch por SR.N já têm testes separados no `powerpc_interpreter_tests`; esta adição cobre entrega de exceção por instrução guest para as permissões de dados.
