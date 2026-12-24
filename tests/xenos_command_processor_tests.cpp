@@ -1825,6 +1825,55 @@ int main() {
           wait_reads == 1U,
           "WAIT_REG_MEM propagates guest memory read faults");
 
+    // Multiple top-level indirect calls share one preorder staging cache.
+    // Each root must consume only the descendants appended by its own preflight.
+    XenosCommandProcessor multi_root_indirect_gpu;
+    constexpr std::uint32_t multi_root_child_a = 0x3000U;
+    constexpr std::uint32_t multi_root_child_b = 0x4000U;
+    const std::array<std::uint32_t, 6> multi_root_indirect_stream{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        multi_root_child_a, 2U,
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        multi_root_child_b, 2U
+    };
+    const std::array<std::uint32_t, 2> multi_root_child_words_a{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U),
+        0xA11CE001U
+    };
+    const std::array<std::uint32_t, 2> multi_root_child_words_b{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U),
+        0xA11CE002U
+    };
+    std::size_t multi_root_child_a_reads = 0U;
+    std::size_t multi_root_child_b_reads = 0U;
+    const auto read_multi_root_indirect =
+        [&](std::uint64_t address, std::uint32_t& value) {
+            if (address >= multi_root_child_a &&
+                address < multi_root_child_a + sizeof(multi_root_child_words_a)) {
+                ++multi_root_child_a_reads;
+                value = multi_root_child_words_a[
+                    (address - multi_root_child_a) / sizeof(std::uint32_t)];
+                return true;
+            }
+            if (address >= multi_root_child_b &&
+                address < multi_root_child_b + sizeof(multi_root_child_words_b)) {
+                ++multi_root_child_b_reads;
+                value = multi_root_child_words_b[
+                    (address - multi_root_child_b) / sizeof(std::uint32_t)];
+                return true;
+            }
+            return false;
+        };
+    check(multi_root_indirect_gpu.execute_stream(
+              multi_root_indirect_stream, read_multi_root_indirect) &&
+          multi_root_child_a_reads == multi_root_child_words_a.size() &&
+          multi_root_child_b_reads == multi_root_child_words_b.size(),
+          "separate top-level indirect trees consume their own cached descendants exactly once");
+
     // Oversized primary command streams must be rejected before decoding.
     std::vector<std::uint32_t> oversized_stream(
         XenosCommandProcessor::maximum_command_stream_dwords + 1U, 0x80000000U);
