@@ -1525,9 +1525,35 @@ int main() {
                              first_pte1_after_failure) == MemoryResult::Ok &&
               first_pte1_after_failure == first_pte1,
               "failed HTAB frame preflight leaves first PTE R/C unchanged");
+
+        check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
+                                0U, stack_ram) == MemoryResult::Ok,
+              "maps second HTAB stack page with PP=00");
+        check(!preflight_htab_frame(stack_ea, 12U),
+              "HTAB frame preflight rejects second-page PP=00 write");
+        std::array<std::uint8_t, 4> first_pte1_after_pp_denial{};
+        check(stack_ram.read(first_pte.pte_address + 4U,
+                             first_pte1_after_pp_denial) == MemoryResult::Ok &&
+              first_pte1_after_pp_denial == first_pte1,
+              "PP denial on later page does not set R/C on first PTE");
+
+        check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
+                                1U, stack_ram) == MemoryResult::Ok,
+              "changes second HTAB stack page to PP=01");
+        stack_state.segment_registers[14] =
+            stack_vsid | onix360::cpu::segment_key_supervisor_mask;
+        check(!preflight_htab_frame(stack_ea, 12U),
+              "HTAB frame preflight rejects PP=01 store under supervisor Ks");
+        std::array<std::uint8_t, 4> first_pte1_after_key_denial{};
+        check(stack_ram.read(first_pte.pte_address + 4U,
+                             first_pte1_after_key_denial) == MemoryResult::Ok &&
+              first_pte1_after_key_denial == first_pte1,
+              "supervisor-key denial on later page leaves first PTE R/C clear");
+
+        stack_state.segment_registers[14] = stack_vsid;
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
                                 3U, stack_ram) == MemoryResult::Ok,
-              "maps second HTAB exception-stack page to non-contiguous frame");
+              "restores second HTAB stack page to PP=11");
         check(preflight_htab_frame(stack_ea, 12U),
               "HTAB preflight accepts complete non-contiguous exception frame");
         const auto second_pte = stack_htab.lookup(
