@@ -1866,11 +1866,14 @@ public:
                     // The packet has been fully evaluated, so its staging
                     // bytes can be discarded while retaining the capacity.
                     ring_scratch_.clear();
-                    wait_pending_ = true;
                     const auto pending_writeback = ring_buffer_read_pointer_address();
                     if (pending_writeback != 0U &&
                         !write_dword(pending_writeback, read_index))
                         return false;
+                    // Publish the pending state only after RPTR writeback has
+                    // succeeded. A failed guest-visible cursor update must not
+                    // leave the scheduler believing this WAIT was committed.
+                    wait_pending_ = true;
                     return true;
                 }
                 wait_pending_ = false;
