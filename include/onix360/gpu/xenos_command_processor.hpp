@@ -3058,7 +3058,8 @@ private:
                 const std::uint32_t child_count = validated.payload[1];
                 if ((child_address & 3U) != 0U || child_count == 0U ||
                     (child_count & ~0x000FFFFFU) != 0U ||
-                    child_count > kMaximumIndirectDwords - total_dwords ||
+                    (!descendant_tree_preflighted &&
+                     child_count > kMaximumIndirectDwords - total_dwords) ||
                     static_cast<std::uint64_t>(child_address) +
                             static_cast<std::uint64_t>(child_count) *
                                 sizeof(std::uint32_t) >
