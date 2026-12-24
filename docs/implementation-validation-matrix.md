@@ -641,3 +641,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Complementa o teste STSWI de escrita multi-página: agora a pré-validação de metadados cobre os bits R em leituras e R/C em gravações.
 - Teste-fonte adicionado; compilação, execução e CI ainda não confirmadas.
 
+## Xenon — LSWI multi-página: atualização positiva de R (24/12/2026)
+
+- Acrescentado cenário positivo de LSWI via HTAB: oito bytes são lidos de dois frames físicos não contíguos e carregados em r8/r9.
+- O teste verifica que as duas PTEs começam com R/C limpos e terminam com R=1 e C=0, refletindo uma leitura bem-sucedida sem escrita.
+- Em conjunto com o cenário negativo de PTE1 somente leitura, a cobertura verifica tanto a atualização correta de R quanto a falha antecipada sem publicação parcial dos registradores de destino.
+- Testes-fonte adicionados; compilação, execução e CI ainda não confirmadas.
+
