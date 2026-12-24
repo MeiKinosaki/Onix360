@@ -302,6 +302,23 @@ public:
         invalidate_translation_cache();
     }
 
+    // Invalidate one cached 4 KiB translation without changing guest
+    // page tables. This is the primitive needed by guest TLB-maintenance
+    // instructions; BAT mappings and backing mappings remain untouched.
+    void invalidate_translation_page(std::uint64_t effective_address) const noexcept {
+        const auto vpn = effective_address / page_size;
+        auto& slot = translation_cache_[static_cast<std::size_t>(vpn % tlb_entries)];
+        if (slot.valid.load(std::memory_order_acquire) &&
+            slot.vpn.load(std::memory_order_relaxed) == vpn)
+            slot.valid.store(false, std::memory_order_release);
+    }
+
+    // Flush only the host translation cache; unlike flush(), this preserves
+    // software page mappings and BAT registers.
+    void flush_translation_cache() const noexcept {
+        invalidate_translation_cache();
+    }
+
     [[nodiscard]] TranslationCacheStats translation_cache_stats() const noexcept {
         return {translation_cache_hits_.load(std::memory_order_relaxed),
                 translation_cache_misses_.load(std::memory_order_relaxed)};
