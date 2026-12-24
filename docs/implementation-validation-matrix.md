@@ -623,3 +623,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A alteração protege contra atualização parcial de metadados R/C em pré-validações multi-página. A garantia continua limitada ao contrato single-owner de PhysicalMemory; não é uma transação concorrente contra remapeamento externo.
 - Código e teste-fonte adicionados; compilação, execução e CI ainda não confirmadas.
 
+
+
+## Diagnósticos de memória sem estado obsoleto — 24/12/2026
+
+- `MemoryAccess` passa a oferecer callback opcional para limpar o último resultado de acesso. `AddressSpaceMemoryBus::callbacks()` implementa a limpeza sem alocação e sem alterar o estado da memória convidada.
+- `execute_with_exception_delivery()` e `fetch_and_execute_with_exception_delivery()` limpam o diagnóstico anterior antes de iniciar uma nova operação. Assim, uma falha anterior não pode ser confundida com a falha atual quando um callback está ausente ou retorna antes de acessar o barramento.
+- Regressão adicionada: injeta um diagnóstico anterior `Write/PermissionDenied`, remove o callback de leitura e confirma que a falha atual não herda o resultado anterior; o resultado fica conservadoramente `Unmapped`, sem comprimento de acesso.
+- Compatibilidade: o novo callback é um campo final opcional de `MemoryAccess`; agregados antigos continuam podendo omiti-lo. A limpeza só ocorre quando o callback está disponível.
+- Validação: código e teste-fonte publicados; ainda não compilados nem executados. Sem evidência de CI no PR.
