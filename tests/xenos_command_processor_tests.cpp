@@ -3102,5 +3102,37 @@ int main() {
           failed_indirect_wait_memory.event_writes == 0U,
           "failed nested WAIT memory read remains an error, not pending, before event side effects");
 
+    // The stream API exposes WAIT as a scheduler result instead of
+    // collapsing it together with malformed packets and failed memory reads.
+    XenosCommandProcessor stream_result_gpu;
+    const std::array<std::uint32_t, 6> stream_result_wait{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x4000U, 0xAABBCCDDU, 0xFFFFFFFFU, 0U};
+    std::uint32_t stream_result_value = 0U;
+    const auto read_stream_result = [&](std::uint64_t address,
+                                        std::uint32_t& value) noexcept {
+        if (address != 0x4000U) return false;
+        value = stream_result_value;
+        return true;
+    };
+    check(stream_result_gpu.execute_stream_result(
+              stream_result_wait, read_stream_result) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          stream_result_gpu.wait_pending(),
+          "top-level WAIT_REG_MEM reports scheduler Pending");
+    stream_result_value = 0xAABBCCDDU;
+    check(stream_result_gpu.execute_stream_result(
+              stream_result_wait, read_stream_result) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          !stream_result_gpu.wait_pending(),
+          "top-level WAIT_REG_MEM completes and clears pending state when satisfied");
+    check(stream_result_gpu.execute_stream_result(
+              stream_result_wait,
+              [](std::uint64_t, std::uint32_t&) noexcept { return false; }) ==
+              XenosCommandProcessor::StreamResult::Error &&
+          !stream_result_gpu.wait_pending(),
+          "top-level WAIT_REG_MEM read failure reports Error, not Pending");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
