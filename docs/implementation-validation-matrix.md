@@ -447,3 +447,10 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 
 
 Instruction-storage exception integration: `powerpc_exception_delivery_tests` now drives `fetch_and_execute_with_exception_delivery` against an executable virtual page while the selected segment has N=1. The regression expects a fetch failure to enter vector `0x400` and save the faulting PC in `SRR0`; a second run with N cleared must fetch and execute the mapped instruction and advance PC. This covers the guest fetch-to-exception path, not merely the low-level fetch callback. The source test has been committed but has not been compiled or executed.
+
+
+## HTAB — gerações por página e metadados R/C (24/12/2026)
+
+- Regressão adicional verifica que `mark_access` pode definir o bit C (changed) por meio da escrita de metadados sem incrementar a geração global nem a geração da página física que contém a PTE.
+- Em seguida, a tradução da mesma página deve continuar usando a entrada de software TLB aquecida, sem uma nova caminhada HTAB. A chamada explícita de `lookup` usada para obter a PTE é contabilizada separadamente no contador esperado.
+- **Limite:** teste adicionado ao código-fonte, ainda sem compilação/execução confirmada.
