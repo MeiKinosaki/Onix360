@@ -2663,6 +2663,76 @@ int main() {
           blocked_indirect_wait_memory.event_value == 0xFACEB00CU,
           "nested WAIT retry executes following event once after condition matches");
 
+    // A blocked WAIT after a side-effecting command must be discovered
+    // before dispatch: retrying may then execute the earlier command once,
+    // rather than duplicating a write committed by the first attempt.
+    struct PreflightIndirectWaitMemory {
+        std::array<std::uint32_t, 14> child{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x1B000U, 0x11112222U,
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x1C000U, 0xAABBCCDDU, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x1D000U, 0x33334444U};
+        std::uint32_t poll_value{0U};
+        std::size_t first_writes{0U};
+        std::size_t second_writes{0U};
+    } preflight_indirect_wait_memory;
+    XenosCommandProcessor preflight_indirect_wait_gpu;
+    constexpr std::uint32_t preflight_indirect_child_address = 0x1E000U;
+    preflight_indirect_wait_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory =
+                static_cast<PreflightIndirectWaitMemory*>(context);
+            if (address == 0x1B000U) {
+                ++memory->first_writes;
+                return true;
+            }
+            if (address == 0x1D000U) {
+                ++memory->second_writes;
+                return true;
+            }
+            return false;
+        }, &preflight_indirect_wait_memory);
+    const auto read_preflight_indirect_wait =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= preflight_indirect_child_address &&
+                address < preflight_indirect_child_address +
+                    preflight_indirect_wait_memory.child.size() * 4U) {
+                value = preflight_indirect_wait_memory.child[
+                    (address - preflight_indirect_child_address) / 4U];
+                return true;
+            }
+            if (address == 0x1C000U) {
+                value = preflight_indirect_wait_memory.poll_value;
+                return true;
+            }
+            return false;
+        };
+    const std::array<std::uint32_t, 3> preflight_indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        preflight_indirect_child_address,
+        static_cast<std::uint32_t>(
+            preflight_indirect_wait_memory.child.size())};
+    check(!preflight_indirect_wait_gpu.execute_stream_with_memory(
+              preflight_indirect_submission,
+              read_preflight_indirect_wait) &&
+          preflight_indirect_wait_memory.first_writes == 0U &&
+          preflight_indirect_wait_memory.second_writes == 0U,
+          "blocked nested WAIT is preflighted before earlier child side effects");
+    preflight_indirect_wait_memory.poll_value = 0xAABBCCDDU;
+    check(preflight_indirect_wait_gpu.execute_stream_with_memory(
+              preflight_indirect_submission,
+              read_preflight_indirect_wait) &&
+          preflight_indirect_wait_memory.first_writes == 1U &&
+          preflight_indirect_wait_memory.second_writes == 1U,
+          "satisfied nested WAIT retry commits each surrounding event exactly once");
+
     // A malformed trailing packet in a staged indirect child must be
     // rejected during whole-tree preflight, before an earlier event write
     // can escape. Retrying such a submission must never duplicate that write.
