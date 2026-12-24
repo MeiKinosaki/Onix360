@@ -1438,6 +1438,32 @@ int main() {
         check(after_host_restore.result == onix360::memory::MemoryResult::Ok &&
                   after_host_restore.physical_address == 0x2000U,
               "physical mapping generation observes restored host PTE");
+
+        // Publish a staged image whose PTE1 was changed off-line. The live
+        // bus must discard its warmed translation and walk the newly
+        // published table, then do so again when the original image returns.
+        onix360::memory::PhysicalMemory remapped_staging_ram(htab_physical.size());
+        check(remapped_staging_ram.restore_snapshot(htab_physical.capture_snapshot()) &&
+                  remapped_staging_ram.write_u32_be(
+                      original_mapping.pte_address + 4U, 0x00003003U) ==
+                      onix360::memory::MemoryResult::Ok,
+              "stages an HTAB PTE remap before transactional publication");
+        const auto lookups_before_remapped_publish =
+            htab.lookup_counters().lookups;
+        htab_physical.swap_snapshot_state(remapped_staging_ram);
+        const auto after_remapped_publication = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(after_remapped_publication.result == onix360::memory::MemoryResult::Ok &&
+                  after_remapped_publication.physical_address == 0x3000U &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_remapped_publish + 1U,
+              "transactional publication exposes remapped PTE after fresh HTAB walk");
+        htab_physical.swap_snapshot_state(remapped_staging_ram);
+        const auto after_original_publication = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(after_original_publication.result == onix360::memory::MemoryResult::Ok &&
+                  after_original_publication.physical_address == 0x2000U,
+              "second transactional publication restores original HTAB mapping");
         std::array<std::uint8_t, 4> htab_only_observed{};
         check(htab_only_callbacks.read(htab_only_callbacks.context, htab_ea,
                                        htab_only_observed) &&
