@@ -94,3 +94,10 @@ The topology regression now covers both directions: a kernel-less checkpoint is 
 
 
 **Indirect-buffer fetch retry from the ring:** a regression configures a ring packet that references an indirect buffer, injects a transient guest-memory read failure partway through staging, and verifies RPTR remains on the indirect-buffer packet. A second service pass succeeds after the transient fault is removed and advances RPTR. Since the implementation stages the entire indirect buffer before dispatch, a fetch failure in this phase occurs before its nested commands execute. This test does not cover failures after nested command execution has begun or prove replay safety for partial side effects. The test is authored but has not been compiled or executed.
+
+
+### Indirect command-stream structural preflight
+
+Each staged indirect-buffer level now performs a complete PM4 packet-boundary decode pass before dispatching any command from that level. A truncated or malformed trailing packet therefore rejects the level before earlier commands in that same staged stream can produce side effects (for example, an event write). A regression covers an EVENT_WRITE_SHD followed by a truncated packet and verifies that the event callback is never reached.
+
+This is a structural preflight only. It does not guarantee rollback or replay safety for failures that occur during execution, including nested indirect-buffer failures or memory/resource operations that fail after dispatch has begun. Nested WAIT_REG_MEM remains rejected because resumable nested cursors are not persisted. Tests are added but have not been compiled or executed in this environment.
