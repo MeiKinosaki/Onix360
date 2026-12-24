@@ -2511,8 +2511,11 @@ int main() {
             nullptr, &success_ram, &success_state, &success_htab};
         const auto callbacks = success_bus.callbacks();
         const auto first_preflight = success_bus.translate(
-            transfer_ea, 8U, onix360::memory::Access::Write, false);
-        check(first_preflight.result == onix360::memory::MemoryResult::Ok,
+            transfer_ea, 4U, onix360::memory::Access::Write, false);
+        const auto second_preflight = success_bus.translate(
+            second_ea, 4U, onix360::memory::Access::Write, false);
+        check(first_preflight.result == onix360::memory::MemoryResult::Ok &&
+                  second_preflight.result == onix360::memory::MemoryResult::Ok,
               "successful multi-page STSWI preflight accepts both mapped pages");
         const auto first_pte = success_htab.lookup(vsid, first_ea, success_ram);
         const auto second_pte = success_htab.lookup(vsid, second_ea, success_ram);
