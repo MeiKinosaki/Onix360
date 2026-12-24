@@ -588,3 +588,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Testes de fonte ampliam o cenário cross-page: STMW e LMW com a segunda página sem permissão verificam que o diagnóstico aponta exatamente para a segunda página, seu frame físico e PermissionDenied, mantendo as verificações existentes de ausência de escrita parcial e publicação parcial de GPRs.
 - Limitação: o preflight e a transferência continuam sendo fases separadas; a coerência sob remapeamento concorrente ainda exige sincronização/geração de mapeamento adequada. Não é uma prova de atomicidade multi-thread.
 - Validação: teste e implementação estão no branch, mas não foram compilados nem executados; nenhum workflow/status de CI foi encontrado para o head consultado.
+
+
+## DAR baseado no trecho efetivamente defeituoso — 24/12/2026
+
+- `execute_with_exception_delivery()` agora consome `GuestMemoryAccessResult` mesmo quando o chamador não solicita o parâmetro de diagnóstico, e usa o endereço efetivo do primeiro trecho que falhou para preencher DAR na exceção Data Storage.
+- Em operações HTAB que atravessam páginas, o diagnóstico detalhado do preflight identifica a segunda página protegida; os testes de `STMW` e `LMW` verificam o endereço, o tipo de acesso, `PermissionDenied` e a correspondência entre o endereço reportado e DAR.
+- A mudança não inventa novos bits de DSISR: apenas o indicador de operação de armazenamento já existente continua sendo definido. Códigos de causa/síndrome adicionais aguardam documentação arquitetural específica.
+- Validação: testes-fonte e implementação publicados; ainda sem compilação, execução ou evidência de CI.
