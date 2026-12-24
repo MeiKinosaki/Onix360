@@ -1096,6 +1096,38 @@ int main() {
                   onix360::memory::MemoryResult::Unmapped,
               "HTAB-only bus rejects translation without physical memory");
         const auto htab_only_callbacks = htab_only_bus.callbacks();
+        const auto original_mapping = htab.lookup(
+            htab_vsid, htab_ea, htab_physical);
+        const auto pte_storage_page = original_mapping.pte_address &
+            ~std::uint64_t{0xFFFU};
+        constexpr std::uint64_t htab_storage_ea = htab_ea + 0x1000U;
+        check(original_mapping.result == onix360::memory::MemoryResult::Ok &&
+                  htab.insert(htab_vsid, htab_storage_ea,
+                      static_cast<std::uint32_t>(pte_storage_page), 2U,
+                      htab_physical) == onix360::memory::MemoryResult::Ok,
+              "maps the physical page containing an HTAB entry for guest modification");
+        const std::array<std::uint8_t, 4> remapped_pte1{
+            0x00U, 0x00U, 0x30U, 0x03U};
+        const auto pte1_offset = static_cast<std::uint64_t>(
+            original_mapping.pte_address & 0xFFFU) + 4U;
+        check(htab_only_callbacks.write(htab_only_callbacks.context,
+                  htab_storage_ea + pte1_offset, remapped_pte1),
+              "guest store updates an existing HTAB PTE1 through the memory bus");
+        const auto after_guest_pte_write = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(after_guest_pte_write.result == onix360::memory::MemoryResult::Ok &&
+                  after_guest_pte_write.physical_address == 0x3000U,
+              "guest PTE write flushes stale HTAB TLB mapping before next translation");
+        const std::array<std::uint8_t, 4> restore_pte1{
+            0x00U, 0x00U, 0x20U, 0x03U};
+        check(htab_only_callbacks.write(htab_only_callbacks.context,
+                  htab_storage_ea + pte1_offset, restore_pte1),
+              "guest store can restore the original HTAB PTE1 mapping");
+        const auto restored_translation = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(restored_translation.result == onix360::memory::MemoryResult::Ok &&
+                  restored_translation.physical_address == 0x2000U,
+              "restored PTE is observed after guest HTAB write invalidation");
         std::array<std::uint8_t, 4> htab_only_observed{};
         check(htab_only_callbacks.read(htab_only_callbacks.context, htab_ea,
                                        htab_only_observed) &&
