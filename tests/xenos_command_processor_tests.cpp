@@ -2603,6 +2603,66 @@ int main() {
           "satisfied WAIT_REG_MEM inside an indirect buffer continues to its event exactly once");
 
 
+    // When a nested WAIT is the first command, a blocked attempt must
+    // produce no later child side effects; retrying after the guest condition
+    // changes must then execute the event exactly once.
+    struct BlockedIndirectWaitMemory {
+        std::array<std::uint32_t, 10> child{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x15000U, 0x2468ACE0U, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x16000U, 0xFACEB00CU};
+        std::uint32_t poll_value{0U};
+        std::uint32_t event_value{0U};
+        std::size_t event_writes{0U};
+    } blocked_indirect_wait_memory;
+    XenosCommandProcessor blocked_indirect_wait_gpu;
+    constexpr std::uint32_t blocked_indirect_wait_child_address = 0x17000U;
+    blocked_indirect_wait_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t value) noexcept {
+            auto* memory = static_cast<BlockedIndirectWaitMemory*>(context);
+            if (address != 0x16000U) return false;
+            memory->event_value = value;
+            ++memory->event_writes;
+            return true;
+        }, &blocked_indirect_wait_memory);
+    const auto read_blocked_indirect_wait =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= blocked_indirect_wait_child_address &&
+                address < blocked_indirect_wait_child_address +
+                    blocked_indirect_wait_memory.child.size() * 4U) {
+                value = blocked_indirect_wait_memory.child[
+                    (address - blocked_indirect_wait_child_address) / 4U];
+                return true;
+            }
+            if (address == 0x15000U) {
+                value = blocked_indirect_wait_memory.poll_value;
+                return true;
+            }
+            return false;
+        };
+    const std::array<std::uint32_t, 3> blocked_indirect_wait_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        blocked_indirect_wait_child_address,
+        static_cast<std::uint32_t>(
+            blocked_indirect_wait_memory.child.size())};
+    check(!blocked_indirect_wait_gpu.execute_stream_with_memory(
+              blocked_indirect_wait_submission,
+              read_blocked_indirect_wait) &&
+          blocked_indirect_wait_memory.event_writes == 0U,
+          "blocked first nested WAIT prevents following indirect side effects");
+    blocked_indirect_wait_memory.poll_value = 0x2468ACE0U;
+    check(blocked_indirect_wait_gpu.execute_stream_with_memory(
+              blocked_indirect_wait_submission,
+              read_blocked_indirect_wait) &&
+          blocked_indirect_wait_memory.event_writes == 1U &&
+          blocked_indirect_wait_memory.event_value == 0xFACEB00CU,
+          "nested WAIT retry executes following event once after condition matches");
+
     // A malformed trailing packet in a staged indirect child must be
     // rejected during whole-tree preflight, before an earlier event write
     // can escape. Retrying such a submission must never duplicate that write.
