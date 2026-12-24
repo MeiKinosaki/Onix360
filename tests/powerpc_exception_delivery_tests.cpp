@@ -43,6 +43,28 @@ int main() {
               state.dar == 0x100U && state.dsisr == 0x02000000U,
           "indexed STWX data-storage fault sets DSISR store indication");
 
+    // Exercise the other indexed integer store encodings through the same
+    // architectural exception path. Update-form stores must not publish RA
+    // when the memory transaction faults.
+    {
+        constexpr std::array<unsigned, 7> indexed_store_xos{
+            149U, 181U, 183U, 215U, 247U, 407U, 439U};
+        for (const unsigned xo : indexed_store_xos) {
+            state.reset(0x1120U + xo);
+            state.gpr[3] = 0xA1B2C3D4U;
+            state.gpr[4] = 0U;
+            state.gpr[5] = 0x100U;
+            const std::uint32_t instruction =
+                (31U << 26U) | (3U << 21U) | (4U << 16U) |
+                (5U << 11U) | (xo << 1U);
+            check(execute_with_exception_delivery(state, instruction, ram) ==
+                      StepResult::MemoryFault && state.exception_pending &&
+                      state.pc == 0x300U && state.dar == 0x100U &&
+                      state.dsisr == 0x02000000U && state.gpr[4] == 0U,
+                  "indexed integer store fault reports DSISR store bit and preserves update base");
+        }
+    }
+
     state.reset(0x2000);
     check(execute_with_exception_delivery(state, d_form(40, 4, 0, 1), ram) ==
           StepResult::AlignmentFault, "unaligned LHZ reports alignment fault");
