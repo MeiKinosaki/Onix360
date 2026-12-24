@@ -152,6 +152,28 @@ int main() {
     state.reset(0x6000); state.gpr[4]=0x80001000;
     check(execute_with_exception_delivery(state,d_form(32,5,4,0),{},nullptr,&callbacks)==StepResult::Executed,"read-only virtual page allows load");
 
+    // A missing callback must not inherit the previous operation fault.
+    {
+        bus.set_guest_access_result(0x80001000U, 4U,
+            onix360::memory::Access::Write,
+            onix360::memory::MemoryResult::PermissionDenied, 0x3000U);
+        auto missing_read_callback = callbacks;
+        missing_read_callback.read = nullptr;
+        state.reset(0x6100U);
+        state.gpr[4] = 0x80001000U;
+        GuestMemoryAccessResult missing_callback_diagnostic{};
+        check(execute_with_exception_delivery(
+                  state, d_form(32U, 5U, 4U, 0U), {}, nullptr,
+                  &missing_read_callback, &missing_callback_diagnostic) ==
+                  StepResult::MemoryFault &&
+              missing_callback_diagnostic.length == 0U &&
+              missing_callback_diagnostic.result ==
+                  onix360::memory::MemoryResult::Unmapped &&
+              missing_callback_diagnostic.access ==
+                  onix360::memory::Access::Read,
+              "missing read callback cannot reuse stale permission diagnostic");
+    }
+
     // A single guest access may span adjacent virtual pages. Translation must
     // validate every page's permissions before exposing one contiguous span.
     {
