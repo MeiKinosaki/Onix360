@@ -253,8 +253,7 @@ public:
             return MemoryResult::OutOfRange;
         pte1 |= referenced_bit;
         if (access == Access::Write) pte1 |= changed_bit;
-        return write_word(ram, entry.pte_address + 4U, pte1)
-            ? MemoryResult::Ok : MemoryResult::OutOfRange;
+        return ram.write_u32_be_metadata(entry.pte_address + 4U, pte1);
     }
 
     [[nodiscard]] static constexpr std::uint32_t page_hash(
