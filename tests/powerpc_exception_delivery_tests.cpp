@@ -2574,6 +2574,119 @@ int main() {
               "successful STSWI scatters bytes and sets R/C on both non-contiguous HTAB PTEs");
     }
 
+    // A multi-page store must preflight the physical writability of every
+    // PTE1 that needs R/C updates before changing any PTE or guest data.
+    {
+        onix360::memory::PhysicalMemory pte_write_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable pte_write_htab;
+        onix360::cpu::XenonThreadState pte_write_state;
+        constexpr std::uint32_t vsid = 0x654321U;
+        constexpr std::uint64_t segment_base = 0xE0000000ULL;
+        std::uint64_t first_ea = 0U;
+        std::uint64_t second_ea = 0U;
+        bool found_distinct_pte_pages = false;
+        for (std::uint64_t page = 0U; page < 4096U; ++page) {
+            const auto candidate = segment_base + page * 0x1000U;
+            const auto first_group =
+                onix360::memory::PowerPcHashedPageTable::page_hash(
+                    vsid, candidate) & 1023U;
+            const auto second_group =
+                onix360::memory::PowerPcHashedPageTable::page_hash(
+                    vsid, candidate + 0x1000U) & 1023U;
+            if (first_group / 64U != second_group / 64U) {
+                first_ea = candidate;
+                second_ea = candidate + 0x1000U;
+                found_distinct_pte_pages = true;
+                break;
+            }
+        }
+        check(pte_write_htab.configure(0x10000U, 1024U, pte_write_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  found_distinct_pte_pages &&
+                  pte_write_htab.insert(vsid, first_ea, 0x30000U, 2U,
+                                        pte_write_ram) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  pte_write_htab.insert(vsid, second_ea, 0x50000U, 2U,
+                                        pte_write_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures adjacent mappings whose PTEs occupy distinct HTAB backing pages");
+        const auto first_pte = pte_write_htab.lookup(vsid, first_ea,
+                                                     pte_write_ram);
+        const auto second_pte = pte_write_htab.lookup(vsid, second_ea,
+                                                      pte_write_ram);
+        check(first_pte.result == onix360::memory::MemoryResult::Ok &&
+                  second_pte.result == onix360::memory::MemoryResult::Ok &&
+                  (first_pte.pte_address & ~0xFFFULL) !=
+                      (second_pte.pte_address & ~0xFFFULL),
+              "locates PTE1 words on separate physical backing pages");
+        std::array<std::uint8_t, 4> first_seed{0x11U, 0x22U, 0x33U, 0x44U};
+        std::array<std::uint8_t, 4> second_seed{0x55U, 0x66U, 0x77U, 0x88U};
+        check(pte_write_ram.write(0x30FFCU, first_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  pte_write_ram.write(0x50000U, second_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  pte_write_ram.set_page_permissions(
+                      second_pte.pte_address + 4U, 4U,
+                      static_cast<std::uint8_t>(onix360::memory::Access::Read)) ==
+                  onix360::memory::MemoryResult::Ok,
+              "makes only the second PTE1 backing page read-only");
+        pte_write_state.reset(0x3800U);
+        pte_write_state.segment_registers[14] = vsid;
+        pte_write_state.gpr[4] = 0xA1B2C3D4U;
+        pte_write_state.gpr[5] = 0x55667788U;
+        pte_write_state.gpr[6] =
+            static_cast<std::uint32_t>(first_ea + 0xFFCU);
+        onix360::cpu::AddressSpaceMemoryBus pte_write_bus{
+            nullptr, &pte_write_ram, &pte_write_state, &pte_write_htab};
+        const auto callbacks = pte_write_bus.callbacks();
+        const auto first_preflight = pte_write_bus.translate(
+            first_ea + 0xFFCU, 4U, onix360::memory::Access::Write, false);
+        const auto second_preflight = pte_write_bus.translate(
+            second_ea, 4U, onix360::memory::Access::Write, false);
+        std::uint32_t first_pte1_before = 0U;
+        std::uint32_t second_pte1_before = 0U;
+        check(first_preflight.result == onix360::memory::MemoryResult::Ok &&
+                  second_preflight.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  pte_write_ram.read_u32_be(first_pte.pte_address + 4U,
+                                            first_pte1_before) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  pte_write_ram.read_u32_be(second_pte.pte_address + 4U,
+                                            second_pte1_before) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  (first_pte1_before & 0x0CU) == 0U &&
+                  (second_pte1_before & 0x0CU) == 0U,
+              "preflight rejects a read-only second PTE1 without setting first-page R/C");
+        constexpr std::uint32_t stswi =
+            (31U << 26U) | (4U << 21U) | (6U << 16U) |
+            (8U << 11U) | (725U << 1U);
+        const auto result = execute_with_exception_delivery(
+            pte_write_state, stswi, {}, nullptr, &callbacks);
+        std::array<std::uint8_t, 4> first_after{};
+        std::array<std::uint8_t, 4> second_after{};
+        std::uint32_t first_pte1_after = 0U;
+        std::uint32_t second_pte1_after = 0U;
+        check(result == StepResult::MemoryFault &&
+                  pte_write_state.exception_pending &&
+                  pte_write_state.pc == 0x300U &&
+                  pte_write_state.srr0 == 0x3800U &&
+                  pte_write_state.dar == first_ea + 0xFFCU &&
+                  pte_write_ram.read(0x30FFCU, first_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  pte_write_ram.read(0x50000U, second_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  pte_write_ram.read_u32_be(first_pte.pte_address + 4U,
+                                            first_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  pte_write_ram.read_u32_be(second_pte.pte_address + 4U,
+                                            second_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  first_after == first_seed && second_after == second_seed &&
+                  (first_pte1_after & 0x0CU) == 0U &&
+                  (second_pte1_after & 0x0CU) == 0U,
+              "STSWI fails atomically when second PTE1 cannot accept R/C metadata");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
