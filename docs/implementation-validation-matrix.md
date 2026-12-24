@@ -468,3 +468,11 @@ Instruction-storage handler round-trip: `powerpc_exception_delivery_tests` now r
 
 
 Nested synchronous exception semantics: `powerpc_exception_delivery_tests` now starts with an active instruction-storage exception handler and triggers a synchronous system-call exception from that handler. It verifies that the architectural single `SRR0`/`SRR1` pair is overwritten with the nested handler context (`SRR0` after the SC instruction, `SRR1` containing the handler MSR), and that `RFI` returns to the handler continuation. This is not a hardware-managed nested exception stack: software handlers must save the prior SRR pair themselves before enabling or invoking nested exception paths. Source test only; not compiled or executed.
+
+
+## Xenon — entrega de exceções em falhas HTAB com TLB aquecido (24/12/2026)
+
+- Adicionado teste de store em modo problema com tradução HTAB previamente armazenada: PP=3 nega a escrita, a entrega deve produzir exceção de armazenamento de dados no vetor `0x300`, preservar `SRR0` como PC da instrução, registrar `DAR` com o endereço efetivo e preservar o GPR de origem.
+- Adicionado teste de busca de instrução com tradução HTAB e bit segmentar no-execute: a falha deve produzir exceção de armazenamento de instrução no vetor `0x400`, com `SRR0` igual ao endereço de busca.
+- Os testes cobrem a passagem da falha de permissão pelo wrapper de entrega de exceções, além dos testes anteriores de tradução e autorização.
+- **Limite:** código de teste apenas; não compilado nem executado. O teste de fetch usa o endereço mapeado e verifica a falha antes de decodificar a instrução.
