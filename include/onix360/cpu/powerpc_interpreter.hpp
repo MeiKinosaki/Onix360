@@ -310,12 +310,13 @@ struct AddressSpaceMemoryBus {
                     pte.physical_address, chunk, access);
                 if (permission != memory::MemoryResult::Ok)
                     return {permission, 0};
-                if (update_reference_bits) {
-                    const auto reference_status = hashed_page_table->mark_access(
-                        pte, access, *physical_memory);
-                    if (reference_status != memory::MemoryResult::Ok)
-                        return {reference_status, 0};
-                }
+                const auto reference_status = update_reference_bits
+                    ? hashed_page_table->mark_access(
+                          pte, access, *physical_memory)
+                    : hashed_page_table->validate_mark_access(
+                          pte, access, *physical_memory);
+                if (reference_status != memory::MemoryResult::Ok)
+                    return {reference_status, 0};
                 completed += chunk;
             }
             return {memory::MemoryResult::Ok, first_physical};
