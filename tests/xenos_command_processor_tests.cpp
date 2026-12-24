@@ -3098,8 +3098,9 @@ int main() {
             failed_indirect_wait_memory.child.size())};
     check(!failed_indirect_wait_gpu.execute_stream_with_memory(
               failed_indirect_wait_submission, read_failed_indirect_wait) &&
+          !failed_indirect_wait_gpu.wait_pending() &&
           failed_indirect_wait_memory.event_writes == 0U,
-          "failed nested WAIT memory read rejects the indirect tree before event side effects");
+          "failed nested WAIT memory read remains an error, not pending, before event side effects");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
