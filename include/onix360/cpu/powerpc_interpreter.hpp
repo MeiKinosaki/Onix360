@@ -89,11 +89,61 @@ struct AddressSpaceMemoryBus {
     XenonThreadState* thread_state{};
     memory::PowerPcHashedPageTable* hashed_page_table{};
 
+    struct HashedTranslationEntry {
+        bool valid{};
+        std::uint32_t vsid{};
+        std::uint64_t effective_page{};
+        memory::PowerPcHashedPageTable::Lookup pte{};
+    };
+    mutable std::array<HashedTranslationEntry, 64> hashed_translation_cache{};
+    mutable std::size_t hashed_translation_cache_next{};
+
     [[nodiscard]] memory::MemoryResult configure_htab_from_sdr1(
         std::uint32_t sdr1) noexcept {
         if (!hashed_page_table || !physical_memory)
             return memory::MemoryResult::Unmapped;
         return hashed_page_table->configure_from_sdr1(sdr1, *physical_memory);
+    }
+
+    void invalidate_hashed_translation_page(std::uint64_t effective_address) const noexcept {
+        if (!thread_state) return;
+        const auto segment = static_cast<unsigned>((effective_address >> 28U) & 0xFU);
+        const auto vsid = decode_segment_register(
+            thread_state->segment_registers[segment]).vsid;
+        const auto page = effective_address & ~std::uint64_t{0xFFFU};
+        for (auto& entry : hashed_translation_cache) {
+            if (entry.valid && entry.vsid == vsid &&
+                entry.effective_page == page)
+                entry.valid = false;
+        }
+    }
+
+    void flush_hashed_translation_cache() const noexcept {
+        for (auto& entry : hashed_translation_cache) entry.valid = false;
+        hashed_translation_cache_next = 0U;
+    }
+
+    [[nodiscard]] memory::PowerPcHashedPageTable::Lookup lookup_hashed_translation(
+        std::uint32_t vsid, std::uint64_t effective_address) const noexcept {
+        const auto page = effective_address & ~std::uint64_t{0xFFFU};
+        for (const auto& entry : hashed_translation_cache) {
+            if (entry.valid && entry.vsid == vsid &&
+                entry.effective_page == page) {
+                auto result = entry.pte;
+                result.physical_address += effective_address & 0xFFFU;
+                return result;
+            }
+        }
+        auto result = hashed_page_table->lookup(
+            vsid, effective_address, *physical_memory);
+        if (result.result == memory::MemoryResult::Ok) {
+            auto& slot = hashed_translation_cache[
+                hashed_translation_cache_next % hashed_translation_cache.size()];
+            slot = {true, vsid, page, result};
+            hashed_translation_cache_next =
+                (hashed_translation_cache_next + 1U) % hashed_translation_cache.size();
+        }
+        return result;
     }
 
     [[nodiscard]] static constexpr bool pte_allows_access(
@@ -145,8 +195,8 @@ struct AddressSpaceMemoryBus {
                     return {memory::MemoryResult::PermissionDenied, 0};
                 const bool key = problem_state
                     ? current_fields.key_problem : current_fields.key_supervisor;
-                const auto pte = hashed_page_table->lookup(
-                    current_fields.vsid, current_ea, *physical_memory);
+                const auto pte = lookup_hashed_translation(
+                    current_fields.vsid, current_ea);
                 if (pte.result != memory::MemoryResult::Ok)
                     return {pte.result, 0};
                 if (!pte_allows_access(pte.pp, key, access))
@@ -334,10 +384,12 @@ struct AddressSpaceMemoryBus {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 if (b.address_space)
                     b.address_space->invalidate_translation_page(a);
+                b.invalidate_hashed_translation_page(a);
             },
             +[](void* c) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 if (b.address_space) b.address_space->flush_translation_cache();
+                b.flush_hashed_translation_cache();
             }};
     }
 };
