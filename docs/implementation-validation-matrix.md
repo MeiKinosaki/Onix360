@@ -523,3 +523,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressões de fonte cobrem a preservação de PermissionDenied para escrita negada pela chave de problema/PP e para fetch bloqueado por execute-inhibit no caminho HTAB.
 - Esta é uma primeira camada de diagnóstico; os callbacks legados ainda retornam bool, e a entrega de exceção ainda não consome esse registro. Não declarar DSISR detalhado concluído.
 - Validação: testes adicionados ao código-fonte, ainda sem build/execução confirmados nesta branch. Nenhum critério formal é aceito por esta alteração.
+
+
+## Xenon — remapeamento HTAB após pré-validação de software (24/12/2026)
+
+- `powerpc_exception_delivery_tests` agora pré-valida duas páginas graváveis com `AddressSpaceMemoryBus::translate(..., update_reference_bits=false)` e aquece a tradução da segunda página.
+- O teste altera diretamente o PTE1 da segunda página para outro frame físico depois da pré-validação. A gravação subsequente pelo callback do barramento deve observar a nova geração do mapeamento e escrever no frame novo, não no frame antigo armazenado no TLB de software.
+- Verifica o endereço físico atualizado e compara os bytes dos dois frames para detectar uso de tradução obsoleta.
+- Isso cobre remapeamento entre pré-validação e transferência em execução sequencial; não prova segurança contra remapeamento concorrente entre a tradução efetiva e a escrita física.
+- Teste-fonte adicionado, mas não compilado nem executado. Nenhuma validação de CI foi confirmada.
