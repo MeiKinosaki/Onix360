@@ -972,6 +972,18 @@ int main() {
         check(flushed_translation.result == onix360::memory::MemoryResult::Ok &&
                   htab.lookup_counters().lookups == lookups_after_first_translation + 2U,
               "full TLB flush forces a fresh hashed page-table walk");
+        const auto lookups_before_sdr1_reconfigure =
+            htab.lookup_counters().lookups;
+        check(htab_only_bus.configure_htab_from_sdr1(0x00010000U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "reconfigures the guest HTAB through SDR1");
+        const auto sdr1_reconfigured_translation = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(sdr1_reconfigured_translation.result ==
+                  onix360::memory::MemoryResult::Ok &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_sdr1_reconfigure + 1U,
+              "SDR1 reconfiguration flushes stale software TLB entries");
         onix360::cpu::AddressSpaceMemoryBus htab_without_thread_state{
             nullptr, &htab_physical, nullptr, &htab};
         check(htab_without_thread_state.translate(
