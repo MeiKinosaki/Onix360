@@ -1,5 +1,6 @@
 #include "onix360/gpu/xenos_framebuffer.hpp"
 #include <array>
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
