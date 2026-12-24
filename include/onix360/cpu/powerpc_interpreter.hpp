@@ -3192,11 +3192,16 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     auto* fault = fault_address ? fault_address : &local_fault;
     const auto result = execute(state, instruction, memory, fault, bus);
     if (result == StepResult::MemoryFault) {
-        if (access_result) {
-            *access_result = {};
-            if (bus && bus->last_access_result)
-                *access_result = bus->last_access_result(bus->context);
-        }
+        GuestMemoryAccessResult local_access_result{};
+        auto* reported_access = access_result ? access_result : &local_access_result;
+        *reported_access = {};
+        if (bus && bus->last_access_result)
+            *reported_access = bus->last_access_result(bus->context);
+        // For a multi-page operation, the bus records the first chunk that
+        // actually failed. Use that effective address for DAR rather than
+        // blindly retaining the instruction's initial EA.
+        if (!reported_access->succeeded())
+            *fault = reported_access->effective_address;
         const unsigned primary_opcode = instruction >> 26U;
         // D-form integer stores supported by this interpreter. DSISR[6]
         // identifies a store; detailed cause bits require a richer bus result.
