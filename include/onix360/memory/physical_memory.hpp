@@ -154,6 +154,11 @@ public:
     // Expose backing storage for inspection only. All mutations must pass
     // through write() or an explicitly privileged, tracked operation.
     [[nodiscard]] std::span<const std::uint8_t> raw_bytes() const noexcept { return bytes_; }
+    // Monotonic generation for observers that cache derived views of RAM.
+    // Any tracked guest or privileged backing write advances this value.
+    [[nodiscard]] std::uint64_t write_generation() const noexcept {
+        return write_generation_;
+    }
 
     [[nodiscard]] MemoryResult set_page_permissions(
         std::uint64_t address, std::size_t length, std::uint8_t permissions) noexcept {
