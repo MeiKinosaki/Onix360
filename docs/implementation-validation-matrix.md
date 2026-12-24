@@ -417,3 +417,11 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 
 
 - Ajuste da regressão: a tradução original é aquecida novamente depois da inserção da PTE alternativa, para que ambas as entradas comparem a mesma geração de metadados HTAB. Os bytes esperados ao restaurar o VSID original são os do frame original, antes do teste separado de remapeamento PTE.
+
+
+## Gerações físicas por página — regressões adicionais (24/12/2026)
+
+- A cobertura HTAB agora inclui uma escrita física de dois bytes que atravessa o limite entre duas páginas de 4 KiB; ambas as gerações devem avançar exatamente uma vez.
+- Foi acrescentada uma regressão de restauração de snapshot: a geração da página física consultada deve avançar após a publicação dos bytes restaurados, invalidando traduções que poderiam depender de PTEs nessa página.
+- A regressão anterior continua verificando que uma escrita em página física não relacionada preserva a tradução HTAB aquecida.
+- **Limites:** estes casos estão apenas no código-fonte. Ainda não houve compilação nem execução, e a publicação via swap_snapshot_state ainda precisa de uma regressão específica de cache HTAB para fechar a cobertura do caminho usado por restauração transacional.
