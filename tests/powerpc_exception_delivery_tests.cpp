@@ -1696,6 +1696,7 @@ int main() {
         // require an otherwise-unused software AddressSpace object.
         onix360::cpu::AddressSpaceMemoryBus htab_only_bus{
             nullptr, &htab_physical, &htab_state, &htab};
+        const auto htab_only_callbacks = htab_only_bus.callbacks();
         const auto htab_only_translation = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Read);
         check(htab_only_translation.result == onix360::memory::MemoryResult::Ok &&
@@ -2006,7 +2007,6 @@ int main() {
                   htab_ea, 4U, onix360::memory::Access::Read).result ==
                   onix360::memory::MemoryResult::Unmapped,
               "HTAB-only bus rejects translation without physical memory");
-        const auto htab_only_callbacks = htab_only_bus.callbacks();
         const auto original_mapping = htab.lookup(
             htab_vsid, htab_ea, htab_physical);
         const auto pte_storage_page = original_mapping.pte_address &
