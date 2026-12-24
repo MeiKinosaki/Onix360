@@ -711,8 +711,8 @@ int main() {
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x4000U, 4U};
     check(nested_indirect_processor.execute_stream(nested_indirect_submission) &&
-          nested_indirect_memory.reads == 10U,
-          "preflights nested guest streams before execution and resumes the parent afterward");
+          nested_indirect_memory.reads == 6U,
+          "reuses the staged parent during preflight and reads the child only for preflight and execution");
     const auto nested_indirect_usage =
         nested_indirect_processor.memory_usage();
     check(nested_indirect_usage.reserved_bytes >=
