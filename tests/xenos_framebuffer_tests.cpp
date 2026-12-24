@@ -21,6 +21,19 @@ int main(){
  onix360::gpu::XenosFramebuffer fb;int failures=0;
  auto check=[&](bool ok,const char* s){if(!ok){std::cerr<<"FAIL: "<<s<<'\n';++failures;}};
  check(fb.resize(640,480),"allocates bounded software framebuffer");
+ // Transactional rendering uses an isolated reusable target and publishes it
+ // only by swapping after all primitives complete.
+ onix360::gpu::XenosFramebuffer staged;
+ check(staged.copy_state_from(fb),"copies live framebuffer into isolated render staging");
+ check(staged.write_pixel(7,9,0xFFABCDEFU),"writes only into staged framebuffer");
+ check(fb.pixels()[9U*640U+7U]==0xFF000000U,
+       "staged framebuffer writes do not mutate the live image");
+ fb.swap_snapshot_state(staged);
+ check(fb.pixels()[9U*640U+7U]==0xFFABCDEFU,
+       "successful staging publication swaps completed pixels into the live image");
+ check(staged.pixels()[9U*640U+7U]==0xFF000000U,
+       "published staging target retains the previous live image for reuse");
+
  fb.clear(0xFF112233U);
  check(fb.write_pixel(3,4,0xFFAABBCCU),"writes framebuffer pixel");
  check(!fb.write_pixel(640,4,0),"rejects out-of-range pixel");
