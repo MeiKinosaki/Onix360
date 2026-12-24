@@ -256,6 +256,43 @@ int main() {
               "LSWI later-page read fault preserves destination GPRs");
     }
 
+
+    // NB=0 means a full 32-byte LSWI. Starting at r30 exercises the
+    // architectural register sequence wrap from r31 back to r0.
+    {
+        onix360::memory::AddressSpace wrap_space;
+        check(wrap_space.map_page(0xD0000000U, 0x1000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps readable page for maximum-length LSWI");
+        onix360::cpu::AddressSpaceMemoryBus wrap_bus{
+            &wrap_space, &physical, &state};
+        const auto wrap_callbacks = wrap_bus.callbacks();
+        std::array<std::uint8_t, 32> wrap_bytes{};
+        for (std::size_t i = 0; i < wrap_bytes.size(); ++i) {
+            wrap_bytes[i] = static_cast<std::uint8_t>(i);
+        }
+        check(physical.write(0x1200U, wrap_bytes) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds 32-byte LSWI sequence");
+        state.reset(0x31E0U);
+        state.gpr[7] = 0xD0000200U;
+        const std::uint32_t wrapped_lswi =
+            (31U << 26U) | (30U << 21U) | (7U << 16U) |
+            (597U << 1U); // NB=0 requests all 32 bytes.
+        check(execute_with_exception_delivery(state, wrapped_lswi,
+                  {}, nullptr, &wrap_callbacks) == StepResult::Executed &&
+              !state.exception_pending && state.pc == 0x31E4U &&
+              state.gpr[30] == 0x00010203U &&
+              state.gpr[31] == 0x04050607U &&
+              state.gpr[0] == 0x08090A0BU &&
+              state.gpr[1] == 0x0C0D0E0FU &&
+              state.gpr[2] == 0x10111213U &&
+              state.gpr[3] == 0x14151617U &&
+              state.gpr[4] == 0x18191A1BU &&
+              state.gpr[5] == 0x1C1D1E1FU,
+              "LSWI NB=0 loads 32 bytes and wraps destination registers r31 to r0");
+    }
+
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
