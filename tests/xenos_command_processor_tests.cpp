@@ -676,7 +676,7 @@ int main() {
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x7600U, 7U};
     check(!malformed_nested_processor.execute_stream(
-              malformed_nested_submission_late) &&
+              malformed_nested_submission) &&
           malformed_nested_state.event_writes == 0U &&
           malformed_nested_state.child_reads == 1U,
           "recursive preflight decodes child contents before parent side effects");
