@@ -149,6 +149,23 @@ int main() {
        cache_second.result==MemoryResult::Ok && cache_second.physical_address==0x5234U &&
        cache_stats.misses==1U && cache_stats.hits==1U,
        "repeated translation hits fixed-size cache after one page-map scan");
+ cached.reset_translation_cache_stats();
+ cached.invalidate_translation_page(0x1ABCU);
+ const auto invalidated_translation=cached.translate(0x1234U,Access::Read,ram);
+ const auto after_targeted_invalidation=cached.translation_cache_stats();
+ check(invalidated_translation.result==MemoryResult::Ok &&
+       invalidated_translation.physical_address==0x5234U &&
+       after_targeted_invalidation.misses==1U &&
+       after_targeted_invalidation.hits==0U,
+       "targeted TLB invalidation forces a fresh lookup without unmapping");
+ cached.reset_translation_cache_stats();
+ (void)cached.translate(0x1234U,Access::Read,ram);
+ check(cached.translation_cache_stats().hits==1U,
+       "translation cache repopulates after targeted invalidation");
+ cached.flush_translation_cache();
+ check(cached.translate(0x1234U,Access::Read,ram).result==MemoryResult::Ok &&
+       cached.translate(0x1234U,Access::Read,ram).physical_address==0x5234U,
+       "cache-only TLB flush preserves guest page mappings");
  check(cached.map_page(0x1000U,0x9000U,3U)==MemoryResult::Ok &&
        cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
        "remapping a virtual page invalidates stale cached physical address");
