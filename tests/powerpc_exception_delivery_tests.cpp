@@ -28,6 +28,21 @@ int main() {
     check(state.dsisr == 0U,
           "load data-storage fault clears the store-indication bit in DSISR");
 
+    // STWX is an X-form indexed store (primary opcode 31, XO 151).
+    // Its out-of-range data fault must set the DSISR store indication too.
+    state.reset(0x1100U);
+    state.gpr[3] = 0xA1B2C3D4U;
+    state.gpr[4] = 0U;
+    state.gpr[5] = 0x100U;
+    const std::uint32_t stwx =
+        (31U << 26U) | (3U << 21U) | (4U << 16U) |
+        (5U << 11U) | (151U << 1U);
+    check(execute_with_exception_delivery(state, stwx, ram) ==
+              StepResult::MemoryFault && state.exception_pending &&
+              state.pc == 0x300U && state.srr0 == 0x1100U &&
+              state.dar == 0x100U && state.dsisr == 0x02000000U,
+          "indexed STWX data-storage fault sets DSISR store indication");
+
     state.reset(0x2000);
     check(execute_with_exception_delivery(state, d_form(40, 4, 0, 1), ram) ==
           StepResult::AlignmentFault, "unaligned LHZ reports alignment fault");
