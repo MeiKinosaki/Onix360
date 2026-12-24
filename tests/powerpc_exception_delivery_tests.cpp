@@ -763,9 +763,17 @@ int main() {
     check(fetch_virtual_instruction(0x80001000,callbacks,fetched)==StepResult::MemoryFault,
           "rejects instruction fetch from non-executable page");
     state.reset(0x80001000);
-    check(fetch_and_execute_with_exception_delivery(state,callbacks)==StepResult::MemoryFault &&
+    GuestMemoryAccessResult instruction_fetch_fault{};
+    check(fetch_and_execute_with_exception_delivery(
+              state, callbacks, &instruction_fetch_fault) == StepResult::MemoryFault &&
           state.exception_pending && state.pc==0x400U && state.srr0==0x80001000U,
           "instruction storage exception records faulting PC");
+    check(instruction_fetch_fault.effective_address == 0x80001000U &&
+              instruction_fetch_fault.length == 4U &&
+              instruction_fetch_fault.access == onix360::memory::Access::Execute &&
+              instruction_fetch_fault.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+          "instruction-storage diagnostic preserves execute access and page permission cause");
 
     // Segment N=1 must turn an otherwise executable-page fetch into the
     // architectural instruction-storage exception. Clearing N must recover.
