@@ -705,5 +705,40 @@ int main() {
           "DEC is delivered after external interrupt at next boundary");
 
 
+
+    // Indexed byte-reversed word transfers must reverse byte order while
+    // retaining the guest's big-endian register representation.
+    {
+        const std::array<std::uint8_t, 4> reversed_load_seed{
+            0x11U, 0x22U, 0x33U, 0x44U};
+        check(physical.write(0x6160U, reversed_load_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds indexed byte-reversed word load");
+
+        state.reset(0x3400U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x60U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 534U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0x44332211U && state.pc == 0x3404U,
+              "LWBRX reverses indexed word bytes into big-endian GPR value");
+
+        state.reset(0x3410U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x64U;
+        state.gpr[6] = 0xA1B2C3D4U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 662U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.pc == 0x3414U,
+              "STWBRX completes indexed byte-reversed word store");
+        std::array<std::uint8_t, 4> reversed_store{};
+        check(physical.read(0x6164U, reversed_store) ==
+                  onix360::memory::MemoryResult::Ok &&
+              reversed_store == std::array<std::uint8_t, 4>{
+                  0xD4U, 0xC3U, 0xB2U, 0xA1U},
+              "STWBRX stores indexed word with reversed byte order");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
