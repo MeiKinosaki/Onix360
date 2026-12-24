@@ -725,6 +725,21 @@ int main() {
     check(fetch_and_execute_with_exception_delivery(state,callbacks)==StepResult::MemoryFault &&
           state.exception_pending && state.pc==0x400U && state.srr0==0x80001000U,
           "instruction storage exception records faulting PC");
+
+    // Segment N=1 must turn an otherwise executable-page fetch into the
+    // architectural instruction-storage exception. Clearing N must recover.
+    state.reset(0x80002000U);
+    state.segment_registers[8] = segment_no_execute_mask;
+    check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+              StepResult::MemoryFault &&
+          state.exception_pending && state.pc == 0x400U &&
+          state.srr0 == 0x80002000U,
+          "segment N bit delivers instruction-storage exception at faulting PC");
+    state.reset(0x80002000U);
+    check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+              StepResult::Executed && !state.exception_pending &&
+          state.pc == 0x80002004U,
+          "clearing segment N restores guest instruction fetch and execution");
     // Hashed-translation misses must reach the architectural data-storage
     // exception path with the original effective address in DAR.
     {
