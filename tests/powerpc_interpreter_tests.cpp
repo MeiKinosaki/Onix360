@@ -2925,6 +2925,10 @@ int main() {
         check(ram.write_backing(0xA234U, alternate_data) ==
                   onix360::memory::MemoryResult::Ok,
               "seeds alternate VSID physical frame");
+        check(bus.translate(effective, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              cache_has(0x0000U),
+              "warms original VSID after installing the alternate PTE");
         s.gpr[22] = alternate_vsid;
         check(execute(s, x_form(22, 0, 0, 210), {}, nullptr, &callbacks) ==
                   StepResult::Executed &&
