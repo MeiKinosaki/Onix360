@@ -1177,6 +1177,22 @@ int main() {
         check(htab_physical.mapping_generation() ==
                   mapping_generation_after_first_translation,
               "HTAB R/C metadata writes do not invalidate physical mapping generation");
+
+        const std::array<std::uint8_t, 4> unrelated_ram_write{
+            0xAAU, 0xBBU, 0xCCU, 0xDDU};
+        const auto lookups_before_unrelated_write =
+            htab.lookup_counters().lookups;
+        check(htab_physical.write(0x5000U, unrelated_ram_write) ==
+                  onix360::memory::MemoryResult::Ok,
+              "writes unrelated physical RAM page");
+        const auto cached_after_unrelated_write = htab_only_bus.translate(
+            htab_ea + 0x24U, 4U, onix360::memory::Access::Read);
+        check(cached_after_unrelated_write.result ==
+                  onix360::memory::MemoryResult::Ok &&
+                  cached_after_unrelated_write.physical_address == 0x2024U &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_unrelated_write,
+              "unrelated physical page write preserves the warmed HTAB translation");
         htab_only_bus.invalidate_hashed_translation_page(htab_ea);
         const auto invalidated_translation = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Read);
