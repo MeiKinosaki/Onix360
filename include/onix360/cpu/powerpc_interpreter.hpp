@@ -12,6 +12,7 @@
 #include <limits>
 #include <algorithm>
 #include <atomic>
+#include <vector>
 
 namespace onix360::cpu {
 
@@ -197,10 +198,33 @@ struct AddressSpaceMemoryBus {
         if (!physical_memory) return false;
         if (output.empty()) return true;
         if (!hashed_page_table || !hashed_page_table->configured()) {
-            const auto translated = translate(effective_address, output.size(), access);
-            return translated.result == memory::MemoryResult::Ok &&
-                physical_memory->read(translated.physical_address, output, access) ==
-                    memory::MemoryResult::Ok;
+            struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
+            std::vector<Chunk> chunks;
+            std::vector<std::uint8_t> staged;
+            try {
+                chunks.reserve(output.size() / memory::PhysicalMemory::page_size + 2U);
+                staged.resize(output.size());
+            } catch (...) { return false; }
+            std::size_t completed = 0;
+            while (completed < output.size()) {
+                if (completed > std::numeric_limits<std::uint64_t>::max() -
+                                    effective_address) return false;
+                const auto current = effective_address + completed;
+                const auto page_remaining = memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU);
+                const auto chunk_size = (std::min)(output.size() - completed, page_remaining);
+                const auto translated = translate(current, chunk_size, access);
+                if (translated.result != memory::MemoryResult::Ok) return false;
+                chunks.push_back({translated.physical_address, completed, chunk_size});
+                completed += chunk_size;
+            }
+            for (const auto& chunk : chunks) {
+                if (physical_memory->read(chunk.physical,
+                        std::span<std::uint8_t>(staged).subspan(chunk.offset, chunk.size),
+                        access) != memory::MemoryResult::Ok) return false;
+            }
+            std::copy(staged.begin(), staged.end(), output.begin());
+            return true;
         }
         if (!validate_htab_range(effective_address, output.size(), access))
             return false;
@@ -226,11 +250,32 @@ struct AddressSpaceMemoryBus {
         if (!physical_memory) return false;
         if (input.empty()) return true;
         if (!hashed_page_table || !hashed_page_table->configured()) {
-            const auto translated = translate(effective_address, input.size(),
-                                               memory::Access::Write);
-            return translated.result == memory::MemoryResult::Ok &&
-                physical_memory->write(translated.physical_address, input) ==
-                    memory::MemoryResult::Ok;
+            struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
+            std::vector<Chunk> chunks;
+            try { chunks.reserve(input.size() / memory::PhysicalMemory::page_size + 2U); }
+            catch (...) { return false; }
+            std::size_t completed = 0;
+            while (completed < input.size()) {
+                if (completed > std::numeric_limits<std::uint64_t>::max() -
+                                    effective_address) return false;
+                const auto current = effective_address + completed;
+                const auto page_remaining = memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU);
+                const auto chunk_size = (std::min)(input.size() - completed, page_remaining);
+                const auto translated = translate(current, chunk_size, memory::Access::Write);
+                if (translated.result != memory::MemoryResult::Ok) return false;
+                chunks.push_back({translated.physical_address, completed, chunk_size});
+                completed += chunk_size;
+            }
+            // All virtual pages and physical ranges are validated before the
+            // first write, so a later-page permission fault cannot partially
+            // mutate an earlier physical frame.
+            for (const auto& chunk : chunks) {
+                if (physical_memory->write(chunk.physical,
+                        input.subspan(chunk.offset, chunk.size)) !=
+                    memory::MemoryResult::Ok) return false;
+            }
+            return true;
         }
         if (!validate_htab_range(effective_address, input.size(),
                                  memory::Access::Write))
