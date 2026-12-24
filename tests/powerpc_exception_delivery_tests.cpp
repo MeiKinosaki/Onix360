@@ -1476,6 +1476,103 @@ int main() {
           truncated_exception_stack[7] == 0x30U,
           "failed final exception-frame store preserves the successfully written prefix");
 
+    // HTAB-backed software exception-frame preflight must not set R/C
+    // bits until the handler commits to issuing its guest stores.
+    {
+        using onix360::memory::Access;
+        using onix360::memory::MemoryResult;
+        onix360::memory::PhysicalMemory stack_ram(0x80000U);
+        onix360::memory::PowerPcHashedPageTable stack_htab;
+        check(stack_htab.configure(0x10000U, 1024U, stack_ram) ==
+                  MemoryResult::Ok,
+              "configures HTAB for software exception-frame preflight");
+        constexpr std::uint32_t stack_vsid = 0x456789U;
+        constexpr std::uint64_t stack_ea = 0xE0000FF8ULL;
+        check(stack_htab.insert(stack_vsid, 0xE0000000ULL, 0x30000U,
+                                3U, stack_ram) == MemoryResult::Ok,
+              "maps first HTAB exception-stack page");
+        XenonThreadState stack_state{};
+        stack_state.reset(0x880U);
+        stack_state.segment_registers[14] = stack_vsid;
+        onix360::cpu::AddressSpaceMemoryBus stack_bus{
+            nullptr, &stack_ram, &stack_state, &stack_htab};
+        const auto stack_callbacks = stack_bus.callbacks();
+        const auto preflight_htab_frame = [&](std::uint64_t address,
+                                               std::size_t length) {
+            constexpr std::uint64_t page_size = 4096U;
+            while (length != 0U) {
+                const auto offset = address & (page_size - 1U);
+                const auto chunk = std::min<std::size_t>(
+                    length, static_cast<std::size_t>(page_size - offset));
+                if (stack_bus.translate(address, chunk, Access::Write, false).result !=
+                    MemoryResult::Ok) return false;
+                address += chunk;
+                length -= chunk;
+            }
+            return true;
+        };
+        const auto first_pte = stack_htab.lookup(stack_vsid, stack_ea, stack_ram);
+        std::array<std::uint8_t, 4> first_pte1{};
+        check(first_pte.result == MemoryResult::Ok &&
+              stack_ram.read(first_pte.pte_address + 4U, first_pte1) ==
+                  MemoryResult::Ok &&
+              (first_pte1[2] & 0x0CU) == 0U,
+              "first HTAB stack PTE starts with R/C clear");
+        check(!preflight_htab_frame(stack_ea, 12U),
+              "HTAB preflight rejects exception frame with missing second PTE");
+        std::array<std::uint8_t, 4> first_pte1_after_failure{};
+        check(stack_ram.read(first_pte.pte_address + 4U,
+                             first_pte1_after_failure) == MemoryResult::Ok &&
+              first_pte1_after_failure == first_pte1,
+              "failed HTAB frame preflight leaves first PTE R/C unchanged");
+        check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
+                                3U, stack_ram) == MemoryResult::Ok,
+              "maps second HTAB exception-stack page to non-contiguous frame");
+        check(preflight_htab_frame(stack_ea, 12U),
+              "HTAB preflight accepts complete non-contiguous exception frame");
+        const auto second_pte = stack_htab.lookup(
+            stack_vsid, 0xE0001000ULL, stack_ram);
+        std::array<std::uint8_t, 4> second_pte1{};
+        check(second_pte.result == MemoryResult::Ok &&
+              stack_ram.read(second_pte.pte_address + 4U, second_pte1) ==
+                  MemoryResult::Ok &&
+              (first_pte1_after_failure[2] & 0x0CU) == 0U &&
+              (second_pte1[2] & 0x0CU) == 0U,
+              "successful HTAB preflight itself leaves both R/C pairs clear");
+        stack_state.gpr[20] = 0x81234560U;
+        stack_state.gpr[21] = 0x00009030U;
+        stack_state.gpr[22] = 0xDEADBEEFU;
+        stack_state.gpr[23] = static_cast<std::uint32_t>(stack_ea);
+        check(execute_with_exception_delivery(stack_state,
+                  d_form(36U, 20U, 23U, 0), {}, nullptr, &stack_callbacks) ==
+                  StepResult::Executed &&
+              execute_with_exception_delivery(stack_state,
+                  d_form(36U, 21U, 23U, 4), {}, nullptr, &stack_callbacks) ==
+                  StepResult::Executed &&
+              execute_with_exception_delivery(stack_state,
+                  d_form(36U, 22U, 23U, 8), {}, nullptr, &stack_callbacks) ==
+                  StepResult::Executed,
+              "guest STW instructions save exception frame through HTAB");
+        std::array<std::uint8_t, 8> first_stack_words{};
+        std::array<std::uint8_t, 4> second_stack_word{};
+        check(stack_ram.read(0x30FF8U, first_stack_words) == MemoryResult::Ok &&
+              stack_ram.read(0x50000U, second_stack_word) == MemoryResult::Ok &&
+              first_stack_words == std::array<std::uint8_t, 8>{
+                  0x81U, 0x23U, 0x45U, 0x60U, 0x00U, 0x00U, 0x90U, 0x30U} &&
+              second_stack_word == std::array<std::uint8_t, 4>{
+                  0xDEU, 0xADU, 0xBEU, 0xEFU},
+              "HTAB exception frame scatters to both physical pages");
+        std::array<std::uint8_t, 4> first_pte1_after_store{};
+        std::array<std::uint8_t, 4> second_pte1_after_store{};
+        check(stack_ram.read(first_pte.pte_address + 4U,
+                             first_pte1_after_store) == MemoryResult::Ok &&
+              stack_ram.read(second_pte.pte_address + 4U,
+                             second_pte1_after_store) == MemoryResult::Ok &&
+              (first_pte1_after_store[2] & 0x0CU) == 0x0CU &&
+              (second_pte1_after_store[2] & 0x0CU) == 0x0CU,
+              "guest stores set R and C on both HTAB exception-stack PTEs");
+    }
+
     // Asynchronous external/DEC requests are sampled at the guest
     // instruction boundary before fetching the next instruction.
     onix360::memory::PhysicalMemory irq_physical(0x10000);
