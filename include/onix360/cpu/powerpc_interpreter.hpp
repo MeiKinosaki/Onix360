@@ -102,7 +102,11 @@ struct AddressSpaceMemoryBus {
         std::uint32_t sdr1) noexcept {
         if (!hashed_page_table || !physical_memory)
             return memory::MemoryResult::Unmapped;
-        return hashed_page_table->configure_from_sdr1(sdr1, *physical_memory);
+        const auto result =
+            hashed_page_table->configure_from_sdr1(sdr1, *physical_memory);
+        if (result == memory::MemoryResult::Ok)
+            flush_hashed_translation_cache();
+        return result;
     }
 
     void invalidate_hashed_translation_page(std::uint64_t effective_address) const noexcept {
