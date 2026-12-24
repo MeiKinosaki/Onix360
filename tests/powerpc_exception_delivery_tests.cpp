@@ -109,6 +109,38 @@ int main() {
               allowed_cross_page_load.physical_address == 0x2FFEU,
               "cross-page read validates both adjacent readable mappings");
     }
+    // Software-page mappings may point at unrelated physical frames.
+    // The memory bus must split the access while validating every page first.
+    {
+        onix360::memory::AddressSpace scattered_space;
+        check(scattered_space.map_page(0x90000000U, 0x6000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              scattered_space.map_page(0x90001000U, 0x8000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps adjacent virtual pages to noncontiguous physical frames");
+        onix360::cpu::AddressSpaceMemoryBus scattered_bus{
+            &scattered_space, &physical, &state};
+        const auto scattered_callbacks = scattered_bus.callbacks();
+        const std::array<std::uint8_t, 4> scattered_value{
+            0xDEU, 0xADU, 0xBEU, 0xEFU};
+        std::array<std::uint8_t, 4> scattered_readback{};
+        check(scattered_callbacks.write(scattered_callbacks.context,
+                  0x90000FFEU, scattered_value),
+              "memory bus writes across noncontiguous physical frames");
+        check(physical.read(0x6FFEU,
+                  std::span<std::uint8_t>(scattered_readback).first(2U)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.read(0x8000U,
+                  std::span<std::uint8_t>(scattered_readback).subspan(2U)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              scattered_readback == scattered_value,
+              "cross-page write lands in both mapped physical frames");
+        std::array<std::uint8_t, 4> bus_readback{};
+        check(scattered_callbacks.read(scattered_callbacks.context,
+                  0x90000FFEU, bus_readback) && bus_readback == scattered_value,
+              "memory bus reads back noncontiguous cross-page data");
+    }
+
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
