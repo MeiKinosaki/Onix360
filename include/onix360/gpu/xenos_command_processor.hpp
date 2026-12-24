@@ -964,13 +964,29 @@ public:
         if (snapshot.vertex_layout_valid &&
             !XenosVertexPipeline::valid(snapshot.vertex_layout))
             return false;
-        // Restore the framebuffer before committing the remaining GPU state,
-        // so an invalid snapshot cannot leave a partially restored device.
-        if (!framebuffer_.restore_snapshot(snapshot.framebuffer))
+        // Stage every allocation-bearing component before publishing any
+        // guest-visible GPU state. A framebuffer copy succeeding must not be
+        // followed by a vector allocation failure that leaves a mixed device.
+        XenosFramebuffer restored_framebuffer;
+        if (!restored_framebuffer.restore_snapshot(snapshot.framebuffer))
             return false;
-        registers_ = snapshot.registers;
+        std::vector<std::uint32_t> restored_registers;
+        DrawSubmission restored_draw;
+        try {
+            restored_registers = snapshot.registers;
+            restored_draw = snapshot.last_draw;
+        } catch (...) {
+            return false;
+        }
+
+        // All remaining publication operations are swaps or scalar copies.
+        // Host callback wiring stays on this live processor and is invoked
+        // only after the complete saved GPU state has been installed.
+        registers_.swap(restored_registers);
+        framebuffer_.swap_snapshot_state(restored_framebuffer);
+        using std::swap;
+        swap(last_draw_, restored_draw);
         wait_pending_ = snapshot.wait_pending;
-        last_draw_ = snapshot.last_draw;
         vertex_layout_ = snapshot.vertex_layout;
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
