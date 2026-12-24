@@ -3034,6 +3034,7 @@ private:
         // retry replay side effects from valid commands at the front.
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
+        std::size_t staged_children_expected_end = staged_descendants.size();
         if (!descendant_tree_preflighted) {
             std::size_t preflight_total_dwords = total_dwords - count;
             if (!preflight_indirect_tree(packet, read_dword, depth,
@@ -3041,6 +3042,7 @@ private:
                                          total_nodes, staged_descendants,
                                          stream))
                 return fail_staging();
+            staged_children_expected_end = staged_descendants.size();
         }
         std::size_t validation_cursor = 0U;
         while (validation_cursor < stream.size()) {
@@ -3098,6 +3100,12 @@ private:
                 return fail_staging();
             }
         }
+        // The top-level invocation owns the complete staged subtree. Every
+        // cached descendant must be consumed exactly once, in preorder, before
+        // this submission can be reported successful.
+        if (!descendant_tree_preflighted &&
+            staged_child_index != staged_children_expected_end)
+            return fail_staging();
         // Retain capacity for reuse without counting completed command words
         // as live staging data after this recursion frame returns.
         stream.clear();
