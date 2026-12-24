@@ -280,3 +280,6 @@ GPU command-buffer staging: XenonCore now uses one big-endian `PhysicalMemory::r
 
 
 Indexed Xenos draw DMA: added a regression that allows the first 32-bit index DWORD read and faults on the second. It verifies that the failed submission does not increment the draw counter or replace the previously committed `last_draw` indices. The command processor stages indices/topology in its scratch submission and swaps it into the active draw only after validation; this test locks in that failure-atomic publication contract. Test source is committed but has not been compiled or executed in this environment.
+
+
+Xenos draw framebuffer transaction: the command processor now copies the active color/depth/front-buffer state into reusable staging storage, rasterizes triangles/lines/points there, and publishes the completed frame by noexcept state swap only after the entire draw succeeds. A framebuffer-level regression verifies staging isolation and publication swap; it does not yet simulate a late GPU fragment fault end-to-end. Scratch framebuffer memory is included in GPU memory accounting. Source and test are committed; compile/build/test execution remains unverified.
