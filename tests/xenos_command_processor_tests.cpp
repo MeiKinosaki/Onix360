@@ -1276,6 +1276,30 @@ int main() {
           indexed_gpu.draw_count() == draw_count_before_bad_packet,
           "rejects indexed draw whose DMA range cannot hold requested indices");
 
+    // A late index-DMA read fault must not publish the partially staged draw
+    // or replace the last complete submission.
+    const auto last_complete_indices = indexed_gpu.last_draw().indices;
+    const auto last_complete_draw_count = indexed_gpu.draw_count();
+    std::uint32_t partial_index_read_count = 0U;
+    const auto fail_second_index_read = [&partial_index_read_count](
+        std::uint64_t address, std::uint32_t& value) noexcept {
+        ++partial_index_read_count;
+        if (address != 0U || partial_index_read_count != 1U)
+            return false;
+        value = 0x00010002U;
+        return true;
+    };
+    const std::array<std::uint32_t, 4> late_fault_index_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        indexed_32_initiator, 0U, 2U};
+    check(!indexed_gpu.execute_stream(
+              late_fault_index_draw, fail_second_index_read) &&
+          partial_index_read_count == 2U &&
+          indexed_gpu.draw_count() == last_complete_draw_count &&
+          indexed_gpu.last_draw().indices == last_complete_indices,
+          "late index DMA fault preserves the previous complete draw submission");
+
     // A DMA span may not wrap the 32-bit guest physical address space.
     // The callback must not be invoked for an invalid range.
     std::uint32_t wrapped_dma_reads = 0U;
