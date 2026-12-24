@@ -550,3 +550,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O resultado mantém o endereço efetivo da busca, tamanho, tipo Execute e causa retornada pelo barramento; o SRR0 continua registrando o PC da instrução que não pôde ser buscada.
 - Regressão de fonte cobre execute-inhibit no segmento HTAB e verifica vetor, SRR0 e PermissionDenied propagado. O teste não demonstra ainda todos os caminhos de falha física ou o comportamento completo de ISI em hardware.
 - Validação: fonte e teste adicionados; sem build, execução de testes ou CI confirmados. Nenhum critério formal foi aceito.
+
+
+## Causa precisa preservada no ponto da operação física — 24/12/2026
+
+- read_guest() e write_guest() agora gravam o MemoryResult retornado pela tradução ou pela operação de PhysicalMemory no momento em que a etapa falha, incluindo endereço efetivo do trecho e endereço físico quando conhecido.
+- Os callbacks de leitura/escrita/fetch deixaram de sobrescrever o resultado com Unmapped e de depender exclusivamente de uma segunda sondagem após a falha; isso reduz a possibilidade de perder a causa original caso o estado de mapeamento mude entre a operação e o diagnóstico.
+- Falhas de staging/alocação são representadas conservadoramente como Unmapped porque MemoryResult ainda não possui um valor OutOfMemory. Não é uma classificação arquitetural definitiva.
+- A validação HTAB ainda usa preflight e, em falhas desse preflight, uma sondagem diagnóstica para localizar o trecho; o caminho pode ser refinado para retornar o resultado diretamente sem nova tradução.
+- Testes previamente adicionados cobrem PermissionDenied no callback de store/fetch e sua propagação até exceções; esta alteração não foi compilada nem executada. Nenhuma CI foi observada para o head.
