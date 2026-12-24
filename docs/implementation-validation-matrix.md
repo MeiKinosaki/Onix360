@@ -332,3 +332,13 @@ Targeted software-TLB maintenance: `AddressSpace` now exposes per-effective-page
 - **Evidência:** testes-fonte adicionados; ainda não compilados nem executados nesta branch. Nenhum resultado de CI foi inferido.
 
 PowerPC TLB maintenance instruction integration: the interpreter now recognizes privileged `tlbie`, `tlbia`, and `tlbsync`. `tlbie` passes the effective address from RB to the active memory-bus page invalidator; `tlbia` requests a cache-only flush; `tlbsync` issues a sequentially consistent host fence for the current single-core model. Problem-state execution raises a program exception, and cache-maintenance instructions requiring a bus reject execution when the relevant callback is absent. Source regressions cover callback dispatch, RB address selection, full flush, synchronization execution, privilege rejection, and missing-bus behavior. This currently invalidates the software AddressSpace translation cache only; the hashed-page-table path has no separate cached TLB yet, and multiprocessor shootdown/hardware timing are not modeled. Changes are committed but have not been compiled or executed.
+
+
+## LMW/STMW e MMU — travessia de páginas (24/12/2026)
+
+- Regressão integrada com `AddressSpaceMemoryBus`: LMW (`r30–r31`) lê dois words que atravessam páginas virtuais mapeadas para frames físicos não contíguos.
+- STMW (`r30–r31`) grava os dois words em frames físicos distintos e verifica os bytes big-endian.
+- Falha de leitura na segunda página do LMW: exige exceção de data-storage, `SRR0` / `DAR` corretos e preservação de ambos os GPRs de destino.
+- Falha de permissão na segunda página do STMW: exige exceção, preservação dos GPRs fonte e nenhuma alteração no prefixo físico da primeira página.
+- Estes testes exercitam instruções guest reais através do callback de memória/MMU software-page; não representam validação da HTAB hashed translation nem prova de execução de jogo.
+- **Evidência:** código de teste adicionado; compilação, execução e CI continuam pendentes.
