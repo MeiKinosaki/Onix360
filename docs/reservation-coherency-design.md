@@ -85,3 +85,6 @@ The topology regression now covers both directions: a kernel-less checkpoint is 
 
 
 **Xenos ring checkpoint continuity:** the ring base/control and RPTR/WPTR registers are part of the saved CP register bank, while the blocked `WAIT_REG_MEM` condition is represented by `wait_pending`. A regression now checkpoints an unmatched ring WAIT, mutates the live ring configuration, restores the checkpoint, then satisfies the guest-memory condition and verifies that the original packet resumes and advances RPTR. This checks state continuity at the command-processor boundary; it does not establish full hardware timing or ring-buffer compatibility. The test is authored but has not been compiled or executed.
+
+
+**Xenos ring cursor validation on restore:** when a ring base is configured, snapshot restoration now rejects RPTR or WPTR values outside the capacity decoded from CP_RB_CNTL. The zero-base initialization state remains accepted. A regression supplies an out-of-range RPTR and verifies rejection leaves the destination ring base and both cursors unchanged. This is defensive state validation based on the implementation's ring-size decoder; hardware-specific reserved-bit behavior and complete ring compatibility remain unverified. The regression is authored, not yet compiled or executed.
