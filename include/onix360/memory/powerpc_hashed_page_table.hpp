@@ -251,9 +251,12 @@ public:
         std::uint32_t pte1{};
         if (!read_word(ram, entry.pte_address + 4U, pte1))
             return MemoryResult::OutOfRange;
-        pte1 |= referenced_bit;
-        if (access == Access::Write) pte1 |= changed_bit;
-        return ram.write_u32_be_metadata(entry.pte_address + 4U, pte1);
+        const auto updated_pte1 = pte1 | referenced_bit |
+            (access == Access::Write ? changed_bit : 0U);
+        // Avoid redundant backing writes once the architectural R/C bits
+        // are already set; those writes would invalidate translation caches.
+        if (updated_pte1 == pte1) return MemoryResult::Ok;
+        return ram.write_u32_be_metadata(entry.pte_address + 4U, updated_pte1);
     }
 
     [[nodiscard]] static constexpr std::uint32_t page_hash(
