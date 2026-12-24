@@ -172,6 +172,10 @@ public:
         saturating_add(usage.used_bytes, framebuffer_usage.used_bytes);
         saturating_add(usage.reserved_bytes, framebuffer_usage.reserved_bytes);
         usage.buffer_count += framebuffer_usage.buffer_count;
+        const auto render_scratch_usage = framebuffer_render_scratch_.memory_usage();
+        saturating_add(usage.used_bytes, render_scratch_usage.used_bytes);
+        saturating_add(usage.reserved_bytes, render_scratch_usage.reserved_bytes);
+        usage.buffer_count += render_scratch_usage.buffer_count;
         for (const auto& texture : texture_bindings_) {
             const auto bytes = texture.guest_storage_bytes();
             usage.guest_texture_bytes =
