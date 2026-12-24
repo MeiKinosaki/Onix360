@@ -1636,21 +1636,27 @@ public:
 
     // Execute a guest-provided primary/secondary command stream with
     // access to physical memory for indirect buffers and WAIT_REG_MEM.
+    enum class StreamResult : std::uint8_t { Completed, Pending, Error };
+
+    // Detailed scheduler-facing result. Pending is reserved for a valid
+    // WAIT_REG_MEM whose condition is currently false; malformed packets,
+    // failed physical reads and unsupported commands remain Error.
     template <typename ReadDword>
-    [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream,
-                                      ReadDword&& read_dword) noexcept {
-        if (stream.size() > maximum_command_stream_dwords) return false;
+    [[nodiscard]] StreamResult execute_stream_result(
+        std::span<const std::uint32_t> stream,
+        ReadDword&& read_dword) noexcept {
+        wait_pending_ = false;
+        if (stream.size() > maximum_command_stream_dwords)
+            return StreamResult::Error;
         std::size_t cursor = 0;
         std::size_t total_indirect_dwords = 0;
-        // Bound indirect-buffer bookkeeping across the entire submitted
-        // command stream, including multiple independent top-level IB calls.
         std::size_t total_indirect_nodes = 0;
         std::vector<std::vector<std::uint32_t>> staged_descendants;
         std::size_t staged_child_index = 0U;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
             if (decode_one(stream, cursor, packet) != Pm4DecodeResult::Ok)
-                return false;
+                return StreamResult::Error;
             if (packet.type == Pm4PacketType::Type3 &&
                 (packet.opcode == native_pm4_indirect_buffer_opcode ||
                  packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
@@ -1659,18 +1665,34 @@ public:
                                              total_indirect_nodes, false, {},
                                              staged_descendants,
                                              staged_child_index))
-                    return false;
+                    return wait_pending_ ? StreamResult::Pending
+                                         : StreamResult::Error;
             } else if (packet.type == Pm4PacketType::Type3 &&
                        packet.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
                 const auto result =
                     evaluate_wait_reg_mem(packet, read_dword, matched);
-                if (result != WaitResult::Satisfied || !matched) return false;
+                if (result == WaitResult::Pending) {
+                    wait_pending_ = true;
+                    return StreamResult::Pending;
+                }
+                if (result != WaitResult::Satisfied || !matched) {
+                    wait_pending_ = false;
+                    return StreamResult::Error;
+                }
             } else if (!execute_packet_with_memory(packet, read_dword)) {
-                return false;
+                return StreamResult::Error;
             }
         }
-        return true;
+        wait_pending_ = false;
+        return StreamResult::Completed;
+    }
+
+    template <typename ReadDword>
+    [[nodiscard]] bool execute_stream(std::span<const std::uint32_t> stream,
+                                      ReadDword&& read_dword) noexcept {
+        return execute_stream_result(stream, std::forward<ReadDword>(read_dword)) ==
+            StreamResult::Completed;
     }
 
     // Xenos register aperture exposed by the Xbox 360 guest MMIO map.
