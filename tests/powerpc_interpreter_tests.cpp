@@ -2909,6 +2909,9 @@ int main() {
         check(bus.translate(0x1000U, 4U, onix360::memory::Access::Read).result ==
                   onix360::memory::MemoryResult::Ok && cache_has(0x1000U),
               "TLBIA target translation can be refilled");
+        check(execute(s, x_form(0U, 0U, 0U, 566U), {}, nullptr, &callbacks) ==
+                  StepResult::Executed && cache_has(0x1000U),
+              "TLBSYNC orders translation maintenance without flushing the cache");
 
         std::array<std::uint8_t,4> fetched{};
         check(callbacks.fetch(callbacks.context, effective, fetched) &&
