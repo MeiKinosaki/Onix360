@@ -25,6 +25,9 @@ int main() {
           state.srr0 == 0x1000U && state.dar == 12U,
           "data-storage exception saves PC and fault address");
 
+    check(state.dsisr == 0U,
+          "load data-storage fault clears the store-indication bit in DSISR");
+
     state.reset(0x2000);
     check(execute_with_exception_delivery(state, d_form(40, 4, 0, 1), ram) ==
           StepResult::AlignmentFault, "unaligned LHZ reports alignment fault");
@@ -47,7 +50,7 @@ int main() {
                   StepResult::MemoryFault && state.exception_pending &&
               state.pc == 0x300U && state.srr0 == 0x3100U &&
               state.dar == 6U && state.gpr[3] == 0xA1B2C3D4U &&
-              ram == memory_before,
+              state.dsisr == 0x02000000U && ram == memory_before,
               "out-of-range STW delivers data-storage exception without partial write");
     }
 
@@ -68,7 +71,7 @@ int main() {
                   StepResult::MemoryFault && state.exception_pending &&
               state.pc == 0x300U && state.srr0 == 0x3140U &&
               state.dar == 10U && state.gpr[5] == 4U &&
-              ram == memory_before,
+              state.dsisr == 0x02000000U && ram == memory_before,
               "faulting STWU preserves RA and memory without a partial write");
     }
 
