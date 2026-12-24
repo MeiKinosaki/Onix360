@@ -52,6 +52,35 @@ int main(){
                    [](std::uint32_t pixel){return pixel==0xFF000000U;}),
        "late fragment failure changes staging only and preserves the live framebuffer");
 
+ // A completed first primitive followed by a partially shaded second
+ // primitive must still remain unpublished as one draw transaction.
+ onix360::gpu::XenosFramebuffer multi_live, multi_stage;
+ check(multi_live.resize(8,8) && multi_stage.copy_state_from(multi_live),
+       "prepares multi-primitive transaction targets");
+ const std::array<float,3> first_a{1.0F,1.0F,0.2F},
+                           first_b{4.0F,1.0F,0.2F},
+                           first_c{1.0F,4.0F,0.2F};
+ const std::array<float,3> second_a{4.0F,4.0F,0.2F},
+                           second_b{7.0F,4.0F,0.2F},
+                           second_c{4.0F,7.0F,0.2F};
+ const std::array<float,4> first_color{0.0F,1.0F,0.0F,1.0F};
+ const std::array<float,4> second_color{0.0F,0.0F,1.0F,1.0F};
+ check(multi_stage.draw_triangle_interpolated(
+           first_a,first_b,first_c,first_color,first_color,first_color),
+       "completes first triangle in multi-primitive staging target");
+ std::uint32_t second_primitive_calls=0U;
+ check(!multi_stage.draw_triangle_interpolated(
+           second_a,second_b,second_c,second_color,second_color,second_color,
+           1.0F,1.0F,1.0F,nullptr,nullptr,nullptr,
+           &fail_second_fragment,&second_primitive_calls) &&
+       second_primitive_calls==2U,
+       "fails second triangle after the first triangle completed in staging");
+ check(multi_stage.pixels()!=multi_live.pixels() &&
+       multi_stage.pixels()[2U*8U+2U]!=multi_live.pixels()[2U*8U+2U] &&
+       std::all_of(multi_live.pixels().begin(),multi_live.pixels().end(),
+                   [](std::uint32_t pixel){return pixel==0xFF000000U;}),
+       "multi-triangle failure retains staged partial work but leaves live framebuffer untouched");
+
  // Transactional rendering uses an isolated reusable target and publishes it
  // only by swapping after all primitives complete.
  onix360::gpu::XenosFramebuffer staged;
