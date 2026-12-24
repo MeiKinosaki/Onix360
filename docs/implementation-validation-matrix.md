@@ -454,3 +454,11 @@ Instruction-storage exception integration: `powerpc_exception_delivery_tests` no
 - Regressão adicional verifica que `mark_access` pode definir o bit C (changed) por meio da escrita de metadados sem incrementar a geração global nem a geração da página física que contém a PTE.
 - Em seguida, a tradução da mesma página deve continuar usando a entrada de software TLB aquecida, sem uma nova caminhada HTAB. A chamada explícita de `lookup` usada para obter a PTE é contabilizada separadamente no contador esperado.
 - **Limite:** teste adicionado ao código-fonte, ainda sem compilação/execução confirmada.
+
+
+## HTAB — revalidação de permissões com tradução em cache (24/12/2026)
+
+- Regressão aquece o software TLB e, sem invalidá-lo, altera `MSR[PR]` e a chave de segmento `Kp`. A leitura sob chave de problema permanece permitida para PP=3, enquanto a escrita é negada; o contador de caminhadas HTAB deve permanecer inalterado.
+- Outra verificação ativa o bit segmentar no-execute e exige `PermissionDenied` para fetch; ao limpar o bit, o fetch volta a ser permitido usando a mesma tradução em cache.
+- Isso valida que o cache armazena a tradução, não uma decisão de autorização: privilégios, chaves e no-execute são reavaliados a cada acesso.
+- **Limite:** regressões adicionadas ao código-fonte; não compiladas nem executadas nesta etapa.
