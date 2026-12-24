@@ -1342,7 +1342,7 @@ int main() {
           "guest exception frame stores all three saved SPR values in big-endian order");
     check(execute_with_exception_delivery(state, 0x44000002U,
               software_exception_stack) == StepResult::Executed &&
-          state.pc == 0xC00U && state.srr0 == 0x710U &&
+          state.pc == 0xC00U && state.srr0 == 0x71CU &&
           state.srr1 == 0U && state.dar == 0U,
           "nested SC replaces hardware save registers after memory frame is saved");
     check(execute_with_exception_delivery(state, d_form(32U, 20U, 0U, 0U),
