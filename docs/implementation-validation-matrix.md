@@ -570,6 +570,8 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Teste-fonte adicionado, ainda não compilado nem executado. Nenhuma execução de CI foi confirmada.
 
 ## Xenon — revogação HTAB durante gravação guest multi-página (24/12/2026)
+- Complemento da regressão: após a falha de pré-validação, o teste lê PTE1 das duas páginas e confirma R=0 e C=0 em ambas. Assim, a página inicial não recebe atualização de referência/alteração apenas porque participou da pré-checagem; a página negada também não recebe metadados de acesso.
+
 
 - `powerpc_exception_delivery_tests` agora prepara uma instrução `STSWI` de oito bytes que atravessa duas páginas virtuais mapeadas para frames físicos não contíguos.
 - A pré-validação inicial aceita as duas páginas. Antes da instrução guest, o teste altera o PTE1 da segunda página de PP=10 para PP=01 e ativa Ks.
