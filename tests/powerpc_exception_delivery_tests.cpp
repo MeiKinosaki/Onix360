@@ -172,6 +172,25 @@ int main() {
               missing_callback_diagnostic.access ==
                   onix360::memory::Access::Read,
               "missing read callback cannot reuse stale permission diagnostic");
+
+        // Instruction-fetch failures must also start with a clean diagnostic.
+        bus.set_guest_access_result(0x6200U, 4U,
+            onix360::memory::Access::Write,
+            onix360::memory::MemoryResult::PermissionDenied, 0x3000U);
+        auto missing_fetch_callback = callbacks;
+        missing_fetch_callback.fetch = nullptr;
+        state.reset(0x6200U);
+        GuestMemoryAccessResult missing_fetch_diagnostic{};
+        check(fetch_and_execute_with_exception_delivery(
+                  state, missing_fetch_callback, &missing_fetch_diagnostic) ==
+                  StepResult::MemoryFault &&
+              missing_fetch_diagnostic.length == 0U &&
+              missing_fetch_diagnostic.result ==
+                  onix360::memory::MemoryResult::Unmapped &&
+              missing_fetch_diagnostic.access ==
+                  onix360::memory::Access::Read &&
+              state.exception_pending && state.pc == 0x400U,
+              "missing fetch callback cannot reuse stale permission diagnostic");
     }
 
     // A single guest access may span adjacent virtual pages. Translation must
