@@ -152,6 +152,22 @@ public:
     [[nodiscard]] bool configured() const noexcept { return configured_; }
     [[nodiscard]] std::size_t group_count() const noexcept { return groups_; }
 
+    [[nodiscard]] bool overlaps_storage(std::uint64_t physical_address,
+                                        std::size_t length) const noexcept {
+        if (!configured_ || length == 0U ||
+            length - 1U > std::numeric_limits<std::uint64_t>::max() -
+                              physical_address)
+            return false;
+        constexpr std::uint64_t bytes_per_group =
+            entries_per_group * pte_size;
+        const std::uint64_t begin = base_;
+        const std::uint64_t end = begin +
+            static_cast<std::uint64_t>(groups_) * bytes_per_group;
+        const std::uint64_t access_end = physical_address +
+            static_cast<std::uint64_t>(length);
+        return physical_address < end && access_end > begin;
+    }
+
     // Decode the 32-bit OEA SDR1 layout: HTABORG[0:15], HTABMASK[23:31].
     [[nodiscard]] MemoryResult configure_from_sdr1(
         std::uint32_t sdr1, const PhysicalMemory& ram) noexcept {
