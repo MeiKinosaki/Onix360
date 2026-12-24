@@ -1223,9 +1223,9 @@ int main() {
               "HTAB overlap detects a range crossing table base");
         check(overlap_table.overlaps_storage(0x10000U, 1U),
               "HTAB overlap detects first table byte");
-        check(overlap_table.overlaps_storage(0x2FFFFU, 2U),
+        check(overlap_table.overlaps_storage(0x1FFFFU, 2U),
               "HTAB overlap detects a range crossing table end");
-        check(!overlap_table.overlaps_storage(0x30000U, 1U),
+        check(!overlap_table.overlaps_storage(0x20000U, 1U),
               "HTAB overlap excludes a range starting at table end");
         check(!overlap_table.overlaps_storage(0x10000U, 0U),
               "HTAB overlap treats empty ranges as disjoint");
