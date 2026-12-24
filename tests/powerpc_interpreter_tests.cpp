@@ -2215,6 +2215,17 @@ int main() {
     check(execute(s, d_form(46, 28, 0, 0), short_multiple_ram) == StepResult::MemoryFault,
           "LMW reports incomplete memory range");
 
+    // RT=31 is the one-register boundary case for both opcodes.
+    s.reset(0x2040);
+    check(execute(s, d_form(46, 31, 0, 12), multiple_ram) == StepResult::Executed &&
+          s.gpr[31] == 0x01020304U,
+          "LMW with RT=31 loads the final GPR only");
+    s.gpr[31] = 0xCAFEBABEU;
+    check(execute(s, d_form(47, 31, 0, 12), multiple_ram) == StepResult::Executed &&
+          multiple_ram[12] == 0xCA && multiple_ram[13] == 0xFE &&
+          multiple_ram[14] == 0xBA && multiple_ram[15] == 0xBE,
+          "STMW with RS=31 stores the final GPR only");
+
     // Indexed loads/stores: XO 23 is LWZX; XO 20 is LWARX.
     s.reset(0x3000);
     s.gpr[3] = 0; s.gpr[5] = 0;
