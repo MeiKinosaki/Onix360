@@ -82,6 +82,33 @@ int main() {
     check(execute_with_exception_delivery(state,d_form(36,3,4,0),{},nullptr,&callbacks)==StepResult::MemoryFault && state.pc==0x300U,"read-only virtual page rejects store");
     state.reset(0x6000); state.gpr[4]=0x80001000;
     check(execute_with_exception_delivery(state,d_form(32,5,4,0),{},nullptr,&callbacks)==StepResult::Executed,"read-only virtual page allows load");
+
+    // A single guest access may span adjacent virtual pages. Translation must
+    // validate every page's permissions before exposing one contiguous span.
+    {
+        const std::array<std::uint8_t, 4> boundary_seed{0x11U, 0x22U, 0x33U, 0x44U};
+        const std::array<std::uint8_t, 4> boundary_replacement{0xAAU, 0xBBU, 0xCCU, 0xDDU};
+        std::array<std::uint8_t, 4> boundary_observed{};
+        check(physical.write(0x2FFEU, boundary_seed) == onix360::memory::MemoryResult::Ok,
+              "seeds physical bytes across virtual page boundary");
+        const auto denied_cross_page_store = address_space.translate_range(
+            0x80000FFEU, boundary_replacement.size(),
+            onix360::memory::Access::Write, physical);
+        check(denied_cross_page_store.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "cross-page store translation rejects read-only second page");
+        check(physical.read(0x2FFEU, boundary_observed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              boundary_observed == boundary_seed,
+              "rejected cross-page store leaves first-page physical bytes unchanged");
+
+        const auto allowed_cross_page_load = address_space.translate_range(
+            0x80000FFEU, boundary_observed.size(),
+            onix360::memory::Access::Read, physical);
+        check(allowed_cross_page_load.result == onix360::memory::MemoryResult::Ok &&
+              allowed_cross_page_load.physical_address == 0x2FFEU,
+              "cross-page read validates both adjacent readable mappings");
+    }
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
