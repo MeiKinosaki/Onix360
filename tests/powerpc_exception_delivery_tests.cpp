@@ -740,6 +740,59 @@ int main() {
               StepResult::Executed && !state.exception_pending &&
           state.pc == 0x80002004U,
           "clearing segment N restores guest instruction fetch and execution");
+
+    // Full handler round-trip: instruction-storage exception, privileged
+    // MTSR clears N, RFI restores SRR0/SRR1, then the original code resumes.
+    {
+        const auto mtsr_sr8_r20 =
+            (31U << 26U) | (20U << 21U) | (8U << 16U) | (210U << 1U);
+        const auto encode_be = [](std::uint32_t value) {
+            return std::array<std::uint8_t, 4>{
+                static_cast<std::uint8_t>(value >> 24U),
+                static_cast<std::uint8_t>(value >> 16U),
+                static_cast<std::uint8_t>(value >> 8U),
+                static_cast<std::uint8_t>(value)};
+        };
+        const auto mtsr_bytes = encode_be(mtsr_sr8_r20);
+        const auto rfi_bytes = encode_be(0x4C000064U);
+        std::array<std::uint8_t, 8> handler{};
+        std::copy(mtsr_bytes.begin(), mtsr_bytes.end(), handler.begin());
+        std::copy(rfi_bytes.begin(), rfi_bytes.end(), handler.begin() + 4);
+        const std::array<std::uint8_t, 4> resume_nop{0x60U, 0x00U, 0x00U, 0x00U};
+        check(address_space.map_page(0x00000000U, 0x5000U, 5U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps executable exception-handler page");
+        check(address_space.map_page(0x80002000U, 0x6000U, 5U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps executable guest resume page");
+        check(physical.write(0x5400U, handler) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0x6000U, resume_nop) ==
+                  onix360::memory::MemoryResult::Ok,
+              "writes MTSR/RFI handler and resume instruction");
+        state.reset(0x80002000U);
+        state.msr = 0x8000U;
+        state.segment_registers[8] = segment_no_execute_mask;
+        state.gpr[20] = 0U;
+        check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+                  StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x400U &&
+              state.srr0 == 0x80002000U && state.srr1 == 0x8000U,
+              "N-bit fault enters handler and saves interrupted PC/MSR");
+        check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+                  StepResult::Executed && state.segment_registers[8] == 0U &&
+              state.pc == 0x404U && state.exception_pending,
+              "exception handler clears segment N with privileged MTSR");
+        check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+                  StepResult::Executed && state.pc == 0x80002000U &&
+              state.msr == 0x8000U && !state.exception_pending &&
+              state.segment_registers[8] == 0U,
+              "RFI restores PC/MSR and retains handler-updated segment state");
+        check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+                  StepResult::Executed && state.pc == 0x80002004U &&
+              !state.exception_pending,
+              "guest resumes instruction fetch after N-bit exception handler");
+    }
     // Hashed-translation misses must reach the architectural data-storage
     // exception path with the original effective address in DAR.
     {
