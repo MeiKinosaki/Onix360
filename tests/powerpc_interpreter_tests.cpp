@@ -1636,8 +1636,11 @@ int main() {
           "MFSPR rejects unsupported SPR without fabricating a value");
     check(s.pc == unsupported_spr_pc, "unsupported MFSPR leaves PC unchanged");
 
-    std::array<std::uint8_t, 16> indexed_ram{
-        0x12,0x34,0x56,0x78, 0,0,0,0, 0,0,0,0, 0,0,0,0
+    // Keep enough backing RAM for reservation-granule tests at offsets
+    // 16 and 32; those stores must execute so the test measures invalidation,
+    // not an unrelated out-of-range memory fault.
+    std::array<std::uint8_t, 64> indexed_ram{
+        0x12,0x34,0x56,0x78
     };
     const auto indexed = [](unsigned rt, unsigned ra, unsigned rb, unsigned xo, bool rc = false) {
         return (31U << 26U) | (rt << 21U) | (ra << 16U) |
@@ -2164,6 +2167,10 @@ int main() {
               s.condition_field(0) == 0x2U &&
               token_ram[0] == 0x01U && token_ram[3] == 0x04U,
               "STWCX succeeds when physical reservation identity and generation remain unchanged");
+        // Isolate the failed conditional store from the preceding
+        // successful STWCX payload; a rejected store must preserve these
+        // zero bytes rather than undo an earlier successful transaction.
+        std::fill(token_ram.begin(), token_ram.end(), 0U);
         token_context.generation++;
         s.gpr[7] = 0xAABBCCDDU;
         check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
