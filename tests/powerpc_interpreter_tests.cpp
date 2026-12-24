@@ -876,8 +876,10 @@ int main() {
         x_form(2U, 4U, 5U, 599U), // LFDX
         x_form(2U, 4U, 5U, 631U)  // LFDUX
     };
-    const std::array<const char*, 3> indexed_fp_unavailable_names{
-        "STFDX", "LFDX", "LFDUX"
+    const std::array<const char*, 3> indexed_fp_unavailable_messages{
+        "STFDX delivers vector 0x800 without changing FPR, base register, or memory",
+        "LFDX delivers vector 0x800 without changing FPR, base register, or memory",
+        "LFDUX delivers vector 0x800 without changing FPR, base register, or memory"
     };
     for (std::size_t op = 0; op < indexed_fp_unavailable_ops.size(); ++op) {
         XenonThreadState unavailable_state{};
@@ -897,8 +899,7 @@ int main() {
               unavailable_state.fpr[2] == fpr_before &&
               unavailable_state.gpr[4] == base_before &&
               indexed_fp_ram == memory_before,
-              std::string(indexed_fp_unavailable_names[op]) +
-                  " delivers vector 0x800 without changing FPR, base register, or memory");
+              indexed_fp_unavailable_messages[op]);
     }
     // Keep MSR[FP] clear for the following unavailable-instruction checks.
     s.gpr[4] = 8U;
