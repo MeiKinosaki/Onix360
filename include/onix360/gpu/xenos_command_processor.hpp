@@ -1935,6 +1935,7 @@ public:
             return execute_stream(stream, read_dword);
         }
         std::size_t cursor = 0;
+        std::size_t staged_child_index = 0U;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
             const auto decoded = decode_one(stream, cursor, packet);
@@ -2841,6 +2842,7 @@ private:
         const Pm4PacketView& packet, ReadDword&& read_dword,
         unsigned depth, std::size_t& total_dwords,
         std::size_t& total_nodes,
+        std::vector<std::vector<std::uint32_t>>& staged_descendants,
         std::span<const std::uint32_t> already_staged = {}) const noexcept {
         constexpr unsigned kMaximumDepth = 8U;
         constexpr std::size_t kMaximumDwords = 1U << 20U;
@@ -2864,24 +2866,23 @@ private:
                 (std::uint64_t{1} << 32U))
             return false;
         total_dwords += count;
-        std::vector<std::uint32_t> owned_staging;
         std::span<const std::uint32_t> staged = already_staged;
         if (!staged.empty()) {
-            // Validate the exact root words already staged by the caller;
-            // a second guest read could observe different command contents.
+            // Root words are already staged by the caller.
             if (staged.size() != count) return false;
         } else {
             try {
-                owned_staging.resize(count);
+                staged_descendants.emplace_back(count);
             } catch (...) {
                 return false;
             }
-            for (std::size_t i = 0; i < owned_staging.size(); ++i) {
+            auto& child_words = staged_descendants.back();
+            for (std::size_t i = 0; i < child_words.size(); ++i) {
                 if (!read_dword(static_cast<std::uint64_t>(address) +
-                                i * sizeof(std::uint32_t), owned_staging[i]))
+                                i * sizeof(std::uint32_t), child_words[i]))
                     return false;
             }
-            staged = owned_staging;
+            staged = child_words;
         }
         std::size_t cursor = 0U;
         while (cursor < staged.size()) {
@@ -2892,7 +2893,8 @@ private:
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode) &&
                 !preflight_indirect_tree(nested, read_dword, depth + 1U,
-                                         total_dwords, total_nodes))
+                                         total_dwords, total_nodes,
+                                         staged_descendants))
                 return false;
         }
         return true;
@@ -2903,7 +2905,8 @@ private:
         const Pm4PacketView& packet, ReadDword&& read_dword,
         unsigned depth, std::size_t& total_dwords,
         std::size_t& total_nodes,
-        bool descendant_tree_preflighted = false) noexcept {
+        bool descendant_tree_preflighted = false,
+        std::span<const std::uint32_t> already_staged = {}) noexcept {
         // execute_stream enters this helper at depth 0 for the first
         // indirect-buffer packet. Permit at most eight total levels
         // (depths 0 through 7); reject the ninth before fetching it.
@@ -2999,10 +3002,18 @@ private:
             stream.clear();
             return false;
         }
-        for (std::size_t i = 0; i < stream.size(); ++i) {
-            if (!read_dword(static_cast<std::uint64_t>(address) +
-                            i * sizeof(std::uint32_t), stream[i]))
-                return fail_staging();
+        if (!already_staged.empty()) {
+            // Execute the exact child words inspected by the tree preflight;
+            // do not refetch mutable guest command memory.
+            if (already_staged.size() != count) return fail_staging();
+            std::copy(already_staged.begin(), already_staged.end(),
+                      stream.begin());
+        } else {
+            for (std::size_t i = 0; i < stream.size(); ++i) {
+                if (!read_dword(static_cast<std::uint64_t>(address) +
+                                i * sizeof(std::uint32_t), stream[i]))
+                    return fail_staging();
+            }
         }
 
         // Validate every packet boundary in this level before dispatching
@@ -3012,9 +3023,11 @@ private:
         // must not be discovered only after earlier parent commands commit.
         if (!descendant_tree_preflighted) {
             std::size_t preflight_total_dwords = total_dwords - count;
+            std::vector<std::vector<std::uint32_t>> staged_descendants;
             if (!preflight_indirect_tree(packet, read_dword, depth,
                                          preflight_total_dwords,
-                                         total_nodes, stream))
+                                         total_nodes, staged_descendants,
+                                         stream))
                 return fail_staging();
         }
         std::size_t validation_cursor = 0U;
@@ -3050,8 +3063,11 @@ private:
             if (nested.type == Pm4PacketType::Type3 &&
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
-                if (!execute_indirect_buffer(nested, read_dword, depth + 1U,
-                                             total_dwords, total_nodes, true))
+                if (staged_child_index >= staged_descendants.size() ||
+                    !execute_indirect_buffer(
+                        nested, read_dword, depth + 1U, total_dwords,
+                        total_nodes, true,
+                        staged_descendants[staged_child_index++]))
                     return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
                        nested.opcode == native_pm4_wait_reg_mem_opcode) {
