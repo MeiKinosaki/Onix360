@@ -70,6 +70,33 @@ int main() {
               "faulting STWU preserves RA and memory without a partial write");
     }
 
+    // LMW must stage the complete register window before publishing GPRs.
+    {
+        state.reset(0x3160U);
+        for (unsigned reg = 28U; reg < 32U; ++reg)
+            state.gpr[reg] = 0xA0000000U + reg;
+        const auto gpr_before = state.gpr;
+        check(execute_with_exception_delivery(state, d_form(46, 28, 0, 0), ram) ==
+                  StepResult::MemoryFault && state.exception_pending &&
+              state.pc == 0x300U && state.srr0 == 0x3160U &&
+              state.dar == 0U && state.gpr == gpr_before,
+              "faulting LMW delivers data-storage exception without publishing partial GPRs");
+    }
+
+    // STMW uses one complete memory callback; an out-of-range transfer must
+    // leave the accessible prefix untouched.
+    {
+        const auto memory_before = ram;
+        state.reset(0x3180U);
+        for (unsigned reg = 28U; reg < 32U; ++reg)
+            state.gpr[reg] = 0x10203040U + reg;
+        check(execute_with_exception_delivery(state, d_form(47, 28, 0, 0), ram) ==
+                  StepResult::MemoryFault && state.exception_pending &&
+              state.pc == 0x300U && state.srr0 == 0x3180U &&
+              state.dar == 0U && ram == memory_before,
+              "faulting STMW delivers data-storage exception without partial memory write");
+    }
+
     onix360::memory::PhysicalMemory physical(0x10000);
     onix360::memory::AddressSpace address_space;
     check(address_space.map_page(0x80000000,0x2000,3U)==onix360::memory::MemoryResult::Ok,"maps writable virtual page");
