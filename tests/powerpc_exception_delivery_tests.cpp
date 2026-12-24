@@ -978,6 +978,56 @@ int main() {
                   onix360::memory::MemoryResult::Ok &&
               after_denied == before_denied,
               "HTAB second-page STMW denial leaves first physical frame unchanged");
+
+        // A failed cross-page operation must not set R/C on the first PTE
+        // merely because it was inspected during the all-pages preflight.
+        const auto first_write_pte = denied_table.lookup(
+            hashed_vsid, hashed_ea, hashed_ram);
+        std::array<std::uint8_t, 4> first_write_pte1{};
+        check(first_write_pte.result == onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(first_write_pte.pte_address + 4U,
+                  first_write_pte1) == onix360::memory::MemoryResult::Ok &&
+              (first_write_pte1[2] & 0x0CU) == 0U,
+              "HTAB failed STMW preflight leaves first PTE R/C bits clear");
+
+        onix360::memory::PowerPcHashedPageTable denied_read_table;
+        check(denied_read_table.configure(0x10000U, 1024U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_read_table.insert(hashed_vsid, hashed_ea, 0x30000U, 2U,
+                                       hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_read_table.insert(hashed_vsid, hashed_ea + 0x1000U,
+                                       0x50000U, 0U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps HTAB second page with supervisor-key read protection");
+        XenonThreadState denied_read_state{};
+        denied_read_state.reset(0x3360U);
+        denied_read_state.segment_registers[12] =
+            hashed_vsid | onix360::cpu::segment_key_supervisor_mask;
+        denied_read_state.gpr[6] = 0xC0001000U;
+        denied_read_state.gpr[30] = 0xAAAAAAAAU;
+        denied_read_state.gpr[31] = 0xBBBBBBBBU;
+        onix360::cpu::AddressSpaceMemoryBus denied_read_bus{
+            nullptr, &hashed_ram, &denied_read_state, &denied_read_table};
+        const auto denied_read_callbacks = denied_read_bus.callbacks();
+        check(execute_with_exception_delivery(denied_read_state,
+                  d_form(46U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &denied_read_callbacks) == StepResult::MemoryFault &&
+              denied_read_state.exception_pending &&
+              denied_read_state.pc == 0x300U &&
+              denied_read_state.srr0 == 0x3360U &&
+              denied_read_state.dar == 0xC0000FFCU &&
+              denied_read_state.gpr[30] == 0xAAAAAAAAU &&
+              denied_read_state.gpr[31] == 0xBBBBBBBBU,
+              "HTAB second-page LMW read denial preserves destination GPRs");
+        const auto first_read_pte = denied_read_table.lookup(
+            hashed_vsid, hashed_ea, hashed_ram);
+        std::array<std::uint8_t, 4> first_read_pte1{};
+        check(first_read_pte.result == onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(first_read_pte.pte_address + 4U,
+                  first_read_pte1) == onix360::memory::MemoryResult::Ok &&
+              (first_read_pte1[2] & 0x08U) == 0U,
+              "HTAB failed LMW preflight leaves first PTE reference bit clear");
     }
 
     // RFI restores the saved instruction address and machine state,
