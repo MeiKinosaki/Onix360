@@ -2913,6 +2913,62 @@ int main() {
                   StepResult::Executed && cache_has(0x1000U),
               "TLBSYNC orders translation maintenance without flushing the cache");
 
+        // MTSR/MTSRIN must select translations by the newly installed
+        // segment VSID even when the effective page is already cached under
+        // another VSID. Keep the old entry valid for the original mapping.
+        constexpr std::uint32_t alternate_vsid = 0x23456U;
+        check(htab.insert(alternate_vsid, effective, 0xA000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps the same effective page under a second VSID");
+        const std::array<std::uint8_t,4> alternate_data{
+            0xDEU,0xADU,0xBEU,0xEFU};
+        check(ram.write_backing(0xA234U, alternate_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds alternate VSID physical frame");
+        s.gpr[22] = alternate_vsid;
+        check(execute(s, x_form(22, 0, 0, 210), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              s.segment_registers[0] == alternate_vsid,
+              "MTSR installs the alternate VSID for segment zero");
+        std::array<std::uint8_t,4> vsid_readback{};
+        check(callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == alternate_data,
+              "MTSR lookup selects the alternate VSID mapping");
+        check(std::any_of(bus.hashed_translation_cache.begin(),
+                  bus.hashed_translation_cache.end(),
+                  [&](const auto& entry) {
+                      return entry.valid && entry.vsid == vsid &&
+                             entry.effective_page == 0U;
+                  }) &&
+              std::any_of(bus.hashed_translation_cache.begin(),
+                  bus.hashed_translation_cache.end(),
+                  [&](const auto& entry) {
+                      return entry.valid && entry.vsid == alternate_vsid &&
+                             entry.effective_page == 0U;
+                  }),
+              "distinct VSID mappings coexist in the translation cache");
+        s.gpr[22] = vsid;
+        check(execute(s, x_form(22, 0, 0, 210), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == replacement,
+              "restoring the original VSID selects its original mapping");
+
+        s.gpr[22] = alternate_vsid;
+        s.gpr[23] = 0U; // RB[0:3] selects segment zero for MTSRIN.
+        check(execute(s, x_form(22, 0, 23, 242), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              s.segment_registers[0] == alternate_vsid &&
+              callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == alternate_data,
+              "MTSRIN changes the selected segment and its translation");
+        s.gpr[22] = vsid;
+        check(execute(s, x_form(22, 0, 23, 242), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == replacement,
+              "MTSRIN restores the original segment translation");
+
         std::array<std::uint8_t,4> fetched{};
         check(callbacks.fetch(callbacks.context, effective, fetched) &&
               fetched[0] == 0x60U && fetched[3] == 0x00U,
