@@ -438,16 +438,15 @@ struct XenonCore {
                     static_cast<std::uint32_t>(bytes[3]);
             }
         }
-        const auto read_dword = [this, &ram](std::uint64_t address,
-                                             std::uint32_t& value) noexcept {
-            std::array<std::uint8_t, 4> word{};
-            if (read_guest(ram, address, word) != memory::MemoryResult::Ok)
-                return false;
-            value = (static_cast<std::uint32_t>(word[0]) << 24U) |
-                    (static_cast<std::uint32_t>(word[1]) << 16U) |
-                    (static_cast<std::uint32_t>(word[2]) << 8U) |
-                    static_cast<std::uint32_t>(word[3]);
-            return true;
+        // The primary command stream is fetched through the CPU-visible
+        // guest MMU above. Xenos DMA operands and indirect-buffer addresses,
+        // however, are physical GPU addresses and must not be translated a
+        // second time through the Xenon CPU address space.
+        const auto read_dword = [&ram](std::uint64_t address,
+                                       std::uint32_t& value) noexcept {
+            const auto physical_address = resolve_untranslated_guest_address(address);
+            return ram.read_u32_be(physical_address, value, memory::Access::Read) ==
+                memory::MemoryResult::Ok;
         };
         return gpu.execute_stream(gpu_command_scratch, read_dword);
     }
