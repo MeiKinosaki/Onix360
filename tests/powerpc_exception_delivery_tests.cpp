@@ -1781,6 +1781,28 @@ int main() {
                   callback_store_fault.result ==
                       onix360::memory::MemoryResult::PermissionDenied,
               "memory callback exposes the exact HTAB write-protection failure");
+        XenonThreadState detailed_fault_state{};
+        detailed_fault_state.reset(0x7050U);
+        detailed_fault_state.msr = (1ULL << 14U);
+        detailed_fault_state.segment_registers[12] =
+            htab_vsid | onix360::cpu::segment_key_problem_mask;
+        detailed_fault_state.gpr[6] = static_cast<std::uint32_t>(htab_ea);
+        detailed_fault_state.gpr[4] = 0xDEADBEEFU;
+        onix360::cpu::AddressSpaceMemoryBus detailed_fault_bus{
+            nullptr, &htab_physical, &detailed_fault_state, &htab};
+        const auto detailed_fault_callbacks = detailed_fault_bus.callbacks();
+        onix360::cpu::GuestMemoryAccessResult delivered_access_fault{};
+        check(execute_with_exception_delivery(
+                  detailed_fault_state, d_form(36U, 4U, 6U, 0U), {},
+                  nullptr, &detailed_fault_callbacks,
+                  &delivered_access_fault) == StepResult::MemoryFault &&
+              detailed_fault_state.exception_pending &&
+              detailed_fault_state.dar == htab_ea &&
+              delivered_access_fault.effective_address == htab_ea &&
+              delivered_access_fault.access == onix360::memory::Access::Write &&
+              delivered_access_fault.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "exception delivery returns the structured guest store fault without guessing DSISR cause bits");
         const auto detailed_problem_write = htab_only_bus.translate_detailed(
             htab_ea, 4U, onix360::memory::Access::Write);
         check(detailed_problem_write.effective_address == htab_ea &&
