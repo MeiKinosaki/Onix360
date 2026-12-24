@@ -2602,5 +2602,39 @@ int main() {
           indirect_wait_memory.event_value == 0xC001D00DU,
           "satisfied WAIT_REG_MEM inside an indirect buffer continues to its event exactly once");
 
+
+    // Exercise every WAIT_REG_MEM comparison selector through the public
+    // evaluator. Use register space here so the test isolates comparison
+    // semantics from guest-memory addressing and endian conversion.
+    XenosCommandProcessor wait_compare_gpu;
+    constexpr std::uint16_t wait_compare_register = 0x0100U;
+    check(wait_compare_gpu.write_register(wait_compare_register, 10U),
+          "sets WAIT_REG_MEM comparison source register");
+    const std::array<std::uint32_t, 5> wait_compare_payload{
+        0U, wait_compare_register, 10U, 0xFFFFFFFFU, 0U};
+    Pm4PacketView wait_compare_packet{};
+    wait_compare_packet.type = Pm4PacketType::Type3;
+    wait_compare_packet.opcode =
+        XenosCommandProcessor::native_pm4_wait_reg_mem_opcode;
+    wait_compare_packet.payload = wait_compare_payload;
+    constexpr std::array<bool, 8> wait_compare_expected{
+        false, false, true, true, false, true, false, true};
+    for (std::uint32_t comparison = 0U; comparison < 8U; ++comparison) {
+        auto payload = wait_compare_payload;
+        payload[0] = comparison;
+        wait_compare_packet.payload = payload;
+        bool matched = false;
+        const auto result = wait_compare_gpu.evaluate_wait_reg_mem(
+            wait_compare_packet,
+            [](std::uint64_t, std::uint32_t&) noexcept { return false; },
+            matched);
+        check(result == (wait_compare_expected[comparison]
+                             ? XenosCommandProcessor::WaitResult::Satisfied
+                             : XenosCommandProcessor::WaitResult::Pending) &&
+              matched == wait_compare_expected[comparison],
+              "WAIT_REG_MEM comparison selector " +
+                  std::to_string(comparison) + " returns expected condition");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
