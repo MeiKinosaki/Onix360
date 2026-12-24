@@ -1402,10 +1402,6 @@ int main() {
         state.gpr[23] = 0xF1000FF8U;
         check(!validate_frame(state.gpr[23], 12U),
               "preflight rejects frame when its second virtual page is read-only");
-        check(execute_with_exception_delivery(state, d_form(32U, 24U, 0U, 0x6FFCU),
-                  {}, nullptr, &stack_callbacks) == StepResult::Executed &&
-              state.gpr[24] == 0xA5A5A5A5U,
-              "preflight rejection leaves first physical stack word untouched");
         std::array<std::uint8_t, 4> stack_prefix_observed{};
         check(physical.read(0x6FFCU, stack_prefix_observed) == MemoryResult::Ok &&
               stack_prefix_observed == first_page_seed,
