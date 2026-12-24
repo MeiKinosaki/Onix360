@@ -3102,7 +3102,10 @@ private:
                     }
                     return true;
                 };
-            std::size_t wait_child_index = 0U;
+            // staged_descendants is shared across all top-level IB packets
+            // in one submission. Start at this tree's first child, not at
+            // index zero, which may belong to an earlier completed IB.
+            std::size_t wait_child_index = staged_child_index;
             if (!preflight_waits(preflight_waits, stream, wait_child_index) ||
                 wait_child_index != staged_children_expected_end)
                 return fail_staging();
