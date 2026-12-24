@@ -1787,6 +1787,43 @@ int main() {
           indexed_ram[4] == 0xCD && indexed_ram[5] == 0xAB,
           "STHBRX stores indexed halfword in reversed byte order");
 
+    // Update-form indexed operations have architectural operand constraints:
+    // RA cannot be zero, and an update load cannot overwrite its own base.
+    s.reset(0x17A0U);
+    s.gpr[6] = 0xCAFEBABEU;
+    const auto invalid_update_load_pc = s.pc;
+    check(execute(s, indexed(6, 0, 5, 55), indexed_ram) ==
+              StepResult::UnsupportedInstruction &&
+          s.pc == invalid_update_load_pc && s.gpr[6] == 0xCAFEBABEU,
+          "LWZUX rejects RA=0 without changing destination or PC");
+
+    s.reset(0x17A4U);
+    s.gpr[6] = 0xF0000000U;
+    const auto overlapping_update_load_pc = s.pc;
+    check(execute(s, indexed(6, 6, 5, 311), indexed_ram) ==
+              StepResult::UnsupportedInstruction &&
+          s.pc == overlapping_update_load_pc && s.gpr[6] == 0xF0000000U,
+          "LHZUX rejects RT=RA without changing base or PC");
+
+    s.reset(0x17A8U);
+    s.gpr[12] = 0xA1B2C3D4U;
+    const auto invalid_update_store_pc = s.pc;
+    const auto indexed_before_invalid_store = indexed_ram;
+    check(execute(s, indexed(12, 0, 5, 183), indexed_ram) ==
+              StepResult::UnsupportedInstruction &&
+          s.pc == invalid_update_store_pc && s.gpr[12] == 0xA1B2C3D4U &&
+          indexed_ram == indexed_before_invalid_store,
+          "STWUX rejects RA=0 without modifying source, memory, or PC");
+
+    s.reset(0x17ACU);
+    s.gpr[3] = 0U;
+    s.gpr[5] = 4U;
+    s.gpr[12] = 0xBEEFU;
+    check(execute(s, indexed(12, 3, 5, 439), indexed_ram) ==
+              StepResult::Executed && s.gpr[3] == 4U,
+          "STHUX permits a distinct source register and commits RA after store");
+
+
     // Halfword min/max instructions distinguish signed from unsigned lanes.
     s.vr[1].lane = {0x7FFF8000U, 0xFFFF0001U, 0x80007FFFU, 0x1234FEDCU};
     s.vr[2].lane = {0x0001FFFFU, 0x0001FFFFU, 0x7FFF8000U, 0xFEDC1234U};
