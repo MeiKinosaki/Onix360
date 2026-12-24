@@ -63,6 +63,8 @@ The current XenonCore execution path is serialized: `step()` polls a pending Xen
 
 **Implemented now:** source-level ownership contracts in `physical_memory.hpp` and `xenon_core.hpp`, consistent with the synchronous execution path.
 
+**Snapshot lifecycle boundary:** `XenonCore::capture_snapshot()` and `restore_snapshot()` are machine-wide read/publication transactions. Callers must quiesce execution and serialize access to the complete `XenonCore` + `PhysicalMemory` pair for the full operation, including interrupt callbacks, GPU submission, and RAM mutation. Staging validation prevents malformed snapshots from partially publishing state; it does not provide host-thread synchronization. The public API currently has no internal scheduler lock or concurrent-snapshot guarantee.
+
 
 
 **Additional serialized-path regression (authored, not executed):** a XenonCore test places a PM4 NOP packet in guest RAM, configures the Xenos ring, then executes a PowerPC `stw` to `CP_RB_WPTR`. The assertion checks that the CPU instruction's MMIO callback processes the ring inline and advances the GPU read pointer before `step()` returns. This verifies deterministic same-thread dispatch ordering only; it is not a concurrent stress test and does not establish thread safety.
