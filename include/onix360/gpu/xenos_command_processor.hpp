@@ -1642,6 +1642,9 @@ public:
         if (stream.size() > maximum_command_stream_dwords) return false;
         std::size_t cursor = 0;
         std::size_t total_indirect_dwords = 0;
+        // Bound indirect-buffer bookkeeping across the entire submitted
+        // command stream, including multiple independent top-level IB calls.
+        std::size_t total_indirect_nodes = 0;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
             if (decode_one(stream, cursor, packet) != Pm4DecodeResult::Ok)
@@ -1650,7 +1653,8 @@ public:
                 (packet.opcode == native_pm4_indirect_buffer_opcode ||
                  packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 if (!execute_indirect_buffer(packet, read_dword, 0U,
-                                             total_indirect_dwords))
+                                             total_indirect_dwords,
+                                             total_indirect_nodes))
                     return false;
             } else if (packet.type == Pm4PacketType::Type3 &&
                        packet.opcode == native_pm4_wait_reg_mem_opcode) {
@@ -2895,7 +2899,8 @@ private:
     template <typename ReadDword>
     [[nodiscard]] bool execute_indirect_buffer(
         const Pm4PacketView& packet, ReadDword&& read_dword,
-        unsigned depth, std::size_t& total_dwords) noexcept {
+        unsigned depth, std::size_t& total_dwords,
+        std::size_t& total_nodes) noexcept {
         // execute_stream enters this helper at depth 0 for the first
         // indirect-buffer packet. Permit at most eight total levels
         // (depths 0 through 7); reject the ninth before fetching it.
@@ -2993,10 +2998,9 @@ private:
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
         std::size_t preflight_total_dwords = total_dwords - count;
-        std::size_t preflight_total_nodes = 0U;
         if (!preflight_indirect_tree(packet, read_dword, depth,
                                      preflight_total_dwords,
-                                     preflight_total_nodes, stream))
+                                     total_nodes, stream))
             return fail_staging();
         std::size_t validation_cursor = 0U;
         while (validation_cursor < stream.size()) {
@@ -3032,7 +3036,7 @@ private:
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 if (!execute_indirect_buffer(nested, read_dword, depth + 1U,
-                                             total_dwords))
+                                             total_dwords, total_nodes))
                     return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
                        nested.opcode == native_pm4_wait_reg_mem_opcode) {
