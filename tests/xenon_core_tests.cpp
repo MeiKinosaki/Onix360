@@ -1715,6 +1715,36 @@ int main() {
           !gpu_irq_snapshot_core.state.external_interrupt_pending,
           "restored GPU IRQ is delivered through Xenon external interrupt vector");
 
+    // A checkpoint with a quiet GPU interrupt line must also clear a
+    // later live CP request; restoring only asserted IRQs would leak events
+    // from the discarded machine timeline into the restored CPU.
+    check(gpu_irq_snapshot_core.gpu.write_register(
+              gpu::XenosCommandProcessor::cp_int_ack_index,
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          gpu_irq_snapshot_core.gpu.acknowledge_interrupt() &&
+          !gpu_irq_snapshot_core.gpu.interrupt_pending() &&
+          !gpu_irq_snapshot_core.state.external_interrupt_pending,
+          "clear GPU CP and Xenon interrupt latches before quiet checkpoint");
+    const auto quiet_gpu_irq_snapshot =
+        gpu_irq_snapshot_core.capture_snapshot(gpu_irq_snapshot_ram);
+    check(gpu_irq_snapshot_core.gpu.raise_cp_interrupt(
+              gpu::XenosCommandProcessor::cp_int_rb_bit) &&
+          gpu_irq_snapshot_core.state.external_interrupt_pending,
+          "raise a new live GPU request after quiet checkpoint");
+    check(gpu_irq_snapshot_core.restore_snapshot(
+              quiet_gpu_irq_snapshot, gpu_irq_snapshot_ram) &&
+          !gpu_irq_snapshot_core.gpu.interrupt_pending() &&
+          !gpu_irq_snapshot_core.state.external_interrupt_pending,
+          "quiet machine restore discards GPU IRQs raised on the abandoned timeline");
+    std::array<std::uint8_t, 4> restored_quiet_cp_status{};
+    check(gpu_irq_snapshot_core.gpu.read_mmio(
+              gpu::XenosCommandProcessor::mmio_base +
+                  static_cast<std::uint32_t>(
+                      gpu::XenosCommandProcessor::cp_int_status_index) * 4U,
+              restored_quiet_cp_status) &&
+          restored_quiet_cp_status == std::array<std::uint8_t, 4>{0U, 0U, 0U, 0U},
+          "quiet machine restore also clears the CP source-status register");
+
     // The machine snapshot also carries the attached guest kernel runtime.
     kernel::KernelRuntime snapshot_kernel;
     machine::XenonCore kernel_snapshot_core;
