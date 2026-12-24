@@ -856,6 +856,20 @@ int main() {
               StepResult::FloatingPointUnavailable &&
           indexed_fp_ram == stfiwx_before,
           "STFIWX raises floating-point-unavailable without a memory write");
+    XenonThreadState indexed_fp_exception_state{};
+    indexed_fp_exception_state.reset(0x10F0U);
+    indexed_fp_exception_state.gpr[4] = 8U;
+    indexed_fp_exception_state.gpr[5] = 8U;
+    indexed_fp_exception_state.fpr[7] = 0x1122334455667788ULL;
+    const auto indexed_fp_exception_memory_before = indexed_fp_ram;
+    check(execute_with_exception_delivery(
+              indexed_fp_exception_state, x_form(7U, 4U, 5U, 983U),
+              indexed_fp_ram) == StepResult::FloatingPointUnavailable &&
+          indexed_fp_exception_state.exception_pending &&
+          indexed_fp_exception_state.exception_vector == 0x800U &&
+          indexed_fp_exception_state.srr0 == 0x10F0U &&
+          indexed_fp_ram == indexed_fp_exception_memory_before,
+          "indexed STFIWX delivers vector 0x800 and preserves guest memory when MSR[FP] is clear");
     // Keep MSR[FP] clear for the following unavailable-instruction checks.
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
