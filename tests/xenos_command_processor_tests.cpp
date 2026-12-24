@@ -3216,5 +3216,19 @@ int main() {
           !guarded_resume_gpu.wait_pending(),
           "original primary stream remains resumable after mismatched submission");
 
+    guarded_poll_value = 0U;
+    check(guarded_resume_gpu.execute_stream_result(
+              stream_result_wait, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Pending,
+          "primary stream can suspend again after prior completion");
+    guarded_resume_gpu.cancel_pending_stream();
+    check(!guarded_resume_gpu.wait_pending(),
+          "explicit cancellation clears the suspended stream state");
+    guarded_poll_value = 0xAABBCCDDU;
+    check(guarded_resume_gpu.execute_stream_result(
+              stream_result_wait, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Completed,
+          "new submission executes after pending stream cancellation");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
