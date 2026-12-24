@@ -769,6 +769,54 @@ int main() {
           integrated_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
           "GPU command buffer clears and presents framebuffer");
 
+    // A CPU store to CP_RB_WPTR dispatches the Xenos ring synchronously
+    // from the interpreter's MMIO write callback. This checks observable
+    // instruction -> device command ordering on the serialized machine path.
+    {
+        machine::XenonCore ring_dispatch_core;
+        constexpr std::uint32_t ring_base = 0x1800U;
+        const std::array<std::uint32_t, 3> ring_nop{
+            (3U << 30U) | (1U << 16U) |
+                (gpu::XenosCommandProcessor::native_pm4_nop_opcode << 8U),
+            0U, 0U};
+        std::array<std::uint8_t, 12> ring_bytes{};
+        for (std::size_t i = 0U; i < ring_nop.size(); ++i) {
+            ring_bytes[i * 4U] = static_cast<std::uint8_t>(ring_nop[i] >> 24U);
+            ring_bytes[i * 4U + 1U] = static_cast<std::uint8_t>(ring_nop[i] >> 16U);
+            ring_bytes[i * 4U + 2U] = static_cast<std::uint8_t>(ring_nop[i] >> 8U);
+            ring_bytes[i * 4U + 3U] = static_cast<std::uint8_t>(ring_nop[i]);
+        }
+        constexpr std::uint32_t stw_r4_0_r3 =
+            (36U << 26U) | (4U << 21U) | (3U << 16U);
+        const std::array<std::uint8_t, 4> store_instruction{
+            static_cast<std::uint8_t>(stw_r4_0_r3 >> 24U),
+            static_cast<std::uint8_t>(stw_r4_0_r3 >> 16U),
+            static_cast<std::uint8_t>(stw_r4_0_r3 >> 8U),
+            static_cast<std::uint8_t>(stw_r4_0_r3)};
+        const auto wptr_mmio = gpu::XenosCommandProcessor::mmio_base +
+            static_cast<std::uint32_t>(
+                gpu::XenosCommandProcessor::cp_rb_wptr_index) * 4U;
+        check(data_ram.write(0x280U, store_instruction) ==
+                  memory::MemoryResult::Ok &&
+              data_ram.write(ring_base, ring_bytes) == memory::MemoryResult::Ok &&
+              ring_dispatch_core.gpu.write_register(
+                  gpu::XenosCommandProcessor::cp_rb_base_index, ring_base) &&
+              ring_dispatch_core.gpu.write_register(
+                  gpu::XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+              ring_dispatch_core.gpu.write_register(
+                  gpu::XenosCommandProcessor::cp_rb_rptr_index, 0U),
+              "prepare CPU-triggered synchronous Xenos ring dispatch");
+        ring_dispatch_core.state.reset(0x280U);
+        ring_dispatch_core.state.gpr[3] = wptr_mmio;
+        ring_dispatch_core.state.gpr[4] =
+            static_cast<std::uint32_t>(ring_nop.size());
+        check(ring_dispatch_core.step(data_ram) ==
+                  machine::RunResult::Executed &&
+              ring_dispatch_core.gpu.ring_buffer_read_pointer() ==
+                  ring_nop.size(),
+              "CPU CP_RB_WPTR store executes the Xenos ring packet inline");
+    }
+
     // CPU-submitted primary command buffers are guest virtual accesses and
     // must pass through the active MMU before the GPU parses their DWORDs.
     machine::XenonCore translated_gpu_core;
