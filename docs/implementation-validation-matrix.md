@@ -613,3 +613,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Isso evita depender exclusivamente de listas manuais de opcodes para decidir o indicador DSISR de armazenamento e abrange instruções indexadas e operações de ponto flutuante quando o callback fornece o tipo real de acesso.
 - Os testes HTAB cross-page existentes verificam o caminho estruturado para escrita (`STMW`, DSISR `0x02000000`) e leitura (`LMW`, DSISR zero), além de DAR/endereço e ausência de publicação parcial.
 - Não foram adicionados bits de causa DSISR sem referência arquitetural confirmada. Validação permanece source-only: não compilado, não executado e sem CI reportado.
+
+## Xenon — pré-validação das escritas de metadados R/C do HTAB (24/12/2026)
+
+- PowerPcHashedPageTable::validate_mark_access valida se a palavra PTE1 pode receber os bits R/C sem alterá-la.
+- A tradução HTAB em modo de pré-validação agora verifica também a permissão de escrita do PTE1 que será atualizado. Isso é aplicado página a página antes de read_guest/write_guest iniciar a transferência.
+- Novo teste de instrução STSWI atravessa duas páginas virtuais não contíguas cujos PTEs ficam em páginas físicas diferentes do HTAB. A primeira PTE1 é gravável e a segunda é somente leitura.
+- O teste espera falha de armazenamento antes da transferência e verifica que os bytes físicos de ambas as páginas permanecem intactos e que R/C continuam limpos nas duas PTEs.
+- A alteração protege contra atualização parcial de metadados R/C em pré-validações multi-página. A garantia continua limitada ao contrato single-owner de PhysicalMemory; não é uma transação concorrente contra remapeamento externo.
+- Código e teste-fonte adicionados; compilação, execução e CI ainda não confirmadas.
+
