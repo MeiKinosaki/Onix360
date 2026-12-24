@@ -2286,6 +2286,58 @@ int main() {
           indirect_fanout_memory.child_reads == 4095U,
           "rejects excessive indirect-buffer fan-out before reading child 4096");
 
+    // Exactly 4096 nodes (one root plus 4095 children) is valid.
+    // Execution must not charge descendants against the preflight budget
+    // a second time.
+    struct IndirectFanoutBoundaryMemory {
+        std::vector<std::uint32_t> parent{};
+        std::size_t child_reads{0U};
+    } indirect_fanout_boundary_memory;
+    constexpr std::size_t fanout_boundary_children = 4095U;
+    indirect_fanout_boundary_memory.parent.resize(
+        fanout_boundary_children * 3U);
+    for (std::size_t i = 0U; i < fanout_boundary_children; ++i) {
+        const auto offset = i * 3U;
+        indirect_fanout_boundary_memory.parent[offset] =
+            (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
+        indirect_fanout_boundary_memory.parent[offset + 1U] =
+            fanout_child_base + static_cast<std::uint32_t>(i * 4U);
+        indirect_fanout_boundary_memory.parent[offset + 2U] = 1U;
+    }
+    XenosCommandProcessor indirect_fanout_boundary_processor;
+    indirect_fanout_boundary_processor.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* memory =
+                static_cast<IndirectFanoutBoundaryMemory*>(context);
+            if (address >= fanout_parent_base &&
+                address < fanout_parent_base +
+                    memory->parent.size() * sizeof(std::uint32_t)) {
+                value = memory->parent[
+                    (address - fanout_parent_base) / sizeof(std::uint32_t)];
+                return true;
+            }
+            if (address >= fanout_child_base &&
+                address < fanout_child_base + fanout_boundary_children * 4U) {
+                ++memory->child_reads;
+                value = 0x80000000U;
+                return true;
+            }
+            return false;
+        }, &indirect_fanout_boundary_memory);
+    const std::array<std::uint32_t, 3> indirect_fanout_boundary_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        fanout_parent_base,
+        static_cast<std::uint32_t>(
+            indirect_fanout_boundary_memory.parent.size())};
+    check(indirect_fanout_boundary_processor.execute_stream(
+              indirect_fanout_boundary_submission) &&
+          indirect_fanout_boundary_memory.child_reads ==
+              fanout_boundary_children * 2U,
+          "executes the maximum allowed 4096-node indirect tree");
+
     // The node budget applies to the whole primary command stream, not
     // separately to each top-level indirect-buffer call.
     struct TopLevelIndirectBudgetMemory {
