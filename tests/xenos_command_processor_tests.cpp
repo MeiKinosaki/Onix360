@@ -952,6 +952,64 @@ int main() {
               failing_indirect_before.reserved_bytes + 2U * sizeof(std::uint32_t),
           "failed indirect staging clears logical size but retains reusable capacity");
 
+    // Ring-level IB fetch faults must leave RPTR on the IB packet so a
+    // later guest-memory retry can fetch the complete indirect stream.
+    XenosCommandProcessor ring_indirect_retry_gpu;
+    constexpr std::uint32_t ring_indirect_base = 0x7400U;
+    constexpr std::uint32_t indirect_retry_address = 0x7500U;
+    std::array<std::uint32_t, 3> ring_indirect_words{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        indirect_retry_address, 2U};
+    std::array<std::uint32_t, 2> indirect_retry_words{
+        (3U << 30U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U),
+        (3U << 30U) |
+            (XenosCommandProcessor::native_pm4_nop_opcode << 8U)};
+    std::size_t indirect_retry_reads = 0U;
+    bool fail_indirect_retry_once = true;
+    check(ring_indirect_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, ring_indirect_base) &&
+          ring_indirect_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+          ring_indirect_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          ring_indirect_retry_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 3U),
+          "configures ring indirect-buffer fetch retry regression");
+    const auto read_ring_indirect_retry = [&](std::uint64_t address,
+                                               std::uint32_t& value) {
+        if (address >= ring_indirect_base &&
+            address < ring_indirect_base + ring_indirect_words.size() * 4U) {
+            value = ring_indirect_words[(address - ring_indirect_base) / 4U];
+            return true;
+        }
+        if (address < indirect_retry_address ||
+            address >= indirect_retry_address + indirect_retry_words.size() * 4U)
+            return false;
+        ++indirect_retry_reads;
+        if (fail_indirect_retry_once && indirect_retry_reads == 2U) {
+            fail_indirect_retry_once = false;
+            return false;
+        }
+        value = indirect_retry_words[
+            (address - indirect_retry_address) / 4U];
+        return true;
+    };
+    const auto write_ring_indirect_retry = [](std::uint64_t, std::uint32_t) {
+        return true;
+    };
+    check(!ring_indirect_retry_gpu.process_ring_buffer(
+              read_ring_indirect_retry, write_ring_indirect_retry) &&
+          ring_indirect_retry_gpu.ring_buffer_read_pointer() == 0U &&
+          indirect_retry_reads == 2U,
+          "failed indirect guest fetch retains RPTR on the unexecuted IB packet");
+    check(ring_indirect_retry_gpu.process_ring_buffer(
+              read_ring_indirect_retry, write_ring_indirect_retry) &&
+          ring_indirect_retry_gpu.ring_buffer_read_pointer() == 3U &&
+          indirect_retry_reads == 4U,
+          "ring resumes indirect fetch after transient memory fault");
+
     check(indirect_after_second.reserved_bytes <=
               indirect_before.reserved_bytes + 4U * 1024U * 1024U,
           "keeps aggregate retained indirect staging within its 4 MiB budget");
