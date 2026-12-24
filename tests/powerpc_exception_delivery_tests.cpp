@@ -1680,6 +1680,36 @@ int main() {
         check(!htab_callbacks.fetch(htab_callbacks.context, htab_ea,
                                     fetched_instruction),
               "segment no-execute bit blocks instruction fetch on hashed mapping");
+
+        // Deliver architectural exceptions through a warmed HTAB cache:
+        // a user-mode store denied by PP must report the effective address
+        // and preserve its source register.
+        htab_state.reset(0xC100U);
+        htab_state.msr = (1ULL << 14U);
+        htab_state.segment_registers[12] = htab_vsid;
+        htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea);
+        htab_state.gpr[3] = 0xA1B2C3D4U;
+        const auto denied_cached_store = execute_with_exception_delivery(
+            htab_state, d_form(36U, 3U, 6U, 0U), {}, nullptr,
+            &htab_only_callbacks);
+        check(denied_cached_store == StepResult::MemoryFault &&
+                  htab_state.exception_pending && htab_state.pc == 0x300U &&
+                  htab_state.srr0 == 0xC100U && htab_state.dar == htab_ea &&
+                  htab_state.gpr[3] == 0xA1B2C3D4U,
+              "cached HTAB permission denial delivers data-storage exception without changing source GPR");
+
+        // A cached translation with segment N set must raise an instruction
+        // storage exception at fetch, and clearing N must permit a fresh fetch.
+        htab_state.reset(htab_ea);
+        htab_state.segment_registers[12] =
+            htab_vsid | (std::uint32_t{1} << 28U);
+        const auto denied_cached_fetch =
+            fetch_and_execute_with_exception_delivery(
+                htab_state, htab_only_callbacks);
+        check(denied_cached_fetch == StepResult::MemoryFault &&
+                  htab_state.exception_pending && htab_state.pc == 0x400U &&
+                  htab_state.srr0 == htab_ea,
+              "cached HTAB no-execute denial delivers instruction-storage exception");
     }
 
     // HTAB storage overlap checks use half-open ranges. A range ending
