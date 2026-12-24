@@ -1311,6 +1311,41 @@ int main() {
                       lookups_after_first_translation + 1U,
               "metadata-only PTE update retains the warmed software TLB entry");
 
+        // Permissions are deliberately evaluated after cache lookup on every
+        // access. Changing MSR[PR] and segment Ks/Kp must not reuse an
+        // authorization decision from the previous privilege context.
+        const auto lookups_before_permission_switch =
+            htab.lookup_counters().lookups;
+        htab_state.msr = (1ULL << 14U);
+        htab_state.segment_registers[12] =
+            htab_vsid | onix360::cpu::segment_key_problem_mask;
+        const auto problem_key_read = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        const auto problem_key_write = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Write);
+        check(problem_key_read.result == onix360::memory::MemoryResult::Ok &&
+                  problem_key_read.physical_address == 0x2000U &&
+                  problem_key_write.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_permission_switch,
+              "cached HTAB translation rechecks problem-key permissions after MSR and segment changes");
+        htab_state.segment_registers[12] =
+            htab_vsid | (std::uint32_t{1} << 28U);
+        const auto no_execute_cached = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Execute);
+        htab_state.segment_registers[12] = htab_vsid;
+        const auto execute_after_clear = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Execute);
+        check(no_execute_cached.result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+                  execute_after_clear.result == onix360::memory::MemoryResult::Ok &&
+                  execute_after_clear.physical_address == 0x2000U &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_permission_switch,
+              "cached HTAB translation rechecks segment no-execute on every fetch");
+        htab_state.msr = 0U;
+
         const auto read_metadata_pte =
             htab.lookup(htab_vsid, htab_ea, htab_physical);
         const auto read_metadata_page_generation =
