@@ -1607,10 +1607,15 @@ int main() {
               "installs read-only second HTAB page for cross-page store fault");
         const std::array<std::uint8_t, 4> htab_boundary_seed{
             0x5AU, 0xC3U, 0x7EU, 0x91U};
+        const std::array<std::uint8_t, 4> htab_second_page_seed{
+            0x19U, 0x28U, 0x37U, 0x46U};
         std::array<std::uint8_t, 4> htab_boundary_observed{};
+        std::array<std::uint8_t, 4> htab_second_page_observed{};
         check(htab_physical.write(0x2FFCU, htab_boundary_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab_physical.write(0x3000U, htab_second_page_seed) ==
                   onix360::memory::MemoryResult::Ok,
-              "seeds writable first HTAB page at cross-page store boundary");
+              "seeds both physical pages at cross-page store boundary");
         htab_state.reset(0xC180U);
         htab_state.segment_registers[12] = htab_vsid;
         htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea + 0xFFCU);
@@ -1628,8 +1633,11 @@ int main() {
               "cross-page HTAB store delivers data-storage exception and preserves source GPR");
         check(htab_physical.read(0x2FFCU, htab_boundary_observed) ==
                   onix360::memory::MemoryResult::Ok &&
-                  htab_boundary_observed == htab_boundary_seed,
-              "cross-page STMW permission fault leaves first-page word unchanged");
+                  htab_boundary_observed == htab_boundary_seed &&
+              htab_physical.read(0x3000U, htab_second_page_observed) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  htab_second_page_observed == htab_second_page_seed,
+              "cross-page STMW permission fault leaves both physical page ranges unchanged");
 
         // Transactional publication keeps the PhysicalMemory object address
         // stable, but must invalidate translations cached against its old RAM.
