@@ -490,3 +490,11 @@ Guest-memory exception-frame regression: `powerpc_exception_delivery_tests` now 
 - **Limite:** teste adicionado ao código-fonte, ainda sem compilação ou execução confirmada. A cobertura não substitui validação de hardware nem teste de jogo comercial.
 
 Faulted software exception-frame save: `powerpc_exception_delivery_tests` now uses an intentionally truncated 8-byte guest buffer for a three-word frame. Two `STW` instructions successfully store `SRR0` and `SRR1`; the third store of `DAR` faults at effective address 8. Assertions check Data Storage exception delivery, `SRR0` at the faulting handler instruction, `DAR=8`, unchanged source GPR, and the exact big-endian bytes of the successfully written prefix. This documents that sequential handler stores are not an atomic frame transaction: a handler must validate/probe its stack range or provide recovery before relying on a complete frame. Source-only; not compiled or executed.
+
+
+## Xenon — LMW HTAB com falha na segunda página (24/12/2026)
+
+- Novo teste de integração executa `LMW` a partir da última palavra de uma página HTAB PP=3 para uma segunda página PP=0, com chave de problema habilitada. A primeira palavra é legível; a segunda página nega leitura.
+- A operação deve entregar exceção de armazenamento de dados (`0x300`), registrar o PC da instrução em `SRR0` e o endereço efetivo inicial em `DAR`, sem alterar nenhum dos GPRs de destino.
+- O cenário complementa o teste `STMW` anterior: valida a preservação de destinos em leitura multi-palavra quando a autorização da faixa falha em uma página posterior.
+- **Limite:** teste-fonte adicionado, sem compilação ou execução confirmada; não constitui validação de compatibilidade com jogos.
