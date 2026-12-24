@@ -1472,6 +1472,38 @@ int main() {
               [](std::uint32_t pixel){return pixel!=0U;}),
           "rasterization remains active after prepared-vertex lookup reuse");
 
+    // Exercise the command-processor render transaction through a real
+    // indexed PM4 submission. An invalid fragment control-flow target makes
+    // shading fail; no partially rasterized pixels may escape the scratch
+    // framebuffer into the active render target.
+    const auto framebuffer_before_fragment_fault =
+        automatic_fetch_gpu.framebuffer().pixels();
+    const auto front_buffer_before_fragment_fault =
+        automatic_fetch_gpu.framebuffer().front_buffer();
+    const auto presents_before_fragment_fault =
+        automatic_fetch_gpu.framebuffer().present_count();
+    const std::array<XenosShaderProgram::FlowInstruction,1>
+        failing_fragment_flow{{
+            XenosShaderProgram::FlowInstruction{
+                XenosShaderProgram::FlowOpcode::Jump, 999U}
+        }};
+    const std::array<XenosShaderProgram::Instruction,1>
+        failing_fragment_alu{{XenosShaderProgram::Instruction{}}};
+    check(automatic_fetch_gpu.set_fragment_control_flow_program(
+              failing_fragment_flow, failing_fragment_alu,
+              XenosShaderProgram::State{}),
+          "installs deliberately invalid fragment flow for rollback regression");
+    check(!automatic_fetch_gpu.execute_stream_with_memory(
+              automatic_draw, automatic_read_indices) &&
+          automatic_fetch_gpu.framebuffer().pixels() ==
+              framebuffer_before_fragment_fault &&
+          automatic_fetch_gpu.framebuffer().front_buffer() ==
+              front_buffer_before_fragment_fault &&
+          automatic_fetch_gpu.framebuffer().present_count() ==
+              presents_before_fragment_fault,
+          "failed fragment execution through indexed PM4 draw preserves live and presented framebuffer state");
+    automatic_fetch_gpu.clear_fragment_program();
+
     XenosCommandProcessor stream_gpu;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
