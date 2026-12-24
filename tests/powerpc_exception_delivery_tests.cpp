@@ -1511,7 +1511,7 @@ int main() {
         constexpr std::uint32_t stack_vsid = 0x456789U;
         constexpr std::uint64_t stack_ea = 0xE0000FF8ULL;
         check(stack_htab.insert(stack_vsid, 0xE0000000ULL, 0x30000U,
-                                3U, stack_ram) == MemoryResult::Ok,
+                                1U, stack_ram) == MemoryResult::Ok,
               "maps first HTAB exception-stack page");
         XenonThreadState stack_state{};
         stack_state.reset(0x880U);
@@ -1578,7 +1578,7 @@ int main() {
 
         stack_state.segment_registers[14] = stack_vsid;
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
-                                3U, stack_ram) == MemoryResult::Ok,
+                                1U, stack_ram) == MemoryResult::Ok,
               "restores second HTAB stack page to PP=11");
         check(preflight_htab_frame(stack_ea, 12U),
               "HTAB preflight accepts complete non-contiguous exception frame");
