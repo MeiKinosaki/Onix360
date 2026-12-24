@@ -2834,7 +2834,8 @@ private:
     [[nodiscard]] bool preflight_indirect_tree(
         const Pm4PacketView& packet, ReadDword&& read_dword,
         unsigned depth, std::size_t& total_dwords,
-        std::size_t& total_nodes) const noexcept {
+        std::size_t& total_nodes,
+        std::span<const std::uint32_t> already_staged = {}) const noexcept {
         constexpr unsigned kMaximumDepth = 8U;
         constexpr std::size_t kMaximumDwords = 1U << 20U;
         // A DWORD budget alone still permits hundreds of thousands of tiny
@@ -2857,16 +2858,24 @@ private:
                 (std::uint64_t{1} << 32U))
             return false;
         total_dwords += count;
-        std::vector<std::uint32_t> staged;
-        try {
-            staged.resize(count);
-        } catch (...) {
-            return false;
-        }
-        for (std::size_t i = 0; i < staged.size(); ++i) {
-            if (!read_dword(static_cast<std::uint64_t>(address) +
-                            i * sizeof(std::uint32_t), staged[i]))
+        std::vector<std::uint32_t> owned_staging;
+        std::span<const std::uint32_t> staged = already_staged;
+        if (!staged.empty()) {
+            // Validate the exact root words already staged by the caller;
+            // a second guest read could observe different command contents.
+            if (staged.size() != count) return false;
+        } else {
+            try {
+                owned_staging.resize(count);
+            } catch (...) {
                 return false;
+            }
+            for (std::size_t i = 0; i < owned_staging.size(); ++i) {
+                if (!read_dword(static_cast<std::uint64_t>(address) +
+                                i * sizeof(std::uint32_t), owned_staging[i]))
+                    return false;
+            }
+            staged = owned_staging;
         }
         std::size_t cursor = 0U;
         while (cursor < staged.size()) {
@@ -2984,8 +2993,10 @@ private:
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
         std::size_t preflight_total_dwords = total_dwords - count;
+        std::size_t preflight_total_nodes = 0U;
         if (!preflight_indirect_tree(packet, read_dword, depth,
-                                     preflight_total_dwords))
+                                     preflight_total_dwords,
+                                     preflight_total_nodes, stream))
             return fail_staging();
         std::size_t validation_cursor = 0U;
         while (validation_cursor < stream.size()) {
