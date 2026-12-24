@@ -1261,6 +1261,50 @@ int main() {
           !state.exception_pending && state.pc == 0x504U && state.msr == 0U,
           "RFI returns from nested synchronous exception to handler continuation");
 
+    // A handler can software-stack the architectural save pair in GPRs,
+    // survive a nested SC, restore the original pair, and RFI to the guest.
+    const auto spr_instruction = [](unsigned xo, unsigned reg, unsigned spr) {
+        const unsigned encoded_spr = ((spr & 0x1FU) << 5U) | (spr >> 5U);
+        return (31U << 26U) | (reg << 21U) |
+               ((encoded_spr & 0x1FU) << 16U) |
+               ((encoded_spr >> 5U) << 11U) | (xo << 1U);
+    };
+    state.reset(0x600U);
+    state.msr = 0U;
+    state.srr0 = 0x81234560U;
+    state.srr1 = 0x00009030U;
+    state.dar = 0xDEADBEEFU;
+    state.exception_pending = true;
+    state.exception_vector = 0x400U;
+    check(execute_with_exception_delivery(state, spr_instruction(339U, 20U, 26U)) ==
+              StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(339U, 21U, 27U)) ==
+              StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(339U, 22U, 19U)) ==
+              StepResult::Executed &&
+          state.gpr[20] == 0x81234560U && state.gpr[21] == 0x9030U &&
+          state.gpr[22] == 0xDEADBEEFU,
+          "handler saves SRR0 SRR1 and DAR into software context registers");
+    check(execute_with_exception_delivery(state, 0x44000002U) ==
+              StepResult::Executed &&
+          state.pc == 0xC00U && state.srr0 == 0x610U &&
+          state.srr1 == 0U && state.dar == 0U,
+          "nested SC overwrites hardware exception save registers");
+    check(execute_with_exception_delivery(state, spr_instruction(467U, 20U, 26U)) ==
+              StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(467U, 21U, 27U)) ==
+              StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(467U, 22U, 19U)) ==
+              StepResult::Executed &&
+          state.srr0 == 0x81234560U && state.srr1 == 0x9030U &&
+          state.dar == 0xDEADBEEFU,
+          "handler restores saved SRR0 SRR1 and DAR after nested exception");
+    check(execute_with_exception_delivery(state, 0x4C000064U) ==
+              StepResult::Executed &&
+          !state.exception_pending && state.pc == 0x81234560U &&
+          state.msr == 0x9030U && state.dar == 0xDEADBEEFU,
+          "RFI resumes original guest context after software exception stacking");
+
     // Asynchronous external/DEC requests are sampled at the guest
     // instruction boundary before fetching the next instruction.
     onix360::memory::PhysicalMemory irq_physical(0x10000);
