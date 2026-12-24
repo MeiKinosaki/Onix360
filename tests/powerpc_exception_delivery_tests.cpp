@@ -1,5 +1,6 @@
 #include "onix360/cpu/powerpc_interpreter.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -762,12 +763,9 @@ int main() {
         check(address_space.map_page(0x00000000U, 0x5000U, 5U) ==
                   onix360::memory::MemoryResult::Ok,
               "maps executable exception-handler page");
-        check(address_space.map_page(0x80002000U, 0x6000U, 5U) ==
-                  onix360::memory::MemoryResult::Ok,
-              "maps executable guest resume page");
         check(physical.write(0x5400U, handler) ==
                   onix360::memory::MemoryResult::Ok &&
-              physical.write(0x6000U, resume_nop) ==
+              physical.write(0x4000U, resume_nop) ==
                   onix360::memory::MemoryResult::Ok,
               "writes MTSR/RFI handler and resume instruction");
         state.reset(0x80002000U);
