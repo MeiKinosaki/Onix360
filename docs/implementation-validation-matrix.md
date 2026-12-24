@@ -476,3 +476,5 @@ Nested synchronous exception semantics: `powerpc_exception_delivery_tests` now s
 - Adicionado teste de busca de instrução com tradução HTAB e bit segmentar no-execute: a falha deve produzir exceção de armazenamento de instrução no vetor `0x400`, com `SRR0` igual ao endereço de busca.
 - Os testes cobrem a passagem da falha de permissão pelo wrapper de entrega de exceções, além dos testes anteriores de tradução e autorização.
 - **Limite:** código de teste apenas; não compilado nem executado. O teste de fetch usa o endereço mapeado e verifica a falha antes de decodificar a instrução.
+
+Software-stacked nested exception regression: `powerpc_exception_delivery_tests` now exercises the handler's supported `mfspr`/`mtspr` paths to save `SRR0`, `SRR1`, and `DAR` into GPRs before a nested `SC`; after the nested exception overwrites the hardware save registers, the handler restores all three SPRs and executes `RFI`. The assertions cover the original guest PC/MSR restoration and preserved DAR. This is a source-level regression only; compilation and execution have not been performed.
