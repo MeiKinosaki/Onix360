@@ -80,6 +80,7 @@ public:
                   page_permissions_.begin());
         ++write_generation_;
         ++mapping_generation_;
+        advance_all_mapping_page_generations();
         invalidate_all_reservation_generations();
         return true;
     }
@@ -109,6 +110,7 @@ public:
         // backing image. Keep it monotonic for observers bound to this object.
         ++write_generation_;
         ++mapping_generation_;
+        advance_all_mapping_page_generations();
         invalidate_all_reservation_generations();
     }
 
@@ -122,6 +124,8 @@ public:
               size_bytes / reservation_granule_size +
               (size_bytes % reservation_granule_size != 0U ? 1U : 0U), 0U),
           reservation_page_epochs_(
+              size_bytes / page_size + (size_bytes % page_size != 0U ? 1U : 0U), 0U),
+          mapping_page_generations_(
               size_bytes / page_size + (size_bytes % page_size != 0U ? 1U : 0U), 0U) {}
 
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
@@ -135,6 +139,15 @@ public:
     // Ordinary RAM mutations invalidate translations; HTAB R/C metadata does not.
     [[nodiscard]] std::uint64_t mapping_generation() const noexcept {
         return mapping_generation_;
+    }
+
+    // Generation of the physical 4-KiB page containing an HTAB PTE. Unlike
+    // the coarse diagnostic counter, unrelated RAM writes do not change it.
+    [[nodiscard]] std::optional<std::uint64_t> mapping_page_generation(
+        std::uint64_t address) const noexcept {
+        if (address >= bytes_.size()) return std::nullopt;
+        return mapping_page_generations_[
+            static_cast<std::size_t>(address) / page_size];
     }
 
     // Compact token for the physical 32-byte granule containing address.
@@ -220,6 +233,7 @@ public:
         if (!input.empty()) {
             ++write_generation_;
             ++mapping_generation_;
+            advance_mapping_page_generations(address, input.size());
             advance_reservation_generations(address, input.size());
         }
         return MemoryResult::Ok;
@@ -246,6 +260,7 @@ public:
         }
         ++write_generation_;
         ++mapping_generation_;
+        advance_mapping_page_generations(address, byte_count);
         advance_reservation_generations(address, byte_count);
         return MemoryResult::Ok;
     }
@@ -263,6 +278,7 @@ public:
                   bytes_.begin() + static_cast<std::size_t>(address));
         ++write_generation_;
         ++mapping_generation_;
+        advance_mapping_page_generations(address, input.size());
         advance_reservation_generations(address, input.size());
         return MemoryResult::Ok;
     }
@@ -294,6 +310,7 @@ public:
         bytes_[offset + 3U] = static_cast<std::uint8_t>(value);
         ++write_generation_;
         ++mapping_generation_;
+        advance_mapping_page_generations(address, sizeof(std::uint32_t));
         advance_reservation_generations(address, sizeof(std::uint32_t));
         return MemoryResult::Ok;
     }
@@ -328,6 +345,20 @@ public:
     }
 
 private:
+    void advance_mapping_page_generations(
+        std::uint64_t address, std::size_t length) noexcept {
+        if (length == 0U) return;
+        const auto first = static_cast<std::size_t>(address) / page_size;
+        const auto last = (static_cast<std::size_t>(address) + length - 1U) /
+                          page_size;
+        for (std::size_t page = first; page <= last; ++page)
+            ++mapping_page_generations_[page];
+    }
+
+    void advance_all_mapping_page_generations() noexcept {
+        for (auto& generation : mapping_page_generations_) ++generation;
+    }
+
     void advance_reservation_generations(
         std::uint64_t address, std::size_t length) noexcept {
         if (length == 0U) return;
@@ -377,6 +408,7 @@ private:
     std::vector<std::uint8_t> page_permissions_;
     std::uint64_t write_generation_{};
     std::uint64_t mapping_generation_{};
+    std::vector<std::uint64_t> mapping_page_generations_;
     // 16-bit counters: 6.25% of RAM; one 64-bit epoch per 4-KiB page adds
     // about 0.195%, for approximately 6.45% total metadata overhead.
     std::vector<std::uint16_t> reservation_granule_generations_;
