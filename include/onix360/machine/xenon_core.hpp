@@ -487,6 +487,11 @@ struct XenonCore {
         std::optional<kernel::KernelRuntime::Snapshot> kernel;
     };
 
+    // Snapshot capture is a machine-wide read transaction: callers must
+    // quiesce this XenonCore and serialize access to the supplied RAM against
+    // step(), GPU command submission, interrupt callbacks, and RAM mutation.
+    // The current single-owner execution contract does not make capture safe
+    // while another host thread is executing the machine.
     [[nodiscard]] Snapshot capture_snapshot(
         const memory::PhysicalMemory& ram) const {
         Snapshot snapshot{state, ram.capture_snapshot(),
@@ -498,6 +503,11 @@ struct XenonCore {
         return snapshot;
     }
 
+    // Restore is a machine-wide publication transaction. Callers must
+    // quiesce execution and serialize access to this XenonCore and RAM for the
+    // entire validation/commit sequence; staging prevents malformed input from
+    // partially publishing state, but is not a host-thread synchronization
+    // primitive.
     // Validate all components against temporary subsystem instances before
     // committing any live state. A malformed snapshot leaves the machine intact.
     [[nodiscard]] bool restore_snapshot(
