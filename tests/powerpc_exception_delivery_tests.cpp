@@ -1311,6 +1311,26 @@ int main() {
                       lookups_after_first_translation + 1U,
               "metadata-only PTE update retains the warmed software TLB entry");
 
+        const auto read_metadata_pte =
+            htab.lookup(htab_vsid, htab_ea, htab_physical);
+        const auto read_metadata_page_generation =
+            htab_physical.mapping_page_generation(read_metadata_pte.pte_address);
+        const auto read_metadata_mapping_generation =
+            htab_physical.mapping_generation();
+        check(read_metadata_pte.result == onix360::memory::MemoryResult::Ok &&
+                  htab.mark_access(read_metadata_pte,
+                      onix360::memory::Access::Read, htab_physical) ==
+                      onix360::memory::MemoryResult::Ok,
+              "sets HTAB referenced metadata through the metadata-only write path");
+        const auto read_metadata_page_generation_after =
+            htab_physical.mapping_page_generation(read_metadata_pte.pte_address);
+        check(read_metadata_page_generation && read_metadata_page_generation_after &&
+                  *read_metadata_page_generation_after ==
+                      *read_metadata_page_generation &&
+                  htab_physical.mapping_generation() ==
+                      read_metadata_mapping_generation,
+              "HTAB referenced-bit updates preserve physical translation generations");
+
         const std::array<std::uint8_t, 4> unrelated_ram_write{
             0xAAU, 0xBBU, 0xCCU, 0xDDU};
         const auto lookups_before_unrelated_write =
