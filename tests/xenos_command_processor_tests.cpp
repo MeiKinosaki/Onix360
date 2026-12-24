@@ -3244,5 +3244,87 @@ int main() {
               XenosCommandProcessor::StreamResult::Completed,
           "new submission executes after pending stream cancellation");
 
+    // A nested indirect WAIT suspends at its parent IB packet. Commands
+    // committed earlier in the primary stream must not replay when the
+    // scheduler retries that same primary submission.
+    struct PrimaryBeforeIndirectWaitMemory {
+        std::uint32_t poll_value{0U};
+        std::size_t primary_before{0U};
+        std::size_t child_after_wait{0U};
+        std::size_t primary_after{0U};
+        std::array<std::uint32_t, 10> child{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x4500U, 0xA1B2C3D4U, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x4400U, 0x2222U};
+    } primary_before_indirect_memory;
+    XenosCommandProcessor primary_before_indirect_gpu;
+    primary_before_indirect_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory =
+                static_cast<PrimaryBeforeIndirectWaitMemory*>(context);
+            if (address == 0x4300U) {
+                ++memory->primary_before;
+                return true;
+            }
+            if (address == 0x4400U) {
+                ++memory->child_after_wait;
+                return true;
+            }
+            if (address == 0x4600U) {
+                ++memory->primary_after;
+                return true;
+            }
+            return false;
+        }, &primary_before_indirect_memory);
+    constexpr std::uint32_t primary_before_indirect_child_address = 0x4700U;
+    const auto read_primary_before_indirect = [&](std::uint64_t address,
+                                                    std::uint32_t& value) noexcept {
+        if (address >= primary_before_indirect_child_address &&
+            address < primary_before_indirect_child_address +
+                primary_before_indirect_memory.child.size() * 4U) {
+            value = primary_before_indirect_memory.child[
+                (address - primary_before_indirect_child_address) / 4U];
+            return true;
+        }
+        if (address == 0x4500U) {
+            value = primary_before_indirect_memory.poll_value;
+            return true;
+        }
+        return false;
+    };
+    const std::array<std::uint32_t, 11> primary_before_indirect_submission{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x4300U, 0x1111U,
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        primary_before_indirect_child_address,
+        static_cast<std::uint32_t>(
+            primary_before_indirect_memory.child.size()),
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x4600U, 0x3333U};
+    check(primary_before_indirect_gpu.execute_stream_result(
+              primary_before_indirect_submission,
+              read_primary_before_indirect) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          primary_before_indirect_memory.primary_before == 1U &&
+          primary_before_indirect_memory.child_after_wait == 0U &&
+          primary_before_indirect_memory.primary_after == 0U,
+          "nested indirect WAIT suspends after the preceding primary command");
+    primary_before_indirect_memory.poll_value = 0xA1B2C3D4U;
+    check(primary_before_indirect_gpu.execute_stream_result(
+              primary_before_indirect_submission,
+              read_primary_before_indirect) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          primary_before_indirect_memory.primary_before == 1U &&
+          primary_before_indirect_memory.child_after_wait == 1U &&
+          primary_before_indirect_memory.primary_after == 1U,
+          "nested indirect resume does not replay earlier primary side effects");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
