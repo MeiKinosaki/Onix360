@@ -1958,16 +1958,12 @@ public:
     template <typename ReadDword>
     [[nodiscard]] bool execute_stream_with_memory(
         std::span<const std::uint32_t> stream, ReadDword&& read_dword) noexcept {
-        if (stream.size() > maximum_command_stream_dwords) return false;
-        std::size_t cursor = 0;
-        while (cursor < stream.size()) {
-            Pm4PacketView packet{};
-            const auto decoded = decode_one(stream, cursor, packet);
-            if (decoded != Pm4DecodeResult::Ok ||
-                !execute_packet_with_memory(packet, read_dword))
-                return false;
-        }
-        return true;
+        // Keep the memory-aware entry point on the same dispatcher as the
+        // general stream path. That path owns indirect-buffer preflight,
+        // nested WAIT_REG_MEM evaluation, and stream-wide work limits; its
+        // fallback packet dispatcher still routes shader loads and indexed
+        // draws through this memory reader.
+        return execute_stream(stream, std::forward<ReadDword>(read_dword));
     }
 
     enum class WaitResult : std::uint8_t { Satisfied, Pending, Error };
