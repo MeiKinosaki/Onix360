@@ -434,3 +434,10 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - Em problem state, MSR[PR]=1 seleciona Kp, não Ks. Com Kp=0 e PP=01, o mesmo `STW` é permitido e os bytes físicos são verificados.
 - Com Kp=1 e PP=00, `LWZ` é rejeitado; o teste verifica vetor, SRR0, DAR e preservação do GPR destino.
 - **Limites:** testes adicionados ao código-fonte; não compilados nem executados nesta etapa. A matriz de PP para Ks/Kp e a proibição de fetch por SR.N já têm testes separados no `powerpc_interpreter_tests`; esta adição cobre entrega de exceção por instrução guest para as permissões de dados.
+
+
+## HTAB — publicação transacional de RAM (24/12/2026)
+
+- Adicionada regressão no caminho de `swap_snapshot_state`: prepara uma imagem física em staging a partir do snapshot atual, publica-a na RAM viva e verifica que a geração da página que contém a HTAB avança.
+- A regressão aquece o cache antes da publicação e exige uma nova caminhada HTAB após a troca, preservando o endereço físico esperado. Isso verifica a coerência do cache quando o objeto `PhysicalMemory` mantém seu endereço, mas seu conteúdo é substituído.
+- **Limite:** teste de fonte ainda não compilado/executado. A regressão cobre publicação de conteúdo equivalente; não substitui ainda um teste de publicação de uma tabela PTE efetivamente remapeada.
