@@ -944,6 +944,21 @@ int main() {
         onix360::cpu::AddressSpaceMemoryBus htab_bus{
             &htab_address_space, &htab_physical, &htab_state, &htab};
         const auto htab_callbacks = htab_bus.callbacks();
+        // The HTAB is itself a complete translation backend; it must not
+        // require an otherwise-unused software AddressSpace object.
+        onix360::cpu::AddressSpaceMemoryBus htab_only_bus{
+            nullptr, &htab_physical, &htab_state, &htab};
+        const auto htab_only_translation = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(htab_only_translation.result == onix360::memory::MemoryResult::Ok &&
+                  htab_only_translation.physical_address == 0x2000U,
+              "hashed translation works without a separate AddressSpace");
+        const auto htab_only_callbacks = htab_only_bus.callbacks();
+        std::array<std::uint8_t, 4> htab_only_observed{};
+        check(htab_only_callbacks.read(htab_only_callbacks.context, htab_ea,
+                                       htab_only_observed) &&
+                  htab_only_observed == htab_seed,
+              "HTAB-only bus can read guest memory without AddressSpace");
         std::array<std::uint8_t, 4> htab_observed{};
         check(htab_callbacks.read(htab_callbacks.context, htab_ea,
                                   htab_observed) &&
