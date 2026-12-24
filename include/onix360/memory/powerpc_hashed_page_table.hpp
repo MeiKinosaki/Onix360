@@ -231,6 +231,33 @@ public:
         return lookup_group(~primary, true, vsid, effective_address, ram);
     }
 
+    // Validate the backing PTE1 write needed for R/C bookkeeping without
+    // changing guest-visible metadata. Multi-page memory operations call this
+    // during preflight so a later protected PTE cannot leave earlier R/C bits
+    // partially updated.
+    [[nodiscard]] MemoryResult validate_mark_access(
+        const Lookup& entry, Access access,
+        const PhysicalMemory& ram) const noexcept {
+        if (!configured_ || entry.result != MemoryResult::Ok ||
+            entry.pte_address < base_)
+            return MemoryResult::Unmapped;
+        constexpr std::size_t bytes_per_group = entries_per_group * pte_size;
+        const std::size_t table_bytes = groups_ * bytes_per_group;
+        const auto table_offset = entry.pte_address - base_;
+        if (table_offset >= table_bytes ||
+            (table_offset % pte_size) != 0U ||
+            entry.pte_address > ram.size() ||
+            pte_size > ram.size() - entry.pte_address)
+            return MemoryResult::Unmapped;
+        std::uint32_t pte1{};
+        if (!read_word(ram, entry.pte_address + 4U, pte1))
+            return MemoryResult::OutOfRange;
+        const auto updated_pte1 = pte1 | referenced_bit |
+            (access == Access::Write ? changed_bit : 0U);
+        if (updated_pte1 == pte1) return MemoryResult::Ok;
+        return ram.check_access(entry.pte_address + 4U, 4U, Access::Write);
+    }
+
     [[nodiscard]] MemoryResult mark_access(const Lookup& entry,
                                                 Access access,
                                                 PhysicalMemory& ram) const noexcept {
