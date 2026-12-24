@@ -93,6 +93,7 @@ struct AddressSpaceMemoryBus {
         bool valid{};
         std::uint32_t vsid{};
         std::uint64_t effective_page{};
+        std::uint64_t configuration_generation{};
         memory::PowerPcHashedPageTable::Lookup pte{};
     };
     mutable std::array<HashedTranslationEntry, 64> hashed_translation_cache{};
@@ -132,7 +133,9 @@ struct AddressSpaceMemoryBus {
         const auto page = effective_address & ~std::uint64_t{0xFFFU};
         for (const auto& entry : hashed_translation_cache) {
             if (entry.valid && entry.vsid == vsid &&
-                entry.effective_page == page) {
+                entry.effective_page == page &&
+                entry.configuration_generation ==
+                    hashed_page_table->configuration_generation()) {
                 auto result = entry.pte;
                 result.physical_address += effective_address & 0xFFFU;
                 return result;
@@ -145,7 +148,8 @@ struct AddressSpaceMemoryBus {
                 hashed_translation_cache_next % hashed_translation_cache.size()];
             auto cached_pte = result;
             cached_pte.physical_address &= ~std::uint64_t{0xFFFU};
-            slot = {true, vsid, page, cached_pte};
+            slot = {true, vsid, page,
+                    hashed_page_table->configuration_generation(), cached_pte};
             hashed_translation_cache_next =
                 (hashed_translation_cache_next + 1U) % hashed_translation_cache.size();
         }
