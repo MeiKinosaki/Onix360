@@ -1511,7 +1511,7 @@ int main() {
         constexpr std::uint32_t stack_vsid = 0x456789U;
         constexpr std::uint64_t stack_ea = 0xE0000FF8ULL;
         check(stack_htab.insert(stack_vsid, 0xE0000000ULL, 0x30000U,
-                                1U, stack_ram) == MemoryResult::Ok,
+                                2U, stack_ram) == MemoryResult::Ok,
               "maps first HTAB exception-stack page");
         XenonThreadState stack_state{};
         stack_state.reset(0x880U);
@@ -1563,7 +1563,7 @@ int main() {
               "PP denial on later page does not set R/C on first PTE");
 
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
-                                1U, stack_ram) == MemoryResult::Ok,
+                                2U, stack_ram) == MemoryResult::Ok,
               "changes second HTAB stack page to PP=01");
         stack_state.msr = 0U;
         stack_state.segment_registers[14] =
