@@ -1551,8 +1551,11 @@ int main() {
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
                                 0U, stack_ram) == MemoryResult::Ok,
               "maps second HTAB stack page with PP=00");
+        stack_state.msr = std::uint64_t{1} << 14U;
+        stack_state.segment_registers[14] =
+            stack_vsid | onix360::cpu::segment_key_problem_mask;
         check(!preflight_htab_frame(stack_ea, 12U),
-              "HTAB frame preflight rejects second-page PP=00 write");
+              "HTAB frame preflight rejects PP=00 write under problem Kp");
         std::array<std::uint8_t, 4> first_pte1_after_pp_denial{};
         check(stack_ram.read(first_pte.pte_address + 4U,
                              first_pte1_after_pp_denial) == MemoryResult::Ok &&
@@ -1562,6 +1565,7 @@ int main() {
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
                                 1U, stack_ram) == MemoryResult::Ok,
               "changes second HTAB stack page to PP=01");
+        stack_state.msr = 0U;
         stack_state.segment_registers[14] =
             stack_vsid | onix360::cpu::segment_key_supervisor_mask;
         check(!preflight_htab_frame(stack_ea, 12U),
