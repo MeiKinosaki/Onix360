@@ -363,6 +363,113 @@ int main() {
               "failed 32-byte STSWI leaves writable first-page prefix unchanged");
     }
 
+
+    // Indexed integer memory instructions calculate EA = RA + RB. Exercise
+    // word/halfword loads and stores through the virtual memory bus, including
+    // fault and alignment paths.
+    {
+        onix360::memory::AddressSpace indexed_space;
+        check(indexed_space.map_page(0xF0000000U, 0x6000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps indexed-access test page");
+        onix360::cpu::AddressSpaceMemoryBus indexed_bus{
+            &indexed_space, &physical, &state};
+        const auto indexed_callbacks = indexed_bus.callbacks();
+        const auto x_form = [](unsigned rt, unsigned ra, unsigned rb,
+                               unsigned xo) {
+            return (31U << 26U) | (rt << 21U) | (ra << 16U) |
+                   (rb << 11U) | (xo << 1U);
+        };
+        const std::array<std::uint8_t, 4> word_seed{
+            0x12U, 0x34U, 0x56U, 0x78U};
+        const std::array<std::uint8_t, 2> half_seed{0xABU, 0xCDU};
+        check(physical.write(0x6120U, word_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0x6124U, half_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds indexed word and halfword operands");
+
+        state.reset(0x3300U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x20U;
+        state.gpr[6] = 0xFFFFFFFFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 23U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0x12345678U && state.pc == 0x3304U,
+              "LWZX loads big-endian word from RA plus RB");
+
+        state.reset(0x3310U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x24U;
+        state.gpr[6] = 0xFFFFFFFFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 279U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0xABCDU && state.pc == 0x3314U,
+              "LHZX loads big-endian halfword from RA plus RB");
+
+        state.reset(0x3320U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x28U;
+        state.gpr[6] = 0x89ABCDEFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 151U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.pc == 0x3324U,
+              "STWX stores word at RA plus RB");
+        std::array<std::uint8_t, 4> indexed_word{};
+        check(physical.read(0x6128U, indexed_word) ==
+                  onix360::memory::MemoryResult::Ok &&
+              indexed_word == std::array<std::uint8_t, 4>{
+                  0x89U, 0xABU, 0xCDU, 0xEFU},
+              "STWX writes big-endian word to indexed effective address");
+
+        state.reset(0x3330U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x2CU;
+        state.gpr[6] = 0x1357U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 407U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.pc == 0x3334U,
+              "STHX stores halfword at RA plus RB");
+        std::array<std::uint8_t, 2> indexed_half{};
+        check(physical.read(0x612CU, indexed_half) ==
+                  onix360::memory::MemoryResult::Ok &&
+              indexed_half == std::array<std::uint8_t, 2>{0x13U, 0x57U},
+              "STHX writes big-endian halfword to indexed effective address");
+
+        state.reset(0x3340U);
+        state.gpr[4] = 0xF1000000U;
+        state.gpr[5] = 0x20U;
+        state.gpr[6] = 0xDEADBEEFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 23U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x300U &&
+              state.srr0 == 0x3340U && state.dar == 0xF1000020U &&
+              state.gpr[6] == 0xDEADBEEFU,
+              "faulting LWZX preserves destination and records indexed EA");
+
+        state.reset(0x3350U);
+        state.gpr[4] = 0xF1000000U;
+        state.gpr[5] = 0x28U;
+        state.gpr[6] = 0xAABBCCDDU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 151U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x300U &&
+              state.srr0 == 0x3350U && state.dar == 0xF1000028U &&
+              state.gpr[6] == 0xAABBCCDDU,
+              "faulting STWX records indexed EA without changing source GPR");
+
+        state.reset(0x3360U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x21U;
+        state.gpr[6] = 0xCAFEBABEU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 279U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::AlignmentFault &&
+              state.exception_pending && state.pc == 0x600U &&
+              state.srr0 == 0x3360U && state.dar == 0xF0000121U &&
+              state.gpr[6] == 0xCAFEBABEU,
+              "unaligned LHZX raises alignment exception and preserves destination");
+    }
+
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
