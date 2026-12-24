@@ -245,6 +245,8 @@ int main() {
               memory::MemoryResult::Ok,
           "initializes translated physical data page");
     hashed_reservation_core.state.reset(hashed_code_ea);
+    hashed_reservation_core.state.segment_registers[0] =
+        hashed_reservation_vsid;
     hashed_reservation_core.state.gpr[3] = 0x1000U;
     hashed_reservation_core.state.gpr[4] = 0x234U;
     check(hashed_reservation_core.step(hashed_reservation_ram) ==
