@@ -248,7 +248,7 @@ public:
         interrupt_request_context_ = nullptr;
         interrupt_enabled_ = false;
         interrupt_pending_ = false;
-        wait_pending_ = false;
+        cancel_pending_stream();
     }
     // Onix360 development extension: 0xF0 carries three XY float pairs and RGBA.
     // It is NOT asserted to be a native Xbox 360 Xenos PM4 opcode.
@@ -1645,18 +1645,50 @@ public:
     [[nodiscard]] StreamResult execute_stream_result(
         std::span<const std::uint32_t> stream,
         ReadDword&& read_dword) noexcept {
-        wait_pending_ = false;
         if (stream.size() > maximum_command_stream_dwords)
             return StreamResult::Error;
-        std::size_t cursor = 0;
+
+        // A suspended primary stream is resumed only by presenting the same
+        // immutable DWORD sequence again. Keep the cursor at the WAIT packet,
+        // so commands committed before it are never dispatched twice.
+        std::size_t cursor = 0U;
+        if (!pending_stream_.empty()) {
+            if (stream.size() != pending_stream_.size() ||
+                !std::equal(stream.begin(), stream.end(),
+                            pending_stream_.begin()))
+                return StreamResult::Error;
+            cursor = pending_stream_cursor_;
+        } else {
+            wait_pending_ = false;
+        }
+        const auto suspend_at = [&](std::size_t packet_cursor) noexcept {
+            try {
+                pending_stream_.assign(stream.begin(), stream.end());
+            } catch (...) {
+                pending_stream_.clear();
+                pending_stream_cursor_ = 0U;
+                wait_pending_ = false;
+                return StreamResult::Error;
+            }
+            pending_stream_cursor_ = packet_cursor;
+            wait_pending_ = true;
+            return StreamResult::Pending;
+        };
+        const auto abort_submission = [&]() noexcept {
+            pending_stream_.clear();
+            pending_stream_cursor_ = 0U;
+            wait_pending_ = false;
+            return StreamResult::Error;
+        };
         std::size_t total_indirect_dwords = 0;
         std::size_t total_indirect_nodes = 0;
         std::vector<std::vector<std::uint32_t>> staged_descendants;
         std::size_t staged_child_index = 0U;
         while (cursor < stream.size()) {
+            const auto packet_cursor = cursor;
             Pm4PacketView packet{};
             if (decode_one(stream, cursor, packet) != Pm4DecodeResult::Ok)
-                return StreamResult::Error;
+                return abort_submission();
             if (packet.type == Pm4PacketType::Type3 &&
                 (packet.opcode == native_pm4_indirect_buffer_opcode ||
                  packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
@@ -1665,27 +1697,35 @@ public:
                                              total_indirect_nodes, false, {},
                                              staged_descendants,
                                              staged_child_index))
-                    return wait_pending_ ? StreamResult::Pending
-                                         : StreamResult::Error;
+                    return wait_pending_ ? suspend_at(packet_cursor)
+                                         : abort_submission();
             } else if (packet.type == Pm4PacketType::Type3 &&
                        packet.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
                 const auto result =
                     evaluate_wait_reg_mem(packet, read_dword, matched);
                 if (result == WaitResult::Pending) {
-                    wait_pending_ = true;
-                    return StreamResult::Pending;
+                    return suspend_at(packet_cursor);
                 }
                 if (result != WaitResult::Satisfied || !matched) {
-                    wait_pending_ = false;
-                    return StreamResult::Error;
+                    return abort_submission();
                 }
             } else if (!execute_packet_with_memory(packet, read_dword)) {
-                return StreamResult::Error;
+                return abort_submission();
             }
         }
+        pending_stream_.clear();
+        pending_stream_cursor_ = 0U;
         wait_pending_ = false;
         return StreamResult::Completed;
+    }
+
+    // Explicitly discard a suspended primary submission (for reset, device
+    // teardown, or guest command-buffer replacement).
+    void cancel_pending_stream() noexcept {
+        pending_stream_.clear();
+        pending_stream_cursor_ = 0U;
+        wait_pending_ = false;
     }
 
     template <typename ReadDword>
@@ -3212,6 +3252,8 @@ private:
     bool interrupt_enabled_{true};
     bool interrupt_pending_{false};
     bool wait_pending_{false};
+    std::vector<std::uint32_t> pending_stream_{};
+    std::size_t pending_stream_cursor_{0U};
     bool blend_state_supported_{true};
     std::array<bool, 1024> alu_constant_written_{};
     std::array<bool, 8> bool_constant_written_{};
