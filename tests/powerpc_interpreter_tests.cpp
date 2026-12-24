@@ -1722,6 +1722,24 @@ int main() {
     s.gpr[7] = 0x123456789ABCDEF0ULL;
     check(execute(s, encode_spr(7, 9, 467)) == StepResult::Executed, "MTSPR writes CTR");
     check(s.ctr == s.gpr[7], "MTSPR copies RS to CTR");
+    // DSISR is SPR 18 and is privileged in problem state.
+    s.dsisr = 0x02000000U;
+    check(execute(s, encode_spr(9, 18, 339)) == StepResult::Executed &&
+          s.gpr[9] == 0x02000000U, "MFSPR reads DSISR");
+    s.gpr[8] = 0x08000000U;
+    check(execute(s, encode_spr(8, 18, 467)) == StepResult::Executed &&
+          s.dsisr == 0x08000000U, "MTSPR writes DSISR");
+    s.msr = 0x4000U;
+    s.gpr[9] = 0xCAFEBABEU;
+    const auto protected_dsisr = s.dsisr;
+    check(execute(s, encode_spr(9, 18, 339)) == StepResult::ProgramException &&
+          s.gpr[9] == 0xCAFEBABEU,
+          "MFSPR DSISR is privileged in problem state");
+    check(execute(s, encode_spr(8, 18, 467)) == StepResult::ProgramException &&
+          s.dsisr == protected_dsisr,
+          "MTSPR DSISR is privileged in problem state");
+    s.msr = 0;
+
     // DAR/SRR0/SRR1 are privileged Xenon-visible SPRs.
     s.dar = 0x12345678ABCDEF00ULL;
     s.srr0 = 0x0000000087654321ULL;
