@@ -1264,10 +1264,9 @@ int main() {
     // A handler can software-stack the architectural save pair in GPRs,
     // survive a nested SC, restore the original pair, and RFI to the guest.
     const auto spr_instruction = [](unsigned xo, unsigned reg, unsigned spr) {
-        const unsigned encoded_spr = ((spr & 0x1FU) << 5U) | (spr >> 5U);
         return (31U << 26U) | (reg << 21U) |
-               ((encoded_spr & 0x1FU) << 16U) |
-               ((encoded_spr >> 5U) << 11U) | (xo << 1U);
+               ((spr & 0x1FU) << 16U) |
+               (((spr >> 5U) & 0x1FU) << 11U) | (xo << 1U);
     };
     state.reset(0x600U);
     state.msr = 0U;
