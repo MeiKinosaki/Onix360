@@ -1698,6 +1698,12 @@ int main() {
                   htab_state.gpr[3] == 0xA1B2C3D4U,
               "cached HTAB permission denial delivers data-storage exception without changing source GPR");
 
+        std::array<std::uint8_t, 4> denied_store_observed{};
+        check(htab_physical.read(0x2000U, denied_store_observed) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  denied_store_observed == htab_seed,
+              "cached HTAB permission fault leaves the translated physical bytes unchanged");
+
         // A cached translation with segment N set must raise an instruction
         // storage exception at fetch, and clearing N must permit a fresh fetch.
         htab_state.reset(htab_ea);
