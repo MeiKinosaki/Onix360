@@ -139,7 +139,9 @@ struct AddressSpaceMemoryBus {
         if (result.result == memory::MemoryResult::Ok) {
             auto& slot = hashed_translation_cache[
                 hashed_translation_cache_next % hashed_translation_cache.size()];
-            slot = {true, vsid, page, result};
+            auto cached_pte = result;
+            cached_pte.physical_address &= ~std::uint64_t{0xFFFU};
+            slot = {true, vsid, page, cached_pte};
             hashed_translation_cache_next =
                 (hashed_translation_cache_next + 1U) % hashed_translation_cache.size();
         }
