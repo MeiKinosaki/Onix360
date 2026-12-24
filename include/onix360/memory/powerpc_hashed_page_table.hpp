@@ -154,10 +154,13 @@ public:
 
     [[nodiscard]] bool overlaps_storage(std::uint64_t physical_address,
                                         std::size_t length) const noexcept {
-        if (!configured_ || length == 0U ||
-            length - 1U > std::numeric_limits<std::uint64_t>::max() -
-                              physical_address)
-            return false;
+        if (!configured_ || length == 0U) return false;
+        // Keep the half-open end calculation below overflow-safe. An invalid
+        // wrapping range is conservatively treated as overlapping so callers
+        // cannot use it to bypass protection of the HTAB storage.
+        if (static_cast<std::uint64_t>(length) >
+            std::numeric_limits<std::uint64_t>::max() - physical_address)
+            return true;
         constexpr std::uint64_t bytes_per_group =
             entries_per_group * pte_size;
         const std::uint64_t begin = base_;
