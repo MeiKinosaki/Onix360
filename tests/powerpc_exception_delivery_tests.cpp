@@ -953,6 +953,18 @@ int main() {
         check(htab_only_translation.result == onix360::memory::MemoryResult::Ok &&
                   htab_only_translation.physical_address == 0x2000U,
               "hashed translation works without a separate AddressSpace");
+        onix360::cpu::AddressSpaceMemoryBus htab_without_thread_state{
+            nullptr, &htab_physical, nullptr, &htab};
+        check(htab_without_thread_state.translate(
+                  htab_ea, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "HTAB-only bus rejects translation without Xenon thread state");
+        onix360::cpu::AddressSpaceMemoryBus htab_without_physical_memory{
+            nullptr, nullptr, &htab_state, &htab};
+        check(htab_without_physical_memory.translate(
+                  htab_ea, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "HTAB-only bus rejects translation without physical memory");
         const auto htab_only_callbacks = htab_only_bus.callbacks();
         std::array<std::uint8_t, 4> htab_only_observed{};
         check(htab_only_callbacks.read(htab_only_callbacks.context, htab_ea,
