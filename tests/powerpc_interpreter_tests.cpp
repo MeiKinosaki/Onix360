@@ -2951,7 +2951,7 @@ int main() {
         check(execute(s, x_form(22, 0, 0, 210), {}, nullptr, &callbacks) ==
                   StepResult::Executed &&
               callbacks.read(callbacks.context, effective, vsid_readback) &&
-              vsid_readback == replacement,
+              vsid_readback == remapped_data,
               "restoring the original VSID selects its original mapping");
 
         s.gpr[22] = alternate_vsid;
@@ -2966,7 +2966,7 @@ int main() {
         check(execute(s, x_form(22, 0, 23, 242), {}, nullptr, &callbacks) ==
                   StepResult::Executed &&
               callbacks.read(callbacks.context, effective, vsid_readback) &&
-              vsid_readback == replacement,
+              vsid_readback == remapped_data,
               "MTSRIN restores the original segment translation");
 
         std::array<std::uint8_t,4> fetched{};
