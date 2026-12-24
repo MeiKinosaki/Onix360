@@ -2636,5 +2636,62 @@ int main() {
                   std::to_string(comparison) + " returns expected condition");
     }
 
+
+    // Memory-space WAIT_REG_MEM uses address[1:0] as the Xenos endian
+    // selector while issuing the physical read at the aligned DWORD address.
+    constexpr std::array<std::uint32_t, 4> wait_endian_expected{
+        0x11223344U, 0x22114433U, 0x44332211U, 0x33441122U};
+    std::size_t wait_endian_reads = 0U;
+    for (std::uint32_t endian = 0U; endian < 4U; ++endian) {
+        const std::array<std::uint32_t, 5> payload{
+            0x13U, 0x2000U | endian, wait_endian_expected[endian],
+            0xFFFFFFFFU, 0U};
+        Pm4PacketView packet{};
+        packet.type = Pm4PacketType::Type3;
+        packet.opcode = XenosCommandProcessor::native_pm4_wait_reg_mem_opcode;
+        packet.payload = payload;
+        bool matched = false;
+        const auto result = wait_compare_gpu.evaluate_wait_reg_mem(
+            packet,
+            [&](std::uint64_t address, std::uint32_t& value) noexcept {
+                ++wait_endian_reads;
+                if (address != 0x2000U) return false;
+                value = 0x11223344U;
+                return true;
+            },
+            matched);
+        check(result == XenosCommandProcessor::WaitResult::Satisfied &&
+              matched,
+              "memory WAIT_REG_MEM applies Xenos endian mode " +
+                  std::to_string(endian));
+    }
+    check(wait_endian_reads == 4U,
+          "memory WAIT_REG_MEM reads one aligned DWORD per endian mode");
+
+    // A failed physical poll and malformed packet metadata are errors, not
+    // unsatisfied waits; neither condition may be mistaken for a scheduler wait.
+    auto failed_memory_payload = std::array<std::uint32_t, 5>{
+        0x13U, 0x2000U, 0U, 0xFFFFFFFFU, 0U};
+    Pm4PacketView failed_memory_wait{};
+    failed_memory_wait.type = Pm4PacketType::Type3;
+    failed_memory_wait.opcode =
+        XenosCommandProcessor::native_pm4_wait_reg_mem_opcode;
+    failed_memory_wait.payload = failed_memory_payload;
+    bool failed_memory_matched = true;
+    check(wait_compare_gpu.evaluate_wait_reg_mem(
+              failed_memory_wait,
+              [](std::uint64_t, std::uint32_t&) noexcept { return false; },
+              failed_memory_matched) ==
+              XenosCommandProcessor::WaitResult::Error &&
+          !failed_memory_matched,
+          "failed memory WAIT_REG_MEM read is reported as an error");
+    failed_memory_wait.predicate = true;
+    check(wait_compare_gpu.evaluate_wait_reg_mem(
+              failed_memory_wait,
+              [](std::uint64_t, std::uint32_t&) noexcept { return true; },
+              failed_memory_matched) ==
+              XenosCommandProcessor::WaitResult::Error,
+          "predicated WAIT_REG_MEM is rejected by the evaluator");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
