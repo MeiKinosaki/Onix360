@@ -160,5 +160,31 @@ int main() {
           failed_walk_cost.pte_words_read == 1U,
           "counts only the first PTE word when its read fails");
 
+    // mark_access must not partially set R/C when the PTE can be read but
+    // the guest HTAB backing page rejects the subsequent PTE1 write.
+    PhysicalMemory rc_fault_ram(1U << 20U);
+    PowerPcHashedPageTable rc_fault_table;
+    check(rc_fault_table.configure(0x10000U, 1024U, rc_fault_ram) ==
+              MemoryResult::Ok &&
+          rc_fault_table.insert(vsid, ea, 0xD000U, 2U, rc_fault_ram) ==
+              MemoryResult::Ok,
+          "creates writable PTE before forcing R/C update failure");
+    const auto rc_fault_hit = rc_fault_table.lookup(vsid, ea, rc_fault_ram);
+    std::array<std::uint8_t, 4> rc_before{}, rc_after{};
+    check(rc_fault_hit.result == MemoryResult::Ok &&
+          rc_fault_ram.read(rc_fault_hit.pte_address + 4U, rc_before) ==
+              MemoryResult::Ok,
+          "captures PTE1 before R/C update failure");
+    check(rc_fault_ram.set_page_permissions(0x10000U, 0x10000U, 1U) ==
+              MemoryResult::Ok,
+          "makes HTAB backing storage readable but not writable");
+    check(rc_fault_table.mark_access(rc_fault_hit, Access::Write, rc_fault_ram) ==
+              MemoryResult::PermissionDenied,
+          "reports PTE1 write denial while updating R/C bits");
+    check(rc_fault_ram.read(rc_fault_hit.pte_address + 4U, rc_after) ==
+              MemoryResult::Ok && rc_after == rc_before &&
+          (rc_after[2] & 0x0CU) == 0U,
+          "failed R/C update leaves PTE1 and both R/C bits unchanged");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
