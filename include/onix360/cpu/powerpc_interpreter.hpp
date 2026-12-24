@@ -37,6 +37,7 @@ struct MemoryAccess {
     void (*invalidate_translation_page)(void*, std::uint64_t) noexcept{};
     void (*flush_translation_cache)(void*) noexcept{};
     GuestMemoryAccessResult (*last_access_result)(void*) noexcept{};
+    void (*clear_last_access_result)(void*) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -624,6 +625,10 @@ struct AddressSpaceMemoryBus {
             },
             +[](void* c) noexcept {
                 return static_cast<AddressSpaceMemoryBus*>(c)->last_access();
+            },
+            +[](void* c) noexcept {
+                static_cast<AddressSpaceMemoryBus*>(c)->set_guest_access_result(
+                    0U, 0U, memory::Access::Read, memory::MemoryResult::Unmapped);
             }};
     }
 };
@@ -3191,6 +3196,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     GuestMemoryAccessResult* access_result = nullptr) noexcept {
     std::uint64_t local_fault = 0;
     auto* fault = fault_address ? fault_address : &local_fault;
+    if (bus && bus->clear_last_access_result)
+        bus->clear_last_access_result(bus->context);
     const auto result = execute(state, instruction, memory, fault, bus);
     if (result == StepResult::MemoryFault) {
         GuestMemoryAccessResult local_access_result{};
@@ -3254,6 +3261,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         return StepResult::InterruptDelivered;
 
     std::uint32_t instruction=0;
+    if (bus.clear_last_access_result)
+        bus.clear_last_access_result(bus.context);
     const auto fetched=fetch_virtual_instruction(state.pc,bus,instruction);
     if (fetched!=StepResult::Executed) {
         if (access_result) {
