@@ -953,6 +953,25 @@ int main() {
         check(htab_only_translation.result == onix360::memory::MemoryResult::Ok &&
                   htab_only_translation.physical_address == 0x2000U,
               "hashed translation works without a separate AddressSpace");
+        const auto lookups_after_first_translation = htab.lookup_counters().lookups;
+        const auto cached_translation = htab_only_bus.translate(
+            htab_ea + 0x20U, 4U, onix360::memory::Access::Read);
+        check(cached_translation.result == onix360::memory::MemoryResult::Ok &&
+                  cached_translation.physical_address == 0x2020U &&
+                  htab.lookup_counters().lookups == lookups_after_first_translation,
+              "repeated HTAB page translation is served from the software TLB");
+        htab_only_bus.invalidate_hashed_translation_page(htab_ea);
+        const auto invalidated_translation = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(invalidated_translation.result == onix360::memory::MemoryResult::Ok &&
+                  htab.lookup_counters().lookups == lookups_after_first_translation + 1U,
+              "page invalidation forces a fresh hashed page-table walk");
+        htab_only_bus.flush_hashed_translation_cache();
+        const auto flushed_translation = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(flushed_translation.result == onix360::memory::MemoryResult::Ok &&
+                  htab.lookup_counters().lookups == lookups_after_first_translation + 2U,
+              "full TLB flush forces a fresh hashed page-table walk");
         onix360::cpu::AddressSpaceMemoryBus htab_without_thread_state{
             nullptr, &htab_physical, nullptr, &htab};
         check(htab_without_thread_state.translate(
