@@ -91,3 +91,6 @@ The topology regression now covers both directions: a kernel-less checkpoint is 
 
 
 **Ring partial-progress recovery:** a regression now places a valid `EVENT_WRITE_SHD` before a malformed packet in the same ring service pass. It verifies that the first event commits once and RPTR advances to the malformed packet, then repairs the guest ring tail and verifies processing resumes at that RPTR without replaying the event. This covers ordered partial progress and retry behavior for the current synchronous ring consumer; it is not a proof of hardware-level fault recovery semantics. The test is authored but not yet compiled or executed.
+
+
+**Indirect-buffer fetch retry from the ring:** a regression configures a ring packet that references an indirect buffer, injects a transient guest-memory read failure partway through staging, and verifies RPTR remains on the indirect-buffer packet. A second service pass succeeds after the transient fault is removed and advances RPTR. Since the implementation stages the entire indirect buffer before dispatch, a fetch failure in this phase occurs before its nested commands execute. This test does not cover failures after nested command execution has begun or prove replay safety for partial side effects. The test is authored but has not been compiled or executed.
