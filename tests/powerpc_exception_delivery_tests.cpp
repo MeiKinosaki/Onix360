@@ -1765,6 +1765,22 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_permission_switch,
               "cached HTAB translation rechecks problem-key permissions after MSR and segment changes");
+        const auto diagnostic_callbacks = htab_only_bus.callbacks();
+        const std::array<std::uint8_t, 4> denied_store_bytes{
+            0xDEU, 0xADU, 0xBEU, 0xEFU};
+        check(!diagnostic_callbacks.write(diagnostic_callbacks.context,
+                    htab_ea, denied_store_bytes),
+              "HTAB problem-key protection rejects callback-based guest store");
+        const auto callback_store_fault =
+            diagnostic_callbacks.last_access_result(
+                diagnostic_callbacks.context);
+        check(callback_store_fault.effective_address == htab_ea &&
+                  callback_store_fault.length == denied_store_bytes.size() &&
+                  callback_store_fault.access ==
+                      onix360::memory::Access::Write &&
+                  callback_store_fault.result ==
+                      onix360::memory::MemoryResult::PermissionDenied,
+              "memory callback exposes the exact HTAB write-protection failure");
         const auto detailed_problem_write = htab_only_bus.translate_detailed(
             htab_ea, 4U, onix360::memory::Access::Write);
         check(detailed_problem_write.effective_address == htab_ea &&
@@ -1789,6 +1805,19 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_permission_switch,
               "cached HTAB translation rechecks segment no-execute on every fetch");
+        std::array<std::uint8_t, 4> blocked_instruction{};
+        check(!diagnostic_callbacks.fetch(diagnostic_callbacks.context,
+                    htab_ea, blocked_instruction),
+              "segment execute-inhibit rejects callback-based guest fetch");
+        const auto callback_fetch_fault =
+            diagnostic_callbacks.last_access_result(
+                diagnostic_callbacks.context);
+        check(callback_fetch_fault.effective_address == htab_ea &&
+                  callback_fetch_fault.access ==
+                      onix360::memory::Access::Execute &&
+                  callback_fetch_fault.result ==
+                      onix360::memory::MemoryResult::PermissionDenied,
+              "memory callback exposes execute-inhibit as a permission failure");
         htab_state.segment_registers[12] =
             htab_vsid | (std::uint32_t{1} << 28U);
         const auto detailed_fetch = htab_only_bus.translate_detailed(
