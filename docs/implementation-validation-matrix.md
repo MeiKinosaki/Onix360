@@ -480,3 +480,11 @@ Nested synchronous exception semantics: `powerpc_exception_delivery_tests` now s
 Software-stacked nested exception regression: `powerpc_exception_delivery_tests` now exercises the handler's supported `mfspr`/`mtspr` paths to save `SRR0`, `SRR1`, and `DAR` into GPRs before a nested `SC`; after the nested exception overwrites the hardware save registers, the handler restores all three SPRs and executes `RFI`. The assertions cover the original guest PC/MSR restoration and preserved DAR. This is a source-level regression only; compilation and execution have not been performed.
 
 Guest-memory exception-frame regression: `powerpc_exception_delivery_tests` now saves `SRR0`, `SRR1`, and `DAR` using `MFSPR` plus guest `STW` instructions into a 12-byte big-endian exception frame; triggers a nested `SC`; reloads the frame using guest `LWZ`; restores the SPRs using `MTSPR`; and executes `RFI` to resume the original guest context. The test checks the exact stored byte order and restored register values. Source-only coverage: it has not been compiled or executed, and does not establish a complete OS ABI or stack-frame convention.
+
+
+## Xenon — escrita HTAB atravessando páginas (24/12/2026)
+
+- Novo teste de integração executa `STW` em um endereço alinhado? **Não**: o acesso começa no deslocamento `0xFFE` e cruza o limite entre duas páginas HTAB; a primeira página tem PP=3 e a segunda PP=1 (somente leitura).
+- A entrega esperada é uma exceção de armazenamento de dados (`0x300`), com `SRR0` no PC da instrução e `DAR` no endereço efetivo inicial. O GPR de origem deve permanecer intacto.
+- O teste também confere que os bytes no prefixo gravável da primeira página não foram alterados: validação integral do intervalo deve preceder qualquer escrita parcial.
+- **Limite:** teste adicionado ao código-fonte, ainda sem compilação ou execução confirmada. A cobertura não substitui validação de hardware nem teste de jogo comercial.
