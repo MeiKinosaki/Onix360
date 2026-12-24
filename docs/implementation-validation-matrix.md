@@ -542,3 +542,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Testes de fonte cobrem escrita HTAB negada por permissão, fetch negado por execute-inhibit e propagação da falha de escrita até o wrapper de exceção.
 - Limitação: falhas de operação física posteriores a uma tradução bem-sucedida ainda são classificadas conservadoramente como Unmapped quando a API de baixo nível não expõe causa mais específica. O callback de reserva atômica ainda não atualiza esse registro.
 - Validação: alterações e testes estão no branch, mas não há build, execução de testes ou CI confirmados para este head. Nenhum critério formal foi aceito.
+
+
+## Diagnóstico no caminho de instruction fetch — 24/12/2026
+
+- fetch_and_execute_with_exception_delivery() aceita agora um resultado diagnóstico opcional e o preenche quando o fetch falha, antes de entregar a exceção de instruction storage (vetor 0x400).
+- O resultado mantém o endereço efetivo da busca, tamanho, tipo Execute e causa retornada pelo barramento; o SRR0 continua registrando o PC da instrução que não pôde ser buscada.
+- Regressão de fonte cobre execute-inhibit no segmento HTAB e verifica vetor, SRR0 e PermissionDenied propagado. O teste não demonstra ainda todos os caminhos de falha física ou o comportamento completo de ISI em hardware.
+- Validação: fonte e teste adicionados; sem build, execução de testes ou CI confirmados. Nenhum critério formal foi aceito.
