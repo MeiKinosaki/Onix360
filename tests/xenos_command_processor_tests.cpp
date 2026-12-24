@@ -3229,9 +3229,15 @@ int main() {
               stream_result_wait, read_guarded_resume) ==
               XenosCommandProcessor::StreamResult::Pending,
           "primary stream can suspend again after prior completion");
+    const auto retained_before_cancel =
+        guarded_resume_gpu.memory_usage().reserved_bytes;
     guarded_resume_gpu.cancel_pending_stream();
-    check(!guarded_resume_gpu.wait_pending(),
-          "explicit cancellation clears the suspended stream state");
+    const auto retained_after_cancel =
+        guarded_resume_gpu.memory_usage().reserved_bytes;
+    check(!guarded_resume_gpu.wait_pending() &&
+          retained_before_cancel >= retained_after_cancel +
+              stream_result_wait.size() * sizeof(std::uint32_t),
+          "explicit cancellation clears pending state and releases its command storage");
     guarded_poll_value = 0xAABBCCDDU;
     check(guarded_resume_gpu.execute_stream_result(
               stream_result_wait, read_guarded_resume) ==
