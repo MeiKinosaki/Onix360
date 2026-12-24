@@ -2552,7 +2552,7 @@ int main() {
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         indirect_wait_child_address,
         static_cast<std::uint32_t>(indirect_wait_memory.child.size())};
-    check(indirect_wait_gpu.execute_stream(indirect_wait_submission) &&
+    check(indirect_wait_gpu.execute_stream_with_memory(indirect_wait_submission,
           indirect_wait_memory.poll_reads == 1U &&
           indirect_wait_memory.event_writes == 1U &&
           indirect_wait_memory.event_value == 0xC001D00DU,
