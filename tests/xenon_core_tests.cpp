@@ -1639,7 +1639,9 @@ int main() {
     check(snapshot_core.map_guest_page(0x80000, 0x5000, 5U) ==
               memory::MemoryResult::Ok,
           "map guest virtual page before unified machine checkpoint");
-    const auto machine_snapshot = snapshot_core.capture_snapshot(snapshot_ram);
+    machine::XenonCore::Snapshot machine_snapshot;
+    check(snapshot_core.capture_snapshot(machine_snapshot, snapshot_ram),
+          "capture unified machine checkpoint through failure-reporting API");
     snapshot_core.state.gpr[7] = 0;
     snapshot_core.state.pc = 0;
     snapshot_core.address_space.flush();
