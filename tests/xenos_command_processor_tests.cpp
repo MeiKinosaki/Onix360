@@ -2330,6 +2330,7 @@ int main() {
                                                  std::uint32_t) {
         return address != failed_wait_rptr_address;
     };
+    ring_wait_memory_value = 0U;
     check(!failed_wait_writeback_gpu.process_ring_buffer(
               ring_wait_reader, reject_wait_rptr_writeback) &&
           !failed_wait_writeback_gpu.wait_pending() &&
