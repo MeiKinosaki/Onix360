@@ -1166,12 +1166,17 @@ int main() {
                   htab_only_translation.physical_address == 0x2000U,
               "hashed translation works without a separate AddressSpace");
         const auto lookups_after_first_translation = htab.lookup_counters().lookups;
+        const auto mapping_generation_after_first_translation =
+            htab_physical.mapping_generation();
         const auto cached_translation = htab_only_bus.translate(
             htab_ea + 0x20U, 4U, onix360::memory::Access::Read);
         check(cached_translation.result == onix360::memory::MemoryResult::Ok &&
                   cached_translation.physical_address == 0x2020U &&
                   htab.lookup_counters().lookups == lookups_after_first_translation,
               "repeated HTAB page translation is served from the software TLB");
+        check(htab_physical.mapping_generation() ==
+                  mapping_generation_after_first_translation,
+              "HTAB R/C metadata writes do not invalidate physical mapping generation");
         htab_only_bus.invalidate_hashed_translation_page(htab_ea);
         const auto invalidated_translation = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Read);
@@ -1256,6 +1261,28 @@ int main() {
         check(restored_translation.result == onix360::memory::MemoryResult::Ok &&
                   restored_translation.physical_address == 0x2000U,
               "restored PTE is observed after guest HTAB write invalidation");
+
+        // Host/device code may update the same physical PTE without going
+        // through AddressSpaceMemoryBus. Physical mapping generation must
+        // make the cached translation stale on the next access.
+        check(htab_physical.write_u32_be(
+                  original_mapping.pte_address + 4U, 0x00003003U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "host-side physical write remaps the HTAB PTE");
+        const auto after_host_pte_write = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(after_host_pte_write.result == onix360::memory::MemoryResult::Ok &&
+                  after_host_pte_write.physical_address == 0x3000U,
+              "physical mapping generation rejects stale TLB after host PTE write");
+        check(htab_physical.write_u32_be(
+                  original_mapping.pte_address + 4U, 0x00002003U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "host-side physical write restores original HTAB PTE");
+        const auto after_host_restore = htab_only_bus.translate(
+            htab_ea, 4U, onix360::memory::Access::Read);
+        check(after_host_restore.result == onix360::memory::MemoryResult::Ok &&
+                  after_host_restore.physical_address == 0x2000U,
+              "physical mapping generation observes restored host PTE");
         std::array<std::uint8_t, 4> htab_only_observed{};
         check(htab_only_callbacks.read(htab_only_callbacks.context, htab_ea,
                                        htab_only_observed) &&
