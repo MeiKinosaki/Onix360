@@ -2501,5 +2501,62 @@ int main() {
           ring_indirect_budget_gpu.ring_buffer_read_pointer() == 3U,
           "rejects second ring IB before fetching it when aggregate DWORD budget is exhausted");
 
+
+    // A satisfied WAIT_REG_MEM inside an indirect buffer must allow the
+    // remainder of that buffer to execute in order. The event write is an
+    // observable side effect proving that the nested stream was not rejected.
+    struct IndirectWaitMemory {
+        std::array<std::uint32_t, 10> child{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x11000U, 0xA5A55A5AU, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x12000U, 0xC001D00DU};
+        std::uint32_t poll_value{0xA5A55A5AU};
+        std::uint32_t event_value{0U};
+        std::size_t poll_reads{0U};
+        std::size_t event_writes{0U};
+    } indirect_wait_memory;
+    XenosCommandProcessor indirect_wait_gpu;
+    constexpr std::uint32_t indirect_wait_child_address = 0x10000U;
+    indirect_wait_gpu.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* memory = static_cast<IndirectWaitMemory*>(context);
+            if (address >= indirect_wait_child_address &&
+                address < indirect_wait_child_address +
+                    memory->child.size() * sizeof(std::uint32_t)) {
+                value = memory->child[
+                    (address - indirect_wait_child_address) / 4U];
+                return true;
+            }
+            if (address == 0x11000U) {
+                ++memory->poll_reads;
+                value = memory->poll_value;
+                return true;
+            }
+            return false;
+        }, &indirect_wait_memory);
+    indirect_wait_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t value) noexcept {
+            auto* memory = static_cast<IndirectWaitMemory*>(context);
+            if (address != 0x12000U) return false;
+            ++memory->event_writes;
+            memory->event_value = value;
+            return true;
+        }, &indirect_wait_memory);
+    const std::array<std::uint32_t, 3> indirect_wait_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        indirect_wait_child_address,
+        static_cast<std::uint32_t>(indirect_wait_memory.child.size())};
+    check(indirect_wait_gpu.execute_stream(indirect_wait_submission) &&
+          indirect_wait_memory.poll_reads == 1U &&
+          indirect_wait_memory.event_writes == 1U &&
+          indirect_wait_memory.event_value == 0xC001D00DU,
+          "satisfied WAIT_REG_MEM inside an indirect buffer continues to its event exactly once");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
