@@ -370,3 +370,11 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - `tests/powerpc_exception_delivery_tests.cpp` adiciona regressões de LMW e STMW que atravessam páginas físicas não contíguas e falham por permissão na segunda página. Além de verificar exceção, DAR/SRR0 e preservação de GPRs/memória, os testes conferem que o primeiro PTE não recebeu R/C apenas por ter sido inspecionado na pré-validação.
 - A proteção de leitura é exercitada com a chave de supervisor ativa e PP=0 na segunda PTE; a proteção de escrita usa PTE com PP=3.
 - **Limites:** os testes são código-fonte ainda não compilado nem executado nesta branch. A alteração não prova atomicidade contra remapeamento concorrente ou falhas físicas inesperadas durante a fase de transferência; o modelo continua sem coerência multiprocessador/ciclo-a-ciclo.
+
+
+## HTAB — confirmação de R/C em sucesso e falha da escrita de PTE1 (24/12/2026)
+
+- `tests/powerpc_exception_delivery_tests.cpp` verifica acessos multic página bem-sucedidos: LMW define R nas duas PTEs sem definir C; STMW define R e C nas duas PTEs.
+- `tests/powerpc_hashed_page_table_tests.cpp` força uma falha na atualização de PTE1: a página física que contém o HTAB permanece legível, mas não gravável. `mark_access` deve retornar `PermissionDenied` e manter PTE1, R e C inalterados.
+- Esses casos complementam os testes anteriores de falha de pré-validação: agora há cobertura-fonte para bits R/C em sucesso, proteção posterior na operação multic página e falha no próprio write de PTE1.
+- **Evidência:** alterações de teste ainda não compiladas nem executadas nesta branch; nenhum resultado de CI é declarado.
