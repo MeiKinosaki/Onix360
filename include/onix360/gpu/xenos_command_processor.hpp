@@ -150,6 +150,9 @@ public:
         add(prepared_vertices_scratch_);
         add(vertex_fetch_constants_scratch_);
         add(ring_scratch_);
+        // A suspended primary command stream owns a full copy until it is
+        // resumed or cancelled; include that retained guest-command storage.
+        add(pending_stream_);
         for (const auto& buffer : indirect_buffer_scratch_) add(buffer);
         add(shader_load_scratch_);
         add(alu_constant_scratch_);
