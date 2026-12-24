@@ -492,6 +492,32 @@ struct XenonCore {
     // step(), GPU command submission, interrupt callbacks, and RAM mutation.
     // The current single-owner execution contract does not make capture safe
     // while another host thread is executing the machine.
+    // Capture into a caller-owned object without exposing a partially
+    // populated checkpoint. Allocation failures in any subsystem are reported
+    // as false; the destination is replaced only after every component has
+    // been captured successfully. As with the value-returning overload, the
+    // caller must quiesce the machine and serialize access to RAM.
+    [[nodiscard]] bool capture_snapshot(
+        Snapshot& destination, const memory::PhysicalMemory& ram) const noexcept {
+        try {
+            Snapshot staged;
+            staged.cpu = state;
+            ram.capture_snapshot(staged.physical_memory);
+            staged.address_space = address_space.capture_snapshot();
+            staged.hashed_page_table = hashed_page_table.capture_snapshot();
+            staged.mmu_enabled = mmu_enabled;
+            staged.hashed_mmu_enabled = hashed_mmu_enabled;
+            staged.execution_paused = execution_paused;
+            if (!gpu.capture_snapshot(staged.gpu)) return false;
+            if (kernel_runtime)
+                staged.kernel = kernel_runtime->capture_snapshot();
+            destination = std::move(staged);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
     [[nodiscard]] Snapshot capture_snapshot(
         const memory::PhysicalMemory& ram) const {
         Snapshot snapshot{state, ram.capture_snapshot(),
