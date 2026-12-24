@@ -35,6 +35,41 @@ int main() {
           StepResult::Executed && !state.exception_pending && state.pc == 0x3004U,
           "successful memory access does not raise an exception");
 
+    // Failed integer transfers must preserve architectural destinations and
+    // must not partially modify guest memory.
+    {
+        const auto memory_before = ram;
+        state.reset(0x3100U);
+        state.gpr[3] = 0xA1B2C3D4U;
+        check(execute_with_exception_delivery(state, d_form(36, 3, 0, 6), ram) ==
+                  StepResult::MemoryFault && state.exception_pending &&
+              state.pc == 0x300U && state.srr0 == 0x3100U &&
+              state.dar == 6U && state.gpr[3] == 0xA1B2C3D4U &&
+              ram == memory_before,
+              "out-of-range STW delivers data-storage exception without partial write");
+    }
+
+    state.reset(0x3120U);
+    state.gpr[4] = 0xDEADBEEFU;
+    check(execute_with_exception_delivery(state, d_form(40, 4, 0, 1), ram) ==
+              StepResult::AlignmentFault && state.exception_pending &&
+          state.pc == 0x600U && state.srr0 == 0x3120U &&
+          state.dar == 1U && state.gpr[4] == 0xDEADBEEFU,
+          "unaligned LHZ preserves destination GPR and records DAR");
+
+    {
+        const auto memory_before = ram;
+        state.reset(0x3140U);
+        state.gpr[5] = 4U;
+        state.gpr[6] = 0x55667788U;
+        check(execute_with_exception_delivery(state, d_form(37, 6, 5, 6), ram) ==
+                  StepResult::MemoryFault && state.exception_pending &&
+              state.pc == 0x300U && state.srr0 == 0x3140U &&
+              state.dar == 10U && state.gpr[5] == 4U &&
+              ram == memory_before,
+              "faulting STWU preserves RA and memory without a partial write");
+    }
+
     onix360::memory::PhysicalMemory physical(0x10000);
     onix360::memory::AddressSpace address_space;
     check(address_space.map_page(0x80000000,0x2000,3U)==onix360::memory::MemoryResult::Ok,"maps writable virtual page");
