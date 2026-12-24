@@ -750,6 +750,93 @@ int main() {
               "hashed-translation miss delivers data-storage exception with EA in DAR");
     }
 
+    // End-to-end segment Ks/Kp permissions must reach architectural
+    // data-storage exceptions through real guest load/store instructions.
+    {
+        onix360::memory::PhysicalMemory segment_ram(0x100000U);
+        onix360::memory::PowerPcHashedPageTable segment_table;
+        constexpr std::uint32_t segment_vsid = 0x345678U;
+        constexpr std::uint64_t writable_ea = 0xD0000100ULL;
+        constexpr std::uint64_t denied_ea = 0xD0001100ULL;
+        check(segment_table.configure(0x10000U, 1024U, segment_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              segment_table.insert(segment_vsid, writable_ea, 0x30000U, 1U,
+                                   segment_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              segment_table.insert(segment_vsid, denied_ea, 0x31000U, 0U,
+                                   segment_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "installs HTAB pages for integrated segment-key exception tests");
+        const std::array<std::uint8_t,4> initial_word{
+            0x11U,0x22U,0x33U,0x44U};
+        check(segment_ram.write(0x30100U, initial_word) ==
+                  onix360::memory::MemoryResult::Ok &&
+              segment_ram.write(0x31100U, initial_word) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds physical words for segment-key exception tests");
+
+        XenonThreadState segment_state{};
+        segment_state.reset(0x3380U);
+        segment_state.segment_registers[13] =
+            segment_vsid | onix360::cpu::segment_key_supervisor_mask;
+        segment_state.gpr[6] = static_cast<std::uint32_t>(writable_ea);
+        segment_state.gpr[3] = 0xA1B2C3D4U;
+        onix360::cpu::AddressSpaceMemoryBus segment_bus{
+            nullptr, &segment_ram, &segment_state, &segment_table};
+        const auto segment_callbacks = segment_bus.callbacks();
+        const auto original_word = initial_word;
+        check(execute_with_exception_delivery(segment_state,
+                  d_form(36U, 3U, 6U, 0U), {}, nullptr,
+                  &segment_callbacks) == StepResult::MemoryFault &&
+              segment_state.exception_pending && segment_state.pc == 0x300U &&
+              segment_state.srr0 == 0x3380U &&
+              segment_state.dar == writable_ea &&
+              segment_state.gpr[3] == 0xA1B2C3D4U,
+              "supervisor Ks with PP=01 raises a store data-storage exception");
+        std::array<std::uint8_t,4> after_supervisor_store{};
+        check(segment_ram.read(0x30100U, after_supervisor_store) ==
+                  onix360::memory::MemoryResult::Ok &&
+              after_supervisor_store == original_word,
+              "Ks-denied guest store leaves physical memory unchanged");
+
+        // In problem state Kp is selected instead of Ks. With Kp clear,
+        // PP=01 permits the same store that supervisor Ks rejected.
+        segment_state.reset(0x33A0U);
+        segment_state.msr = (1ULL << 14U);
+        segment_state.segment_registers[13] = segment_vsid;
+        segment_state.gpr[6] = static_cast<std::uint32_t>(writable_ea);
+        segment_state.gpr[3] = 0x55667788U;
+        check(execute_with_exception_delivery(segment_state,
+                  d_form(36U, 3U, 6U, 0U), {}, nullptr,
+                  &segment_callbacks) == StepResult::Executed &&
+              !segment_state.exception_pending &&
+              segment_state.pc == 0x33A4U,
+              "problem-state Kp=0 permits PP=01 guest store");
+        std::array<std::uint8_t,4> after_user_store{};
+        check(segment_ram.read(0x30100U, after_user_store) ==
+                  onix360::memory::MemoryResult::Ok &&
+              after_user_store == std::array<std::uint8_t,4>{
+                  0x55U,0x66U,0x77U,0x88U},
+              "Kp-authorized guest store updates the mapped physical word");
+
+        // Kp set with PP=00 denies reads in problem state and must preserve
+        // the destination GPR while recording the effective address in DAR.
+        segment_state.reset(0x33C0U);
+        segment_state.msr = (1ULL << 14U);
+        segment_state.segment_registers[13] =
+            segment_vsid | onix360::cpu::segment_key_problem_mask;
+        segment_state.gpr[6] = static_cast<std::uint32_t>(denied_ea);
+        segment_state.gpr[4] = 0xDEADBEEFU;
+        check(execute_with_exception_delivery(segment_state,
+                  d_form(32U, 4U, 6U, 0U), {}, nullptr,
+                  &segment_callbacks) == StepResult::MemoryFault &&
+              segment_state.exception_pending && segment_state.pc == 0x300U &&
+              segment_state.srr0 == 0x33C0U &&
+              segment_state.dar == denied_ea &&
+              segment_state.gpr[4] == 0xDEADBEEFU,
+              "problem-state Kp with PP=00 raises a load data-storage exception");
+    }
+
     // LMW/STMW are scalar word transfers, but their register window can
     // cross a virtual page. Verify that the bus gathers/scatters noncontiguous
     // physical frames and that a later-page fault is delivered precisely.
