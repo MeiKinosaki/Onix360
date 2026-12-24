@@ -901,6 +901,60 @@ int main() {
               indexed_fp_ram == memory_before,
               indexed_fp_unavailable_messages[op]);
     }
+    // Indexed FP memory faults must be delivered architecturally without
+    // partially updating memory, FPR destinations, or update-form base registers.
+    {
+        XenonThreadState alignment_state{};
+        alignment_state.reset(0x1300U);
+        alignment_state.msr |= (std::uint64_t{1} << 13U);
+        alignment_state.gpr[4] = 8U;
+        alignment_state.gpr[5] = 9U; // EA=17: STFIWX requires word alignment.
+        alignment_state.fpr[7] = 0x1122334455667788ULL;
+        const auto memory_before = indexed_fp_ram;
+        check(execute_with_exception_delivery(
+                  alignment_state, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+                  StepResult::AlignmentFault &&
+              alignment_state.exception_pending &&
+              alignment_state.exception_vector == 0x600U &&
+              alignment_state.srr0 == 0x1300U &&
+              alignment_state.gpr[4] == 8U &&
+              indexed_fp_ram == memory_before,
+              "unaligned indexed STFIWX delivers vector 0x600 without changing memory or RA");
+    }
+
+    const std::array<std::uint32_t, 3> indexed_fp_memory_fault_ops{
+        x_form(2U, 4U, 5U, 727U), // STFDX
+        x_form(2U, 4U, 5U, 599U), // LFDX
+        x_form(2U, 4U, 5U, 631U)  // LFDUX
+    };
+    const std::array<const char*, 3> indexed_fp_memory_fault_messages{
+        "STFDX delivers vector 0x300 without a partial memory write",
+        "LFDX delivers vector 0x300 without changing its destination FPR",
+        "LFDUX delivers vector 0x300 without changing its destination FPR or RA"
+    };
+    for (std::size_t op = 0; op < indexed_fp_memory_fault_ops.size(); ++op) {
+        XenonThreadState fault_state{};
+        fault_state.reset(0x1320U + op * 4U);
+        fault_state.msr |= (std::uint64_t{1} << 13U);
+        fault_state.gpr[4] = 64U;
+        fault_state.gpr[5] = 8U; // EA=72, outside indexed_fp_ram.
+        fault_state.fpr[2] = 0xA1B2C3D4E5F60718ULL;
+        const auto memory_before = indexed_fp_ram;
+        const auto fpr_before = fault_state.fpr[2];
+        const auto base_before = fault_state.gpr[4];
+        const auto pc = 0x1320U + op * 4U;
+        check(execute_with_exception_delivery(
+                  fault_state, indexed_fp_memory_fault_ops[op], indexed_fp_ram) ==
+                  StepResult::MemoryFault &&
+              fault_state.exception_pending &&
+              fault_state.exception_vector == 0x300U &&
+              fault_state.srr0 == pc &&
+              fault_state.fpr[2] == fpr_before &&
+              fault_state.gpr[4] == base_before &&
+              indexed_fp_ram == memory_before,
+              indexed_fp_memory_fault_messages[op]);
+    }
+
     // Keep MSR[FP] clear for the following unavailable-instruction checks.
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
