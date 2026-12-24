@@ -2825,6 +2825,84 @@ int main() {
               "LSWI read fault preserves destination GPRs, data, and both PTE R/C fields");
     }
 
+    // Successful cross-page LSWI must set R on both HTAB entries while
+    // leaving C clear because the guest operation only reads memory.
+    {
+        onix360::memory::PhysicalMemory read_success_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable read_success_htab;
+        onix360::cpu::XenonThreadState read_success_state;
+        constexpr std::uint32_t vsid = 0x765432U;
+        constexpr std::uint64_t first_ea = 0xF1000000ULL;
+        constexpr std::uint64_t second_ea = 0xF1001000ULL;
+        constexpr std::uint64_t transfer_ea = first_ea + 0xFFCU;
+        check(read_success_htab.configure(0x10000U, 1024U,
+                                          read_success_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  read_success_htab.insert(vsid, first_ea, 0x30000U, 2U,
+                                           read_success_ram) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_success_htab.insert(vsid, second_ea, 0x50000U, 2U,
+                                           read_success_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures readable non-contiguous HTAB frames for LSWI");
+        const auto first_pte = read_success_htab.lookup(
+            vsid, first_ea, read_success_ram);
+        const auto second_pte = read_success_htab.lookup(
+            vsid, second_ea, read_success_ram);
+        const std::array<std::uint8_t, 4> first_data{
+            0x11U, 0x22U, 0x33U, 0x44U};
+        const std::array<std::uint8_t, 4> second_data{
+            0x55U, 0x66U, 0x77U, 0x88U};
+        check(first_pte.result == onix360::memory::MemoryResult::Ok &&
+                  second_pte.result == onix360::memory::MemoryResult::Ok &&
+                  read_success_ram.write(0x30FFCU, first_data) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_success_ram.write(0x50000U, second_data) ==
+                      onix360::memory::MemoryResult::Ok,
+              "seeds LSWI source bytes in separate HTAB physical frames");
+        std::uint32_t first_before = 0U;
+        std::uint32_t second_before = 0U;
+        check(read_success_ram.read_u32_be(first_pte.pte_address + 4U,
+                                           first_before) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  read_success_ram.read_u32_be(second_pte.pte_address + 4U,
+                                               second_before) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  (first_before & 0x0CU) == 0U &&
+                  (second_before & 0x0CU) == 0U,
+              "successful LSWI starts with R/C clear on both PTEs");
+        read_success_state.reset(0x3920U);
+        read_success_state.segment_registers[15] = vsid;
+        read_success_state.gpr[6] = static_cast<std::uint32_t>(transfer_ea);
+        read_success_state.gpr[8] = 0xAAAAAAAAU;
+        read_success_state.gpr[9] = 0xBBBBBBBBU;
+        onix360::cpu::AddressSpaceMemoryBus read_success_bus{
+            nullptr, &read_success_ram, &read_success_state,
+            &read_success_htab};
+        const auto callbacks = read_success_bus.callbacks();
+        constexpr std::uint32_t lswi =
+            (31U << 26U) | (8U << 21U) | (6U << 16U) |
+            (8U << 11U) | (597U << 1U);
+        const auto result = execute_with_exception_delivery(
+            read_success_state, lswi, {}, nullptr, &callbacks);
+        std::uint32_t first_after = 0U;
+        std::uint32_t second_after = 0U;
+        check(result == StepResult::Executed &&
+                  !read_success_state.exception_pending &&
+                  read_success_state.pc == 0x3924U &&
+                  read_success_state.gpr[8] == 0x11223344U &&
+                  read_success_state.gpr[9] == 0x55667788U &&
+                  read_success_ram.read_u32_be(first_pte.pte_address + 4U,
+                                               first_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  read_success_ram.read_u32_be(second_pte.pte_address + 4U,
+                                               second_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  (first_after & 0x0CU) == 0x08U &&
+                  (second_after & 0x0CU) == 0x08U,
+              "successful LSWI gathers both frames, sets R on both PTEs, and leaves C clear");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
