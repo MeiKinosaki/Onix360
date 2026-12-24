@@ -2917,19 +2917,24 @@ private:
             (packet.opcode != native_pm4_indirect_buffer_opcode &&
              packet.opcode != native_pm4_indirect_buffer_pfd_opcode) ||
             packet.payload.size() != 2U || depth >= kMaximumIndirectDepth ||
-            total_nodes >= kMaximumIndirectNodes)
+            (!descendant_tree_preflighted &&
+             total_nodes >= kMaximumIndirectNodes))
             return false;
 
         const std::uint32_t address = packet.payload[0];
         const std::uint32_t count = packet.payload[1];
         if ((address & 3U) != 0U || count == 0U ||
             (count & ~0x000FFFFFU) != 0U ||
-            count > kMaximumIndirectDwords - total_dwords)
+            (!descendant_tree_preflighted &&
+             count > kMaximumIndirectDwords - total_dwords))
             return false;
         const std::uint64_t end_address = static_cast<std::uint64_t>(address) +
             static_cast<std::uint64_t>(count) * sizeof(std::uint32_t);
         if (end_address > (std::uint64_t{1} << 32U)) return false;
-        total_dwords += count;
+        // The first call preflights and accounts for the complete tree.
+        // Descendant execution reuses that accounting instead of charging
+        // the same DWORDs a second time.
+        if (!descendant_tree_preflighted) total_dwords += count;
 
         // Each recursion level owns a separate reusable staging buffer.
         // Evict stale deeper-level capacity before growing this level, but
