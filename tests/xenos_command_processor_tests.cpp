@@ -2286,6 +2286,37 @@ int main() {
           indirect_fanout_memory.child_reads == 4095U,
           "rejects excessive indirect-buffer fan-out before reading child 4096");
 
+    // The node budget applies to the whole primary command stream, not
+    // separately to each top-level indirect-buffer call.
+    struct TopLevelIndirectBudgetMemory {
+        std::size_t reads{0U};
+    } top_level_indirect_budget_memory{};
+    XenosCommandProcessor top_level_indirect_budget_processor;
+    top_level_indirect_budget_processor.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* memory =
+                static_cast<TopLevelIndirectBudgetMemory*>(context);
+            if (address != 0x9000U) return false;
+            ++memory->reads;
+            value = 0x80000000U;
+            return true;
+        }, &top_level_indirect_budget_memory);
+    std::vector<std::uint32_t> many_top_level_indirects;
+    constexpr std::size_t maximum_indirect_nodes = 4096U;
+    many_top_level_indirects.reserve((maximum_indirect_nodes + 1U) * 3U);
+    for (std::size_t i = 0U; i < maximum_indirect_nodes + 1U; ++i) {
+        many_top_level_indirects.push_back(
+            (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U));
+        many_top_level_indirects.push_back(0x9000U);
+        many_top_level_indirects.push_back(1U);
+    }
+    check(!top_level_indirect_budget_processor.execute_stream(
+              many_top_level_indirects) &&
+          top_level_indirect_budget_memory.reads == maximum_indirect_nodes + 1U,
+          "enforces one indirect-node budget across separate top-level calls");
+
     // Aggregate indirect traffic is bounded across all IB packets handled
     // during one ring service pass, not reset for each top-level packet.
     struct RingIndirectBudgetMemory {
