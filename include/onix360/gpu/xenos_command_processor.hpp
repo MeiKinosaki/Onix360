@@ -1513,6 +1513,11 @@ public:
             return &*found;
         };
 
+        // Rasterize against a reusable copy so late clipping, fragment-shader,
+        // or raster failures cannot expose a partially updated guest frame.
+        auto& render_target = framebuffer_render_scratch_;
+        if (!render_target.copy_state_from(framebuffer_)) return false;
+
         if (last_draw_.triangles_available) {
             for (std::size_t i=0;i+2U<last_draw_.triangle_indices.size();i+=3U) {
                 std::array<ClipVertex,3> clip{};
@@ -1532,7 +1537,7 @@ public:
                     for(std::size_t k=0;k<3U;++k)
                         if(!XenosVertexPipeline::to_screen(screen_transform,tri[k],screen[k]))
                             return false;
-                    if(!framebuffer_.draw_triangle_interpolated(
+                    if(!render_target.draw_triangle_interpolated(
                         screen[0],screen[1],screen[2],tri[0].color,tri[1].color,
                         tri[2].color,1.0F/tri[0].w,1.0F/tri[1].w,1.0F/tri[2].w,
                         &tri[0].texcoord,&tri[1].texcoord,&tri[2].texcoord,
@@ -1542,6 +1547,7 @@ public:
                         return false;
                 }
             }
+            framebuffer_.swap_snapshot_state(render_target);
             return true;
         }
         if (last_draw_.lines_available) {
@@ -1560,7 +1566,7 @@ public:
                 std::array<float,3> sa{},sb{};
                 if(!XenosVertexPipeline::to_screen(screen_transform,clipped_a,sa) ||
                    !XenosVertexPipeline::to_screen(screen_transform,clipped_b,sb)) return false;
-                if(!framebuffer_.draw_line_interpolated(sa,sb,
+                if(!render_target.draw_line_interpolated(sa,sb,
                     clipped_a.color,clipped_b.color,
                     1.0F/clipped_a.w,1.0F/clipped_b.w,
                     &clipped_a.texcoord,&clipped_b.texcoord,
@@ -1568,6 +1574,7 @@ public:
                     (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr,
                         (fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment_depth:nullptr)) return false;
             }
+            framebuffer_.swap_snapshot_state(render_target);
             return true;
         }
         if (last_draw_.points_available) {
@@ -1580,12 +1587,13 @@ public:
                    clip.z < 0.0F || clip.z > clip.w) continue;
                 std::array<float,3> screen{};
                 if(!XenosVertexPipeline::to_screen(screen_transform,clip,screen) ||
-                   !framebuffer_.draw_point_interpolated(
+                   !render_target.draw_point_interpolated(
                        screen,clip.color,clip.texcoord,
                        (fragment_program_enabled_||fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment:nullptr,
                        (fragment_program_enabled_||fragment_control_flow_enabled_)?this:nullptr,
                         (fragment_control_flow_enabled_)?&XenosCommandProcessor::shade_fragment_depth:nullptr)) return false;
             }
+            framebuffer_.swap_snapshot_state(render_target);
             return true;
         }
         return false;
@@ -3017,6 +3025,8 @@ private:
         return true;
     }
     XenosFramebuffer framebuffer_{};
+    // Reused transactional target; published only after a complete draw.
+    XenosFramebuffer framebuffer_render_scratch_{};
 };
 
 } // namespace onix360::gpu
