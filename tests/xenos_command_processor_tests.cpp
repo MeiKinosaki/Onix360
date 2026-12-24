@@ -1,5 +1,6 @@
 #include "onix360/gpu/xenos_command_processor.hpp"
 #include <cstdlib>
+#include <limits>
 #include <iostream>
 #include <array>
 #include <bit>
