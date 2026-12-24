@@ -2902,7 +2902,8 @@ private:
     [[nodiscard]] bool execute_indirect_buffer(
         const Pm4PacketView& packet, ReadDword&& read_dword,
         unsigned depth, std::size_t& total_dwords,
-        std::size_t& total_nodes) noexcept {
+        std::size_t& total_nodes,
+        bool descendant_tree_preflighted = false) noexcept {
         // execute_stream enters this helper at depth 0 for the first
         // indirect-buffer packet. Permit at most eight total levels
         // (depths 0 through 7); reject the ninth before fetching it.
@@ -3004,11 +3005,13 @@ private:
         // retry replay side effects from valid commands at the front.
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
-        std::size_t preflight_total_dwords = total_dwords - count;
-        if (!preflight_indirect_tree(packet, read_dword, depth,
-                                     preflight_total_dwords,
-                                     total_nodes, stream))
-            return fail_staging();
+        if (!descendant_tree_preflighted) {
+            std::size_t preflight_total_dwords = total_dwords - count;
+            if (!preflight_indirect_tree(packet, read_dword, depth,
+                                         preflight_total_dwords,
+                                         total_nodes, stream))
+                return fail_staging();
+        }
         std::size_t validation_cursor = 0U;
         while (validation_cursor < stream.size()) {
             Pm4PacketView validated{};
@@ -3043,7 +3046,7 @@ private:
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 if (!execute_indirect_buffer(nested, read_dword, depth + 1U,
-                                             total_dwords, total_nodes))
+                                             total_dwords, total_nodes, true))
                     return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
                        nested.opcode == native_pm4_wait_reg_mem_opcode) {
