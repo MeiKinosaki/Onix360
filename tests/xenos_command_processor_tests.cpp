@@ -2758,6 +2758,7 @@ int main() {
             0U, 0x26000U, 0x2222U};
         std::size_t first_writes{0U};
         std::size_t second_writes{0U};
+        std::size_t poll_reads{0U};
     } multiple_indirect_wait_memory;
     XenosCommandProcessor multiple_indirect_wait_gpu;
     multiple_indirect_wait_gpu.set_physical_writeback(
@@ -2784,11 +2785,17 @@ int main() {
                 value = words[(address - base) / 4U];
                 return true;
             };
-            return read_region(0x21000U, multiple_indirect_wait_memory.first_parent) ||
+            if (read_region(0x21000U, multiple_indirect_wait_memory.first_parent) ||
                 read_region(0x22000U, multiple_indirect_wait_memory.first_child) ||
                 read_region(0x23000U, multiple_indirect_wait_memory.second_parent) ||
-                read_region(0x24000U, multiple_indirect_wait_memory.second_child) ||
-                (address == 0x27000U && (value = 0x55667788U, true));
+                read_region(0x24000U, multiple_indirect_wait_memory.second_child))
+                return true;
+            if (address == 0x27000U) {
+                ++multiple_indirect_wait_memory.poll_reads;
+                value = 0x55667788U;
+                return true;
+            }
+            return false;
         };
     const std::array<std::uint32_t, 6> multiple_indirect_wait_submission{
         (3U << 30U) | (1U << 16U) |
@@ -2801,8 +2808,9 @@ int main() {
               multiple_indirect_wait_submission,
               read_multiple_indirect_wait) &&
           multiple_indirect_wait_memory.first_writes == 1U &&
-          multiple_indirect_wait_memory.second_writes == 1U,
-          "WAIT preflight uses the correct staged-child range across top-level indirect buffers");
+          multiple_indirect_wait_memory.second_writes == 1U &&
+          multiple_indirect_wait_memory.poll_reads == 1U,
+          "WAIT preflight uses the correct staged-child range and polls once across top-level indirect buffers");
 
     // A malformed trailing packet in a staged indirect child must be
     // rejected during whole-tree preflight, before an earlier event write
