@@ -34,6 +34,19 @@ constexpr std::uint32_t x_form(unsigned rt, unsigned ra, unsigned rb, unsigned x
     return (31U << 26U) | (rt << 21U) | (ra << 16U) |
            (rb << 11U) | (xo << 1U) | (rc ? 1U : 0U);
 }
+struct TlbMaintenanceContext {
+    std::uint64_t invalidated_address{};
+    unsigned page_invalidations{};
+    unsigned full_flushes{};
+};
+void invalidate_test_translation(void* opaque, std::uint64_t address) noexcept {
+    auto& context = *static_cast<TlbMaintenanceContext*>(opaque);
+    context.invalidated_address = address;
+    ++context.page_invalidations;
+}
+void flush_test_translations(void* opaque) noexcept {
+    ++static_cast<TlbMaintenanceContext*>(opaque)->full_flushes;
+}
 struct ReservationTokenContext {
     std::uint64_t physical_base{0x2000U};
     std::uint64_t page_epoch{3U};
@@ -1648,6 +1661,36 @@ int main() {
           "RFI restores SRR0 and SRR1 without incrementing restored PC");
     check(!s.exception_pending && s.exception_vector == 0,
           "RFI clears pending exception state");
+
+    // Xenon/PowerPC TLB maintenance is routed through the active memory bus.
+    TlbMaintenanceContext tlb_context{};
+    MemoryAccess tlb_bus{};
+    tlb_bus.context = &tlb_context;
+    tlb_bus.invalidate_translation_page = invalidate_test_translation;
+    tlb_bus.flush_translation_cache = flush_test_translations;
+    s.msr = 0U;
+    s.gpr[7] = 0x12345ABCULL;
+    check(execute(s, x_form(0U, 0U, 7U, 306U), {}, nullptr, &tlb_bus) ==
+              StepResult::Executed &&
+          tlb_context.page_invalidations == 1U &&
+          tlb_context.invalidated_address == 0x12345ABCULL,
+          "TLBIE invalidates the translation selected by RB through the memory bus");
+    check(execute(s, x_form(0U, 0U, 0U, 370U), {}, nullptr, &tlb_bus) ==
+              StepResult::Executed && tlb_context.full_flushes == 1U,
+          "TLBIA flushes the translation cache through the memory bus");
+    check(execute(s, x_form(0U, 0U, 0U, 566U), {}, nullptr, &tlb_bus) ==
+              StepResult::Executed,
+          "TLBSYNC executes as a synchronization barrier");
+    s.msr = 0x4000U;
+    const auto tlbie_calls_before_privilege = tlb_context.page_invalidations;
+    check(execute(s, x_form(0U, 0U, 7U, 306U), {}, nullptr, &tlb_bus) ==
+              StepResult::ProgramException &&
+          tlb_context.page_invalidations == tlbie_calls_before_privilege,
+          "TLBIE is privileged and does not invalidate in problem state");
+    s.msr = 0U;
+    check(execute(s, x_form(0U, 0U, 7U, 306U)) ==
+              StepResult::UnsupportedInstruction,
+          "TLBIE requires an attached memory-bus invalidation interface");
 
     // SPR and condition-register moves used by compiled PowerPC code.
     const auto encode_spr = [](unsigned rt, unsigned spr, unsigned xo) {
