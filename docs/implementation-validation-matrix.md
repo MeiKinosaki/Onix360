@@ -444,3 +444,6 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 
 - Complemento: a regressão agora também prepara uma imagem em staging com PTE1 alterado (PA `0x2000` → `0x3000`), publica-a e exige que a tradução observe `0x3000` após nova caminhada; uma segunda publicação restaura a imagem original e exige `0x2000`. Isso cobre mudança efetiva de mapeamento através de `swap_snapshot_state`, não apenas publicação equivalente.
 - Continua sendo cobertura de código-fonte: ainda não há compilação nem execução confirmada.
+
+
+Instruction-storage exception integration: `powerpc_exception_delivery_tests` now drives `fetch_and_execute_with_exception_delivery` against an executable virtual page while the selected segment has N=1. The regression expects a fetch failure to enter vector `0x400` and save the faulting PC in `SRR0`; a second run with N cleared must fetch and execute the mapped instruction and advance PC. This covers the guest fetch-to-exception path, not merely the low-level fetch callback. The source test has been committed but has not been compiled or executed.
