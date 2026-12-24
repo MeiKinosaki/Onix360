@@ -2334,6 +2334,11 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: result = state.xer; break; // XER
             case 8: result = state.lr; break;  // LR
             case 9: result = state.ctr; break; // CTR
+            case 18: // DSISR: data-storage exception syndrome.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                result = state.dsisr;
+                break;
             case 19: // DAR: data address of the last storage exception.
             case 26: // SRR0: saved instruction address.
             case 27: // SRR1: saved machine state.
@@ -2393,6 +2398,11 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: state.xer = source; break; // XER
             case 8: state.lr = source; break;  // LR
             case 9: state.ctr = source; break; // CTR
+            case 18: // DSISR
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                state.dsisr = static_cast<std::uint32_t>(source);
+                break;
             case 19: // DAR
             case 26: // SRR0
             case 27: { // SRR1
@@ -3000,9 +3010,17 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     std::uint64_t local_fault = 0;
     auto* fault = fault_address ? fault_address : &local_fault;
     const auto result = execute(state, instruction, memory, fault, bus);
-    if (result == StepResult::MemoryFault)
-        state.raise_exception(0x300U, *fault);
-    else if (result == StepResult::AlignmentFault)
+    if (result == StepResult::MemoryFault) {
+        const unsigned primary_opcode = instruction >> 26U;
+        // D-form integer stores supported by this interpreter. DSISR[6]
+        // identifies a store; detailed cause bits require a richer bus result.
+        const bool store_access =
+            primary_opcode == 36U || primary_opcode == 37U ||
+            primary_opcode == 38U || primary_opcode == 39U ||
+            primary_opcode == 44U || primary_opcode == 45U ||
+            primary_opcode == 47U;
+        state.raise_data_storage_exception(*fault, store_access);
+    } else if (result == StepResult::AlignmentFault)
         state.raise_exception(0x600U, *fault);
     else if (result == StepResult::ProgramException)
         state.raise_exception(0x700U);
