@@ -821,6 +821,29 @@ int main() {
               state.gpr[30] == 0xAAAAAAAAU &&
               state.gpr[31] == 0xBBBBBBBBU,
               "cross-page LMW fault preserves the complete destination window");
+
+        const std::array<std::uint8_t, 4> protected_prefix{
+            0x31U, 0x42U, 0x53U, 0x64U};
+        std::array<std::uint8_t, 4> protected_observed{};
+        check(physical.write(0xAFFCU, protected_prefix) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds first STMW page before denied second page");
+        state.reset(0x3220U);
+        state.gpr[6] = 0xD0001000U;
+        state.gpr[30] = 0x01020304U;
+        state.gpr[31] = 0x05060708U;
+        check(execute_with_exception_delivery(state,
+                  d_form(47U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &denied_multi_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x300U &&
+              state.srr0 == 0x3220U && state.dar == 0xD0000FFCU &&
+              state.gpr[30] == 0x01020304U &&
+              state.gpr[31] == 0x05060708U,
+              "cross-page STMW permission fault preserves source registers");
+        check(physical.read(0xAFFCU, protected_observed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              protected_observed == protected_prefix,
+              "cross-page STMW permission fault leaves first physical frame unchanged");
     }
 
     // RFI restores the saved instruction address and machine state,
