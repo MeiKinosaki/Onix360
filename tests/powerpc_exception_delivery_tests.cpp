@@ -293,6 +293,76 @@ int main() {
               "LSWI NB=0 loads 32 bytes and wraps destination registers r31 to r0");
     }
 
+
+    // STSWI NB=0 stores all 32 bytes, wrapping the source sequence from
+    // r31 to r0. A later-page fault must not publish any prefix of the store.
+    {
+        onix360::memory::AddressSpace store_space;
+        check(store_space.map_page(0xD1000000U, 0x2000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps writable page for maximum-length STSWI");
+        onix360::cpu::AddressSpaceMemoryBus store_bus{
+            &store_space, &physical, &state};
+        const auto store_callbacks = store_bus.callbacks();
+        state.reset(0x3200U);
+        state.gpr[7] = 0xD1000400U;
+        for (unsigned i = 0; i < 8U; ++i) {
+            const unsigned reg = (30U + i) & 31U;
+            state.gpr[reg] = 0x10203040U + i * 0x01010101U;
+        }
+        const std::uint32_t wrapped_stswi =
+            (31U << 26U) | (30U << 21U) | (7U << 16U) |
+            (725U << 1U); // NB=0 requests all 32 bytes.
+        check(execute_with_exception_delivery(state, wrapped_stswi,
+                  {}, nullptr, &store_callbacks) == StepResult::Executed &&
+              !state.exception_pending && state.pc == 0x3204U,
+              "STSWI NB=0 completes 32-byte store from wrapped GPR sequence");
+        std::array<std::uint8_t, 32> stored_bytes{};
+        check(physical.read(0x2400U, stored_bytes) ==
+                  onix360::memory::MemoryResult::Ok &&
+              stored_bytes == std::array<std::uint8_t, 32>{
+                  0x10U, 0x20U, 0x30U, 0x40U,
+                  0x11U, 0x21U, 0x31U, 0x41U,
+                  0x12U, 0x22U, 0x32U, 0x42U,
+                  0x13U, 0x23U, 0x33U, 0x43U,
+                  0x14U, 0x24U, 0x34U, 0x44U,
+                  0x15U, 0x25U, 0x35U, 0x45U,
+                  0x16U, 0x26U, 0x36U, 0x46U,
+                  0x17U, 0x27U, 0x37U, 0x47U},
+              "STSWI packs r30, r31, then r0-r5 into big-endian memory");
+
+        onix360::memory::AddressSpace denied_store_space;
+        check(denied_store_space.map_page(0xE0000000U, 0x3000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_store_space.map_page(0xE0001000U, 0x5000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps writable then read-only pages for maximum STSWI fault");
+        onix360::cpu::AddressSpaceMemoryBus denied_store_bus{
+            &denied_store_space, &physical, &state};
+        const auto denied_store_callbacks = denied_store_bus.callbacks();
+        std::array<std::uint8_t, 16> prefix_before{};
+        std::array<std::uint8_t, 16> prefix_after{};
+        prefix_before.fill(0x5AU);
+        check(physical.write(0x3FF0U, prefix_before) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds first physical page before denied STSWI continuation");
+        state.reset(0x3220U);
+        state.gpr[7] = 0xE0000FF0U;
+        for (unsigned i = 0; i < 8U; ++i) {
+            const unsigned reg = (30U + i) & 31U;
+            state.gpr[reg] = 0xA0B0C000U + i;
+        }
+        check(execute_with_exception_delivery(state, wrapped_stswi,
+                  {}, nullptr, &denied_store_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x300U &&
+              state.srr0 == 0x3220U && state.dar == 0xE0000FF0U,
+              "maximum-length STSWI delivers data-storage fault on read-only second page");
+        check(physical.read(0x3FF0U, prefix_after) ==
+                  onix360::memory::MemoryResult::Ok &&
+              prefix_after == prefix_before,
+              "failed 32-byte STSWI leaves writable first-page prefix unchanged");
+    }
+
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
