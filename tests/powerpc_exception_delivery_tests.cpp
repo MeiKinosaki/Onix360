@@ -1366,6 +1366,35 @@ int main() {
           state.msr == 0x9030U && state.dar == 0xDEADBEEFU,
           "RFI resumes guest context restored from guest exception-frame memory");
 
+    // A fault while writing the final word of a software exception frame
+    // must report the failing effective address and leave prior words visible.
+    std::array<std::uint8_t, 8> truncated_exception_stack{};
+    truncated_exception_stack.fill(0xA5U);
+    state.reset(0x740U);
+    state.gpr[20] = 0x81234560U;
+    state.gpr[21] = 0x00009030U;
+    state.gpr[22] = 0xDEADBEEFU;
+    check(execute_with_exception_delivery(state, d_form(36U, 20U, 0U, 0U),
+              truncated_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, d_form(36U, 21U, 0U, 4U),
+              truncated_exception_stack) == StepResult::Executed,
+          "exception-frame prefix is stored before final out-of-range word");
+    check(execute_with_exception_delivery(state, d_form(36U, 22U, 0U, 8U),
+              truncated_exception_stack) == StepResult::MemoryFault &&
+          state.exception_pending && state.pc == 0x300U &&
+          state.srr0 == 0x748U && state.dar == 8U &&
+          state.gpr[22] == 0xDEADBEEFU,
+          "faulting exception-frame store reports DAR and preserves source GPR");
+    check(truncated_exception_stack[0] == 0x81U &&
+          truncated_exception_stack[1] == 0x23U &&
+          truncated_exception_stack[2] == 0x45U &&
+          truncated_exception_stack[3] == 0x60U &&
+          truncated_exception_stack[4] == 0x00U &&
+          truncated_exception_stack[5] == 0x00U &&
+          truncated_exception_stack[6] == 0x90U &&
+          truncated_exception_stack[7] == 0x30U,
+          "failed final exception-frame store preserves the successfully written prefix");
+
     // Asynchronous external/DEC requests are sampled at the guest
     // instruction boundary before fetching the next instruction.
     onix360::memory::PhysicalMemory irq_physical(0x10000);
