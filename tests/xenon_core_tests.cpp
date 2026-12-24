@@ -1740,6 +1740,24 @@ int main() {
           full_kernel_machine_snapshot.kernel->threads.threads.size() == 1 &&
           full_kernel_machine_snapshot.kernel->synchronization.events.size() == 1,
           "machine snapshot includes attached scheduler and synchronization state");
+
+    // The reverse topology mismatch must also fail: a detached destination
+    // cannot publish a checkpoint containing scheduler/handle state.
+    const auto detached_pc_before_kernel_restore = snapshot_core.state.pc;
+    const auto detached_gpr_before_kernel_restore = snapshot_core.state.gpr[11];
+    std::array<std::uint8_t, 4> detached_ram_before_kernel_restore{};
+    std::array<std::uint8_t, 4> detached_ram_after_kernel_restore{};
+    check(snapshot_ram.read(0x5234U, detached_ram_before_kernel_restore) ==
+              memory::MemoryResult::Ok,
+          "capture RAM before rejecting attached-kernel checkpoint on detached machine");
+    check(!snapshot_core.restore_snapshot(full_kernel_machine_snapshot, snapshot_ram) &&
+          snapshot_core.state.pc == detached_pc_before_kernel_restore &&
+          snapshot_core.state.gpr[11] == detached_gpr_before_kernel_restore &&
+          snapshot_ram.read(0x5234U, detached_ram_after_kernel_restore) ==
+              memory::MemoryResult::Ok &&
+          detached_ram_after_kernel_restore == detached_ram_before_kernel_restore,
+          "rejects attached-kernel checkpoint on detached machine without publishing CPU or RAM");
+
     check(snapshot_kernel.set_guest_event(*kernel_event_id),
           "mutate live kernel after machine snapshot");
     check(kernel_snapshot_core.restore_snapshot(full_kernel_machine_snapshot, snapshot_ram) &&
