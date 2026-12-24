@@ -484,7 +484,7 @@ Guest-memory exception-frame regression: `powerpc_exception_delivery_tests` now 
 
 ## Xenon — escrita HTAB atravessando páginas (24/12/2026)
 
-- Novo teste de integração executa `STW` em um endereço alinhado? **Não**: o acesso começa no deslocamento `0xFFE` e cruza o limite entre duas páginas HTAB; a primeira página tem PP=3 e a segunda PP=1 (somente leitura).
+- Novo teste de integração executa `STMW` alinhado no deslocamento `0xFFC`: o primeiro registrador seria gravado na última palavra da primeira página e o segundo na página HTAB seguinte. A primeira página tem PP=3 e a segunda PP=1 (somente leitura).
 - A entrega esperada é uma exceção de armazenamento de dados (`0x300`), com `SRR0` no PC da instrução e `DAR` no endereço efetivo inicial. O GPR de origem deve permanecer intacto.
-- O teste também confere que os bytes no prefixo gravável da primeira página não foram alterados: validação integral do intervalo deve preceder qualquer escrita parcial.
+- O teste também confere que a última palavra da primeira página não foi alterada: validação integral do intervalo deve preceder qualquer escrita parcial.
 - **Limite:** teste adicionado ao código-fonte, ainda sem compilação ou execução confirmada. A cobertura não substitui validação de hardware nem teste de jogo comercial.
