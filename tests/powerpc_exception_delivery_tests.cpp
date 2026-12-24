@@ -905,6 +905,40 @@ int main() {
                   0xE5U, 0xF6U, 0x07U, 0x18U},
               "STMW scatters big-endian words through HTAB page translations");
 
+        // A missing second PTE must fault before LMW publishes even the
+        // first word already readable from the first physical frame.
+        onix360::memory::PowerPcHashedPageTable missing_second_table;
+        check(missing_second_table.configure(0x10000U, 1024U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              missing_second_table.insert(hashed_vsid, hashed_ea,
+                  0x30000U, 2U, hashed_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps only the first HTAB page for LMW missing-PTE regression");
+        const std::array<std::uint8_t, 4> readable_lmw_prefix{
+            0xDEU, 0xADU, 0xBEU, 0xEFU};
+        check(hashed_ram.write(0x30FFCU, readable_lmw_prefix) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds readable first HTAB page before missing second PTE");
+        XenonThreadState missing_second_state{};
+        missing_second_state.reset(0x3320U);
+        missing_second_state.segment_registers[12] = hashed_vsid;
+        missing_second_state.gpr[6] = 0xC0001000U;
+        missing_second_state.gpr[30] = 0xAAAAAAAAU;
+        missing_second_state.gpr[31] = 0xBBBBBBBBU;
+        onix360::cpu::AddressSpaceMemoryBus missing_second_bus{
+            nullptr, &hashed_ram, &missing_second_state, &missing_second_table};
+        const auto missing_second_callbacks = missing_second_bus.callbacks();
+        check(execute_with_exception_delivery(missing_second_state,
+                  d_form(46U, 30U, 6U, 0xFFFCU), {}, nullptr,
+                  &missing_second_callbacks) == StepResult::MemoryFault &&
+              missing_second_state.exception_pending &&
+              missing_second_state.pc == 0x300U &&
+              missing_second_state.srr0 == 0x3320U &&
+              missing_second_state.dar == 0xC0000FFCU &&
+              missing_second_state.gpr[30] == 0xAAAAAAAAU &&
+              missing_second_state.gpr[31] == 0xBBBBBBBBU,
+              "HTAB missing second-page LMW fault preserves entire GPR destination window");
+
         onix360::memory::PowerPcHashedPageTable denied_table;
         check(denied_table.configure(0x10000U, 1024U, hashed_ram) ==
                   onix360::memory::MemoryResult::Ok &&
