@@ -346,3 +346,13 @@ PowerPC TLB maintenance instruction integration: the interpreter now recognizes 
 Standalone hashed-page-table bus correction: `AddressSpaceMemoryBus::translate` no longer requires an auxiliary `AddressSpace` when a configured PowerPC hashed page table and physical memory are present. The regression constructs an HTAB-backed bus with a null `AddressSpace`, verifies the effective-to-physical translation, and reads guest bytes through its callbacks. This closes an integration dependency in the HTAB path; it does not add an HTAB translation cache or change TLB invalidation semantics. Source changes are committed but have not been compiled or executed.
 
 Hashed translation TLB: `AddressSpaceMemoryBus` now maintains a fixed 64-entry, round-robin software cache for successful 4 KiB HTAB translations, keyed by VSID and effective page. Each access still rechecks segment direct-store/no-execute state, problem/supervisor key, PP permission, physical-memory permission, and updates the PTE R/C bits. `tlbie` invalidates the current segment's VSID/effective-page entry; `tlbia` flushes the bus cache as well as the AddressSpace cache. Regression source checks repeated-page cache hits, correct page-offset reconstruction, selective invalidation, and full flush by observing HTAB walk counters. This is a functional software model, not a cycle-accurate hardware TLB or multiprocessor shootdown. Tests have not been compiled or executed.
+
+
+## LMW/STMW pela HTAB hashed — travessia e falha de permissão (24/12/2026)
+
+- Regressão integrada com `AddressSpaceMemoryBus` usando `PowerPcHashedPageTable` como tradutor ativo e sem depender de `AddressSpace`.
+- Duas páginas efetivas adjacentes são mapeadas para frames físicos não contíguos; LMW carrega GPR30–GPR31 em big-endian atravessando a fronteira.
+- STMW grava os dois words nos frames distintos e verifica os bytes resultantes.
+- Caso negativo: a primeira PTE permite escrita e a segunda usa PP=3; a falha na segunda página deve entregar data-storage (`0x300`), registrar `SRR0`/`DAR`, preservar os GPRs fonte e não modificar o prefixo físico da primeira página.
+- A cobertura exercita o walker HTAB, as verificações PP e o caminho de pré-validação por página. Não comprova equivalência completa com o hardware Xenon, comportamento sob remapeamento concorrente, nem execução de jogos.
+- **Evidência:** teste-fonte adicionado no commit `3d92fef`; ainda não compilado nem executado. Nenhum resultado de CI foi inferido.
