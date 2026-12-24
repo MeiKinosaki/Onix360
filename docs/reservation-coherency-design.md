@@ -103,3 +103,16 @@ Each staged indirect-buffer level now performs a complete PM4 packet-boundary de
 This is a structural preflight only. It does not guarantee rollback or replay safety for failures that occur during execution, including nested indirect-buffer failures or memory/resource operations that fail after dispatch has begun. Nested WAIT_REG_MEM remains rejected because resumable nested cursors are not persisted. Tests are added but have not been compiled or executed in this environment.
 
 Nested INDIRECT_BUFFER descriptors encountered by this pass are also checked before dispatch: predicate state, two-DWORD payload shape, recursion ceiling, address alignment/range, and nonzero bounded count. This catches malformed child descriptors before earlier commands in the parent level can commit. The child stream contents and runtime failures during dispatch are not recursively preflighted by this check; those remain separate replay-safety work.
+
+## Recursive Xenos indirect-buffer preflight
+
+The command processor now performs a separate recursive preflight of the complete
+indirect-buffer tree before dispatching commands from the current indirect buffer.
+It stages and decodes each descendant stream, validates descriptor shape, address
+alignment/range, nonzero DWORD count, recursion depth, and the aggregate DWORD
+budget. A malformed descendant is therefore rejected before earlier commands in
+its parent can commit side effects. Execution still performs its own reads and
+dispatch; this preflight is structural and does not guarantee that later memory
+operations or device-dependent command execution cannot fail. The double fetch
+also assumes the guest command memory remains stable during this synchronous
+preflight/dispatch interval.
