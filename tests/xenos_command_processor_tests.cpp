@@ -3188,5 +3188,42 @@ int main() {
           resumable_stream_memory.after_wait_writes == 1U,
           "primary stream resumes after WAIT without replaying preceding event");
 
+    // A different submission must not replace a suspended continuation;
+    // the original stream remains resumable until explicitly cancelled.
+    XenosCommandProcessor guarded_resume_gpu;
+    std::uint32_t guarded_poll_value = 0U;
+    const auto read_guarded_resume = [&](std::uint64_t address,
+                                         std::uint32_t& value) noexcept {
+        if (address != 0x4000U) return false;
+        value = guarded_poll_value;
+        return true;
+    };
+    check(guarded_resume_gpu.execute_stream_result(
+              resumable_stream, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Pending,
+          "indirect-independent primary submission enters pending state");
+    auto replacement_stream = resumable_stream;
+    replacement_stream.back() ^= 1U;
+    check(guarded_resume_gpu.execute_stream_result(
+              replacement_stream, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Error &&
+          guarded_resume_gpu.wait_pending(),
+          "different primary stream is rejected without discarding pending continuation");
+    guarded_poll_value = 0xAABBCCDDU;
+    check(guarded_resume_gpu.execute_stream_result(
+              resumable_stream, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          !guarded_resume_gpu.wait_pending(),
+          "original primary stream remains resumable after mismatched submission");
+
+    check(guarded_resume_gpu.execute_stream_result(
+              resumable_stream, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Completed,
+          "completed stream can be submitted again as a fresh execution");
+    check(guarded_resume_gpu.execute_stream_result(
+              resumable_stream, read_guarded_resume) ==
+              XenosCommandProcessor::StreamResult::Completed,
+          "fresh completed submission leaves no stale continuation");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
