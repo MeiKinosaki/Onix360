@@ -1651,13 +1651,14 @@ int main() {
     mismatched_kernel_core.state.reset(0x3450U);
     mismatched_kernel_core.state.gpr[9] = 0x1234U;
     std::array<std::uint8_t, 4> mismatch_ram_before{};
+    std::array<std::uint8_t, 4> mismatch_ram_after{};
     check(snapshot_ram.read(0x5234U, mismatch_ram_before) == memory::MemoryResult::Ok,
           "capture RAM before rejecting kernel-topology mismatch");
     check(!mismatched_kernel_core.restore_snapshot(machine_snapshot, snapshot_ram) &&
           mismatched_kernel_core.state.pc == 0x3450U &&
           mismatched_kernel_core.state.gpr[9] == 0x1234U &&
-          snapshot_ram.read(0x5234U, restored_bytes) == memory::MemoryResult::Ok &&
-          restored_bytes == mismatch_ram_before,
+          snapshot_ram.read(0x5234U, mismatch_ram_after) == memory::MemoryResult::Ok &&
+          mismatch_ram_after == mismatch_ram_before,
           "rejects kernel-less checkpoint on attached-kernel machine without publishing CPU or RAM");
 
     snapshot_core.state.gpr[7] = 0;
