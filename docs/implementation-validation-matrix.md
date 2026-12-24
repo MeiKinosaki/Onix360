@@ -500,3 +500,12 @@ Faulted software exception-frame save: `powerpc_exception_delivery_tests` now us
 - **Limite:** teste-fonte adicionado, sem compilação ou execução confirmada; não constitui validação de compatibilidade com jogos.
 
 Exception-frame full-range preflight: `powerpc_exception_delivery_tests` adds a page-by-page software preflight for a 12-byte exception frame before issuing any guest `STW` instructions. The negative case maps the second virtual page read-only and confirms the first physical page remains unchanged because no stores are issued. The positive case remaps the second page writable at a non-contiguous physical frame, validates the whole range, then executes three guest `STW` instructions through `AddressSpaceMemoryBus` and checks the big-endian frame bytes across both physical frames. This demonstrates a software-handler pattern, not a new architectural instruction or atomic multi-store primitive. Source-only; not compiled or executed.
+
+
+## Xenon — DSISR básico e SPR 18 (24/12/2026)
+
+- `XenonThreadState` agora mantém DSISR de 32 bits e o reinicia no reset da CPU.
+- A entrada pela exceção Data Storage (`0x300`) limpa DSISR para falhas de leitura e define `0x02000000` (DSISR store-indication) para instruções de armazenamento D-form atualmente reconhecidas pelo wrapper: `STW`, `STWU`, `STB`, `STBU`, `STH`, `STHU` e `STMW`.
+- `MFSPR`/`MTSPR` agora leem e escrevem DSISR no SPR 18, com acesso privilegiado, seguindo o tratamento de DAR/SRR0/SRR1 já existente.
+- Testes-fonte adicionados: DSISR de leitura versus escrita em exceções e leitura/escrita privilegiada do SPR 18.
+- **Limitações importantes:** ainda não são derivados os bits de causa de proteção/tradução (`PROTFAULT`, `NOHPTE`, etc.) porque o callback de memória atual reduz os erros a sucesso/falha booleana e não expõe a causa. Instruções de armazenamento indexadas do grupo XO 31 ainda não são classificadas pelo wrapper. Não foi compilado nem executado.
