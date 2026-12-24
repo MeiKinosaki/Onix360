@@ -1668,7 +1668,7 @@ public:
             try {
                 pending_stream_.assign(stream.begin(), stream.end());
             } catch (...) {
-                pending_stream_.clear();
+                std::vector<std::uint32_t>{}.swap(pending_stream_);
                 pending_stream_cursor_ = 0U;
                 wait_pending_ = false;
                 return StreamResult::Error;
@@ -1678,7 +1678,9 @@ public:
             return StreamResult::Pending;
         };
         const auto abort_submission = [&]() noexcept {
-            pending_stream_.clear();
+            // A failed submission cannot resume; release its potentially
+            // large retained command copy instead of keeping idle capacity.
+            std::vector<std::uint32_t>{}.swap(pending_stream_);
             pending_stream_cursor_ = 0U;
             wait_pending_ = false;
             return StreamResult::Error;
@@ -1717,7 +1719,9 @@ public:
                 return abort_submission();
             }
         }
-        pending_stream_.clear();
+        // Completion ends the continuation lifetime. Do not retain a
+        // command-buffer-sized allocation after the scheduler has finished.
+        std::vector<std::uint32_t>{}.swap(pending_stream_);
         pending_stream_cursor_ = 0U;
         wait_pending_ = false;
         return StreamResult::Completed;
@@ -1726,7 +1730,9 @@ public:
     // Explicitly discard a suspended primary submission (for reset, device
     // teardown, or guest command-buffer replacement).
     void cancel_pending_stream() noexcept {
-        pending_stream_.clear();
+        // Cancellation is an explicit lifetime boundary; release storage as
+        // well as clearing the logical continuation.
+        std::vector<std::uint32_t>{}.swap(pending_stream_);
         pending_stream_cursor_ = 0U;
         wait_pending_ = false;
     }
