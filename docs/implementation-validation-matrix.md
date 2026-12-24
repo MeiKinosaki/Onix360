@@ -577,3 +577,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Isso demonstra a proteção contra uma permissão revogada entre a pré-checagem do software e a transferência multi-página efetiva, no cenário sequencial. Não demonstra atomicidade contra mutação concorrente durante a própria transferência física.
 - Teste-fonte adicionado, ainda sem compilação ou execução confirmada; CI não validada.
 
+
+
+## Preflight HTAB com resultado detalhado direto — 24/12/2026
+
+- validate_htab_range_detailed() percorre as páginas HTAB e retorna o primeiro GuestMemoryAccessResult que falha, preservando endereço efetivo do trecho, comprimento, tipo de acesso, MemoryResult e endereço físico quando disponível.
+- read_guest() e write_guest() usam esse resultado diretamente no preflight HTAB; deixam de executar record_failed_access() e uma segunda tradução para redescobrir a causa do bloqueio.
+- Testes de fonte ampliam o cenário cross-page: STMW e LMW com a segunda página sem permissão verificam que o diagnóstico aponta exatamente para a segunda página, seu frame físico e PermissionDenied, mantendo as verificações existentes de ausência de escrita parcial e publicação parcial de GPRs.
+- Limitação: o preflight e a transferência continuam sendo fases separadas; a coerência sob remapeamento concorrente ainda exige sincronização/geração de mapeamento adequada. Não é uma prova de atomicidade multi-thread.
+- Validação: teste e implementação estão no branch, mas não foram compilados nem executados; nenhum workflow/status de CI foi encontrado para o head consultado.
