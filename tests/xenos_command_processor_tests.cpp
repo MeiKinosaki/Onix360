@@ -2733,6 +2733,77 @@ int main() {
           preflight_indirect_wait_memory.second_writes == 1U,
           "satisfied nested WAIT retry commits each surrounding event exactly once");
 
+    // Multiple top-level indirect submissions share one staged-child
+    // vector. WAIT preflight for the second tree must begin at its own child
+    // offset rather than accidentally revisiting the first tree's child.
+    struct MultipleIndirectWaitMemory {
+        std::array<std::uint32_t, 3> first_parent{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x22000U, 4U};
+        std::array<std::uint32_t, 4> first_child{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x25000U, 0x1111U};
+        std::array<std::uint32_t, 3> second_parent{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x24000U, 10U};
+        std::array<std::uint32_t, 10> second_child{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x27000U, 0x55667788U, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x26000U, 0x2222U};
+        std::size_t first_writes{0U};
+        std::size_t second_writes{0U};
+    } multiple_indirect_wait_memory;
+    XenosCommandProcessor multiple_indirect_wait_gpu;
+    multiple_indirect_wait_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory = static_cast<MultipleIndirectWaitMemory*>(context);
+            if (address == 0x25000U) {
+                ++memory->first_writes;
+                return true;
+            }
+            if (address == 0x26000U) {
+                ++memory->second_writes;
+                return true;
+            }
+            return false;
+        }, &multiple_indirect_wait_memory);
+    const auto read_multiple_indirect_wait =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            const auto read_region = [&](std::uint32_t base, const auto& words) {
+                if (address < base ||
+                    address >= static_cast<std::uint64_t>(base) +
+                        words.size() * 4U)
+                    return false;
+                value = words[(address - base) / 4U];
+                return true;
+            };
+            return read_region(0x21000U, multiple_indirect_wait_memory.first_parent) ||
+                read_region(0x22000U, multiple_indirect_wait_memory.first_child) ||
+                read_region(0x23000U, multiple_indirect_wait_memory.second_parent) ||
+                read_region(0x24000U, multiple_indirect_wait_memory.second_child) ||
+                (address == 0x27000U && (value = 0x55667788U, true));
+        };
+    const std::array<std::uint32_t, 6> multiple_indirect_wait_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x21000U, 3U,
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x23000U, 3U};
+    check(multiple_indirect_wait_gpu.execute_stream_with_memory(
+              multiple_indirect_wait_submission,
+              read_multiple_indirect_wait) &&
+          multiple_indirect_wait_memory.first_writes == 1U &&
+          multiple_indirect_wait_memory.second_writes == 1U,
+          "WAIT preflight uses the correct staged-child range across top-level indirect buffers");
+
     // A malformed trailing packet in a staged indirect child must be
     // rejected during whole-tree preflight, before an earlier event write
     // can escape. Retrying such a submission must never duplicate that write.
