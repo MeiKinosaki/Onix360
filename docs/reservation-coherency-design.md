@@ -63,4 +63,8 @@ The current XenonCore execution path is serialized: `step()` polls a pending Xen
 
 **Implemented now:** source-level ownership contracts in `physical_memory.hpp` and `xenon_core.hpp`, consistent with the synchronous execution path.
 
+
+
+**Additional serialized-path regression (authored, not executed):** a XenonCore test places a PM4 NOP packet in guest RAM, configures the Xenos ring, then executes a PowerPC `stw` to `CP_RB_WPTR`. The assertion checks that the CPU instruction's MMIO callback processes the ring inline and advances the GPU read pointer before `step()` returns. This verifies deterministic same-thread dispatch ordering only; it is not a concurrent stress test and does not establish thread safety.
+
 **Still required before parallel execution:** define one synchronization/ownership policy for the complete XenonCore + PhysicalMemory pair; cover CPU instruction execution, GPU command submission, interrupts, snapshot operations, and front-end calls; then add deterministic multithreaded stress tests and run them under a race detector where supported. No concurrent-access safety is claimed.
