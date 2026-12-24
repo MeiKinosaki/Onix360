@@ -88,3 +88,6 @@ The topology regression now covers both directions: a kernel-less checkpoint is 
 
 
 **Xenos ring cursor validation on restore:** when a ring base is configured, snapshot restoration now rejects RPTR or WPTR values outside the capacity decoded from CP_RB_CNTL. The zero-base initialization state remains accepted. A regression supplies an out-of-range RPTR and verifies rejection leaves the destination ring base and both cursors unchanged. This is defensive state validation based on the implementation's ring-size decoder; hardware-specific reserved-bit behavior and complete ring compatibility remain unverified. The regression is authored, not yet compiled or executed.
+
+
+**Ring partial-progress recovery:** a regression now places a valid `EVENT_WRITE_SHD` before a malformed packet in the same ring service pass. It verifies that the first event commits once and RPTR advances to the malformed packet, then repairs the guest ring tail and verifies processing resumes at that RPTR without replaying the event. This covers ordered partial progress and retry behavior for the current synchronous ring consumer; it is not a proof of hardware-level fault recovery semantics. The test is authored but not yet compiled or executed.
