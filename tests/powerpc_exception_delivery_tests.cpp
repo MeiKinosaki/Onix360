@@ -2213,6 +2213,9 @@ int main() {
                                          0x00070002U) ==
                       onix360::memory::MemoryResult::Ok,
               "changes the preflighted second-page PTE to a new writable frame");
+        check(remap_ram.write_u32_be(0x50000U, 0x11223344U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds the old physical frame before the post-preflight remap");
         const std::array<std::uint8_t, 4> remap_payload{
             0xDEU, 0xADU, 0xBEU, 0xEFU};
         check(remap_callbacks.write(remap_callbacks.context, remap_second_ea,
@@ -2224,7 +2227,7 @@ int main() {
                   onix360::memory::MemoryResult::Ok &&
                   remap_ram.read(0x70000U, new_frame_bytes) ==
                   onix360::memory::MemoryResult::Ok &&
-                  old_frame_bytes == std::array<std::uint8_t, 4>{} &&
+                  old_frame_bytes == std::array<std::uint8_t, 4>{0x11U, 0x22U, 0x33U, 0x44U} &&
                   new_frame_bytes == remap_payload,
               "post-preflight store targets the remapped frame, not stale cached frame");
         const auto refreshed_second = remap_bus.translate(
