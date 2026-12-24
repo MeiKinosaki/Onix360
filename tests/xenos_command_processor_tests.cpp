@@ -2236,6 +2236,56 @@ int main() {
           ring_wait_poll_reads == 2U,
           "satisfied ring WAIT_REG_MEM resumes and consumes the packet once");
 
+    // The aggregate DWORD limit also needs a node-count limit: a stream
+    // containing thousands of one-DWORD children must not create unbounded
+    // recursive preflight bookkeeping.
+    struct IndirectFanoutMemory {
+        std::vector<std::uint32_t> parent{};
+        std::size_t child_reads{0U};
+    } indirect_fanout_memory;
+    constexpr std::uint32_t fanout_parent_base = 0x10000U;
+    constexpr std::uint32_t fanout_child_base = 0x400000U;
+    constexpr std::size_t fanout_child_count = 4096U;
+    indirect_fanout_memory.parent.resize(fanout_child_count * 3U);
+    for (std::size_t i = 0U; i < fanout_child_count; ++i) {
+        const auto offset = i * 3U;
+        indirect_fanout_memory.parent[offset] =
+            (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
+        indirect_fanout_memory.parent[offset + 1U] =
+            fanout_child_base + static_cast<std::uint32_t>(i * 4U);
+        indirect_fanout_memory.parent[offset + 2U] = 1U;
+    }
+    XenosCommandProcessor indirect_fanout_processor;
+    indirect_fanout_processor.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* memory = static_cast<IndirectFanoutMemory*>(context);
+            if (address >= fanout_parent_base &&
+                address < fanout_parent_base +
+                    memory->parent.size() * sizeof(std::uint32_t)) {
+                value = memory->parent[
+                    (address - fanout_parent_base) / sizeof(std::uint32_t)];
+                return true;
+            }
+            if (address >= fanout_child_base &&
+                address < fanout_child_base + fanout_child_count * 4U) {
+                ++memory->child_reads;
+                value = 0x80000000U;
+                return true;
+            }
+            return false;
+        }, &indirect_fanout_memory);
+    const std::array<std::uint32_t, 3> indirect_fanout_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        fanout_parent_base,
+        static_cast<std::uint32_t>(indirect_fanout_memory.parent.size())};
+    check(!indirect_fanout_processor.execute_stream(
+              indirect_fanout_submission) &&
+          indirect_fanout_memory.child_reads == 4095U,
+          "rejects excessive indirect-buffer fan-out before reading child 4096");
+
     // Aggregate indirect traffic is bounded across all IB packets handled
     // during one ring service pass, not reset for each top-level packet.
     struct RingIndirectBudgetMemory {
