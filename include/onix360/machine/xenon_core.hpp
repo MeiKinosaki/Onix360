@@ -563,9 +563,7 @@ struct XenonCore {
             context.reservation_page_epoch = 0;
             context.reservation_generation = 0;
         };
-        kernel::KernelRuntime validated_kernel;
-        if (snapshot.kernel) {
-            if (!kernel_runtime) return false;
+        // A checkpoint represents the complete attached machine topology.\n        // Accepting a kernel-less checkpoint into a core with a live kernel\n        // would leave scheduler/handle state from a different timeline active.\n        if (snapshot.kernel.has_value() != (kernel_runtime != nullptr))\n            return false;\n\n        kernel::KernelRuntime validated_kernel;\n        if (snapshot.kernel) {
             auto staged_kernel_snapshot = *snapshot.kernel;
             for (auto& thread : staged_kernel_snapshot.threads.threads)
                 invalidate_reservation(thread.context);
