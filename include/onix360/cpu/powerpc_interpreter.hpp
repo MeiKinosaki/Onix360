@@ -365,7 +365,11 @@ struct AddressSpaceMemoryBus {
             try {
                 chunks.reserve(output.size() / memory::PhysicalMemory::page_size + 2U);
                 staged.resize(output.size());
-            } catch (...) { return false; }
+            } catch (...) {
+                set_guest_access_result(effective_address, output.size(), access,
+                                        memory::MemoryResult::Unmapped);
+                return false;
+            }
             std::size_t completed = 0;
             while (completed < output.size()) {
                 if (completed > std::numeric_limits<std::uint64_t>::max() -
@@ -447,7 +451,11 @@ struct AddressSpaceMemoryBus {
             struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
             std::vector<Chunk> chunks;
             try { chunks.reserve(input.size() / memory::PhysicalMemory::page_size + 2U); }
-            catch (...) { return false; }
+            catch (...) {
+                set_guest_access_result(effective_address, input.size(),
+                    memory::Access::Write, memory::MemoryResult::Unmapped);
+                return false;
+            }
             std::size_t completed = 0;
             while (completed < input.size()) {
                 if (completed > std::numeric_limits<std::uint64_t>::max() -
@@ -499,6 +507,8 @@ struct AddressSpaceMemoryBus {
         try {
             chunks.reserve(input.size() / memory::PhysicalMemory::page_size + 2U);
         } catch (...) {
+            set_guest_access_result(effective_address, input.size(),
+                memory::Access::Write, memory::MemoryResult::Unmapped);
             return false;
         }
 
