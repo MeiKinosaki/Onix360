@@ -342,3 +342,5 @@ PowerPC TLB maintenance instruction integration: the interpreter now recognizes 
 - Falha de permissão na segunda página do STMW: exige exceção, preservação dos GPRs fonte e nenhuma alteração no prefixo físico da primeira página.
 - Estes testes exercitam instruções guest reais através do callback de memória/MMU software-page; não representam validação da HTAB hashed translation nem prova de execução de jogo.
 - **Evidência:** código de teste adicionado; compilação, execução e CI continuam pendentes.
+
+Standalone hashed-page-table bus correction: `AddressSpaceMemoryBus::translate` no longer requires an auxiliary `AddressSpace` when a configured PowerPC hashed page table and physical memory are present. The regression constructs an HTAB-backed bus with a null `AddressSpace`, verifies the effective-to-physical translation, and reads guest bytes through its callbacks. This closes an integration dependency in the HTAB path; it does not add an HTAB translation cache or change TLB invalidation semantics. Source changes are committed but have not been compiled or executed.
