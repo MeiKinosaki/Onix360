@@ -197,6 +197,65 @@ int main() {
               "cross-page STSWI permission fault leaves first physical page unchanged");
     }
 
+
+    // LSWI must gather bytes from noncontiguous physical frames and must
+    // leave all destination GPRs untouched if a later page denies the read.
+    {
+        onix360::memory::AddressSpace readable_space;
+        check(readable_space.map_page(0xB0000000U, 0xE000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              readable_space.map_page(0xB0001000U, 0xF000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps two readable noncontiguous pages for LSWI");
+        onix360::cpu::AddressSpaceMemoryBus readable_bus{
+            &readable_space, &physical, &state};
+        const auto readable_callbacks = readable_bus.callbacks();
+        const std::array<std::uint8_t, 4> first_word{
+            0x11U, 0x22U, 0x33U, 0x44U};
+        const std::array<std::uint8_t, 4> second_word{
+            0x55U, 0x66U, 0x77U, 0x88U};
+        check(physical.write(0xEFFCU, first_word) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0xF000U, second_word) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds LSWI data in separate physical frames");
+
+        state.reset(0x31A0U);
+        state.gpr[6] = 0xB0000FFCU;
+        state.gpr[8] = 0xAAAAAAAAU;
+        state.gpr[9] = 0xBBBBBBBBU;
+        const std::uint32_t lswi_instruction =
+            (31U << 26U) | (8U << 21U) | (6U << 16U) |
+            (8U << 11U) | (597U << 1U);
+        check(execute_with_exception_delivery(state, lswi_instruction,
+                  {}, nullptr, &readable_callbacks) == StepResult::Executed &&
+              !state.exception_pending && state.pc == 0x31A4U &&
+              state.gpr[8] == 0x11223344U &&
+              state.gpr[9] == 0x55667788U,
+              "LSWI gathers eight bytes across noncontiguous physical pages");
+
+        onix360::memory::AddressSpace denied_space;
+        check(denied_space.map_page(0xB0000000U, 0xA000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_space.map_page(0xB0001000U, 0xC000U, 4U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps readable then non-readable page for LSWI fault test");
+        onix360::cpu::AddressSpaceMemoryBus denied_bus{
+            &denied_space, &physical, &state};
+        const auto denied_callbacks = denied_bus.callbacks();
+        state.reset(0x31C0U);
+        state.gpr[6] = 0xB0000FFCU;
+        state.gpr[8] = 0xDEADBEEFU;
+        state.gpr[9] = 0xCAFEBABEU;
+        check(execute_with_exception_delivery(state, lswi_instruction,
+                  {}, nullptr, &denied_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.pc == 0x300U &&
+              state.srr0 == 0x31C0U && state.dar == 0xB0000FFCU &&
+              state.gpr[8] == 0xDEADBEEFU &&
+              state.gpr[9] == 0xCAFEBABEU,
+              "LSWI later-page read fault preserves destination GPRs");
+    }
+
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
