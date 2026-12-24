@@ -1578,6 +1578,33 @@ int main() {
     check(!restored_gpu.restore_snapshot(malformed_framebuffer_snapshot),
           "rejects framebuffer snapshot with inconsistent pixel storage");
 
+    check(restored_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, 0x8000U) &&
+          restored_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 1U) &&
+          restored_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 2U) &&
+          restored_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 5U),
+          "sets valid live ring cursors before malformed restore check");
+    const auto live_ring_before_reject = restored_gpu.capture_snapshot();
+    auto malformed_ring_snapshot = gpu_snapshot;
+    malformed_ring_snapshot.registers[
+        XenosCommandProcessor::cp_rb_base_index] = 0x9000U;
+    malformed_ring_snapshot.registers[
+        XenosCommandProcessor::cp_rb_cntl_index] = 1U;
+    malformed_ring_snapshot.registers[
+        XenosCommandProcessor::cp_rb_rptr_index] = 8U;
+    malformed_ring_snapshot.registers[
+        XenosCommandProcessor::cp_rb_wptr_index] = 3U;
+    check(!restored_gpu.restore_snapshot(malformed_ring_snapshot) &&
+          restored_gpu.ring_buffer_base() == 0x8000U &&
+          restored_gpu.ring_buffer_read_pointer() == 2U &&
+          restored_gpu.ring_buffer_write_pointer() == 5U &&
+          restored_gpu.capture_snapshot().registers ==
+              live_ring_before_reject.registers,
+          "rejects out-of-range restored ring cursor without changing live GPU state");
+
     // WAIT_REG_MEM memory-space polling must use the same reader supplied
     // to execute_stream, rather than requiring an unrelated callback channel.
     XenosCommandProcessor wait_gpu;
