@@ -141,6 +141,34 @@ int main() {
               "memory bus reads back noncontiguous cross-page data");
     }
 
+    // A later-page permission failure must be detected before the bus writes
+    // any bytes to an earlier, writable physical frame.
+    {
+        onix360::memory::AddressSpace guarded_space;
+        check(guarded_space.map_page(0xA0000000U, 0xA000U, 3U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              guarded_space.map_page(0xA0001000U, 0xC000U, 1U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps writable then read-only noncontiguous pages");
+        onix360::cpu::AddressSpaceMemoryBus guarded_bus{
+            &guarded_space, &physical, &state};
+        const auto guarded_callbacks = guarded_bus.callbacks();
+        const std::array<std::uint8_t, 2> guarded_seed{0x12U, 0x34U};
+        const std::array<std::uint8_t, 4> guarded_replacement{
+            0xA1U, 0xB2U, 0xC3U, 0xD4U};
+        std::array<std::uint8_t, 2> guarded_observed{};
+        check(physical.write(0xAFFEU, guarded_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds writable frame immediately before denied page");
+        check(!guarded_callbacks.write(guarded_callbacks.context,
+                  0xA0000FFEU, guarded_replacement),
+              "cross-page bus write rejects read-only second mapping");
+        check(physical.read(0xAFFEU, guarded_observed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              guarded_observed == guarded_seed,
+              "permission failure on second page leaves first frame unchanged");
+    }
+
     // Instruction fetch is separately permission-checked (execute bit = 4).
     check(address_space.map_page(0x80002000,0x4000,5U)==onix360::memory::MemoryResult::Ok,
           "maps readable executable code page");
