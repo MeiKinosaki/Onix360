@@ -3124,6 +3124,13 @@ int main() {
               XenosCommandProcessor::StreamResult::Pending &&
           stream_result_gpu.wait_pending(),
           "top-level WAIT_REG_MEM reports scheduler Pending");
+    const auto pending_stream_usage = stream_result_gpu.memory_usage();
+    check(pending_stream_usage.used_bytes >=
+              stream_result_wait.size() * sizeof(std::uint32_t) &&
+          pending_stream_usage.reserved_bytes >=
+              pending_stream_usage.used_bytes,
+          "GPU memory accounting includes retained suspended primary command words");
+
     stream_result_value = 0xAABBCCDDU;
     check(stream_result_gpu.execute_stream_result(
               stream_result_wait, read_stream_result) ==
