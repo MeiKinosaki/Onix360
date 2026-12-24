@@ -3,6 +3,14 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+static bool fail_second_fragment(void* context,
+ const std::array<float,4>& color,const std::array<float,4>&,
+ float,std::array<float,4>& output) noexcept {
+ auto* calls=static_cast<std::uint32_t*>(context);
+ ++*calls;
+ output=color;
+ return *calls<2U;
+}
 static bool test_fragment(void*,const std::array<float,4>& color,
  const std::array<float,4>& uv,float depth,
  std::array<float,4>& output) noexcept {
@@ -21,6 +29,28 @@ int main(){
  onix360::gpu::XenosFramebuffer fb;int failures=0;
  auto check=[&](bool ok,const char* s){if(!ok){std::cerr<<"FAIL: "<<s<<'\n';++failures;}};
  check(fb.resize(640,480),"allocates bounded software framebuffer");
+ // Simulate a fragment failure after an earlier fragment already modified
+ // the staging target. The live framebuffer must remain unchanged because
+ // the command processor will not publish the failed staging target.
+ onix360::gpu::XenosFramebuffer live_frame, failed_stage;
+ check(live_frame.resize(8,8)&&failed_stage.copy_state_from(live_frame),
+       "prepares live and isolated framebuffers for late fragment failure");
+ std::uint32_t fragment_calls=0U;
+ const std::array<float,3> fail_a{1.0F,1.0F,0.25F},
+                           fail_b{6.0F,1.0F,0.25F},
+                           fail_c{1.0F,6.0F,0.25F};
+ const std::array<float,4> fail_color{1.0F,0.0F,0.0F,1.0F};
+ check(!failed_stage.draw_triangle_interpolated(
+           fail_a,fail_b,fail_c,fail_color,fail_color,fail_color,
+           1.0F,1.0F,1.0F,nullptr,nullptr,nullptr,
+           &fail_second_fragment,&fragment_calls) &&
+       fragment_calls==2U,
+       "injects a fragment failure after one staged fragment has been written");
+ check(failed_stage.pixels()!=live_frame.pixels() &&
+       std::all_of(live_frame.pixels().begin(),live_frame.pixels().end(),
+                   [](std::uint32_t pixel){return pixel==0xFF000000U;}),
+       "late fragment failure changes staging only and preserves the live framebuffer");
+
  // Transactional rendering uses an isolated reusable target and publishes it
  // only by swapping after all primitives complete.
  onix360::gpu::XenosFramebuffer staged;
