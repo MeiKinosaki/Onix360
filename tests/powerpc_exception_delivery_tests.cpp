@@ -1304,6 +1304,68 @@ int main() {
           state.msr == 0x9030U && state.dar == 0xDEADBEEFU,
           "RFI resumes original guest context after software exception stacking");
 
+    // Repeat the save/restore using guest memory and real D-form stores/loads,
+    // rather than keeping the exception frame only in host-side GPR state.
+    std::array<std::uint8_t, 12> software_exception_stack{};
+    state.reset(0x700U);
+    state.msr = 0U;
+    state.srr0 = 0x81234560U;
+    state.srr1 = 0x00009030U;
+    state.dar = 0xDEADBEEFU;
+    state.exception_pending = true;
+    state.exception_vector = 0x400U;
+    check(execute_with_exception_delivery(state, spr_instruction(339U, 20U, 26U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, d_form(36U, 20U, 0U, 0U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(339U, 21U, 27U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, d_form(36U, 21U, 0U, 4U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(339U, 22U, 19U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, d_form(36U, 22U, 0U, 8U),
+              software_exception_stack) == StepResult::Executed,
+          "handler writes SRR0 SRR1 and DAR to guest exception-frame memory");
+    check(software_exception_stack[0] == 0x81U &&
+          software_exception_stack[1] == 0x23U &&
+          software_exception_stack[2] == 0x45U &&
+          software_exception_stack[3] == 0x60U &&
+          software_exception_stack[4] == 0x00U &&
+          software_exception_stack[5] == 0x00U &&
+          software_exception_stack[6] == 0x90U &&
+          software_exception_stack[7] == 0x30U &&
+          software_exception_stack[8] == 0xDEU &&
+          software_exception_stack[9] == 0xADU &&
+          software_exception_stack[10] == 0xBEU &&
+          software_exception_stack[11] == 0xEFU,
+          "guest exception frame stores all three saved SPR values in big-endian order");
+    check(execute_with_exception_delivery(state, 0x44000002U,
+              software_exception_stack) == StepResult::Executed &&
+          state.pc == 0xC00U && state.srr0 == 0x710U &&
+          state.srr1 == 0U && state.dar == 0U,
+          "nested SC replaces hardware save registers after memory frame is saved");
+    check(execute_with_exception_delivery(state, d_form(32U, 20U, 0U, 0U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(467U, 20U, 26U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, d_form(32U, 21U, 0U, 4U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(467U, 21U, 27U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, d_form(32U, 22U, 0U, 8U),
+              software_exception_stack) == StepResult::Executed &&
+          execute_with_exception_delivery(state, spr_instruction(467U, 22U, 19U),
+              software_exception_stack) == StepResult::Executed &&
+          state.srr0 == 0x81234560U && state.srr1 == 0x9030U &&
+          state.dar == 0xDEADBEEFU,
+          "handler reloads software exception frame and restores SRR0 SRR1 DAR");
+    check(execute_with_exception_delivery(state, 0x4C000064U,
+              software_exception_stack) == StepResult::Executed &&
+          !state.exception_pending && state.pc == 0x81234560U &&
+          state.msr == 0x9030U && state.dar == 0xDEADBEEFU,
+          "RFI resumes guest context restored from guest exception-frame memory");
+
     // Asynchronous external/DEC requests are sampled at the guest
     // instruction boundary before fetching the next instruction.
     onix360::memory::PhysicalMemory irq_physical(0x10000);
