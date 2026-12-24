@@ -1668,6 +1668,29 @@ int main() {
                   htab_second_page_observed == htab_second_page_seed,
               "cross-page STMW permission fault leaves both physical page ranges unchanged");
 
+        // LMW must validate the complete register window before publishing
+        // any loaded GPR when its second HTAB page denies problem-key reads.
+        check(htab.insert(htab_vsid, htab_second_page, 0x3000U, 0U,
+                          htab_physical) == onix360::memory::MemoryResult::Ok,
+              "changes second HTAB page to deny problem-key reads for LMW");
+        htab_state.reset(0xC1C0U);
+        htab_state.msr = (1ULL << 14U);
+        htab_state.segment_registers[12] =
+            htab_vsid | onix360::cpu::segment_key_problem_mask;
+        htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea + 0xFFCU);
+        htab_state.gpr[30] = 0xAABBCCDDU;
+        htab_state.gpr[31] = 0xEEFF0011U;
+        const auto cross_page_htab_load = execute_with_exception_delivery(
+            htab_state, d_form(46U, 30U, 6U, 0U), {}, nullptr,
+            &htab_only_callbacks);
+        check(cross_page_htab_load == StepResult::MemoryFault &&
+                  htab_state.exception_pending && htab_state.pc == 0x300U &&
+                  htab_state.srr0 == 0xC1C0U &&
+                  htab_state.dar == htab_ea + 0xFFCU &&
+                  htab_state.gpr[30] == 0xAABBCCDDU &&
+                  htab_state.gpr[31] == 0xEEFF0011U,
+              "cross-page HTAB LMW denial delivers data-storage exception and preserves destination GPRs");
+
         // Transactional publication keeps the PhysicalMemory object address
         // stable, but must invalidate translations cached against its old RAM.
         onix360::memory::PhysicalMemory staged_htab_ram(htab_physical.size());
