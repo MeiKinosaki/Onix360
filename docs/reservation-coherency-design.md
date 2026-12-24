@@ -79,3 +79,6 @@ The topology regression now covers both directions: a kernel-less checkpoint is 
 
 
 **GPU interrupt snapshot reconciliation:** machine restore installs the saved CPU context and GPU interrupt-latch state together. When the restored GPU source is enabled and pending, XenonCore reasserts the CPU external-interrupt latch; when the saved GPU line is quiet, a pending request from the discarded live timeline must not leak into the restored machine. Regression coverage now checks both asserted and quiet restore paths, including CP source-status clearing. These tests are authored but have not been compiled or executed.
+
+
+**GPU snapshot allocation atomicity:** `XenosCommandProcessor::restore_snapshot()` now stages the framebuffer, register bank, and retained draw submission before publishing any live state. The commit phase uses swaps and scalar assignments, then reconciles the interrupt callback after the saved GPU state is installed. This closes the prior partial-publication window where framebuffer restoration could succeed before a later register/draw vector copy failed. A malformed indexed-draw regression also verifies that rejected GPU snapshots leave live registers and draw state unchanged. The regression is authored but has not been compiled or executed.
