@@ -32,6 +32,8 @@ struct MemoryAccess {
     bool (*write)(void*, std::uint64_t, std::span<const std::uint8_t>) noexcept{};
     bool (*fetch)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
     bool (*reservation_generation)(void*, std::uint64_t, std::uint64_t&, std::uint64_t&, std::uint16_t&) noexcept{};
+    void (*invalidate_translation_page)(void*, std::uint64_t) noexcept{};
+    void (*flush_translation_cache)(void*) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -325,6 +327,15 @@ struct AddressSpaceMemoryBus {
                 page_epoch = token->page_epoch;
                 generation = token->granule_generation;
                 return true;
+            },
+            +[](void* c, std::uint64_t a) noexcept {
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                if (b.address_space)
+                    b.address_space->invalidate_translation_page(a);
+            },
+            +[](void* c) noexcept {
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                if (b.address_space) b.address_space->flush_translation_cache();
             }};
     }
 };
@@ -1702,6 +1713,26 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         break;
     }
     case 31:
+        if (d.xo == 306U || d.xo == 370U || d.xo == 566U) {
+            // TLB maintenance instructions are supervisor-only. The
+            // software MMU exposes cache invalidation through its memory bus;
+            // tlbsync is a host-side ordering barrier for this single-core model.
+            constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            if ((state.msr & msr_pr) != 0U)
+                return StepResult::ProgramException;
+            if (d.xo == 306U) { // tlbie RB
+                if (!bus || !bus->invalidate_translation_page)
+                    return StepResult::UnsupportedInstruction;
+                bus->invalidate_translation_page(bus->context, state.gpr[d.rb]);
+            } else if (d.xo == 370U) { // tlbia
+                if (!bus || !bus->flush_translation_cache)
+                    return StepResult::UnsupportedInstruction;
+                bus->flush_translation_cache(bus->context);
+            } else { // tlbsync
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+            }
+            break;
+        }
         if (d.xo == 512U) { // mcrxr: move XER[SO,OV,CA] to CR[BF], then clear them.
             const unsigned field = (instruction >> 23U) & 7U;
             const std::uint8_t xer_field = static_cast<std::uint8_t>(
