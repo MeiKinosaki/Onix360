@@ -26,6 +26,8 @@ enum class StepResult {
     InterruptDelivered,
 };
 
+struct GuestMemoryAccessResult;
+
 struct MemoryAccess {
     void* context{};
     bool (*read)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
@@ -530,7 +532,8 @@ struct AddressSpaceMemoryBus {
             +[](void* c) noexcept {
                 return static_cast<AddressSpaceMemoryBus*>(c)->last_access();
             }};
-    }};
+    }
+};
 
 struct DecodedInstruction {
     std::uint32_t raw{};
