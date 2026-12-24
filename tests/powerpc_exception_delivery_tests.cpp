@@ -1984,6 +1984,15 @@ int main() {
                   htab_state.gpr[30] == 0x11223344U &&
                   htab_state.gpr[31] == 0x55667788U,
               "cross-page HTAB store delivers data-storage exception and preserves source GPR");
+        const auto cross_page_store_diagnostic = htab_only_bus.last_access();
+        check(cross_page_store_diagnostic.effective_address == htab_second_page &&
+                  cross_page_store_diagnostic.length == 4U &&
+                  cross_page_store_diagnostic.access ==
+                      onix360::memory::Access::Write &&
+                  cross_page_store_diagnostic.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  cross_page_store_diagnostic.physical_address == 0x3000U,
+              "HTAB store preflight returns the exact second-page permission fault without retranslation");
         check(htab_physical.read(0x2FFCU, htab_boundary_observed) ==
                   onix360::memory::MemoryResult::Ok &&
                   htab_boundary_observed == htab_boundary_seed &&
@@ -2016,6 +2025,15 @@ int main() {
                   htab_state.gpr[30] == 0xAABBCCDDU &&
                   htab_state.gpr[31] == 0xEEFF0011U,
               "cross-page HTAB LMW denial delivers data-storage exception and preserves destination GPRs");
+        const auto cross_page_load_diagnostic = htab_only_bus.last_access();
+        check(cross_page_load_diagnostic.effective_address == htab_second_page &&
+                  cross_page_load_diagnostic.length == 4U &&
+                  cross_page_load_diagnostic.access ==
+                      onix360::memory::Access::Read &&
+                  cross_page_load_diagnostic.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  cross_page_load_diagnostic.physical_address == 0x3000U,
+              "HTAB load preflight returns the exact second-page permission fault without retranslation");
 
         // Transactional publication keeps the PhysicalMemory object address
         // stable, but must invalidate translations cached against its old RAM.
