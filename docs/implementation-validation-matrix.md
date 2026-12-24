@@ -405,3 +405,12 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - Cada entrada do TLB HTAB guarda a geração da página física que contém o PTE correspondente. O cache valida essa geração e a geração de configuração da HTAB antes de reutilizar a tradução.
 - Regressão-fonte adicionada: depois de aquecer uma tradução, uma escrita em uma página física sem relação com o PTE não deve provocar nova caminhada HTAB. Os testes existentes de remapeamento direto/por guest continuam cobrindo alterações na página que contém o PTE.
 - **Limites:** o contador por página é conservador dentro da própria página de 4 KiB; qualquer escrita normal nessa página invalida a entrada, mesmo se atingir bytes não relacionados ao PTE. As alterações ainda não foram compiladas nem executadas; nenhum resultado de CI ou execução de jogo é declarado.
+
+
+## Troca de VSID via MTSR/MTSRIN com cache HTAB aquecido (24/12/2026)
+
+- `tests/powerpc_interpreter_tests.cpp` cria duas PTEs para o mesmo endereço efetivo sob VSIDs distintos, apontando para frames físicos diferentes e com conteúdos-sentinela distintos.
+- Com a tradução do VSID original já aquecida, `MTSR` troca SR0 para o VSID alternativo; uma leitura pelo mesmo endereço efetivo deve retornar o conteúdo do segundo frame.
+- O teste verifica que as duas entradas coexistem no cache, restaura o VSID original e confirma que sua tradução remapeada continua correta.
+- O mesmo ciclo é repetido usando `MTSRIN`, com RB selecionando SR0.
+- **Limites:** regressão de integração adicionada ao código-fonte, ainda não compilada nem executada. Isso verifica a separação de cache por VSID e a seleção dos registradores de segmento no modelo atual; não valida todos os formatos de SR, os efeitos completos de proteção/chaves, ou coerência multicore.
