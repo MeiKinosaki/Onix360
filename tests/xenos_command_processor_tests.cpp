@@ -711,8 +711,8 @@ int main() {
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x4000U, 4U};
     check(nested_indirect_processor.execute_stream(nested_indirect_submission) &&
-          nested_indirect_memory.reads == 6U,
-          "reuses the staged parent during preflight and reads the child only for preflight and execution");
+          nested_indirect_memory.reads == 5U,
+          "reuses the staged parent and executes the cached child without a second guest read");
     const auto nested_indirect_usage =
         nested_indirect_processor.memory_usage();
     check(nested_indirect_usage.reserved_bytes >=
@@ -2335,8 +2335,8 @@ int main() {
     check(indirect_fanout_boundary_processor.execute_stream(
               indirect_fanout_boundary_submission) &&
           indirect_fanout_boundary_memory.child_reads ==
-              fanout_boundary_children * 2U,
-          "executes the maximum allowed 4096-node indirect tree");
+              fanout_boundary_children,
+          "executes the maximum allowed 4096-node indirect tree from cached child streams");
 
     // The node budget applies to the whole primary command stream, not
     // separately to each top-level indirect-buffer call.
