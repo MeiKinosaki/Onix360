@@ -3052,5 +3052,52 @@ int main() {
               XenosCommandProcessor::WaitResult::Error,
           "predicated WAIT_REG_MEM is rejected by the evaluator");
 
+
+    // A failed guest-memory poll inside an indirect tree is an error, not a
+    // pending scheduler condition. Whole-tree preflight must reject it before
+    // dispatching an earlier EVENT_WRITE_SHD from that same tree.
+    struct FailedIndirectWaitMemory {
+        std::array<std::uint32_t, 10> child{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x31000U, 0x12345678U,
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x32000U, 0xCAFEBABEU, 0xFFFFFFFFU, 0U};
+        std::size_t event_writes{0U};
+    } failed_indirect_wait_memory;
+    XenosCommandProcessor failed_indirect_wait_gpu;
+    constexpr std::uint32_t failed_indirect_wait_child_address = 0x33000U;
+    failed_indirect_wait_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory = static_cast<FailedIndirectWaitMemory*>(context);
+            if (address != 0x31000U) return false;
+            ++memory->event_writes;
+            return true;
+        }, &failed_indirect_wait_memory);
+    const auto read_failed_indirect_wait =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= failed_indirect_wait_child_address &&
+                address < failed_indirect_wait_child_address +
+                    failed_indirect_wait_memory.child.size() * 4U) {
+                value = failed_indirect_wait_memory.child[
+                    (address - failed_indirect_wait_child_address) / 4U];
+                return true;
+            }
+            if (address == 0x32000U) return false;
+            return false;
+        };
+    const std::array<std::uint32_t, 3> failed_indirect_wait_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        failed_indirect_wait_child_address,
+        static_cast<std::uint32_t>(
+            failed_indirect_wait_memory.child.size())};
+    check(!failed_indirect_wait_gpu.execute_stream_with_memory(
+              failed_indirect_wait_submission, read_failed_indirect_wait) &&
+          failed_indirect_wait_memory.event_writes == 0U,
+          "failed nested WAIT memory read rejects the indirect tree before event side effects");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
