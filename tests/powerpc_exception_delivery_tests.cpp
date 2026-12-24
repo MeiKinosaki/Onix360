@@ -1242,6 +1242,25 @@ int main() {
           state.exception_vector == 0x700U && state.exception_pending,
           "unprivileged RFI preserves old context and enters program vector");
 
+    // Synchronous exceptions can occur while an exception handler is active.
+    // SRR0/SRR1 are a single architectural save pair, not a nested stack.
+    state.reset(0x500U);
+    state.msr = 0U;
+    state.srr0 = 0x12345678U;
+    state.srr1 = 0x9030U;
+    state.exception_pending = true;
+    state.exception_vector = 0x400U;
+    check(execute_with_exception_delivery(state, 0x44000002U) ==
+              StepResult::Executed &&
+          state.exception_pending && state.pc == 0xC00U &&
+          state.exception_vector == 0xC00U && state.srr0 == 0x504U &&
+          state.srr1 == 0U,
+          "nested system call replaces shared SRR0/SRR1 with handler context");
+    check(execute_with_exception_delivery(state, 0x4C000064U) ==
+              StepResult::Executed &&
+          !state.exception_pending && state.pc == 0x504U && state.msr == 0U,
+          "RFI returns from nested synchronous exception to handler continuation");
+
     // Asynchronous external/DEC requests are sampled at the guest
     // instruction boundary before fetching the next instruction.
     onix360::memory::PhysicalMemory irq_physical(0x10000);
