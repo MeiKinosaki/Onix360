@@ -3067,6 +3067,47 @@ private:
             }
         }
 
+        // Evaluate every WAIT in the staged tree before dispatching any
+        // command with side effects. A blocked wait must not leave earlier
+        // parent/child commands committed and then replay them on retry.
+        if (!descendant_tree_preflighted) {
+            const auto preflight_waits =
+                [&](auto&& self, std::span<const std::uint32_t> words,
+                    std::size_t& child_index) noexcept -> bool {
+                    std::size_t wait_cursor = 0U;
+                    while (wait_cursor < words.size()) {
+                        Pm4PacketView candidate{};
+                        if (decode_one(words, wait_cursor, candidate) !=
+                            Pm4DecodeResult::Ok)
+                            return false;
+                        if (candidate.type != Pm4PacketType::Type3)
+                            continue;
+                        if (candidate.opcode == native_pm4_indirect_buffer_opcode ||
+                            candidate.opcode ==
+                                native_pm4_indirect_buffer_pfd_opcode) {
+                            if (child_index >= staged_descendants.size())
+                                return false;
+                            const auto child =
+                                std::span<const std::uint32_t>(
+                                    staged_descendants[child_index++]);
+                            if (!self(self, child, child_index)) return false;
+                        } else if (candidate.opcode ==
+                                   native_pm4_wait_reg_mem_opcode) {
+                            bool matched = false;
+                            const auto result = evaluate_wait_reg_mem(
+                                candidate, read_dword, matched);
+                            if (result != WaitResult::Satisfied || !matched)
+                                return false;
+                        }
+                    }
+                    return true;
+                };
+            std::size_t wait_child_index = 0U;
+            if (!preflight_waits(preflight_waits, stream, wait_child_index) ||
+                wait_child_index != staged_children_expected_end)
+                return fail_staging();
+        }
+
         std::size_t cursor = 0;
         while (cursor < stream.size()) {
             Pm4PacketView nested{};
@@ -3087,14 +3128,9 @@ private:
                     return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
                        nested.opcode == native_pm4_wait_reg_mem_opcode) {
-                bool matched = false;
-                const auto wait_result =
-                    evaluate_wait_reg_mem(nested, read_dword, matched);
-                // A WAIT inside an indirect buffer cannot be resumed safely
-                // without retaining the nested execution cursor. Fail closed
-                // rather than replaying already-executed commands next tick.
-                if (wait_result != WaitResult::Satisfied || !matched)
-                    return fail_staging();
+                // The complete staged tree's waits were satisfied in the
+                // side-effect-free preflight above. Do not read them twice.
+                continue;
             } else if (!execute_packet_with_memory(nested, read_dword)) {
                 return fail_staging();
             }
