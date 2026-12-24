@@ -2934,6 +2934,23 @@ private:
             if (decode_one(stream, validation_cursor, validated) !=
                 Pm4DecodeResult::Ok)
                 return fail_staging();
+            if (validated.type == Pm4PacketType::Type3 &&
+                (validated.opcode == native_pm4_indirect_buffer_opcode ||
+                 validated.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                if (validated.predicate || validated.payload.size() != 2U ||
+                    depth + 1U >= kMaximumIndirectDepth)
+                    return fail_staging();
+                const std::uint32_t child_address = validated.payload[0];
+                const std::uint32_t child_count = validated.payload[1];
+                if ((child_address & 3U) != 0U || child_count == 0U ||
+                    (child_count & ~0x000FFFFFU) != 0U ||
+                    child_count > kMaximumIndirectDwords - total_dwords ||
+                    static_cast<std::uint64_t>(child_address) +
+                            static_cast<std::uint64_t>(child_count) *
+                                sizeof(std::uint32_t) >
+                        (std::uint64_t{1} << 32U))
+                    return fail_staging();
+            }
         }
 
         std::size_t cursor = 0;
