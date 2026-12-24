@@ -321,3 +321,12 @@ Indexed update-form operand validation: `powerpc_interpreter_tests` now checks t
 Hashed-page-table permission integration: added source-level coverage in `powerpc_exception_delivery_tests` for the Xenon memory bus using a guest HTAB mapping. The regression checks supervisor-key and problem-key reads under PP=3, rejects stores for both keys without changing the mapped physical bytes, verifies a successful read sets PTE1.R without setting PTE1.C, and confirms the segment no-execute bit blocks instruction fetch. This exercises the HTAB walker together with segment-register key selection and PP access checks; it does not yet establish full TLB behavior, concurrent page-table mutation safety, or hardware-reference equivalence. The test has been committed but has not been compiled or executed.
 
 Targeted software-TLB maintenance: `AddressSpace` now exposes per-effective-page translation-cache invalidation and cache-only full invalidation, separate from guest mapping removal (`flush()`). The address-space regression warms a translation, invalidates only its page, checks a fresh lookup and repopulation, then flushes only the cache and verifies the guest mapping remains available. This is a host software-cache primitive; it is not yet execution of Xenon `tlbie`, `tlbia`, or `tlbsync`, nor a model of hardware TLB broadcast/coherency. Source and tests are committed but have not been compiled or executed.
+
+
+## Regressões adicionais — LMW/STMW (24/12/2026)
+
+- `tests/powerpc_interpreter_tests.cpp` cobre os casos de janela GPR 28–31 em ordem big-endian e o limite `RT/RS=31`, que transfere somente GPR31.
+- `tests/powerpc_exception_delivery_tests.cpp` verifica falha de LMW com memória insuficiente: vetor de data-storage (`0x300`), `SRR0` e `DAR` preservados, sem publicar parcialmente os registradores de destino.
+- O mesmo teste verifica STMW fora dos limites: exceção de data-storage e nenhuma alteração no prefixo acessível da RAM.
+- A implementação existente de LMW já lê a janela completa para um buffer temporário antes de atualizar GPRs; STMW monta o bloco completo e delega uma escrita de intervalo único. Esta rodada adiciona regressões de falha para essas garantias, sem alegar mudança na semântica do interpretador.
+- **Evidência:** testes-fonte adicionados; ainda não compilados nem executados nesta branch. Nenhum resultado de CI foi inferido.
