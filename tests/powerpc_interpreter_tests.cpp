@@ -2896,6 +2896,38 @@ int main() {
         check(callbacks.read(callbacks.context, effective, readback) &&
               readback == replacement,
               "data read resolves the same translated physical page");
+
+        // Hardware R/C metadata updates must not invalidate a translation
+        // cache entry, while a guest-visible PTE1 remap must invalidate it.
+        const auto lookups_before_repeat = htab.lookup_counters().lookups;
+        check(callbacks.read(callbacks.context, effective, readback) &&
+              readback == replacement &&
+              htab.lookup_counters().lookups == lookups_before_repeat,
+              "cached HTAB translation survives an R/C-only metadata update");
+        const auto cached_pte = htab.lookup(vsid, effective, ram);
+        const auto lookups_before_remap = htab.lookup_counters().lookups;
+        const std::array<std::uint8_t, 4> remapped_data{
+            0x91U, 0x82U, 0x73U, 0x64U};
+        check(ram.write_backing(0x9234U, remapped_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds replacement physical frame for guest PTE remap");
+        const std::uint32_t remapped_pte1 = 0x9000U;
+        const std::array<std::uint8_t, 4> remapped_pte1_bytes{
+            static_cast<std::uint8_t>(remapped_pte1 >> 24U),
+            static_cast<std::uint8_t>(remapped_pte1 >> 16U),
+            static_cast<std::uint8_t>(remapped_pte1 >> 8U),
+            static_cast<std::uint8_t>(remapped_pte1)};
+        check(cached_pte.result == onix360::memory::MemoryResult::Ok &&
+              ram.write_backing(cached_pte.pte_address + 4U,
+                                remapped_pte1_bytes) ==
+                  onix360::memory::MemoryResult::Ok,
+              "rewrites guest PTE1 to point at a different physical frame");
+        readback.fill(0U);
+        check(callbacks.read(callbacks.context, effective, readback) &&
+              readback == remapped_data &&
+              htab.lookup_counters().lookups > lookups_before_remap,
+              "HTAB cache refills after guest PTE remapping");
+
         constexpr std::uint64_t crossing_ea = 0x2FFCU;
         check(htab.insert(vsid, 0x2000U, 0xA000U, 0, ram) ==
                   onix360::memory::MemoryResult::Ok &&
