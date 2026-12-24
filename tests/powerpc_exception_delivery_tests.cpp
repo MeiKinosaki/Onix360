@@ -1764,6 +1764,16 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_permission_switch,
               "cached HTAB translation rechecks problem-key permissions after MSR and segment changes");
+        const auto detailed_problem_write = htab_only_bus.translate_detailed(
+            htab_ea, 4U, onix360::memory::Access::Write);
+        check(detailed_problem_write.effective_address == htab_ea &&
+                  detailed_problem_write.length == 4U &&
+                  detailed_problem_write.access ==
+                      onix360::memory::Access::Write &&
+                  detailed_problem_write.result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  !detailed_problem_write.succeeded(),
+              "structured guest access result preserves address, size, access type, and HTAB protection cause");
         htab_state.segment_registers[12] =
             htab_vsid | (std::uint32_t{1} << 28U);
         const auto no_execute_cached = htab_only_bus.translate(
@@ -1778,6 +1788,16 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_permission_switch,
               "cached HTAB translation rechecks segment no-execute on every fetch");
+        htab_state.segment_registers[12] =
+            htab_vsid | (std::uint32_t{1} << 28U);
+        const auto detailed_fetch = htab_only_bus.translate_detailed(
+            htab_ea, 4U, onix360::memory::Access::Execute);
+        check(detailed_fetch.effective_address == htab_ea &&
+                  detailed_fetch.access == onix360::memory::Access::Execute &&
+                  detailed_fetch.result ==
+                      onix360::memory::MemoryResult::PermissionDenied,
+              "structured guest access result distinguishes execute-inhibit faults");
+        htab_state.segment_registers[12] = htab_vsid;
         htab_state.msr = 0U;
 
         const auto read_metadata_pte =
