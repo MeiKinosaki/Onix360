@@ -65,7 +65,7 @@ static_assert(onix360::gpu::XenosCommandProcessor::cp_int_defined_bits == 0xEAC0
 int main() {
     using namespace onix360::gpu;
     int failures = 0;
-    const auto check = [&](bool ok, const char* label) {
+    const auto check = [&](bool ok, const auto& label) {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
