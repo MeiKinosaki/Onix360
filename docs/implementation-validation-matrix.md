@@ -515,3 +515,11 @@ HTAB-backed exception-frame preflight: `powerpc_exception_delivery_tests` now re
 - HTAB cross-page `STMW`/`LMW` exception regressions also seed DSISR with stale all-ones state before fault delivery: the store case must publish the store-operation syndrome (`0x02000000`), while the load case must clear it to zero. These assertions verify syndrome replacement on both paths; source-only until the test target is built and run.
 
 HTAB exception-frame preflight permission negatives: the guest exception-frame preflight regression now covers two later-page denials while keeping the first page writable under the selected key. With problem state and Kp set, the second page's PP=00 mapping rejects the frame. With supervisor state and Ks set, the second page's PP=01 mapping rejects the store while the first page remains writable (PP=10). Both cases assert the first PTE's R/C metadata remains unchanged because preflight calls translation with reference-bit updates disabled. The positive path restores an allowed PP=10 mapping and verifies the subsequent guest stores set R/C on both PTEs. Source-only; not compiled or executed.
+
+
+## Resultado estruturado de tradução guest — 24/12/2026
+
+- AddressSpaceMemoryBus::translate_detailed() acrescenta um resultado estruturado com endereço efetivo, comprimento, tipo de acesso (leitura/escrita/execução), MemoryResult e endereço físico quando disponível.
+- Regressões de fonte cobrem a preservação de PermissionDenied para escrita negada pela chave de problema/PP e para fetch bloqueado por execute-inhibit no caminho HTAB.
+- Esta é uma primeira camada de diagnóstico; os callbacks legados ainda retornam bool, e a entrega de exceção ainda não consome esse registro. Não declarar DSISR detalhado concluído.
+- Validação: testes adicionados ao código-fonte, ainda sem build/execução confirmados nesta branch. Nenhum critério formal é aceito por esta alteração.
