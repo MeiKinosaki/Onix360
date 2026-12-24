@@ -2369,6 +2369,78 @@ int main() {
               "post-revocation translation reports PermissionDenied, not stale write access");
     }
 
+    // A multi-page guest string store must re-preflight current permissions
+    // and reject the whole bus transfer before writing its first page.
+    {
+        onix360::memory::PhysicalMemory multi_revoke_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable multi_revoke_htab;
+        onix360::cpu::XenonThreadState multi_revoke_state;
+        constexpr std::uint32_t vsid = 0x6789AU;
+        constexpr std::uint64_t first_ea = 0xE0000000ULL;
+        constexpr std::uint64_t second_ea = 0xE0001000ULL;
+        constexpr std::uint64_t transfer_ea = first_ea + 0xFFCU;
+        check(multi_revoke_htab.configure(0x10000U, 1024U,
+                                          multi_revoke_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  multi_revoke_htab.insert(vsid, first_ea, 0x30000U, 2U,
+                                           multi_revoke_ram) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  multi_revoke_htab.insert(vsid, second_ea, 0x50000U, 2U,
+                                           multi_revoke_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures adjacent writable HTAB pages for multi-page store revocation");
+        multi_revoke_state.reset(0x3600U);
+        multi_revoke_state.segment_registers[14] = vsid;
+        onix360::cpu::AddressSpaceMemoryBus multi_revoke_bus{
+            nullptr, &multi_revoke_ram, &multi_revoke_state, &multi_revoke_htab};
+        const auto callbacks = multi_revoke_bus.callbacks();
+        const auto first_check = multi_revoke_bus.translate(
+            transfer_ea, 4U, onix360::memory::Access::Write, false);
+        const auto second_check = multi_revoke_bus.translate(
+            second_ea, 4U, onix360::memory::Access::Write, false);
+        check(first_check.result == onix360::memory::MemoryResult::Ok &&
+                  second_check.result == onix360::memory::MemoryResult::Ok,
+              "software preflight initially accepts both pages of the string store");
+        const auto second_pte = multi_revoke_htab.lookup(
+            vsid, second_ea, multi_revoke_ram);
+        check(second_pte.result == onix360::memory::MemoryResult::Ok &&
+                  multi_revoke_ram.write_u32_be(second_pte.pte_address + 4U,
+                                                0x00050001U) ==
+                      onix360::memory::MemoryResult::Ok,
+              "revokes second-page write permission after software preflight");
+        multi_revoke_state.segment_registers[14] =
+            vsid | (std::uint32_t{1} << 30U);
+        multi_revoke_state.gpr[4] = 0xA1B2C3D4U;
+        multi_revoke_state.gpr[5] = 0x55667788U;
+        multi_revoke_state.gpr[6] = static_cast<std::uint32_t>(transfer_ea);
+        std::array<std::uint8_t, 4> first_page_before{};
+        check(multi_revoke_ram.read(0x30FFCU, first_page_before) ==
+                  onix360::memory::MemoryResult::Ok,
+              "captures first-page bytes before revoked multi-page store");
+        constexpr std::uint32_t stswi =
+            (31U << 26U) | (4U << 21U) | (6U << 16U) |
+            (8U << 11U) | (725U << 1U);
+        const auto result = execute_with_exception_delivery(
+            multi_revoke_state, stswi, {}, nullptr, &callbacks);
+        std::array<std::uint8_t, 4> first_page_after{};
+        std::array<std::uint8_t, 4> second_page_after{};
+        check(result == StepResult::MemoryFault &&
+                  multi_revoke_state.exception_pending &&
+                  multi_revoke_state.pc == 0x300U &&
+                  multi_revoke_state.srr0 == 0x3600U &&
+                  multi_revoke_state.dar == transfer_ea &&
+                  multi_revoke_state.gpr[4] == 0xA1B2C3D4U &&
+                  multi_revoke_state.gpr[5] == 0x55667788U &&
+                  multi_revoke_ram.read(0x30FFCU, first_page_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  multi_revoke_ram.read(0x50000U, second_page_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  first_page_after == first_page_before &&
+                  second_page_after ==
+                      std::array<std::uint8_t, 4>{0U, 0U, 0U, 0U},
+              "revoked second-page permission rejects STSWI before any physical prefix is written");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
