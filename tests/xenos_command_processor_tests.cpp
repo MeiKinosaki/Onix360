@@ -2310,6 +2310,32 @@ int main() {
           ring_wait_poll_reads == 2U,
           "satisfied ring WAIT_REG_MEM resumes and consumes the packet once");
 
+    // A failed guest RPTR publication must not commit the scheduler's
+    // WAIT-pending latch. The read cursor remains on the packet for retry.
+    XenosCommandProcessor failed_wait_writeback_gpu;
+    constexpr std::uint32_t failed_wait_rptr_address = 0x7100U;
+    check(failed_wait_writeback_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, ring_wait_base) &&
+          failed_wait_writeback_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 2U) &&
+          failed_wait_writeback_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          failed_wait_writeback_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 6U) &&
+          failed_wait_writeback_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_addr_index,
+              failed_wait_rptr_address),
+          "configures ring WAIT_REG_MEM with RPTR writeback");
+    const auto reject_wait_rptr_writeback = [&](std::uint64_t address,
+                                                 std::uint32_t) {
+        return address != failed_wait_rptr_address;
+    };
+    check(!failed_wait_writeback_gpu.process_ring_buffer(
+              ring_wait_reader, reject_wait_rptr_writeback) &&
+          !failed_wait_writeback_gpu.wait_pending() &&
+          failed_wait_writeback_gpu.ring_buffer_read_pointer() == 0U,
+          "failed WAIT_REG_MEM RPTR writeback does not commit pending state");
+
     // The aggregate DWORD limit also needs a node-count limit: a stream
     // containing thousands of one-DWORD children must not create unbounded
     // recursive preflight bookkeeping.
