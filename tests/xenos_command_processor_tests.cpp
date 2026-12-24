@@ -555,6 +555,42 @@ int main() {
     check(indirect_after_second.reserved_bytes ==
               indirect_after_first.reserved_bytes,
           "reuses indirect-buffer staging capacity on subsequent submissions");
+    // A malformed trailing packet must be rejected before an earlier
+    // EVENT_WRITE_SHD can commit, so retrying the parent cannot duplicate it.
+    struct IndirectPreflightState {
+        std::array<std::uint32_t, 5> words{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x7100U, 0xC0DEC0DEU, 0xFFFFFFFFU};
+        std::size_t event_writes{0U};
+    } indirect_preflight_state{};
+    XenosCommandProcessor indirect_preflight_processor;
+    indirect_preflight_processor.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* state = static_cast<IndirectPreflightState*>(context);
+            if (address < 0x7000U || address >= 0x7014U ||
+                (address & 3U) != 0U) return false;
+            value = state->words[(address - 0x7000U) / 4U];
+            return true;
+        }, &indirect_preflight_state);
+    indirect_preflight_processor.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* state = static_cast<IndirectPreflightState*>(context);
+            if (address != 0x7100U) return false;
+            ++state->event_writes;
+            return true;
+        }, &indirect_preflight_state);
+    const std::array<std::uint32_t, 3> indirect_preflight_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x7000U, 5U};
+    check(!indirect_preflight_processor.execute_stream(
+              indirect_preflight_submission) &&
+          indirect_preflight_state.event_writes == 0U,
+          "indirect preflight rejects malformed tail before committing event side effects");
+
     // A parent indirect stream contains a child indirect call followed
     // by another packet. The child uses a separate recursion-level buffer;
     // the trailing parent packet proves the parent cursor/data survived it.
