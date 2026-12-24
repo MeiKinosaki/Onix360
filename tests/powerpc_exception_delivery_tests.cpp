@@ -2308,6 +2308,67 @@ int main() {
               "subsequent translation reports the new physical frame");
     }
 
+    // Revoking write permission after a successful software preflight must
+    // invalidate the warmed translation and deliver a data-storage fault.
+    {
+        onix360::memory::PhysicalMemory revoke_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable revoke_htab;
+        onix360::cpu::XenonThreadState revoke_state;
+        constexpr std::uint32_t revoke_vsid = 0x56789U;
+        constexpr std::uint64_t revoke_ea = 0xD0001000ULL;
+        check(revoke_htab.configure(0x10000U, 1024U, revoke_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  revoke_htab.insert(revoke_vsid, revoke_ea, 0x70000U, 2U,
+                                     revoke_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures writable HTAB mapping for post-preflight permission revocation");
+        revoke_state.reset(0x3500U);
+        revoke_state.segment_registers[13] = revoke_vsid;
+        onix360::cpu::AddressSpaceMemoryBus revoke_bus{
+            nullptr, &revoke_ram, &revoke_state, &revoke_htab};
+        const auto revoke_callbacks = revoke_bus.callbacks();
+        const auto accepted_preflight = revoke_bus.translate(
+            revoke_ea, 4U, onix360::memory::Access::Write, false);
+        const auto warmed_write = revoke_bus.translate(
+            revoke_ea, 4U, onix360::memory::Access::Write);
+        check(accepted_preflight.result == onix360::memory::MemoryResult::Ok &&
+                  warmed_write.result == onix360::memory::MemoryResult::Ok &&
+                  warmed_write.physical_address == 0x70000U,
+              "preflight and warm the writable translation before permission revocation");
+        check(revoke_ram.write_u32_be(0x70000U, 0xAABBCCDDU) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds physical memory before permission revocation");
+        const auto revoke_mapping = revoke_htab.lookup(
+            revoke_vsid, revoke_ea, revoke_ram);
+        check(revoke_mapping.result == onix360::memory::MemoryResult::Ok &&
+                  revoke_ram.write_u32_be(revoke_mapping.pte_address + 4U,
+                                          0x00070001U) ==
+                      onix360::memory::MemoryResult::Ok,
+              "changes PTE1 from writable PP=10 to PP=01 after preflight");
+        revoke_state.segment_registers[13] =
+            revoke_vsid | (std::uint32_t{1} << 30U);
+        revoke_state.gpr[6] = static_cast<std::uint32_t>(revoke_ea);
+        revoke_state.gpr[3] = 0x11223344U;
+        const auto revoked_store = execute_with_exception_delivery(
+            revoke_state, d_form(36U, 3U, 6U, 0U), {}, nullptr,
+            &revoke_callbacks);
+        std::array<std::uint8_t, 4> revoke_observed{};
+        check(revoked_store == StepResult::MemoryFault &&
+                  revoke_state.exception_pending && revoke_state.pc == 0x300U &&
+                  revoke_state.srr0 == 0x3500U && revoke_state.dar == revoke_ea &&
+                  revoke_state.gpr[3] == 0x11223344U &&
+                  revoke_ram.read(0x70000U, revoke_observed) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  revoke_observed ==
+                      std::array<std::uint8_t, 4>{0xAAU, 0xBBU, 0xCCU, 0xDDU},
+              "revoked cached write permission delivers data-storage fault without modifying memory or source GPR");
+        const auto denied_after_revoke = revoke_bus.translate(
+            revoke_ea, 4U, onix360::memory::Access::Write);
+        check(denied_after_revoke.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "post-revocation translation reports PermissionDenied, not stale write access");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
