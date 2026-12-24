@@ -508,6 +508,89 @@ int main() {
                   onix360::memory::MemoryResult::Ok &&
               indexed_byte[0] == 0x78U,
               "STBUX writes least-significant source byte");
+
+        const std::array<std::uint8_t, 4> update_word_seed{
+            0xCAU, 0xFEU, 0xBAU, 0xBEU};
+        const std::array<std::uint8_t, 2> update_half_seed{
+            0xBEU, 0xEFU};
+        const std::array<std::uint8_t, 1> update_byte_seed{0xD3U};
+        check(physical.write(0x6140U, update_word_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0x6144U, update_byte_seed) ==
+                  onix360::memory::MemoryResult::Ok &&
+              physical.write(0x6146U, update_half_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds indexed update-form load operands");
+
+        state.reset(0x33A0U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x40U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 55U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0xCAFEBABEU &&
+              state.gpr[4] == 0xF0000140U && state.pc == 0x33A4U,
+              "LWZUX loads word and updates RA to indexed effective address");
+
+        state.reset(0x33B0U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x44U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 119U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0xD3U &&
+              state.gpr[4] == 0xF0000144U && state.pc == 0x33B4U,
+              "LBZUX zero-extends byte and updates RA");
+
+        state.reset(0x33C0U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x46U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 311U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[6] == 0xBEEFU &&
+              state.gpr[4] == 0xF0000146U && state.pc == 0x33C4U,
+              "LHZUX loads halfword and updates RA");
+
+        state.reset(0x33D0U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x4CU;
+        state.gpr[6] = 0x76543210U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 183U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[4] == 0xF000014CU && state.pc == 0x33D4U,
+              "STWUX stores word and updates RA");
+        std::array<std::uint8_t, 4> update_word{};
+        check(physical.read(0x614CU, update_word) ==
+                  onix360::memory::MemoryResult::Ok &&
+              update_word == std::array<std::uint8_t, 4>{
+                  0x76U, 0x54U, 0x32U, 0x10U},
+              "STWUX writes big-endian word at indexed address");
+
+        state.reset(0x33E0U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x52U;
+        state.gpr[6] = 0xBEEFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 439U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::Executed &&
+              state.gpr[4] == 0xF0000152U && state.pc == 0x33E4U,
+              "STHUX stores halfword and updates RA");
+        std::array<std::uint8_t, 2> update_half{};
+        check(physical.read(0x6152U, update_half) ==
+                  onix360::memory::MemoryResult::Ok &&
+              update_half == std::array<std::uint8_t, 2>{0xBEU, 0xEFU},
+              "STHUX writes big-endian halfword at indexed address");
+
+        state.reset(0x33F0U);
+        state.gpr[4] = 0xF1000000U;
+        state.gpr[5] = 0x40U;
+        state.gpr[6] = 0xA5A5A5A5U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 183U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.srr0 == 0x33F0U &&
+              state.dar == 0xF1000040U && state.gpr[4] == 0xF1000000U &&
+              state.gpr[6] == 0xA5A5A5A5U,
+              "faulting STWUX preserves RA and source register");
     }
 
     // Instruction fetch is separately permission-checked (execute bit = 4).
