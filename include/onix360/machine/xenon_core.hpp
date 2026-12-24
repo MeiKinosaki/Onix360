@@ -409,15 +409,33 @@ struct XenonCore {
         } catch (...) {
             return false;
         }
-        std::array<std::uint8_t, 4> bytes{};
-        for (std::size_t i = 0; i < dword_count; ++i) {
-            if (read_guest(ram, guest_address + i * 4U, bytes) != memory::MemoryResult::Ok)
+        if (!mmu_enabled && !hashed_mmu_enabled) {
+            // The untranslated physical path can validate and decode the
+            // complete command image in one range read. Besides avoiding one
+            // bus validation per DWORD, this ensures a protected later page
+            // rejects the submission before any staging element is published.
+            const auto physical_address =
+                resolve_untranslated_guest_address(guest_address);
+            if (ram.read_u32_be(
+                    physical_address,
+                    std::span<std::uint32_t>(gpu_command_scratch),
+                    memory::Access::Read) != memory::MemoryResult::Ok)
                 return false;
-            gpu_command_scratch[i] =
-                (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                static_cast<std::uint32_t>(bytes[3]);
+        } else {
+            // Translated guest addresses still use the virtual bus one DWORD
+            // at a time; the current bus interface does not expose a bulk
+            // translation contract for a whole command-buffer range.
+            std::array<std::uint8_t, 4> bytes{};
+            for (std::size_t i = 0; i < dword_count; ++i) {
+                if (read_guest(ram, guest_address + i * 4U, bytes) !=
+                    memory::MemoryResult::Ok)
+                    return false;
+                gpu_command_scratch[i] =
+                    (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[3]);
+            }
         }
         const auto read_dword = [this, &ram](std::uint64_t address,
                                              std::uint32_t& value) noexcept {
