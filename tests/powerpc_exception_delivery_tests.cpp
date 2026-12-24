@@ -888,6 +888,20 @@ int main() {
               hashed_state.gpr[31] == 0x55667788U &&
               hashed_state.pc == 0x3304U,
               "LMW reads GPR30-GPR31 across noncontiguous HTAB mappings");
+        const auto lmw_first_pte = hashed_table.lookup(
+            hashed_vsid, hashed_ea, hashed_ram);
+        const auto lmw_second_pte = hashed_table.lookup(
+            hashed_vsid, hashed_ea + 0x1000U, hashed_ram);
+        std::array<std::uint8_t, 4> lmw_first_pte1{}, lmw_second_pte1{};
+        check(lmw_first_pte.result == onix360::memory::MemoryResult::Ok &&
+              lmw_second_pte.result == onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(lmw_first_pte.pte_address + 4U, lmw_first_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(lmw_second_pte.pte_address + 4U, lmw_second_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (lmw_first_pte1[2] & 0x0CU) == 0x08U &&
+              (lmw_second_pte1[2] & 0x0CU) == 0x08U,
+              "successful cross-page LMW sets referenced but not changed bits on both PTEs");
 
         hashed_state.gpr[30] = 0xA1B2C3D4U;
         hashed_state.gpr[31] = 0xE5F60718U;
@@ -905,6 +919,20 @@ int main() {
               hashed_second == std::array<std::uint8_t, 4>{
                   0xE5U, 0xF6U, 0x07U, 0x18U},
               "STMW scatters big-endian words through HTAB page translations");
+        const auto stmw_first_pte = hashed_table.lookup(
+            hashed_vsid, hashed_ea, hashed_ram);
+        const auto stmw_second_pte = hashed_table.lookup(
+            hashed_vsid, hashed_ea + 0x1000U, hashed_ram);
+        std::array<std::uint8_t, 4> stmw_first_pte1{}, stmw_second_pte1{};
+        check(stmw_first_pte.result == onix360::memory::MemoryResult::Ok &&
+              stmw_second_pte.result == onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(stmw_first_pte.pte_address + 4U, stmw_first_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              hashed_ram.read(stmw_second_pte.pte_address + 4U, stmw_second_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (stmw_first_pte1[2] & 0x0CU) == 0x0CU &&
+              (stmw_second_pte1[2] & 0x0CU) == 0x0CU,
+              "successful cross-page STMW sets referenced and changed bits on both PTEs");
 
         // A missing second PTE must fault before LMW publishes even the
         // first word already readable from the first physical frame.
