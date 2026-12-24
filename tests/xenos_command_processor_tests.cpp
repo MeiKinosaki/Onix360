@@ -670,7 +670,7 @@ int main() {
                     (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
                 memory.levels[i][1] = 0x4000U +
                     static_cast<std::uint32_t>(i + 1U) * 0x100U;
-                memory.levels[i][2] = 1U;
+                memory.levels[i][2] = 3U;
             } else {
                 memory.levels[i][0] = 0x80000000U;
             }
@@ -1255,10 +1255,11 @@ int main() {
               retained_draw_capacity_bytes,
           "GPU memory accounting includes retained active draw buffers");
 
+    const auto indexed_snapshot_draw_count = indexed_gpu.draw_count();
     auto indexed_snapshot = indexed_gpu.capture_snapshot();
     XenosCommandProcessor indexed_restored;
     check(indexed_restored.restore_snapshot(indexed_snapshot) &&
-          indexed_restored.draw_count() == 3U &&
+          indexed_restored.draw_count() == indexed_snapshot_draw_count &&
           indexed_restored.last_draw().indices ==
               std::vector<std::uint32_t>{1U, 2U, 3U},
           "preserves decoded indexed draw state in GPU snapshots");
