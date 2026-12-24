@@ -769,6 +769,38 @@ int main() {
           integrated_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
           "GPU command buffer clears and presents framebuffer");
 
+    // The untranslated physical command-buffer path uses one complete range
+    // read. A permission fault on the later page must reject the submission
+    // before the first staged DWORD can execute or alter framebuffer state.
+    {
+        memory::PhysicalMemory range_command_ram(
+            memory::PhysicalMemory::page_size * 2U);
+        machine::XenonCore range_command_core;
+        check(range_command_core.gpu.configure_framebuffer(4U, 4U),
+              "configure framebuffer for cross-page command read rejection");
+        const auto initial_front_buffer =
+            range_command_core.gpu.framebuffer().front_buffer();
+        constexpr std::uint64_t cross_page_command_address =
+            memory::PhysicalMemory::page_size - 8U;
+        check(range_command_ram.write(
+                  cross_page_command_address, gpu_bytes) ==
+                  memory::MemoryResult::Ok,
+              "stage command image across two physical pages");
+        check(range_command_ram.set_page_permissions(
+                  memory::PhysicalMemory::page_size,
+                  memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(memory::Access::Execute)) ==
+                  memory::MemoryResult::Ok,
+              "remove read permission from the command image's second page");
+        check(!range_command_core.execute_gpu_command_buffer(
+                  range_command_ram, cross_page_command_address,
+                  gpu_words.size()),
+              "reject untranslated command buffer when a later page denies reads");
+        check(range_command_core.gpu.framebuffer().front_buffer() ==
+                  initial_front_buffer,
+              "cross-page command read failure executes no partial PM4 commands");
+    }
+
     // A CPU store to CP_RB_WPTR dispatches the Xenos ring synchronously
     // from the interpreter's MMIO write callback. This checks observable
     // instruction -> device command ordering on the serialized machine path.
