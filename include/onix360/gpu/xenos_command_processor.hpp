@@ -2908,10 +2908,15 @@ private:
         // (depths 0 through 7); reject the ninth before fetching it.
         constexpr unsigned kMaximumIndirectDepth = 8U;
         constexpr std::size_t kMaximumIndirectDwords = 1U << 20U;
+        constexpr std::size_t kMaximumIndirectNodes = 4096U;
+        // Reject an exhausted stream-wide node budget before allocating or
+        // reading another root buffer. The recursive preflight accounts for
+        // the accepted node after its contents have been staged.
         if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
             (packet.opcode != native_pm4_indirect_buffer_opcode &&
              packet.opcode != native_pm4_indirect_buffer_pfd_opcode) ||
-            packet.payload.size() != 2U || depth >= kMaximumIndirectDepth)
+            packet.payload.size() != 2U || depth >= kMaximumIndirectDepth ||
+            total_nodes >= kMaximumIndirectNodes)
             return false;
 
         const std::uint32_t address = packet.payload[0];
