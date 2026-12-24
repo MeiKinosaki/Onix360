@@ -2164,6 +2164,30 @@ int main() {
           event_ring_gpu.event_write_completion_count() == 1U,
           "RPTR retry publishes the completed event without replaying its DMA write");
 
+    // The diagnostic completion sequence must saturate rather than wrap
+    // when a valid EVENT_WRITE_SHD arrives at the uint64_t limit.
+    XenosCommandProcessor saturated_event_gpu;
+    std::size_t saturated_event_writes = 0U;
+    saturated_event_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t, std::uint32_t) noexcept {
+            ++*static_cast<std::size_t*>(context);
+            return true;
+        }, &saturated_event_writes);
+    auto saturated_event_snapshot = saturated_event_gpu.capture_snapshot();
+    saturated_event_snapshot.event_write_completion_count =
+        (std::numeric_limits<std::uint64_t>::max)();
+    check(saturated_event_gpu.restore_snapshot(saturated_event_snapshot),
+          "restores saturated EVENT_WRITE_SHD diagnostic sequence");
+    const std::array<std::uint32_t, 4> saturated_event_packet{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x6B00U, 0x12345678U};
+    check(saturated_event_gpu.execute_stream(saturated_event_packet) &&
+          saturated_event_writes == 1U &&
+          saturated_event_gpu.event_write_completion_count() ==
+              (std::numeric_limits<std::uint64_t>::max)(),
+          "EVENT_WRITE_SHD completion diagnostic saturates without wrapping");
+
     // If a later packet in the same ring pass is malformed, earlier
     // committed packets must not be replayed when the guest repairs the tail.
     struct PartialRingState {
