@@ -395,3 +395,13 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - `tlbia` é testada contra o mesmo cache real e deve invalidar todas as entradas válidas; uma tradução pode ser preenchida novamente depois do flush.
 - `tlbsync` executa a barreira de ordenação e não deve descartar uma tradução válida.
 - **Limites:** testes adicionados ao código-fonte, ainda não compilados nem executados. A cobertura valida o modelo de cache software e o despacho das instruções; não prova temporização, broadcast entre núcleos, nem todas as variantes arquiteturais de TLB do Xenon.
+
+
+## HTAB — invalidação seletiva por página física (24/12/2026)
+
+- `PhysicalMemory` mantém agora uma geração de mapeamento para cada página física de 4 KiB, além do contador global de diagnóstico.
+- Escritas normais, escritas privilegiadas rastreadas e publicação/restauração de snapshots avançam as gerações das páginas físicas afetadas; operações que atravessam uma fronteira avançam todas as páginas tocadas.
+- Atualizações de metadados R/C dos PTEs continuam sem avançar a geração de mapeamento da página, pois não alteram a tradução.
+- Cada entrada do TLB HTAB guarda a geração da página física que contém o PTE correspondente. O cache valida essa geração e a geração de configuração da HTAB antes de reutilizar a tradução.
+- Regressão-fonte adicionada: depois de aquecer uma tradução, uma escrita em uma página física sem relação com o PTE não deve provocar nova caminhada HTAB. Os testes existentes de remapeamento direto/por guest continuam cobrindo alterações na página que contém o PTE.
+- **Limites:** o contador por página é conservador dentro da própria página de 4 KiB; qualquer escrita normal nessa página invalida a entrada, mesmo se atingir bytes não relacionados ao PTE. As alterações ainda não foram compiladas nem executadas; nenhum resultado de CI ou execução de jogo é declarado.
