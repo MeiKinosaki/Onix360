@@ -591,6 +591,49 @@ int main() {
               state.dar == 0xF1000040U && state.gpr[4] == 0xF1000000U &&
               state.gpr[6] == 0xA5A5A5A5U,
               "faulting STWUX preserves RA and source register");
+
+        state.reset(0x3400U);
+        state.gpr[4] = 0xF1000000U;
+        state.gpr[5] = 0x48U;
+        state.gpr[6] = 0x11223344U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 55U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.srr0 == 0x3400U &&
+              state.dar == 0xF1000048U && state.gpr[4] == 0xF1000000U &&
+              state.gpr[6] == 0x11223344U,
+              "faulting LWZUX preserves base and destination registers");
+
+        state.reset(0x3410U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x49U;
+        state.gpr[6] = 0x55667788U;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 311U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::AlignmentFault &&
+              state.exception_pending && state.srr0 == 0x3410U &&
+              state.dar == 0xF0000149U && state.gpr[4] == 0xF0000100U &&
+              state.gpr[6] == 0x55667788U,
+              "misaligned LHZUX preserves base and destination registers");
+
+        state.reset(0x3420U);
+        state.gpr[4] = 0xF0000100U;
+        state.gpr[5] = 0x20U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(4, 4, 5, 55U),
+                  {}, nullptr, &indexed_callbacks) ==
+                  StepResult::UnsupportedInstruction &&
+              !state.exception_pending && state.pc == 0x3420U &&
+              state.gpr[4] == 0xF0000100U,
+              "LWZUX rejects RA equal to RT without modifying architectural state");
+
+        state.reset(0x3430U);
+        state.gpr[5] = 0x20U;
+        state.gpr[6] = 0U;
+        check(execute_with_exception_delivery(state, x_form(6, 0, 5, 55U),
+                  {}, nullptr, &indexed_callbacks) ==
+                  StepResult::UnsupportedInstruction &&
+              !state.exception_pending && state.pc == 0x3430U,
+              "LWZUX rejects zero update base register");
+
     }
 
     // Instruction fetch is separately permission-checked (execute bit = 4).
