@@ -1280,6 +1280,37 @@ int main() {
                   mapping_generation_after_first_translation,
               "HTAB R/C metadata writes do not invalidate physical mapping generation");
 
+        const auto initial_cached_pte =
+            htab.lookup(htab_vsid, htab_ea, htab_physical);
+        const auto pte_page_generation_before_metadata =
+            htab_physical.mapping_page_generation(
+                initial_cached_pte.pte_address);
+        const auto pte_mapping_generation_before_metadata =
+            htab_physical.mapping_generation();
+        check(initial_cached_pte.result == onix360::memory::MemoryResult::Ok &&
+                  htab.mark_access(initial_cached_pte,
+                      onix360::memory::Access::Write, htab_physical) ==
+                      onix360::memory::MemoryResult::Ok,
+              "sets HTAB changed metadata through the metadata-only write path");
+        const auto pte_page_generation_after_metadata =
+            htab_physical.mapping_page_generation(
+                initial_cached_pte.pte_address);
+        check(pte_page_generation_before_metadata &&
+                  pte_page_generation_after_metadata &&
+                  *pte_page_generation_after_metadata ==
+                      *pte_page_generation_before_metadata &&
+                  htab_physical.mapping_generation() ==
+                      pte_mapping_generation_before_metadata,
+              "HTAB R/C metadata updates preserve per-page translation generations");
+        const auto cached_after_metadata_write = htab_only_bus.translate(
+            htab_ea + 0x28U, 4U, onix360::memory::Access::Read);
+        check(cached_after_metadata_write.result ==
+                  onix360::memory::MemoryResult::Ok &&
+                  cached_after_metadata_write.physical_address == 0x2028U &&
+                  htab.lookup_counters().lookups ==
+                      lookups_after_first_translation + 1U,
+              "metadata-only PTE update retains the warmed software TLB entry");
+
         const std::array<std::uint8_t, 4> unrelated_ram_write{
             0xAAU, 0xBBU, 0xCCU, 0xDDU};
         const auto lookups_before_unrelated_write =
