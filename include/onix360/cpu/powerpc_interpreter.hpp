@@ -130,7 +130,7 @@ struct AddressSpaceMemoryBus {
         while (completed < length) {
             if (completed > std::numeric_limits<std::uint64_t>::max() -
                                 effective_address) {
-                last_guest_access.effective_address = effective_address + completed;
+                last_guest_access.effective_address = effective_address;
                 last_guest_access.result = memory::MemoryResult::OutOfRange;
                 return;
             }
