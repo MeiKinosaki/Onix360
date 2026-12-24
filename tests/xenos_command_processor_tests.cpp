@@ -3136,5 +3136,57 @@ int main() {
           !stream_result_gpu.wait_pending(),
           "top-level WAIT_REG_MEM read failure reports Error, not Pending");
 
+    // A suspended primary stream resumes at WAIT_REG_MEM rather than
+    // replaying command packets that already produced guest-visible effects.
+    struct ResumableStreamMemory {
+        std::uint32_t poll_value{0U};
+        std::size_t before_wait_writes{0U};
+        std::size_t after_wait_writes{0U};
+    } resumable_stream_memory;
+    XenosCommandProcessor resumable_stream_gpu;
+    resumable_stream_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory = static_cast<ResumableStreamMemory*>(context);
+            if (address == 0x4100U) {
+                ++memory->before_wait_writes;
+                return true;
+            }
+            if (address == 0x4200U) {
+                ++memory->after_wait_writes;
+                return true;
+            }
+            return false;
+        }, &resumable_stream_memory);
+    const std::array<std::uint32_t, 14> resumable_stream{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x4100U, 0x1111U,
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x4000U, 0xAABBCCDDU, 0xFFFFFFFFU, 0U,
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x4200U, 0x2222U};
+    const auto read_resumable_stream = [&](std::uint64_t address,
+                                           std::uint32_t& value) noexcept {
+        if (address != 0x4000U) return false;
+        value = resumable_stream_memory.poll_value;
+        return true;
+    };
+    check(resumable_stream_gpu.execute_stream_result(
+              resumable_stream, read_resumable_stream) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          resumable_stream_memory.before_wait_writes == 1U &&
+          resumable_stream_memory.after_wait_writes == 0U,
+          "primary stream suspends at WAIT after committing preceding event once");
+    resumable_stream_memory.poll_value = 0xAABBCCDDU;
+    check(resumable_stream_gpu.execute_stream_result(
+              resumable_stream, read_resumable_stream) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          resumable_stream_memory.before_wait_writes == 1U &&
+          resumable_stream_memory.after_wait_writes == 1U,
+          "primary stream resumes after WAIT without replaying preceding event");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
