@@ -2603,6 +2603,51 @@ int main() {
           "satisfied WAIT_REG_MEM inside an indirect buffer continues to its event exactly once");
 
 
+    // A malformed trailing packet in a staged indirect child must be
+    // rejected during whole-tree preflight, before an earlier event write
+    // can escape. Retrying such a submission must never duplicate that write.
+    struct MalformedIndirectChildMemory {
+        std::array<std::uint32_t, 5> child{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x13000U, 0xBAD0C0DEU,
+            (3U << 30U) | (4U << 16U) |
+                XenosCommandProcessor::native_pm4_nop_opcode};
+        std::size_t event_writes{0U};
+    } malformed_indirect_child_memory;
+    XenosCommandProcessor malformed_indirect_child_gpu;
+    constexpr std::uint32_t malformed_indirect_child_address = 0x14000U;
+    malformed_indirect_child_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory =
+                static_cast<MalformedIndirectChildMemory*>(context);
+            if (address != 0x13000U) return false;
+            ++memory->event_writes;
+            return true;
+        }, &malformed_indirect_child_memory);
+    const auto read_malformed_indirect_child =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address < malformed_indirect_child_address ||
+                address >= malformed_indirect_child_address +
+                    malformed_indirect_child_memory.child.size() * 4U)
+                return false;
+            value = malformed_indirect_child_memory.child[
+                (address - malformed_indirect_child_address) / 4U];
+            return true;
+        };
+    const std::array<std::uint32_t, 3> malformed_indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        malformed_indirect_child_address,
+        static_cast<std::uint32_t>(
+            malformed_indirect_child_memory.child.size())};
+    check(!malformed_indirect_child_gpu.execute_stream_with_memory(
+              malformed_indirect_submission,
+              read_malformed_indirect_child) &&
+          malformed_indirect_child_memory.event_writes == 0U,
+          "malformed trailing indirect-child packet is rejected before earlier event side effects");
+
     // Exercise every WAIT_REG_MEM comparison selector through the public
     // evaluator. Use register space here so the test isolates comparison
     // semantics from guest-memory addressing and endian conversion.
