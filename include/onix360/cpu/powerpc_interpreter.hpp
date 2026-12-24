@@ -111,9 +111,11 @@ struct AddressSpaceMemoryBus {
     [[nodiscard]] memory::AddressSpace::Translation translate(
         std::uint64_t effective_address, std::size_t length,
         memory::Access access) const noexcept {
-        if (!address_space || !physical_memory)
+        if (!physical_memory)
             return {memory::MemoryResult::Unmapped, 0};
         const bool use_hashed_table = hashed_page_table && hashed_page_table->configured();
+        if (!address_space && !use_hashed_table)
+            return {memory::MemoryResult::Unmapped, 0};
         if (use_hashed_table && !thread_state)
             return {memory::MemoryResult::Unmapped, 0};
         if (thread_state) {
