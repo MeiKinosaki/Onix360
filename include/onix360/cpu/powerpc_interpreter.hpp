@@ -170,7 +170,8 @@ struct AddressSpaceMemoryBus {
 
     [[nodiscard]] memory::AddressSpace::Translation translate(
         std::uint64_t effective_address, std::size_t length,
-        memory::Access access) const noexcept {
+        memory::Access access,
+        bool update_reference_bits = true) const noexcept {
         if (!physical_memory)
             return {memory::MemoryResult::Unmapped, 0};
         const bool use_hashed_table = hashed_page_table && hashed_page_table->configured();
@@ -221,10 +222,12 @@ struct AddressSpaceMemoryBus {
                     pte.physical_address, chunk, access);
                 if (permission != memory::MemoryResult::Ok)
                     return {permission, 0};
-                const auto reference_status = hashed_page_table->mark_access(
-                    pte, access, *physical_memory);
-                if (reference_status != memory::MemoryResult::Ok)
-                    return {reference_status, 0};
+                if (update_reference_bits) {
+                    const auto reference_status = hashed_page_table->mark_access(
+                        pte, access, *physical_memory);
+                    if (reference_status != memory::MemoryResult::Ok)
+                        return {reference_status, 0};
+                }
                 completed += chunk;
             }
             return {memory::MemoryResult::Ok, first_physical};
@@ -249,7 +252,7 @@ struct AddressSpaceMemoryBus {
             const auto page_remaining = memory::PhysicalMemory::page_size -
                 static_cast<std::size_t>(current & 0xFFFU);
             const auto chunk = (std::min)(length - completed, page_remaining);
-            if (translate(current, chunk, access).result != memory::MemoryResult::Ok)
+            if (translate(current, chunk, access, false).result != memory::MemoryResult::Ok)
                 return false;
             completed += chunk;
         }
