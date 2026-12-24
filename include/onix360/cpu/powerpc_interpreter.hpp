@@ -3138,7 +3138,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
 }
 
 [[nodiscard]] inline StepResult fetch_and_execute_with_exception_delivery(
-    XenonThreadState& state, const MemoryAccess& bus) noexcept {
+    XenonThreadState& state, const MemoryAccess& bus,
+    GuestMemoryAccessResult* access_result = nullptr) noexcept {
     // Interrupts are sampled at the instruction boundary, before the next
     // guest fetch. Do not nest an asynchronous interrupt while an exception
     // handler is active; RFI clears exception_pending after restoring context.
@@ -3148,10 +3149,15 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     std::uint32_t instruction=0;
     const auto fetched=fetch_virtual_instruction(state.pc,bus,instruction);
     if (fetched!=StepResult::Executed) {
+        if (access_result) {
+            *access_result = {};
+            if (bus.last_access_result)
+                *access_result = bus.last_access_result(bus.context);
+        }
         state.raise_exception(0x400U,state.pc);
         return StepResult::MemoryFault;
     }
-    return execute_with_exception_delivery(state,instruction,{},nullptr,&bus);
+    return execute_with_exception_delivery(state,instruction,{},nullptr,&bus,access_result);
 }
 
  
