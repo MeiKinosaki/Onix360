@@ -1492,6 +1492,10 @@ int main() {
     const auto presents_before_fragment_fault =
         automatic_fetch_gpu.framebuffer().present_count();
     const auto draws_before_fragment_fault = automatic_fetch_gpu.draw_count();
+    check(std::any_of(framebuffer_before_fragment_fault.begin(),
+              framebuffer_before_fragment_fault.end(),
+              [](std::uint32_t pixel){return pixel!=0U;}),
+          "fragment rollback starts from a framebuffer containing prior draw output");
     const std::array<XenosShaderProgram::FlowInstruction,1>
         failing_fragment_flow{{
             XenosShaderProgram::FlowInstruction{
