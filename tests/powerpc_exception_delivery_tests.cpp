@@ -594,6 +594,17 @@ int main() {
 
         state.reset(0x3400U);
         state.gpr[4] = 0xF1000000U;
+        state.gpr[5] = 0x40U;
+        state.gpr[6] = 0xDEADBEEFU;
+        check(execute_with_exception_delivery(state, x_form(6, 4, 5, 55U),
+                  {}, nullptr, &indexed_callbacks) == StepResult::MemoryFault &&
+              state.exception_pending && state.srr0 == 0x3400U &&
+              state.dar == 0xF1000040U && state.gpr[4] == 0xF1000000U &&
+              state.gpr[6] == 0xDEADBEEFU,
+              "faulting LWZUX preserves base and destination registers");
+
+        state.reset(0x3400U);
+        state.gpr[4] = 0xF1000000U;
         state.gpr[5] = 0x48U;
         state.gpr[6] = 0x11223344U;
         check(execute_with_exception_delivery(state, x_form(6, 4, 5, 55U),
