@@ -2486,6 +2486,83 @@ int main() {
               "revoked second-page permission rejects STSWI without data writes or PTE R/C updates");
     }
 
+    // Successful STSWI across non-contiguous HTAB frames must set R and C
+    // on both translations actually consumed by the transfer.
+    {
+        onix360::memory::PhysicalMemory success_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable success_htab;
+        onix360::cpu::XenonThreadState success_state;
+        constexpr std::uint32_t vsid = 0x789ABU;
+        constexpr std::uint64_t first_ea = 0xF0000000ULL;
+        constexpr std::uint64_t second_ea = 0xF0001000ULL;
+        constexpr std::uint64_t transfer_ea = first_ea + 0xFFCU;
+        check(success_htab.configure(0x10000U, 1024U, success_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  success_htab.insert(vsid, first_ea, 0x30000U, 2U,
+                                      success_ram) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  success_htab.insert(vsid, second_ea, 0x50000U, 2U,
+                                      success_ram) ==
+                      onix360::memory::MemoryResult::Ok,
+              "configures writable non-contiguous HTAB frames for successful STSWI");
+        success_state.reset(0x3700U);
+        success_state.segment_registers[15] = vsid;
+        onix360::cpu::AddressSpaceMemoryBus success_bus{
+            nullptr, &success_ram, &success_state, &success_htab};
+        const auto callbacks = success_bus.callbacks();
+        const auto first_preflight = success_bus.translate(
+            transfer_ea, 8U, onix360::memory::Access::Write, false);
+        check(first_preflight.result == onix360::memory::MemoryResult::Ok,
+              "successful multi-page STSWI preflight accepts both mapped pages");
+        const auto first_pte = success_htab.lookup(vsid, first_ea, success_ram);
+        const auto second_pte = success_htab.lookup(vsid, second_ea, success_ram);
+        std::uint32_t first_pte1_before = 0U;
+        std::uint32_t second_pte1_before = 0U;
+        check(first_pte.result == onix360::memory::MemoryResult::Ok &&
+                  second_pte.result == onix360::memory::MemoryResult::Ok &&
+                  success_ram.read_u32_be(first_pte.pte_address + 4U,
+                                          first_pte1_before) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  success_ram.read_u32_be(second_pte.pte_address + 4U,
+                                          second_pte1_before) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  (first_pte1_before & 0x0CU) == 0U &&
+                  (second_pte1_before & 0x0CU) == 0U,
+              "successful STSWI begins with clear R/C bits on both PTEs");
+        success_state.gpr[4] = 0xA1B2C3D4U;
+        success_state.gpr[5] = 0x55667788U;
+        success_state.gpr[6] = static_cast<std::uint32_t>(transfer_ea);
+        constexpr std::uint32_t stswi =
+            (31U << 26U) | (4U << 21U) | (6U << 16U) |
+            (8U << 11U) | (725U << 1U);
+        const auto result = execute_with_exception_delivery(
+            success_state, stswi, {}, nullptr, &callbacks);
+        std::array<std::uint8_t, 4> first_frame{};
+        std::array<std::uint8_t, 4> second_frame{};
+        std::uint32_t first_pte1_after = 0U;
+        std::uint32_t second_pte1_after = 0U;
+        check(result == StepResult::Executed &&
+                  !success_state.exception_pending &&
+                  success_state.pc == 0x3704U &&
+                  success_ram.read(0x30FFCU, first_frame) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  success_ram.read(0x50000U, second_frame) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  success_ram.read_u32_be(first_pte.pte_address + 4U,
+                                          first_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  success_ram.read_u32_be(second_pte.pte_address + 4U,
+                                          second_pte1_after) ==
+                      onix360::memory::MemoryResult::Ok &&
+                  first_frame ==
+                      std::array<std::uint8_t, 4>{0xA1U, 0xB2U, 0xC3U, 0xD4U} &&
+                  second_frame ==
+                      std::array<std::uint8_t, 4>{0x55U, 0x66U, 0x77U, 0x88U} &&
+                  (first_pte1_after & 0x0CU) == 0x0CU &&
+                  (second_pte1_after & 0x0CU) == 0x0CU,
+              "successful STSWI scatters bytes and sets R/C on both non-contiguous HTAB PTEs");
+    }
+
     // HTAB storage overlap checks use half-open ranges. A range ending
     // exactly at the HTAB base is disjoint; touching any table byte overlaps.
     {
