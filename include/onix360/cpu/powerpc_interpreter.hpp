@@ -83,6 +83,18 @@ struct SegmentRegisterFields {
     return !decode_segment_register(state.segment_registers[segment]).no_execute;
 }
 
+struct GuestMemoryAccessResult {
+    std::uint64_t effective_address{};
+    std::size_t length{};
+    memory::Access access{memory::Access::Read};
+    memory::MemoryResult result{memory::MemoryResult::Unmapped};
+    std::uint64_t physical_address{};
+
+    [[nodiscard]] constexpr bool succeeded() const noexcept {
+        return result == memory::MemoryResult::Ok;
+    }
+};
+
 struct AddressSpaceMemoryBus {
     memory::AddressSpace* address_space{};
     memory::PhysicalMemory* physical_memory{};
@@ -178,6 +190,18 @@ struct AddressSpaceMemoryBus {
         if (pp == 0U) return false;
         if (access == memory::Access::Write) return pp == 2U;
         return true;
+    }
+
+    // Preserve the guest-side context alongside the low-level translation
+    // result. Exception delivery can consume this record without guessing
+    // whether a failed bool callback represented a permission or mapping fault.
+    [[nodiscard]] GuestMemoryAccessResult translate_detailed(
+        std::uint64_t effective_address, std::size_t length,
+        memory::Access access, bool update_reference_bits = true) const noexcept {
+        const auto translated = translate(
+            effective_address, length, access, update_reference_bits);
+        return {effective_address, length, access, translated.result,
+                translated.physical_address};
     }
 
     [[nodiscard]] memory::AddressSpace::Translation translate(
