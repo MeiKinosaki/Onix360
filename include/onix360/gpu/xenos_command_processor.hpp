@@ -3071,6 +3071,7 @@ private:
         // command with side effects. A blocked wait must not leave earlier
         // parent/child commands committed and then replay them on retry.
         if (!descendant_tree_preflighted) {
+            bool nested_wait_pending = false;
             const auto preflight_waits =
                 [&](auto&& self, std::span<const std::uint32_t> words,
                     std::size_t& child_index) noexcept -> bool {
@@ -3096,6 +3097,10 @@ private:
                             bool matched = false;
                             const auto result = evaluate_wait_reg_mem(
                                 candidate, read_dword, matched);
+                            if (result == WaitResult::Pending) {
+                                nested_wait_pending = true;
+                                return false;
+                            }
                             if (result != WaitResult::Satisfied || !matched)
                                 return false;
                         }
@@ -3107,8 +3112,13 @@ private:
             // index zero, which may belong to an earlier completed IB.
             std::size_t wait_child_index = staged_child_index;
             if (!preflight_waits(preflight_waits, stream, wait_child_index) ||
-                wait_child_index != staged_children_expected_end)
+                wait_child_index != staged_children_expected_end) {
+                // Expose a genuine unsatisfied nested WAIT to the scheduler.
+                // Read failures and malformed packets remain errors, not waits.
+                wait_pending_ = nested_wait_pending;
                 return fail_staging();
+            }
+            wait_pending_ = false;
         }
 
         std::size_t cursor = 0;
