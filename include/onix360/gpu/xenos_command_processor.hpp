@@ -1645,6 +1645,8 @@ public:
         // Bound indirect-buffer bookkeeping across the entire submitted
         // command stream, including multiple independent top-level IB calls.
         std::size_t total_indirect_nodes = 0;
+        std::vector<std::vector<std::uint32_t>> staged_descendants;
+        std::size_t staged_child_index = 0U;
         while (cursor < stream.size()) {
             Pm4PacketView packet{};
             if (decode_one(stream, cursor, packet) != Pm4DecodeResult::Ok)
@@ -1791,6 +1793,8 @@ public:
         // pass, not independently for each top-level IB packet.
         std::size_t indirect_dwords_consumed = 0U;
         std::size_t indirect_nodes_consumed = 0U;
+        std::vector<std::vector<std::uint32_t>> staged_descendants;
+        std::size_t staged_child_index = 0U;
         while (read_index != write_index) {
             const auto available_dwords = static_cast<std::uint32_t>(
                 (static_cast<std::uint64_t>(write_index) + size_dwords -
@@ -3030,8 +3034,6 @@ private:
         // retry replay side effects from valid commands at the front.
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
-        std::vector<std::vector<std::uint32_t>> staged_descendants;
-        std::size_t staged_child_index = 0U;
         if (!descendant_tree_preflighted) {
             std::size_t preflight_total_dwords = total_dwords - count;
             if (!preflight_indirect_tree(packet, read_dword, depth,
@@ -3073,11 +3075,14 @@ private:
             if (nested.type == Pm4PacketType::Type3 &&
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
-                if (staged_child_index >= staged_descendants.size() ||
-                    !execute_indirect_buffer(
+                if (staged_child_index >= staged_descendants.size())
+                    return fail_staging();
+                const auto child_staging =
+                    std::span<const std::uint32_t>(
+                        staged_descendants[staged_child_index++]);
+                if (!execute_indirect_buffer(
                         nested, read_dword, depth + 1U, total_dwords,
-                        total_nodes, true,
-                        staged_descendants[staged_child_index++],
+                        total_nodes, true, child_staging,
                         staged_descendants, staged_child_index))
                     return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
