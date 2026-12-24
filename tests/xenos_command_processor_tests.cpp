@@ -2704,15 +2704,17 @@ int main() {
     check(!blocked_indirect_wait_gpu.execute_stream_with_memory(
               blocked_indirect_wait_submission,
               read_blocked_indirect_wait) &&
+          blocked_indirect_wait_gpu.wait_pending() &&
           blocked_indirect_wait_memory.event_writes == 0U,
-          "blocked first nested WAIT prevents following indirect side effects");
+          "blocked first nested WAIT reports pending without following indirect side effects");
     blocked_indirect_wait_memory.poll_value = 0x2468ACE0U;
     check(blocked_indirect_wait_gpu.execute_stream_with_memory(
               blocked_indirect_wait_submission,
               read_blocked_indirect_wait) &&
+          !blocked_indirect_wait_gpu.wait_pending() &&
           blocked_indirect_wait_memory.event_writes == 1U &&
           blocked_indirect_wait_memory.event_value == 0xFACEB00CU,
-          "nested WAIT retry executes following event once after condition matches");
+          "nested WAIT retry clears pending status and executes following event once after condition matches");
 
     // A blocked WAIT after a side-effecting command must be discovered
     // before dispatch: retrying may then execute the earlier command once,
