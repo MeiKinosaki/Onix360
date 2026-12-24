@@ -79,6 +79,7 @@ public:
         std::copy(snapshot.page_permissions.begin(), snapshot.page_permissions.end(),
                   page_permissions_.begin());
         ++write_generation_;
+        ++mapping_generation_;
         invalidate_all_reservation_generations();
         return true;
     }
@@ -107,6 +108,7 @@ public:
         // The generation belongs to this live RAM object, not to the staged
         // backing image. Keep it monotonic for observers bound to this object.
         ++write_generation_;
+        ++mapping_generation_;
         invalidate_all_reservation_generations();
     }
 
@@ -128,6 +130,11 @@ public:
     // Reservation correctness uses the separate per-32-byte-granule tokens.
     [[nodiscard]] std::uint64_t write_generation() const noexcept {
         return write_generation_;
+    }
+
+    // Ordinary RAM mutations invalidate translations; HTAB R/C metadata does not.
+    [[nodiscard]] std::uint64_t mapping_generation() const noexcept {
+        return mapping_generation_;
     }
 
     // Compact token for the physical 32-byte granule containing address.
@@ -213,6 +220,7 @@ public:
                   bytes_.begin() + static_cast<std::size_t>(address));
         if (!input.empty()) {
             ++write_generation_;
+            ++mapping_generation_;
             advance_reservation_generations(address, input.size());
         }
         return MemoryResult::Ok;
@@ -238,6 +246,7 @@ public:
             destination[i * 4U + 3U] = static_cast<std::uint8_t>(value);
         }
         ++write_generation_;
+        ++mapping_generation_;
         advance_reservation_generations(address, byte_count);
         return MemoryResult::Ok;
     }
@@ -254,6 +263,7 @@ public:
         std::copy(input.begin(), input.end(),
                   bytes_.begin() + static_cast<std::size_t>(address));
         ++write_generation_;
+        ++mapping_generation_;
         advance_reservation_generations(address, input.size());
         return MemoryResult::Ok;
     }
@@ -275,6 +285,23 @@ public:
     }
 
     [[nodiscard]] MemoryResult write_u32_be(
+        std::uint64_t address, std::uint32_t value) noexcept {
+        const auto check = validate(address, sizeof(std::uint32_t), Access::Write);
+        if (check != MemoryResult::Ok) return check;
+        const auto offset = static_cast<std::size_t>(address);
+        bytes_[offset] = static_cast<std::uint8_t>(value >> 24U);
+        bytes_[offset + 1U] = static_cast<std::uint8_t>(value >> 16U);
+        bytes_[offset + 2U] = static_cast<std::uint8_t>(value >> 8U);
+        bytes_[offset + 3U] = static_cast<std::uint8_t>(value);
+        ++write_generation_;
+        ++mapping_generation_;
+        advance_reservation_generations(address, sizeof(std::uint32_t));
+        return MemoryResult::Ok;
+    }
+
+    // HTAB hardware-maintained R/C bits are real writes, but do not change
+    // the mapping and therefore must not invalidate the software TLB.
+    [[nodiscard]] MemoryResult write_u32_be_metadata(
         std::uint64_t address, std::uint32_t value) noexcept {
         const auto check = validate(address, sizeof(std::uint32_t), Access::Write);
         if (check != MemoryResult::Ok) return check;
@@ -350,6 +377,7 @@ private:
     std::vector<std::uint8_t> bytes_;
     std::vector<std::uint8_t> page_permissions_;
     std::uint64_t write_generation_{};
+    std::uint64_t mapping_generation_{};
     // 16-bit counters: 6.25% of RAM; one 64-bit epoch per 4-KiB page adds
     // about 0.195%, for approximately 6.45% total metadata overhead.
     std::vector<std::uint16_t> reservation_granule_generations_;
