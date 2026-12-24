@@ -327,24 +327,43 @@ struct AddressSpaceMemoryBus {
     // A guest access may span virtual pages whose PTEs point at unrelated
     // physical frames. Preflight every page before copying any bytes so a
     // missing/protected later page cannot leave a partially completed store.
+    [[nodiscard]] GuestMemoryAccessResult validate_htab_range_detailed(
+        std::uint64_t effective_address, std::size_t length,
+        memory::Access access) const noexcept {
+        if (length == 0)
+            return {effective_address, 0U, access, memory::MemoryResult::Ok, 0U};
+        if (length - 1U > std::numeric_limits<std::uint64_t>::max() -
+                              effective_address)
+            return {effective_address, length, access,
+                    memory::MemoryResult::OutOfRange, 0U};
+        if (!physical_memory || !hashed_page_table ||
+            !hashed_page_table->configured() || !thread_state)
+            return {effective_address, length, access,
+                    memory::MemoryResult::Unmapped, 0U};
+
+        std::size_t completed = 0U;
+        std::uint64_t first_physical = 0U;
+        while (completed < length) {
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(length - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate(current, chunk, access, false);
+            if (translated.result != memory::MemoryResult::Ok)
+                return {current, chunk, access, translated.result,
+                        translated.physical_address};
+            if (completed == 0U) first_physical = translated.physical_address;
+            completed += chunk;
+        }
+        return {effective_address, length, access,
+                memory::MemoryResult::Ok, first_physical};
+    }
+
     [[nodiscard]] bool validate_htab_range(
         std::uint64_t effective_address, std::size_t length,
         memory::Access access) const noexcept {
-        if (length == 0) return true;
-        if (length - 1U > std::numeric_limits<std::uint64_t>::max() -
-                              effective_address)
-            return false;
-        std::size_t completed = 0;
-        while (completed < length) {
-            const auto current = effective_address + completed;
-            const auto page_remaining = memory::PhysicalMemory::page_size -
-                static_cast<std::size_t>(current & 0xFFFU);
-            const auto chunk = (std::min)(length - completed, page_remaining);
-            if (translate(current, chunk, access, false).result != memory::MemoryResult::Ok)
-                return false;
-            completed += chunk;
-        }
-        return true;
+        return validate_htab_range_detailed(
+            effective_address, length, access).succeeded();
     }
 
     [[nodiscard]] bool read_guest(
@@ -406,8 +425,10 @@ struct AddressSpaceMemoryBus {
             std::copy(staged.begin(), staged.end(), output.begin());
             return true;
         }
-        if (!validate_htab_range(effective_address, output.size(), access)) {
-            record_failed_access(effective_address, output.size(), access);
+        const auto preflight = validate_htab_range_detailed(
+            effective_address, output.size(), access);
+        if (!preflight.succeeded()) {
+            last_guest_access = preflight;
             return false;
         }
         std::size_t completed = 0;
@@ -492,10 +513,10 @@ struct AddressSpaceMemoryBus {
             }
             return true;
         }
-        if (!validate_htab_range(effective_address, input.size(),
-                                 memory::Access::Write)) {
-            record_failed_access(effective_address, input.size(),
-                                 memory::Access::Write);
+        const auto preflight = validate_htab_range_detailed(
+            effective_address, input.size(), memory::Access::Write);
+        if (!preflight.succeeded()) {
+            last_guest_access = preflight;
             return false;
         }
         struct HashedWriteChunk {
