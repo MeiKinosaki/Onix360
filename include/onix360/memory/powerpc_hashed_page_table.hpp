@@ -25,7 +25,8 @@ public:
     // snapshot when XenonCore itself is moved between session objects.
     PowerPcHashedPageTable(PowerPcHashedPageTable&& other) noexcept
         : base_(other.base_), groups_(other.groups_),
-          configured_(other.configured_) {
+          configured_(other.configured_),
+          configuration_generation_(other.configuration_generation_ + 1U) {
         lookup_count_.store(other.lookup_count_.load(std::memory_order_relaxed),
                             std::memory_order_relaxed);
         groups_scanned_.store(other.groups_scanned_.load(std::memory_order_relaxed),
@@ -47,6 +48,7 @@ public:
         base_ = other.base_;
         groups_ = other.groups_;
         configured_ = other.configured_;
+        ++configuration_generation_;
         lookup_count_.store(other.lookup_count_.load(std::memory_order_relaxed),
                             std::memory_order_relaxed);
         groups_scanned_.store(other.groups_scanned_.load(std::memory_order_relaxed),
@@ -123,6 +125,7 @@ public:
             base_ = 0;
             groups_ = 0;
             configured_ = false;
+            ++configuration_generation_;
             return true;
         }
         const auto result = configure(snapshot.physical_base,
@@ -147,10 +150,16 @@ public:
         base_ = physical_base;
         groups_ = group_count;
         configured_ = true;
+        ++configuration_generation_;
         return MemoryResult::Ok;
     }
 
     [[nodiscard]] bool configured() const noexcept { return configured_; }
+    // Changes only when the HTAB configuration changes; R/C-bit updates do
+    // not invalidate translations because they do not alter mapping semantics.
+    [[nodiscard]] std::uint64_t configuration_generation() const noexcept {
+        return configuration_generation_;
+    }
     [[nodiscard]] std::size_t group_count() const noexcept { return groups_; }
 
     [[nodiscard]] bool overlaps_storage(std::uint64_t physical_address,
@@ -348,6 +357,7 @@ private:
     std::uint32_t base_{};
     std::size_t groups_{};
     bool configured_{};
+    std::uint64_t configuration_generation_{};
     mutable std::atomic<std::uint64_t> lookup_count_{0U};
     mutable std::atomic<std::uint64_t> groups_scanned_{0U};
     mutable std::atomic<std::uint64_t> pte_slots_examined_{0U};
