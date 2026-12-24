@@ -2870,6 +2870,43 @@ int main() {
                   onix360::memory::MemoryResult::Ok,
               "configures integrated HTAB through guest SDR1 value");
         const auto callbacks = bus.callbacks();
+
+        // Exercise real TLB maintenance against this bus cache, not only
+        // the interpreter's callback mock used by the instruction unit tests.
+        const auto warm_page = bus.translate(
+            0x2000U, 4U, onix360::memory::Access::Read);
+        const auto preserve_page = bus.translate(
+            0x4000U, 4U, onix360::memory::Access::Read);
+        const auto cache_has = [&](std::uint64_t page) {
+            return std::any_of(bus.hashed_translation_cache.begin(),
+                bus.hashed_translation_cache.end(),
+                [&](const auto& entry) {
+                    return entry.valid && entry.vsid == vsid &&
+                           entry.effective_page == page;
+                });
+        };
+        check(warm_page.result == onix360::memory::MemoryResult::Ok &&
+              preserve_page.result == onix360::memory::MemoryResult::Ok &&
+              cache_has(0x2000U) && cache_has(0x4000U),
+              "warms two real HTAB cache entries before TLBIE");
+        s.gpr[7] = 0x2ABC;
+        check(execute(s, x_form(0U, 0U, 7U, 306U), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              !cache_has(0x2000U) && cache_has(0x4000U),
+              "TLBIE invalidates only the selected effective page");
+        check(bus.translate(0x2000U, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok && cache_has(0x2000U),
+              "TLBIE target translation can be refilled");
+        check(execute(s, x_form(0U, 0U, 0U, 370U), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              std::none_of(bus.hashed_translation_cache.begin(),
+                  bus.hashed_translation_cache.end(),
+                  [](const auto& entry) { return entry.valid; }),
+              "TLBIA invalidates every real HTAB cache entry");
+        check(bus.translate(0x4000U, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok && cache_has(0x4000U),
+              "TLBIA target translation can be refilled");
+
         std::array<std::uint8_t,4> fetched{};
         check(callbacks.fetch(callbacks.context, effective, fetched) &&
               fetched[0] == 0x60U && fetched[3] == 0x00U,
