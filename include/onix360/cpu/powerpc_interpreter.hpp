@@ -3200,8 +3200,12 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         // For a multi-page operation, the bus records the first chunk that
         // actually failed. Use that effective address for DAR rather than
         // blindly retaining the instruction's initial EA.
-        if (!reported_access->succeeded())
+        const bool has_precise_access =
+            !reported_access->succeeded() &&
+            reported_access->length != 0U;
+        if (has_precise_access) {
             *fault = reported_access->effective_address;
+        }
         const unsigned primary_opcode = instruction >> 26U;
         // D-form integer stores supported by this interpreter. DSISR[6]
         // identifies a store; detailed cause bits require a richer bus result.
@@ -3224,6 +3228,11 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 break;
             }
         }
+        // When the memory bus reports the actual failed operation, prefer
+        // that access direction over opcode heuristics. This also covers
+        // indexed and floating-point stores without extending opcode lists.
+        if (has_precise_access)
+            store_access = reported_access->access == memory::Access::Write;
         state.raise_data_storage_exception(*fault, store_access);
     } else if (result == StepResult::AlignmentFault)
         state.raise_exception(0x600U, *fault);
