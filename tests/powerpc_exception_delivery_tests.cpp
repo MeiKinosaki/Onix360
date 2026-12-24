@@ -1209,5 +1209,29 @@ int main() {
               "segment no-execute bit blocks instruction fetch on hashed mapping");
     }
 
+    // HTAB storage overlap checks use half-open ranges. A range ending
+    // exactly at the HTAB base is disjoint; touching any table byte overlaps.
+    {
+        onix360::memory::PhysicalMemory overlap_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable overlap_table;
+        check(overlap_table.configure(0x10000U, 1024U, overlap_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB for physical-overlap boundary tests");
+        check(!overlap_table.overlaps_storage(0x0FFF0U, 0x10U),
+              "HTAB overlap excludes a range ending at table base");
+        check(overlap_table.overlaps_storage(0x0FFF0U, 0x11U),
+              "HTAB overlap detects a range crossing table base");
+        check(overlap_table.overlaps_storage(0x10000U, 1U),
+              "HTAB overlap detects first table byte");
+        check(overlap_table.overlaps_storage(0x2FFFFU, 2U),
+              "HTAB overlap detects a range crossing table end");
+        check(!overlap_table.overlaps_storage(0x30000U, 1U),
+              "HTAB overlap excludes a range starting at table end");
+        check(!overlap_table.overlaps_storage(0x10000U, 0U),
+              "HTAB overlap treats empty ranges as disjoint");
+        check(overlap_table.overlaps_storage(UINT64_MAX, 1U),
+              "HTAB overlap conservatively rejects overflowing physical range");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
