@@ -341,6 +341,7 @@ struct AddressSpaceMemoryBus {
                                  memory::Access::Write))
             return false;
         std::size_t completed = 0;
+        bool modified_htab_storage = false;
         while (completed < input.size()) {
             const auto current = effective_address + completed;
             const auto chunk = (std::min)(input.size() - completed,
@@ -351,8 +352,14 @@ struct AddressSpaceMemoryBus {
                 physical_memory->write(translated.physical_address,
                     input.subspan(completed, chunk)) != memory::MemoryResult::Ok)
                 return false;
+            if (hashed_page_table->overlaps_storage(
+                    translated.physical_address, chunk))
+                modified_htab_storage = true;
             completed += chunk;
         }
+        // Guest stores into the HTAB can change RPN/PP/valid/hash fields.
+        // Discard cached translations after the complete, prevalidated store.
+        if (modified_htab_storage) flush_hashed_translation_cache();
         return true;
     }
 
