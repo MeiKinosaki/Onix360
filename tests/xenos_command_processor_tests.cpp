@@ -1933,6 +1933,78 @@ int main() {
           event_ring_gpu.event_write_completion_count() == 1U,
           "RPTR retry publishes the completed event without replaying its DMA write");
 
+    // If a later packet in the same ring pass is malformed, earlier
+    // committed packets must not be replayed when the guest repairs the tail.
+    struct PartialRingState {
+        std::uint32_t event_value{0U};
+        std::uint32_t published_rptr{0U};
+        std::size_t event_writes{0U};
+        std::size_t rptr_writes{0U};
+        std::size_t ring_reads{0U};
+    } partial_ring_state;
+    XenosCommandProcessor partial_ring_gpu;
+    constexpr std::uint32_t partial_ring_base = 0x6C00U;
+    constexpr std::uint32_t partial_ring_rptr_address = 0x6D00U;
+    constexpr std::uint32_t partial_ring_event_address = 0x6E00U;
+    std::array<std::uint32_t, 8> partial_ring_words{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, partial_ring_event_address, 0xFACE1234U,
+        (3U << 30U) | (0xE1U << 8U), 0U, 0U, 0U};
+    check(partial_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_base_index, partial_ring_base) &&
+          partial_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_cntl_index, 2U) &&
+          partial_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_index, 0U) &&
+          partial_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_wptr_index, 6U) &&
+          partial_ring_gpu.write_register(
+              XenosCommandProcessor::cp_rb_rptr_addr_index,
+              partial_ring_rptr_address),
+          "configures ring with a committed event followed by a malformed packet");
+    partial_ring_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t value) noexcept {
+            auto* state = static_cast<PartialRingState*>(context);
+            if (address != partial_ring_event_address) return false;
+            ++state->event_writes;
+            state->event_value = value;
+            return true;
+        }, &partial_ring_state);
+    const auto read_partial_ring = [&](std::uint64_t address,
+                                       std::uint32_t& value) {
+        if (address < partial_ring_base ||
+            address >= partial_ring_base + partial_ring_words.size() * 4U)
+            return false;
+        ++partial_ring_state.ring_reads;
+        value = partial_ring_words[(address - partial_ring_base) / 4U];
+        return true;
+    };
+    const auto publish_partial_ring_rptr = [&](std::uint64_t address,
+                                                std::uint32_t value) {
+        if (address != partial_ring_rptr_address) return false;
+        ++partial_ring_state.rptr_writes;
+        partial_ring_state.published_rptr = value;
+        return true;
+    };
+    check(!partial_ring_gpu.process_ring_buffer(
+              read_partial_ring, publish_partial_ring_rptr) &&
+          partial_ring_gpu.ring_buffer_read_pointer() == 4U &&
+          partial_ring_state.event_writes == 1U &&
+          partial_ring_state.event_value == 0xFACE1234U &&
+          partial_ring_state.rptr_writes == 0U,
+          "malformed ring tail preserves earlier committed packet progress");
+    partial_ring_words[4] = (3U << 30U) | (1U << 16U) |
+        (XenosCommandProcessor::native_pm4_nop_opcode << 8U);
+    check(partial_ring_gpu.process_ring_buffer(
+              read_partial_ring, publish_partial_ring_rptr) &&
+          partial_ring_gpu.ring_buffer_read_pointer() == 6U &&
+          partial_ring_state.event_writes == 1U &&
+          partial_ring_state.rptr_writes == 1U &&
+          partial_ring_state.published_rptr == 6U,
+          "repairing ring tail resumes at saved RPTR without replaying committed event");
+
     // A ring WAIT_REG_MEM remains at RPTR while its condition is false,
     // then resumes exactly once after guest memory satisfies the comparison.
     XenosCommandProcessor ring_wait_gpu;
