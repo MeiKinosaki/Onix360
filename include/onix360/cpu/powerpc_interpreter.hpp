@@ -34,6 +34,7 @@ struct MemoryAccess {
     bool (*reservation_generation)(void*, std::uint64_t, std::uint64_t&, std::uint64_t&, std::uint16_t&) noexcept{};
     void (*invalidate_translation_page)(void*, std::uint64_t) noexcept{};
     void (*flush_translation_cache)(void*) noexcept{};
+    GuestMemoryAccessResult (*last_access_result)(void*) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -111,6 +112,47 @@ struct AddressSpaceMemoryBus {
     };
     mutable std::array<HashedTranslationEntry, 64> hashed_translation_cache{};
     mutable std::size_t hashed_translation_cache_next{};
+    GuestMemoryAccessResult last_guest_access{};
+
+    [[nodiscard]] GuestMemoryAccessResult last_access() const noexcept {
+        return last_guest_access;
+    }
+
+    void record_failed_access(std::uint64_t effective_address,
+                              std::size_t length,
+                              memory::Access access) noexcept {
+        last_guest_access = {effective_address, length, access,
+                             memory::MemoryResult::Unmapped, 0U};
+        if (!physical_memory || length == 0U) return;
+        std::size_t completed = 0U;
+        while (completed < length) {
+            if (completed > std::numeric_limits<std::uint64_t>::max() -
+                                effective_address) {
+                last_guest_access.effective_address = effective_address + completed;
+                last_guest_access.result = memory::MemoryResult::OutOfRange;
+                return;
+            }
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(length - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate_detailed(current, chunk, access);
+            if (!translated.succeeded()) {
+                last_guest_access = translated;
+                return;
+            }
+            const auto physical_result = physical_memory->check_access(
+                translated.physical_address, chunk, access);
+            if (physical_result != memory::MemoryResult::Ok) {
+                last_guest_access = {current, chunk, access, physical_result,
+                                     translated.physical_address};
+                return;
+            }
+            completed += chunk;
+        }
+        // Translation preflight succeeded but the actual operation failed.
+        // Preserve a conservative unmapped result rather than inventing a cause.
+    }
 
     [[nodiscard]] memory::MemoryResult configure_htab_from_sdr1(
         std::uint32_t sdr1) noexcept {
@@ -430,18 +472,35 @@ struct AddressSpaceMemoryBus {
     [[nodiscard]] MemoryAccess callbacks() noexcept {
         return {this,
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
-                return static_cast<AddressSpaceMemoryBus*>(c)->read_guest(
-                    a, out, memory::Access::Read);
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                const bool ok = b.read_guest(a, out, memory::Access::Read);
+                b.last_guest_access = {a, out.size(), memory::Access::Read,
+                    ok ? memory::MemoryResult::Ok : memory::MemoryResult::Unmapped, 0U};
+                if (!ok) b.record_failed_access(a, out.size(), memory::Access::Read);
+                return ok;
             },
             +[](void* c, std::uint64_t a, std::span<const std::uint8_t> in) noexcept {
-                return static_cast<AddressSpaceMemoryBus*>(c)->write_guest(a, in);
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                const bool ok = b.write_guest(a, in);
+                b.last_guest_access = {a, in.size(), memory::Access::Write,
+                    ok ? memory::MemoryResult::Ok : memory::MemoryResult::Unmapped, 0U};
+                if (!ok) b.record_failed_access(a, in.size(), memory::Access::Write);
+                return ok;
             },
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
-                if (!b.thread_state ||
-                    !segment_allows_instruction_fetch(*b.thread_state, a))
+                const bool allowed = b.thread_state &&
+                    segment_allows_instruction_fetch(*b.thread_state, a);
+                if (!allowed) {
+                    b.last_guest_access = {a, out.size(), memory::Access::Execute,
+                        memory::MemoryResult::PermissionDenied, 0U};
                     return false;
-                return b.read_guest(a, out, memory::Access::Execute);
+                }
+                const bool ok = b.read_guest(a, out, memory::Access::Execute);
+                b.last_guest_access = {a, out.size(), memory::Access::Execute,
+                    ok ? memory::MemoryResult::Ok : memory::MemoryResult::Unmapped, 0U};
+                if (!ok) b.record_failed_access(a, out.size(), memory::Access::Execute);
+                return ok;
             },
             +[](void* c, std::uint64_t a, std::uint64_t& physical,
                 std::uint64_t& page_epoch, std::uint16_t& generation) noexcept {
@@ -467,9 +526,11 @@ struct AddressSpaceMemoryBus {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 if (b.address_space) b.address_space->flush_translation_cache();
                 b.flush_hashed_translation_cache();
+            },
+            +[](void* c) noexcept {
+                return static_cast<AddressSpaceMemoryBus*>(c)->last_access();
             }};
-    }
-};
+    }};
 
 struct DecodedInstruction {
     std::uint32_t raw{};
