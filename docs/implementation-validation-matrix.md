@@ -632,3 +632,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressão adicionada: injeta um diagnóstico anterior `Write/PermissionDenied`, remove o callback de leitura e confirma que a falha atual não herda o resultado anterior; o resultado fica conservadoramente `Unmapped`, sem comprimento de acesso.
 - Compatibilidade: o novo callback é um campo final opcional de `MemoryAccess`; agregados antigos continuam podendo omiti-lo. A limpeza só ocorre quando o callback está disponível.
 - Validação: código e teste-fonte publicados; ainda não compilados nem executados. Sem evidência de CI no PR.
+
+## Xenon — leitura multi-página e pré-validação do bit R do HTAB (24/12/2026)
+
+- Novo teste de instrução LSWI cruza duas páginas virtuais mapeadas para frames físicos não contíguos; as PTEs ficam em páginas físicas distintas do HTAB.
+- A segunda PTE1 é configurada como somente leitura. Como a leitura dos dados exige marcar R em cada PTE, a pré-validação deve detectar que não será possível atualizar a segunda PTE1 antes de publicar os registradores de destino.
+- O teste verifica exceção de armazenamento, preservação dos GPRs de destino, dados físicos originais e bits R/C limpos nas duas PTEs.
+- Complementa o teste STSWI de escrita multi-página: agora a pré-validação de metadados cobre os bits R em leituras e R/C em gravações.
+- Teste-fonte adicionado; compilação, execução e CI ainda não confirmadas.
+
