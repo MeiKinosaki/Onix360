@@ -591,6 +591,45 @@ int main() {
           indirect_preflight_state.event_writes == 0U,
           "indirect preflight rejects malformed tail before committing event side effects");
 
+    // Invalid nested-indirect descriptors are caught during the
+    // structural pass, before earlier parent commands can commit.
+    struct InvalidNestedDescriptorState {
+        std::array<std::uint32_t, 7> words{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x7200U, 0xBAD0BAD0U,
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x7300U, 0U};
+        std::size_t event_writes{0U};
+    } invalid_nested_state{};
+    XenosCommandProcessor invalid_nested_processor;
+    invalid_nested_processor.set_physical_read(
+        [](void* context, std::uint32_t address,
+           std::uint32_t& value) noexcept {
+            auto* state = static_cast<InvalidNestedDescriptorState*>(context);
+            if (address < 0x7400U || address >= 0x741CU ||
+                (address & 3U) != 0U) return false;
+            value = state->words[(address - 0x7400U) / 4U];
+            return true;
+        }, &invalid_nested_state);
+    invalid_nested_processor.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* state = static_cast<InvalidNestedDescriptorState*>(context);
+            if (address != 0x7200U) return false;
+            ++state->event_writes;
+            return true;
+        }, &invalid_nested_state);
+    const std::array<std::uint32_t, 3> invalid_nested_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x7400U, 7U};
+    check(!invalid_nested_processor.execute_stream(
+              invalid_nested_submission) &&
+          invalid_nested_state.event_writes == 0U,
+          "indirect preflight rejects invalid nested descriptor before parent side effects");
+
     // A parent indirect stream contains a child indirect call followed
     // by another packet. The child uses a separate recursion-level buffer;
     // the trailing parent packet proves the parent cursor/data survived it.
