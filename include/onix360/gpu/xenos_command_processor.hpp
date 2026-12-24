@@ -2833,14 +2833,20 @@ private:
     template <typename ReadDword>
     [[nodiscard]] bool preflight_indirect_tree(
         const Pm4PacketView& packet, ReadDword&& read_dword,
-        unsigned depth, std::size_t& total_dwords) const noexcept {
+        unsigned depth, std::size_t& total_dwords,
+        std::size_t& total_nodes) const noexcept {
         constexpr unsigned kMaximumDepth = 8U;
         constexpr std::size_t kMaximumDwords = 1U << 20U;
+        // A DWORD budget alone still permits hundreds of thousands of tiny
+        // child buffers. Bound per-node bookkeeping and recursive fan-out too.
+        constexpr std::size_t kMaximumNodes = 4096U;
         if (packet.type != Pm4PacketType::Type3 || packet.predicate ||
             (packet.opcode != native_pm4_indirect_buffer_opcode &&
              packet.opcode != native_pm4_indirect_buffer_pfd_opcode) ||
-            packet.payload.size() != 2U || depth >= kMaximumDepth)
+            packet.payload.size() != 2U || depth >= kMaximumDepth ||
+            total_nodes >= kMaximumNodes)
             return false;
+        ++total_nodes;
         const auto address = packet.payload[0];
         const auto count = packet.payload[1];
         if ((address & 3U) != 0U || count == 0U ||
@@ -2871,7 +2877,7 @@ private:
                 (nested.opcode == native_pm4_indirect_buffer_opcode ||
                  nested.opcode == native_pm4_indirect_buffer_pfd_opcode) &&
                 !preflight_indirect_tree(nested, read_dword, depth + 1U,
-                                         total_dwords))
+                                         total_dwords, total_nodes))
                 return false;
         }
         return true;
