@@ -337,7 +337,7 @@ public:
                     ? fragment_depth(fragment_context,interpolated_color,uv,
                         depth,shaded,output_depth)
                     : fragment(fragment_context,interpolated_color,uv,depth,shaded);
-                if(!fragment_ok)continue;
+                if(!fragment_ok)return false;
                 if(!std::isfinite(output_depth)||output_depth<0.0F||
                    output_depth>1.0F)return false;
                 if(output_depth>=depth_row[x_index])continue;
