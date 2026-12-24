@@ -3316,6 +3316,16 @@ int main() {
           primary_before_indirect_memory.child_after_wait == 0U &&
           primary_before_indirect_memory.primary_after == 0U,
           "nested indirect WAIT suspends after the preceding primary command");
+    // Repeated scheduler polling while the nested condition is false
+    // must not replay the primary prefix or dispatch child/post-wait effects.
+    check(primary_before_indirect_gpu.execute_stream_result(
+              primary_before_indirect_submission,
+              read_primary_before_indirect) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          primary_before_indirect_memory.primary_before == 1U &&
+          primary_before_indirect_memory.child_after_wait == 0U &&
+          primary_before_indirect_memory.primary_after == 0U,
+          "repeated nested WAIT polling does not replay committed primary commands");
     primary_before_indirect_memory.poll_value = 0xA1B2C3D4U;
     check(primary_before_indirect_gpu.execute_stream_result(
               primary_before_indirect_submission,
