@@ -180,12 +180,10 @@ int main() {
         state.gpr[4] = 0xA1B2C3D4U;
         state.gpr[5] = 0x55667788U;
         state.gpr[6] = 0xA0000FFCU;
-        const std::uint32_t stsw i = 0U;
-        (void)stsw i;
         const std::uint32_t stswi_instruction =
             (31U << 26U) | (4U << 21U) | (6U << 16U) |
             (8U << 11U) | (725U << 1U);
-        check(execute_with_exception_delivery(state, stsw i_instruction,
+        check(execute_with_exception_delivery(state, stswi_instruction,
                   {}, nullptr, &guarded_callbacks) == StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x300U &&
               state.srr0 == 0x3180U && state.dar == 0xA0000FFCU &&
