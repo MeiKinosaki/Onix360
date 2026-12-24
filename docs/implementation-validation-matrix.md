@@ -605,3 +605,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A regressão complementa o cenário negativo, no qual uma falha de pré-validação mantém os bits R/C limpos nas duas páginas.
 - Teste-fonte adicionado; compilação, execução e CI ainda não confirmadas.
 
+
+
+## DSISR: direção do acesso baseada no resultado do barramento — 24/12/2026
+
+- `execute_with_exception_delivery()` continua usando a classificação de opcode como fallback para acessos sem diagnóstico estruturado, mas agora prioriza `GuestMemoryAccessResult.access` quando o barramento informa uma falha precisa com comprimento não zero.
+- Isso evita depender exclusivamente de listas manuais de opcodes para decidir o indicador DSISR de armazenamento e abrange instruções indexadas e operações de ponto flutuante quando o callback fornece o tipo real de acesso.
+- Os testes HTAB cross-page existentes verificam o caminho estruturado para escrita (`STMW`, DSISR `0x02000000`) e leitura (`LMW`, DSISR zero), além de DAR/endereço e ausência de publicação parcial.
+- Não foram adicionados bits de causa DSISR sem referência arquitetural confirmada. Validação permanece source-only: não compilado, não executado e sem CI reportado.
