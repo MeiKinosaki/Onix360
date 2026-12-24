@@ -1491,6 +1491,7 @@ int main() {
         automatic_fetch_gpu.framebuffer().front_buffer();
     const auto presents_before_fragment_fault =
         automatic_fetch_gpu.framebuffer().present_count();
+    const auto draws_before_fragment_fault = automatic_fetch_gpu.draw_count();
     const std::array<XenosShaderProgram::FlowInstruction,1>
         failing_fragment_flow{{
             XenosShaderProgram::FlowInstruction{
@@ -1509,8 +1510,9 @@ int main() {
           automatic_fetch_gpu.framebuffer().front_buffer() ==
               front_buffer_before_fragment_fault &&
           automatic_fetch_gpu.framebuffer().present_count() ==
-              presents_before_fragment_fault,
-          "failed fragment execution through indexed PM4 draw preserves live and presented framebuffer state");
+              presents_before_fragment_fault &&
+          automatic_fetch_gpu.draw_count() == draws_before_fragment_fault + 1U,
+          "PM4 draw reaches fragment execution, counts the submitted draw, and preserves live and presented framebuffer state on shader failure");
     automatic_fetch_gpu.clear_fragment_program();
 
     XenosCommandProcessor stream_gpu;
