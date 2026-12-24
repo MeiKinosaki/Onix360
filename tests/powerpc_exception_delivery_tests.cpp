@@ -1598,6 +1598,35 @@ int main() {
                   htab.lookup_counters().lookups == lookups_after_first_translation + 2U,
               "full TLB flush forces a fresh hashed page-table walk");
 
+        // A 32-bit store crossing an HTAB page boundary must validate both
+        // translations before mutating the writable first-page prefix.
+        const auto htab_second_page = htab_ea + 0x1000U;
+        check(htab.insert(htab_vsid, htab_second_page, 0x3000U, 1U,
+                          htab_physical) == onix360::memory::MemoryResult::Ok,
+              "installs read-only second HTAB page for cross-page store fault");
+        const std::array<std::uint8_t, 2> htab_boundary_seed{0x5AU, 0xC3U};
+        std::array<std::uint8_t, 2> htab_boundary_observed{};
+        check(htab_physical.write(0x2FFEU, htab_boundary_seed) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds writable first HTAB page at cross-page store boundary");
+        htab_state.reset(0xC180U);
+        htab_state.segment_registers[12] = htab_vsid;
+        htab_state.gpr[6] = static_cast<std::uint32_t>(htab_ea + 0xFFEU);
+        htab_state.gpr[3] = 0x11223344U;
+        const auto cross_page_htab_store = execute_with_exception_delivery(
+            htab_state, d_form(36U, 3U, 6U, 0U), {}, nullptr,
+            &htab_only_callbacks);
+        check(cross_page_htab_store == StepResult::MemoryFault &&
+                  htab_state.exception_pending && htab_state.pc == 0x300U &&
+                  htab_state.srr0 == 0xC180U &&
+                  htab_state.dar == htab_ea + 0xFFEU &&
+                  htab_state.gpr[3] == 0x11223344U,
+              "cross-page HTAB store delivers data-storage exception and preserves source GPR");
+        check(htab_physical.read(0x2FFEU, htab_boundary_observed) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  htab_boundary_observed == htab_boundary_seed,
+              "cross-page HTAB permission fault leaves writable-page prefix unchanged");
+
         // Transactional publication keeps the PhysicalMemory object address
         // stable, but must invalidate translations cached against its old RAM.
         onix360::memory::PhysicalMemory staged_htab_ram(htab_physical.size());
