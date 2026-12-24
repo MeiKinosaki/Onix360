@@ -378,3 +378,11 @@ Additional HTAB fault regression: LMW now has a source test where the first effe
 - `tests/powerpc_hashed_page_table_tests.cpp` força uma falha na atualização de PTE1: a página física que contém o HTAB permanece legível, mas não gravável. `mark_access` deve retornar `PermissionDenied` e manter PTE1, R e C inalterados.
 - Esses casos complementam os testes anteriores de falha de pré-validação: agora há cobertura-fonte para bits R/C em sucesso, proteção posterior na operação multic página e falha no próprio write de PTE1.
 - **Evidência:** alterações de teste ainda não compiladas nem executadas nesta branch; nenhum resultado de CI é declarado.
+
+
+## Coerência do cache HTAB após remapeamento de PTE (24/12/2026)
+
+- O cache de traduções HTAB compara a geração de configuração da tabela e a geração de mapeamento da memória física. Escritas normais e escritas privilegiadas rastreadas que podem alterar PTEs avançam a geração de mapeamento; atualizações internas R/C usam o caminho de metadados e não invalidam traduções.
+- `PowerPcHashedPageTable::mark_access` agora evita reescrever PTE1 quando os bits R/C solicitados já estão definidos, preservando o comportamento de cache sem writes redundantes.
+- `tests/powerpc_interpreter_tests.cpp` aquece uma tradução, verifica que uma atualização apenas de R/C não força nova caminhada HTAB e, em seguida, modifica PTE1 para apontar para outro frame físico. A leitura seguinte deve observar os bytes do novo frame e provocar uma nova caminhada.
+- **Limites:** regressões adicionadas ao código-fonte, ainda sem compilação/execução ou resultado de CI confirmado. A geração é global à RAM: uma escrita comum pode invalidar mais traduções que o estritamente necessário. Isso prioriza correção sobre granularidade de desempenho; não representa TLB multicore ou coerência de hardware ciclo-a-ciclo.
