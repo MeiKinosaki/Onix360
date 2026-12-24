@@ -569,3 +569,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O cenário cobre alteração sequencial de PTE entre pré-validação e instrução de gravação; não prova atomicidade contra alterações concorrentes durante a própria tradução/transferência.
 - Teste-fonte adicionado, ainda não compilado nem executado. Nenhuma execução de CI foi confirmada.
 
+## Xenon — revogação HTAB durante gravação guest multi-página (24/12/2026)
+
+- `powerpc_exception_delivery_tests` agora prepara uma instrução `STSWI` de oito bytes que atravessa duas páginas virtuais mapeadas para frames físicos não contíguos.
+- A pré-validação inicial aceita as duas páginas. Antes da instrução guest, o teste altera o PTE1 da segunda página de PP=10 para PP=01 e ativa Ks.
+- A instrução deve falhar na pré-validação atual do barramento, antes de gravar qualquer fragmento físico. O teste verifica vetor Data Storage, SRR0, DAR, preservação dos registradores-fonte e bytes inalterados no prefixo da primeira página e na segunda página.
+- Isso demonstra a proteção contra uma permissão revogada entre a pré-checagem do software e a transferência multi-página efetiva, no cenário sequencial. Não demonstra atomicidade contra mutação concorrente durante a própria transferência física.
+- Teste-fonte adicionado, ainda sem compilação ou execução confirmada; CI não validada.
+
