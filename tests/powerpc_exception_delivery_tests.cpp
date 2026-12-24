@@ -1406,8 +1406,9 @@ int main() {
                   {}, nullptr, &stack_callbacks) == StepResult::Executed &&
               state.gpr[24] == 0xA5A5A5A5U,
               "preflight rejection leaves first physical stack word untouched");
-        check(physical.read(0x6FFCU, boundary_observed) == MemoryResult::Ok &&
-              boundary_observed == first_page_seed,
+        std::array<std::uint8_t, 4> stack_prefix_observed{};
+        check(physical.read(0x6FFCU, stack_prefix_observed) == MemoryResult::Ok &&
+              stack_prefix_observed == first_page_seed,
               "failed full-frame preflight preserves first-page bytes");
 
         check(stack_space.map_page(0xF1001000U, 0x9000U, 3U) == MemoryResult::Ok,
