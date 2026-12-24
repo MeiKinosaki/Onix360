@@ -120,6 +120,14 @@ struct AddressSpaceMemoryBus {
         return last_guest_access;
     }
 
+    void set_guest_access_result(std::uint64_t effective_address,
+                                 std::size_t length, memory::Access access,
+                                 memory::MemoryResult result,
+                                 std::uint64_t physical_address = 0U) noexcept {
+        last_guest_access = {effective_address, length, access, result,
+                             physical_address};
+    }
+
     void record_failed_access(std::uint64_t effective_address,
                               std::size_t length,
                               memory::Access access) noexcept {
@@ -342,7 +350,13 @@ struct AddressSpaceMemoryBus {
     [[nodiscard]] bool read_guest(
         std::uint64_t effective_address, std::span<std::uint8_t> output,
         memory::Access access = memory::Access::Read) noexcept {
-        if (!physical_memory) return false;
+        set_guest_access_result(effective_address, output.size(), access,
+                                memory::MemoryResult::Ok);
+        if (!physical_memory) {
+            set_guest_access_result(effective_address, output.size(), access,
+                                    memory::MemoryResult::Unmapped);
+            return false;
+        }
         if (output.empty()) return true;
         if (!hashed_page_table || !hashed_page_table->configured()) {
             struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
@@ -355,26 +369,43 @@ struct AddressSpaceMemoryBus {
             std::size_t completed = 0;
             while (completed < output.size()) {
                 if (completed > std::numeric_limits<std::uint64_t>::max() -
-                                    effective_address) return false;
+                                    effective_address) {
+                    set_guest_access_result(effective_address, output.size(), access,
+                                            memory::MemoryResult::OutOfRange);
+                    return false;
+                }
                 const auto current = effective_address + completed;
                 const auto page_remaining = memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current & 0xFFFU);
                 const auto chunk_size = (std::min)(output.size() - completed, page_remaining);
                 const auto translated = translate(current, chunk_size, access);
-                if (translated.result != memory::MemoryResult::Ok) return false;
+                if (translated.result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(current, chunk_size, access,
+                                            translated.result,
+                                            translated.physical_address);
+                    return false;
+                }
                 chunks.push_back({translated.physical_address, completed, chunk_size});
                 completed += chunk_size;
             }
             for (const auto& chunk : chunks) {
-                if (physical_memory->read(chunk.physical,
-                        std::span<std::uint8_t>(staged).subspan(chunk.offset, chunk.size),
-                        access) != memory::MemoryResult::Ok) return false;
+                const auto result = physical_memory->read(chunk.physical,
+                    std::span<std::uint8_t>(staged).subspan(chunk.offset, chunk.size),
+                    access);
+                if (result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(
+                        effective_address + chunk.offset, chunk.size, access,
+                        result, chunk.physical);
+                    return false;
+                }
             }
             std::copy(staged.begin(), staged.end(), output.begin());
             return true;
         }
-        if (!validate_htab_range(effective_address, output.size(), access))
+        if (!validate_htab_range(effective_address, output.size(), access)) {
+            record_failed_access(effective_address, output.size(), access);
             return false;
+        }
         std::size_t completed = 0;
         while (completed < output.size()) {
             const auto current = effective_address + completed;
@@ -382,10 +413,19 @@ struct AddressSpaceMemoryBus {
                 memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current & 0xFFFU));
             const auto translated = translate(current, chunk, access);
-            if (translated.result != memory::MemoryResult::Ok ||
-                physical_memory->read(translated.physical_address,
-                    output.subspan(completed, chunk), access) != memory::MemoryResult::Ok)
+            if (translated.result != memory::MemoryResult::Ok) {
+                set_guest_access_result(current, chunk, access,
+                                        translated.result,
+                                        translated.physical_address);
                 return false;
+            }
+            const auto result = physical_memory->read(
+                translated.physical_address, output.subspan(completed, chunk), access);
+            if (result != memory::MemoryResult::Ok) {
+                set_guest_access_result(current, chunk, access, result,
+                                        translated.physical_address);
+                return false;
+            }
             completed += chunk;
         }
         return true;
@@ -394,7 +434,14 @@ struct AddressSpaceMemoryBus {
     [[nodiscard]] bool write_guest(
         std::uint64_t effective_address,
         std::span<const std::uint8_t> input) noexcept {
-        if (!physical_memory) return false;
+        set_guest_access_result(effective_address, input.size(),
+                                memory::Access::Write, memory::MemoryResult::Ok);
+        if (!physical_memory) {
+            set_guest_access_result(effective_address, input.size(),
+                                    memory::Access::Write,
+                                    memory::MemoryResult::Unmapped);
+            return false;
+        }
         if (input.empty()) return true;
         if (!hashed_page_table || !hashed_page_table->configured()) {
             struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
@@ -404,13 +451,22 @@ struct AddressSpaceMemoryBus {
             std::size_t completed = 0;
             while (completed < input.size()) {
                 if (completed > std::numeric_limits<std::uint64_t>::max() -
-                                    effective_address) return false;
+                                    effective_address) {
+                    set_guest_access_result(effective_address, input.size(),
+                        memory::Access::Write, memory::MemoryResult::OutOfRange);
+                    return false;
+                }
                 const auto current = effective_address + completed;
                 const auto page_remaining = memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current & 0xFFFU);
                 const auto chunk_size = (std::min)(input.size() - completed, page_remaining);
                 const auto translated = translate(current, chunk_size, memory::Access::Write);
-                if (translated.result != memory::MemoryResult::Ok) return false;
+                if (translated.result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(current, chunk_size,
+                        memory::Access::Write, translated.result,
+                        translated.physical_address);
+                    return false;
+                }
                 chunks.push_back({translated.physical_address, completed, chunk_size});
                 completed += chunk_size;
             }
@@ -418,15 +474,22 @@ struct AddressSpaceMemoryBus {
             // first write, so a later-page permission fault cannot partially
             // mutate an earlier physical frame.
             for (const auto& chunk : chunks) {
-                if (physical_memory->write(chunk.physical,
-                        input.subspan(chunk.offset, chunk.size)) !=
-                    memory::MemoryResult::Ok) return false;
+                const auto result = physical_memory->write(
+                    chunk.physical, input.subspan(chunk.offset, chunk.size));
+                if (result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(effective_address + chunk.offset,
+                        chunk.size, memory::Access::Write, result, chunk.physical);
+                    return false;
+                }
             }
             return true;
         }
         if (!validate_htab_range(effective_address, input.size(),
-                                 memory::Access::Write))
+                                 memory::Access::Write)) {
+            record_failed_access(effective_address, input.size(),
+                                 memory::Access::Write);
             return false;
+        }
         struct HashedWriteChunk {
             std::uint64_t physical{};
             std::size_t offset{};
@@ -450,8 +513,12 @@ struct AddressSpaceMemoryBus {
                 memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current & 0xFFFU));
             const auto translated = translate(current, chunk, memory::Access::Write);
-            if (translated.result != memory::MemoryResult::Ok)
+            if (translated.result != memory::MemoryResult::Ok) {
+                set_guest_access_result(current, chunk,
+                    memory::Access::Write, translated.result,
+                    translated.physical_address);
                 return false;
+            }
             chunks.push_back({translated.physical_address, completed, chunk});
             if (hashed_page_table->overlaps_storage(
                     translated.physical_address, chunk))
@@ -460,10 +527,13 @@ struct AddressSpaceMemoryBus {
         }
 
         for (const auto& chunk : chunks) {
-            if (physical_memory->write(chunk.physical,
-                    input.subspan(chunk.offset, chunk.size)) !=
-                memory::MemoryResult::Ok)
+            const auto result = physical_memory->write(
+                chunk.physical, input.subspan(chunk.offset, chunk.size));
+            if (result != memory::MemoryResult::Ok) {
+                set_guest_access_result(effective_address + chunk.offset,
+                    chunk.size, memory::Access::Write, result, chunk.physical);
                 return false;
+            }
         }
         // Guest stores into the HTAB can change RPN/PP/valid/hash fields.
         // Discard cached translations after the complete, prevalidated store.
@@ -476,17 +546,11 @@ struct AddressSpaceMemoryBus {
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 const bool ok = b.read_guest(a, out, memory::Access::Read);
-                b.last_guest_access = {a, out.size(), memory::Access::Read,
-                    ok ? memory::MemoryResult::Ok : memory::MemoryResult::Unmapped, 0U};
-                if (!ok) b.record_failed_access(a, out.size(), memory::Access::Read);
                 return ok;
             },
             +[](void* c, std::uint64_t a, std::span<const std::uint8_t> in) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
                 const bool ok = b.write_guest(a, in);
-                b.last_guest_access = {a, in.size(), memory::Access::Write,
-                    ok ? memory::MemoryResult::Ok : memory::MemoryResult::Unmapped, 0U};
-                if (!ok) b.record_failed_access(a, in.size(), memory::Access::Write);
                 return ok;
             },
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
@@ -499,9 +563,6 @@ struct AddressSpaceMemoryBus {
                     return false;
                 }
                 const bool ok = b.read_guest(a, out, memory::Access::Execute);
-                b.last_guest_access = {a, out.size(), memory::Access::Execute,
-                    ok ? memory::MemoryResult::Ok : memory::MemoryResult::Unmapped, 0U};
-                if (!ok) b.record_failed_access(a, out.size(), memory::Access::Execute);
                 return ok;
             },
             +[](void* c, std::uint64_t a, std::uint64_t& physical,
