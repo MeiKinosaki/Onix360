@@ -2977,7 +2977,7 @@ private:
         // retry replay side effects from valid commands at the front.
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
-        std::size_t preflight_total_dwords = total_dwords;
+        std::size_t preflight_total_dwords = total_dwords - count;
         if (!preflight_indirect_tree(packet, read_dword, depth,
                                      preflight_total_dwords))
             return fail_staging();
