@@ -231,8 +231,19 @@ public:
                 access |= static_cast<std::uint8_t>(memory::Access::Write);
             if (characteristics & 0x20000000u)
                 access |= static_cast<std::uint8_t>(memory::Access::Execute);
-            for (auto page = first_page; page <= last_page && page < page_access.size(); ++page)
-                page_access[page] |= access;
+            for (auto page = first_page; page <= last_page && page < page_access.size(); ++page) {
+                const auto combined = static_cast<std::uint8_t>(page_access[page] | access);
+                const auto writable = (combined &
+                    static_cast<std::uint8_t>(memory::Access::Write)) != 0;
+                const auto executable = (combined &
+                    static_cast<std::uint8_t>(memory::Access::Execute)) != 0;
+                // PhysicalMemory enforces permissions at page granularity.
+                // If distinct PE sections share a page, unioning their flags
+                // must not silently create a writable-executable page.
+                if (writable && executable)
+                    return fail(PeMapError::InvalidSectionTable);
+                page_access[page] = combined;
+            }
         }
 
         // A moved PE image without a relocation directory cannot safely
