@@ -744,3 +744,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - XEX/PE relocation parser: relocation block sizes must be DWORD-aligned; the valid fixture now includes an ABSOLUTE padding entry, and a non-aligned block regression verifies `InvalidRelocations` with destination RAM unchanged. Test authored; compilation/execution still pending.
 
 - XEX/PE relocation directory range must fit wholly inside one declared section, not just `SizeOfImage`; regression covers a directory placed in an unmapped image gap and checks atomic rejection. Test authored; execution/build remain unverified.
+
+
+## Xenon — fetch sequencial no limite entre páginas HTAB (25/12/2026)
+
+- Novo teste executa uma instrução PowerPC no último endereço alinhado de uma página virtual HTAB.
+- A instrução avança o PC para a página virtual seguinte, mapeada para outro frame físico sem permissão Execute.
+- O fetch seguinte deve falhar com exceção de armazenamento de instrução, vetor `0x400`, SRR0 e DAR iguais ao endereço da segunda página, além de diagnóstico `Execute/PermissionDenied`.
+- O cenário verifica a transição sequencial entre páginas; não representa uma instrução de quatro bytes desalinhada atravessando páginas, pois instruções PowerPC são alinhadas em quatro bytes.
+- Teste-fonte adicionado; compilação e execução ainda não confirmadas. Não há aprovação de CI inferida.
+
