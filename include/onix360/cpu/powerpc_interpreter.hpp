@@ -433,6 +433,14 @@ struct AddressSpaceMemoryBus {
             last_guest_access = preflight;
             return false;
         }
+        std::vector<std::uint8_t> staged;
+        try {
+            staged.resize(output.size());
+        } catch (...) {
+            set_guest_access_result(effective_address, output.size(), access,
+                                    memory::MemoryResult::Unmapped);
+            return false;
+        }
         std::size_t completed = 0;
         while (completed < output.size()) {
             const auto current = effective_address + completed;
@@ -447,7 +455,8 @@ struct AddressSpaceMemoryBus {
                 return false;
             }
             const auto result = physical_memory->read(
-                translated.physical_address, output.subspan(completed, chunk), access);
+                translated.physical_address,
+                std::span<std::uint8_t>(staged).subspan(completed, chunk), access);
             if (result != memory::MemoryResult::Ok) {
                 set_guest_access_result(current, chunk, access, result,
                                         translated.physical_address);
@@ -455,6 +464,7 @@ struct AddressSpaceMemoryBus {
             }
             completed += chunk;
         }
+        std::copy(staged.begin(), staged.end(), output.begin());
         return true;
     }
 
