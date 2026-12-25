@@ -731,3 +731,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Ao restaurar `Execute`, o fetch deve recuperar os mesmos bytes sem nova caminhada HTAB.
 - Esse teste cobre a permissão física do frame; não substitui testes de bit N do segmento, permissões PP/ks/kp, nem execução de jogos.
 - **Estado da evidência:** teste-fonte adicionado; não compilado nem executado. Sem resultado de CI confirmado.
+
+
+### Duplicate PE base-relocation target rejection
+
+- The mapper tracks HIGHLOW target RVAs for the duration of a relocation transaction and rejects a second relocation entry that targets the same four-byte word, including duplicates appearing in separate relocation blocks.
+- This prevents applying the image-base delta repeatedly to a single guest pointer.
+- Added a regression case with two HIGHLOW entries targeting RVA `0x1020`; it expects `InvalidRelocations` and verifies that destination RAM remains unchanged.
+- The regression test is authored but has not been compiled or executed. No CI run or validated build is claimed.
