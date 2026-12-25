@@ -66,6 +66,13 @@ struct Pm4PacketView {
 // Release oversized idle staging allocations without disturbing buffers that
 // still contain data needed by an active operation. The limit is measured in
 // vector element bytes; installed shader programs are never passed here.
+[[nodiscard]] constexpr std::size_t saturating_byte_count(
+    std::size_t element_count, std::size_t element_size) noexcept {
+    const auto maximum = (std::numeric_limits<std::size_t>::max)();
+    return element_size != 0U && element_count > maximum / element_size
+        ? maximum : element_count * element_size;
+}
+
 template <typename T>
 [[nodiscard]] inline bool trim_idle_scratch(
     std::vector<T>& buffer, std::size_t maximum_retained_bytes) noexcept {
@@ -128,8 +135,10 @@ public:
         };
         const auto add = [&usage, &saturating_add](const auto& buffer) noexcept {
             using Value = typename std::decay_t<decltype(buffer)>::value_type;
-            saturating_add(usage.used_bytes, buffer.size() * sizeof(Value));
-            saturating_add(usage.reserved_bytes, buffer.capacity() * sizeof(Value));
+            saturating_add(usage.used_bytes,
+                           saturating_byte_count(buffer.size(), sizeof(Value)));
+            saturating_add(usage.reserved_bytes,
+                           saturating_byte_count(buffer.capacity(), sizeof(Value)));
             ++usage.buffer_count;
         };
         add(registers_);
