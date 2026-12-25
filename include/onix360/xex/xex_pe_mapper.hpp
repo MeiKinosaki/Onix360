@@ -391,16 +391,9 @@ public:
             }
         }
 
-        if (memory.write(physical_base, mapped) != memory::MemoryResult::Ok)
-            return fail(PeMapError::MemoryFailure);
-        for (std::size_t page = 0; page < page_access.size(); ++page) {
-            const auto offset = page * memory::PhysicalMemory::page_size;
-            const auto length = std::min(memory::PhysicalMemory::page_size,
-                                         mapped.size() - offset);
-            if (memory.set_page_permissions(physical_base + offset, length,
-                                            page_access[page]) != memory::MemoryResult::Ok)
-                return fail(PeMapError::MemoryFailure);
-        }
+        // Finish every potentially allocating part of the result before
+        // mutating guest RAM. In particular, a page_mappings allocation failure
+        // must not escape after the image bytes or physical permissions changed.
         result.image_base = guest_image_base;
         result.image_size = size_of_image;
         result.entry_rva = selected_entry_rva;
@@ -415,6 +408,19 @@ public:
                 static_cast<std::uint64_t>(guest_image_base) + offset,
                 physical_base + offset,
                 page_access[page]});
+        }
+
+        // All parsing, relocation, and result construction is complete. Only
+        // now publish bytes and their physical page permissions.
+        if (memory.write(physical_base, mapped) != memory::MemoryResult::Ok)
+            return fail(PeMapError::MemoryFailure);
+        for (std::size_t page = 0; page < page_access.size(); ++page) {
+            const auto offset = page * memory::PhysicalMemory::page_size;
+            const auto length = std::min(memory::PhysicalMemory::page_size,
+                                         mapped.size() - offset);
+            if (memory.set_page_permissions(physical_base + offset, length,
+                                            page_access[page]) != memory::MemoryResult::Ok)
+                return fail(PeMapError::MemoryFailure);
         }
         return result;
     }
