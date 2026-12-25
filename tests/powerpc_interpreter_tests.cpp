@@ -3817,5 +3817,95 @@ int main() {
     }
 
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
+
+    // A PTE write invalidates translations whose PTE metadata shares the
+    // modified physical backing page, but must retain unrelated cached pages.
+    {
+        onix360::memory::PhysicalMemory selective_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable selective_htab;
+        onix360::cpu::XenonThreadState selective_state;
+        constexpr std::uint32_t vsid = 0x612345U;
+        constexpr std::uint64_t changed_ea = 0x12000000ULL;
+        constexpr std::uint32_t old_frame = 0x30000U;
+        constexpr std::uint32_t new_frame = 0x50000U;
+        constexpr std::uint32_t independent_frame = 0x70000U;
+        const std::array<std::uint8_t, 4> changed_old{0x10U,0x20U,0x30U,0x40U};
+        const std::array<std::uint8_t, 4> changed_new{0x91U,0x82U,0x73U,0x64U};
+        const std::array<std::uint8_t, 4> independent_data{0xA1U,0xB2U,0xC3U,0xD4U};
+        check(selective_htab.configure(0x10000U, 1024U, selective_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_htab.insert(vsid, changed_ea, old_frame, 2U,
+                                    selective_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_ram.write(old_frame, changed_old) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_ram.write(new_frame, changed_new) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_ram.write(independent_frame, independent_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures primary HTAB mapping and data frames for selective cache invalidation");
+        const auto changed_pte = selective_htab.lookup(
+            vsid, changed_ea, selective_ram);
+        std::uint64_t independent_ea = 0U;
+        onix360::memory::PowerPcHashedPageTable::Lookup independent_pte{};
+        bool found_independent_pte_page = false;
+        for (std::uint64_t page = 1U; page < 512U; ++page) {
+            const auto candidate = changed_ea + page * 0x1000U;
+            if (selective_htab.insert(vsid, candidate, independent_frame, 2U,
+                                      selective_ram) !=
+                onix360::memory::MemoryResult::Ok)
+                continue;
+            const auto candidate_pte = selective_htab.lookup(
+                vsid, candidate, selective_ram);
+            if (candidate_pte.result == onix360::memory::MemoryResult::Ok &&
+                (candidate_pte.pte_address & ~std::uint64_t{0xFFFU}) !=
+                    (changed_pte.pte_address & ~std::uint64_t{0xFFFU})) {
+                independent_ea = candidate;
+                independent_pte = candidate_pte;
+                found_independent_pte_page = true;
+                break;
+            }
+        }
+        check(changed_pte.result == onix360::memory::MemoryResult::Ok &&
+              found_independent_pte_page,
+              "finds a second mapping whose PTE resides on a different physical metadata page");
+        selective_state.reset();
+        selective_state.segment_registers[1] = vsid;
+        onix360::cpu::AddressSpaceMemoryBus selective_bus{
+            nullptr, &selective_ram, &selective_state, &selective_htab};
+        const auto selective_callbacks = selective_bus.callbacks();
+        std::array<std::uint8_t, 4> changed_read{}, independent_read{};
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       changed_ea, changed_read) &&
+              selective_callbacks.read(selective_callbacks.context,
+                                       independent_ea, independent_read) &&
+              changed_read == changed_old &&
+              independent_read == independent_data,
+              "warms two independent HTAB translation-cache entries");
+        const auto lookups_before_pte_change =
+            selective_htab.lookup_counters().lookups;
+        check(selective_ram.write_u32_be(
+                  changed_pte.pte_address + 4U, new_frame | 2U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "rewrites only the first mapping PTE1");
+        changed_read.fill(0U);
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       changed_ea, changed_read) &&
+              changed_read == changed_new &&
+              selective_htab.lookup_counters().lookups >
+                  lookups_before_pte_change,
+              "changed mapping is re-walked and observes its replacement frame");
+        const auto lookups_after_changed_page =
+            selective_htab.lookup_counters().lookups;
+        independent_read.fill(0U);
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       independent_ea, independent_read) &&
+              independent_read == independent_data &&
+              selective_htab.lookup_counters().lookups ==
+                  lookups_after_changed_page,
+              "unrelated cached mapping remains valid without another HTAB walk");
+        (void)independent_pte;
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
