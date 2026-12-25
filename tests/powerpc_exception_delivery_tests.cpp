@@ -2825,8 +2825,9 @@ int main() {
         constexpr std::uint32_t lswi =
             (31U << 26U) | (8U << 21U) | (6U << 16U) |
             (8U << 11U) | (597U << 1U);
+        onix360::cpu::GuestMemoryAccessResult failed_read{};
         const auto result = execute_with_exception_delivery(
-            read_pte_state, lswi, {}, nullptr, &callbacks);
+            read_pte_state, lswi, {}, nullptr, &callbacks, &failed_read);
         std::array<std::uint8_t, 4> first_after{};
         std::array<std::uint8_t, 4> second_after{};
         std::uint32_t first_pte1_after = 0U;
@@ -2835,7 +2836,11 @@ int main() {
                   read_pte_state.exception_pending &&
                   read_pte_state.pc == 0x300U &&
                   read_pte_state.srr0 == 0x3900U &&
-                  read_pte_state.dar == first_ea + 0xFFCU &&
+                  read_pte_state.dar == second_ea &&
+                  failed_read.effective_address == second_ea &&
+                  failed_read.length == 4U &&
+                  failed_read.access == onix360::memory::Access::Read &&
+                  failed_read.result == onix360::memory::MemoryResult::PermissionDenied &&
                   read_pte_state.gpr[8] == 0xDEADBEEFU &&
                   read_pte_state.gpr[9] == 0xCAFEBABEU &&
                   read_pte_ram.read(0x30FFCU, first_after) ==
