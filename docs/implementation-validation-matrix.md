@@ -742,3 +742,5 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 
 
 - XEX/PE relocation parser: relocation block sizes must be DWORD-aligned; the valid fixture now includes an ABSOLUTE padding entry, and a non-aligned block regression verifies `InvalidRelocations` with destination RAM unchanged. Test authored; compilation/execution still pending.
+
+- XEX/PE relocation directory range must fit wholly inside one declared section, not just `SizeOfImage`; regression covers a directory placed in an unmapped image gap and checks atomic rejection. Test authored; execution/build remain unverified.
