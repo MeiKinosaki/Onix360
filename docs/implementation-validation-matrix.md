@@ -656,3 +656,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressão direta em `powerpc_exception_delivery_tests`: leitura de oito bytes atravessando duas páginas HTAB não contíguas, com a segunda PTE1 sem permissão de leitura para atualizar R. O teste verifica que o destino preenchido com sentinelas não é parcialmente publicado e que o diagnóstico aponta para a segunda página com `PermissionDenied`.
 - Limite: a regressão cobre rejeição no preflight; não injeta uma falha física tardia concorrente entre preflight e transferência. O buffer temporário também protege esse caminho tardio, mas ele não foi exercitado por este teste.
 - Validação: implementação e teste-fonte publicados; não compilados nem executados. Nenhuma aprovação de CI ou compatibilidade com jogos foi demonstrada.
+
+## Xenon — permissão de metadados PTE com tradução em cache (25/12/2026)
+
+- Adicionado teste de regressão em `powerpc_interpreter_tests` para uma tradução HTAB já armazenada no cache cujo PTE1 ainda tem R/C zerados.
+- O teste aquece a tradução sem atualizar R/C, altera a página física que contém o PTE1 para somente leitura e repete a tradução pelo mesmo cache.
+- A operação deve retornar `PermissionDenied`, sem alterar os bits R/C; após restaurar a permissão de escrita, a mesma tradução em cache deve voltar a ser aceita.
+- O cenário verifica que o caminho de cache não contorna a validação da escrita de metadados R/C. Não comprova invalidação geral de TLB, execução completa de instruções convidadas nem comportamento concorrente.
+- **Estado da evidência:** teste-fonte adicionado; ainda não compilado nem executado. Nenhum resultado de CI é inferido.
