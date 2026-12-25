@@ -706,3 +706,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Ao restaurar Execute, o fetch deve voltar a entregar os mesmos bytes, mantendo o número de lookups HTAB inalterado.
 - O cenário cobre a permissão física do frame de destino, não o bit N do registrador de segmento (que possui testes separados), nem uma execução completa do fluxo de exceções de instrução.
 - **Estado da evidência:** teste-fonte adicionado; ainda não compilado nem executado. Nenhum resultado de CI é inferido.
+
+
+### PE relocation target section validation
+
+- The PE mapper now accepts a HIGHLOW relocation target only when its complete four-byte span is contained in one declared section's virtual range (using the mapper's existing `max(VirtualSize, SizeOfRawData)` span convention).
+- A target that merely falls inside `SizeOfImage` but points into headers, an alignment gap, or across a section boundary is rejected as `InvalidRelocations` before the staged image is committed to guest memory.
+- Added a regression case for a relocation targeting the first byte after the PE headers; it checks both the error and preservation of destination-memory sentinel bytes.
+- The test is authored but has not been compiled or executed in this workflow. No CI result or validated build is claimed.
