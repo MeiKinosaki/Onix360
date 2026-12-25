@@ -243,6 +243,29 @@ int main() {
         }
     }
 
+    // The relocation directory's declared byte length is DWORD-aligned
+    // independently of the sizes of the blocks it contains.
+    {
+        auto unaligned_directory_pe = reloc_pe;
+        put32(unaligned_directory_pe, opt + 96 + 5 * 8 + 4, 10);
+        put32(unaligned_directory_pe, 0x304, 12); // valid DWORD-sized block
+        onix360::memory::PhysicalMemory unaligned_directory_ram(0x10000);
+        const std::array<std::uint8_t, 4> unaligned_directory_sentinel{{0xC5, 0xC6, 0xC7, 0xC8}};
+        if (unaligned_directory_ram.write(0x2000, unaligned_directory_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto unaligned_directory_result = onix360::xex::XexPeMapper::map(
+            unaligned_directory_pe, unaligned_directory_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> unaligned_directory_after{};
+        if (unaligned_directory_result ||
+            unaligned_directory_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            unaligned_directory_ram.read(0x2000, unaligned_directory_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            unaligned_directory_after != unaligned_directory_sentinel) {
+            std::cerr << "Non-DWORD-sized PE relocation directory was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // The relocation directory must reside wholly inside one declared
     // PE section, not merely somewhere inside SizeOfImage (which includes gaps).
     {
