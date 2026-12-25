@@ -780,3 +780,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - In `MemoryImage` mode, the directory must be present at its RVA in the transformed input buffer as well as inside the section's mapped span.
 - Added an atomic-rejection regression where the section has a larger virtual size than raw size and the relocation directory falls into the zero-filled tail.
 - This validation distinguishes initialized PE metadata from bytes synthesized as zero during section mapping. Test authored; compilation, execution, and CI remain unverified.
+
+
+## Xenon — invalidação seletiva do cache HTAB por página física de PTE (25/12/2026)
+
+- Novo teste cria duas traduções cujas estruturas PTE1 residem em páginas físicas de metadados distintas.
+- Aquece ambas as entradas do cache, altera somente o PTE1 da primeira tradução e confirma que ela é refeita e aponta para o novo frame físico.
+- Em seguida, acessa a segunda tradução e verifica que o contador de caminhadas HTAB não aumenta: sua entrada independente permaneceu em cache.
+- Isso valida a granularidade de invalidação por página física que contém o PTE, não uma invalidação global para qualquer escrita na RAM.
+- Teste-fonte adicionado; compilação, execução e CI permanecem sem comprovação.
+
