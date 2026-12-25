@@ -273,6 +273,10 @@ public:
                 const std::int64_t delta = relocation_delta;
                 std::size_t cursor = reloc_rva;
                 const std::size_t end = cursor + reloc_size;
+                // A single image word must not be rebased more than once.
+                // Keep the set local to this mapping transaction so duplicate
+                // entries across separate blocks are rejected as well.
+                std::vector<std::uint32_t> relocated_targets;
                 while (cursor < end) {
                     if (end - cursor < 8) return fail(PeMapError::InvalidRelocations);
                     const auto page_rva = le32(mapped, cursor);
@@ -317,6 +321,11 @@ public:
                         }
                         if (!target_is_in_section)
                             return fail(PeMapError::InvalidRelocations);
+                        const auto target_rva = static_cast<std::uint32_t>(target);
+                        if (std::find(relocated_targets.begin(), relocated_targets.end(),
+                                      target_rva) != relocated_targets.end())
+                            return fail(PeMapError::InvalidRelocations);
+                        relocated_targets.push_back(target_rva);
                         // The image machine is PowerPC big-endian. PE headers and relocation
                         // directory fields are little-endian, but relocated guest
                         // pointers inside the mapped image use target byte order.
