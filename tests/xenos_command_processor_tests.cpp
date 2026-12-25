@@ -3407,6 +3407,15 @@ int main() {
           later_root_indirect_wait_memory.first_writes == 1U &&
           later_root_indirect_wait_memory.second_writes == 0U,
           "later root indirect WAIT suspends after the earlier root commits");
+    // Repeated scheduler polling must leave the completed first root
+    // untouched while the later root's WAIT remains blocked.
+    check(later_root_indirect_wait_gpu.execute_stream_result(
+              later_root_indirect_wait_submission,
+              read_later_root_indirect_wait) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          later_root_indirect_wait_memory.first_writes == 1U &&
+          later_root_indirect_wait_memory.second_writes == 0U,
+          "repeated later-root WAIT polling does not replay earlier root effects");
     later_root_indirect_wait_memory.poll_value = 0xA0B0C0D0U;
     check(later_root_indirect_wait_gpu.execute_stream_result(
               later_root_indirect_wait_submission,
