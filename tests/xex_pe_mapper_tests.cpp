@@ -116,6 +116,28 @@ int main() {
         }
     }
 
+    // PowerPC entry points must be instruction-aligned. Reject before
+    // changing guest memory, even when the unaligned RVA is in .text.
+    {
+        auto unaligned_entry = pe;
+        put32(unaligned_entry, opt + 16, 0x1001);
+        onix360::memory::PhysicalMemory unaligned_ram(0x10000);
+        const std::array<std::uint8_t, 4> unaligned_sentinel{{0x91, 0x92, 0x93, 0x94}};
+        if (unaligned_ram.write(0x2000, unaligned_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto rejected_unaligned = onix360::xex::XexPeMapper::map(
+            unaligned_entry, unaligned_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> unaligned_after{};
+        if (rejected_unaligned ||
+            rejected_unaligned.error != onix360::xex::PeMapError::InvalidEntryPoint ||
+            unaligned_ram.read(0x2000, unaligned_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            unaligned_after != unaligned_sentinel) {
+            std::cerr << "Unaligned PowerPC PE entry point was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // HIGHLOW relocation is applied to the staged image before it is committed.
     auto reloc_pe = pe;
     put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
