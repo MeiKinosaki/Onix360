@@ -2677,6 +2677,7 @@ int main() {
         std::uint32_t poll_value{0U};
         std::uint32_t event_value{0U};
         std::size_t event_writes{0U};
+        std::size_t child_dword_reads{0U};
     } blocked_indirect_wait_memory;
     XenosCommandProcessor blocked_indirect_wait_gpu;
     constexpr std::uint32_t blocked_indirect_wait_child_address = 0x17000U;
@@ -2696,6 +2697,7 @@ int main() {
                     blocked_indirect_wait_memory.child.size() * 4U) {
                 value = blocked_indirect_wait_memory.child[
                     (address - blocked_indirect_wait_child_address) / 4U];
+                ++blocked_indirect_wait_memory.child_dword_reads;
                 return true;
             }
             if (address == 0x15000U) {
@@ -2715,8 +2717,10 @@ int main() {
               read_blocked_indirect_wait) ==
               XenosCommandProcessor::StreamResult::Pending &&
           blocked_indirect_wait_gpu.wait_pending() &&
-          blocked_indirect_wait_memory.event_writes == 0U,
-          "nested indirect WAIT exposes Pending without following side effects");
+          blocked_indirect_wait_memory.event_writes == 0U &&
+          blocked_indirect_wait_memory.child_dword_reads ==
+              blocked_indirect_wait_memory.child.size(),
+          "nested indirect WAIT caches child words without side effects");
     blocked_indirect_wait_memory.poll_value = 0x2468ACE0U;
     check(blocked_indirect_wait_gpu.execute_stream_result(
               blocked_indirect_wait_submission,
@@ -2724,8 +2728,10 @@ int main() {
               XenosCommandProcessor::StreamResult::Completed &&
           !blocked_indirect_wait_gpu.wait_pending() &&
           blocked_indirect_wait_memory.event_writes == 1U &&
-          blocked_indirect_wait_memory.event_value == 0xFACEB00CU,
-          "nested indirect WAIT transitions Pending to Completed and executes following event once");
+          blocked_indirect_wait_memory.event_value == 0xFACEB00CU &&
+          blocked_indirect_wait_memory.child_dword_reads ==
+              blocked_indirect_wait_memory.child.size(),
+          "nested indirect WAIT resumes cached child words without rereading guest memory");
 
     // A blocked WAIT after a side-effecting command must be discovered
     // before dispatch: retrying may then execute the earlier command once,
