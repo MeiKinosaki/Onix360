@@ -219,6 +219,28 @@ int main() {
         }
     }
 
+    // Relocation blocks describe 4 KiB-aligned image pages. An
+    // unaligned page RVA is malformed even when its computed target is in range.
+    {
+        auto unaligned_page_pe = reloc_pe;
+        put32(unaligned_page_pe, 0x300, 0x1001);
+        onix360::memory::PhysicalMemory unaligned_page_ram(0x10000);
+        const std::array<std::uint8_t, 4> unaligned_page_sentinel{{0x31, 0x41, 0x59, 0x26}};
+        if (unaligned_page_ram.write(0x2000, unaligned_page_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto unaligned_page_result = onix360::xex::XexPeMapper::map(
+            unaligned_page_pe, unaligned_page_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> unaligned_page_after{};
+        if (unaligned_page_result ||
+            unaligned_page_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            unaligned_page_ram.read(0x2000, unaligned_page_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            unaligned_page_after != unaligned_page_sentinel) {
+            std::cerr << "Unaligned PE relocation page was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Unknown relocation types are rejected and must not commit the staged PE.
     auto unsupported_reloc_pe = reloc_pe;
     put16(unsupported_reloc_pe, 0x308, 0x5020);
