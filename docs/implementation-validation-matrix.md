@@ -798,3 +798,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - This prevents rebasing a zero-filled word in a section's virtual tail into a nonzero guest pointer.
 - Added an atomic-rejection regression with a relocation directory in initialized raw bytes and its HIGHLOW target in the section's virtual zero-fill tail. The test checks InvalidRelocations and unchanged destination RAM.
 - Test authored; compilation, execution, and CI remain unverified.
+
+
+### XEX/PE page-mapping base alignment
+
+- The PE mapper now requires both the physical destination base and guest virtual image base to be aligned to the 4 KiB page size used by AddressSpace.
+- Misaligned placement is rejected as InvalidImageRange before staging or writing guest RAM, preventing a loader result whose page mappings would later fail AddressSpace::map_pages alignment checks after the image bytes had already been committed.
+- Added separate physical-base and guest-base misalignment regressions; each verifies the error and unchanged destination sentinel bytes.
+- Tests authored; compilation, execution, and CI remain unverified.
