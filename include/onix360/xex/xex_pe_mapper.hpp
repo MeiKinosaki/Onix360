@@ -282,12 +282,21 @@ public:
                     const auto directory_virtual_size = le32(image, directory_sh + 8);
                     const auto directory_virtual_address = le32(image, directory_sh + 12);
                     const auto directory_raw_size = le32(image, directory_sh + 16);
-                    const auto directory_span = std::max(
-                        directory_virtual_size, directory_raw_size);
+                    // Raw PE files must physically contain the directory
+                    // in the section's raw bytes; virtual zero-fill is not
+                    // initialized relocation metadata. MemoryImage instead
+                    // requires the transformed input to contain those RVA bytes.
+                    const auto directory_span = layout == PeImageLayout::RawSections
+                        ? directory_raw_size
+                        : std::max(directory_virtual_size, directory_raw_size);
                     const auto directory_section_end =
                         static_cast<std::uint64_t>(directory_virtual_address) +
                         directory_span;
-                    if (reloc_rva >= directory_virtual_address &&
+                    const bool directory_source_bytes_exist =
+                        layout != PeImageLayout::MemoryImage ||
+                        range(image.size(), reloc_rva, reloc_size);
+                    if (directory_source_bytes_exist &&
+                        reloc_rva >= directory_virtual_address &&
                         reloc_end <= directory_section_end) {
                         directory_is_in_section = true;
                         break;
