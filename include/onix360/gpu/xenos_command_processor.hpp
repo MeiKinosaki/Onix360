@@ -1731,8 +1731,13 @@ public:
     // teardown, or guest command-buffer replacement).
     void cancel_pending_stream() noexcept {
         // Cancellation is an explicit lifetime boundary; release storage as
-        // well as clearing the logical continuation.
+        // well as clearing the logical continuation. An indirect WAIT leaves
+        // its root staging vector empty but may retain a large capacity, so
+        // discard those per-level allocations too rather than pinning memory
+        // after the scheduler abandons the submission.
         std::vector<std::uint32_t>{}.swap(pending_stream_);
+        for (auto& buffer : indirect_buffer_scratch_)
+            std::vector<std::uint32_t>{}.swap(buffer);
         pending_stream_cursor_ = 0U;
         wait_pending_ = false;
     }
