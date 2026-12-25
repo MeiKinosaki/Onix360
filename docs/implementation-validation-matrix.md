@@ -790,3 +790,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Isso valida a granularidade de invalidação por página física que contém o PTE, não uma invalidação global para qualquer escrita na RAM.
 - Teste-fonte adicionado; compilação, execução e CI permanecem sem comprovação.
 
+
+
+### XEX/PE relocation targets must be source-backed
+
+- A HIGHLOW relocation target must fit wholly inside initialized section bytes. In RawSections mode, the four-byte target word must be within SizeOfRawData, not only the larger virtual span; in MemoryImage mode, all four bytes must exist at the target RVA in the transformed input.
+- This prevents rebasing a zero-filled word in a section's virtual tail into a nonzero guest pointer.
+- Added an atomic-rejection regression with a relocation directory in initialized raw bytes and its HIGHLOW target in the section's virtual zero-fill tail. The test checks InvalidRelocations and unchanged destination RAM.
+- Test authored; compilation, execution, and CI remain unverified.
