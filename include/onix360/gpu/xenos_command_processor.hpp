@@ -1731,7 +1731,14 @@ public:
                             std::move(staged_descendants);
                         pending_indirect_child_index_ = staged_child_index;
                         pending_indirect_resume_ = true;
-                        return suspend_at(packet_cursor);
+                        const auto suspended = suspend_at(packet_cursor);
+                        if (suspended != StreamResult::Pending) {
+                            std::vector<std::vector<std::uint32_t>>{}.swap(
+                                pending_indirect_descendants_);
+                            pending_indirect_child_index_ = 0U;
+                            pending_indirect_resume_ = false;
+                        }
+                        return suspended;
                     }
                     return abort_submission();
                 }
