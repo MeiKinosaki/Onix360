@@ -50,6 +50,21 @@ int main() {
         std::cerr << "PE map failed: " << static_cast<int>(result.error) << "\n";
         return EXIT_FAILURE;
     }
+    // The mapper must return a complete, page-aligned software map matching
+    // the committed header and executable pages; zero-permission gaps stay absent.
+    if (result.page_mappings.size() != 2 ||
+        result.page_mappings[0].virtual_address != 0x82000000 ||
+        result.page_mappings[0].physical_address != 0x2000 ||
+        result.page_mappings[0].permissions !=
+            static_cast<std::uint8_t>(onix360::memory::Access::Read) ||
+        result.page_mappings[1].virtual_address != 0x82001000 ||
+        result.page_mappings[1].physical_address != 0x3000 ||
+        result.page_mappings[1].permissions !=
+            (static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+             static_cast<std::uint8_t>(onix360::memory::Access::Execute))) {
+        std::cerr << "PE mapper returned an incomplete or inconsistent page map\\n";
+        return EXIT_FAILURE;
+    }
     std::uint32_t instruction = 0;
     if (ram.fetch_u32(0x3000, instruction) != onix360::memory::MemoryResult::Ok ||
         instruction != 0x3860002A) {
