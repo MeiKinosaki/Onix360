@@ -672,3 +672,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O teste agora solicita o `GuestMemoryAccessResult` e exige que DAR e o endereço efetivo reportado apontem para a segunda página, com comprimento de quatro bytes, acesso `Read` e `PermissionDenied`.
 - Isso alinha o teste LSWI antigo à semântica de primeiro trecho efetivamente defeituoso já coberta por STMW/LMW; não altera a implementação de entrega de exceção.
 - Validação: teste-fonte atualizado; não compilado nem executado. Nenhuma execução de CI foi encontrada.
+
+
+## XEX/PE — alinhamento do ponto de entrada PowerPC (25/12/2026)
+
+- `XexPeMapper` agora rejeita `selected_entry_rva` que não seja múltiplo de quatro, antes de preparar ou gravar a imagem na RAM convidada.
+- A falha usa `PeMapError::InvalidEntryPoint`, a mesma classificação aplicada a pontos de entrada fora de seções executáveis.
+- Regressão adicionada com RVA `0x1001`, dentro da seção `.text`: o mapeamento deve falhar e preservar os bytes sentinela no destino físico.
+- Escopo: valida alinhamento arquitetural de instruções PowerPC; não valida assinatura RSA, imports completos, boot de título comercial ou compatibilidade.
+- Validação: código e teste-fonte publicados; não compilados nem executados. CI continua sem execução/status associado ao head consultado.
