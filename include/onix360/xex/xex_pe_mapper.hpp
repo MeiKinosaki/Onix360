@@ -267,7 +267,7 @@ public:
             // payloads carry a non-empty but zero-filled relocation directory;
             // do not parse an unused directory unless its contents are needed.
             if ((reloc_rva || reloc_size) && relocation_delta != 0) {
-                if (!reloc_rva || reloc_size < 8 ||
+                if (!reloc_rva || reloc_size < 8 || (reloc_size & 3u) != 0u ||
                     reloc_rva > mapped.size() || reloc_size > mapped.size() - reloc_rva)
                     return fail(PeMapError::InvalidRelocations);
                 // The relocation directory itself must be backed by one
