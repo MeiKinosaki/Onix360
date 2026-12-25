@@ -648,3 +648,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Em conjunto com o cenário negativo de PTE1 somente leitura, a cobertura verifica tanto a atualização correta de R quanto a falha antecipada sem publicação parcial dos registradores de destino.
 - Testes-fonte adicionados; compilação, execução e CI ainda não confirmadas.
 
+
+## Xenon — publicação transacional de leituras HTAB (25/12/2026)
+
+- O caminho HTAB de `AddressSpaceMemoryBus::read_guest()` agora lê cada fragmento para um buffer temporário e só copia os bytes para o span do chamador depois que todas as leituras físicas terminam com sucesso.
+- Se uma etapa posterior falhar, o buffer de saída do host permanece intacto; a falha mantém o endereço efetivo, o tipo de acesso e o `MemoryResult` registrados pelo barramento.
+- Regressão direta em `powerpc_exception_delivery_tests`: leitura de oito bytes atravessando duas páginas HTAB não contíguas, com a segunda PTE1 sem permissão de leitura para atualizar R. O teste verifica que o destino preenchido com sentinelas não é parcialmente publicado e que o diagnóstico aponta para a segunda página com `PermissionDenied`.
+- Limite: a regressão cobre rejeição no preflight; não injeta uma falha física tardia concorrente entre preflight e transferência. O buffer temporário também protege esse caminho tardio, mas ele não foi exercitado por este teste.
+- Validação: implementação e teste-fonte publicados; não compilados nem executados. Nenhuma aprovação de CI ou compatibilidade com jogos foi demonstrada.
