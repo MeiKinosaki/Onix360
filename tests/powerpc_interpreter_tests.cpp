@@ -3071,6 +3071,31 @@ int main() {
                   onix360::memory::MemoryResult::Ok,
               "cached translation succeeds again after PTE storage write permission is restored");
 
+        std::array<std::uint8_t, 4> permission_probe_data{};
+        check(callbacks.read(callbacks.context, permission_probe_ea,
+                             permission_probe_data),
+              "reads mapped data and completes its PTE referenced-bit update");
+        const auto permission_probe_lookups = htab.lookup_counters().lookups;
+        const auto no_read_permissions =
+            static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Execute);
+        check(ram.set_page_permissions(
+                  0x11000U, onix360::memory::PhysicalMemory::page_size,
+                  no_read_permissions) == onix360::memory::MemoryResult::Ok &&
+              !callbacks.read(callbacks.context, permission_probe_ea,
+                              permission_probe_data),
+              "cached data translation rejects access after its physical frame becomes unreadable");
+        check(ram.set_page_permissions(
+                  0x11000U, onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              callbacks.read(callbacks.context, permission_probe_ea,
+                             permission_probe_data) &&
+              htab.lookup_counters().lookups == permission_probe_lookups,
+              "cached data translation resumes after physical read permission returns without a new HTAB walk");
+
         const auto cached_pte = htab.lookup(vsid, effective, ram);
         const auto lookups_before_remap = htab.lookup_counters().lookups;
         const std::array<std::uint8_t, 4> remapped_data{
