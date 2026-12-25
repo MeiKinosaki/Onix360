@@ -270,6 +270,31 @@ public:
                 if (!reloc_rva || reloc_size < 8 ||
                     reloc_rva > mapped.size() || reloc_size > mapped.size() - reloc_rva)
                     return fail(PeMapError::InvalidRelocations);
+                // The relocation directory itself must be backed by one
+                // declared section. SizeOfImage also includes headers and
+                // alignment gaps, which are not valid metadata storage.
+                bool directory_is_in_section = false;
+                const auto reloc_end = static_cast<std::uint64_t>(reloc_rva) + reloc_size;
+                for (std::uint16_t section_index = 0;
+                     section_index < section_count; ++section_index) {
+                    const auto directory_sh = section_table +
+                        static_cast<std::size_t>(section_index) * 40u;
+                    const auto directory_virtual_size = le32(image, directory_sh + 8);
+                    const auto directory_virtual_address = le32(image, directory_sh + 12);
+                    const auto directory_raw_size = le32(image, directory_sh + 16);
+                    const auto directory_span = std::max(
+                        directory_virtual_size, directory_raw_size);
+                    const auto directory_section_end =
+                        static_cast<std::uint64_t>(directory_virtual_address) +
+                        directory_span;
+                    if (reloc_rva >= directory_virtual_address &&
+                        reloc_end <= directory_section_end) {
+                        directory_is_in_section = true;
+                        break;
+                    }
+                }
+                if (!directory_is_in_section)
+                    return fail(PeMapError::InvalidRelocations);
                 const std::int64_t delta = relocation_delta;
                 std::size_t cursor = reloc_rva;
                 const std::size_t end = cursor + reloc_size;
