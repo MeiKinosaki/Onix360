@@ -266,6 +266,56 @@ int main() {
         }
     }
 
+    // The declared relocation directory must end on a DWORD boundary
+    // and contain every complete block; it cannot truncate a block header/body
+    // or leave a short trailing fragment after an otherwise valid block.
+    {
+        const std::array<std::uint32_t, 2> malformed_directory_sizes{{8, 16}};
+        for (const auto directory_size : malformed_directory_sizes) {
+            auto malformed_directory_pe = reloc_pe;
+            put32(malformed_directory_pe, opt + 96 + 5 * 8 + 4, directory_size);
+            onix360::memory::PhysicalMemory malformed_directory_ram(0x10000);
+            const std::array<std::uint8_t, 4> malformed_directory_sentinel{{
+                0xA5, 0x5A, 0xC3, 0x3C}};
+            if (malformed_directory_ram.write(0x2000, malformed_directory_sentinel) !=
+                onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+            const auto malformed_directory_result = onix360::xex::XexPeMapper::map(
+                malformed_directory_pe, malformed_directory_ram, 0x2000, 0x83000000);
+            std::array<std::uint8_t, 4> malformed_directory_after{};
+            if (malformed_directory_result ||
+                malformed_directory_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+                malformed_directory_ram.read(0x2000, malformed_directory_after) !=
+                    onix360::memory::MemoryResult::Ok ||
+                malformed_directory_after != malformed_directory_sentinel) {
+                std::cerr << "Truncated/trailing PE relocation directory was not rejected atomically\\n";
+                return EXIT_FAILURE;
+            }
+        }
+    }
+
+    // A directory size that is not DWORD-aligned is malformed even if its
+    // initial block would otherwise fit; reject before committing guest RAM.
+    {
+        auto non_aligned_directory_pe = reloc_pe;
+        put32(non_aligned_directory_pe, opt + 96 + 5 * 8 + 4, 13);
+        onix360::memory::PhysicalMemory non_aligned_directory_ram(0x10000);
+        const std::array<std::uint8_t, 4> non_aligned_directory_sentinel{{
+            0xB6, 0x6B, 0xD4, 0x4D}};
+        if (non_aligned_directory_ram.write(0x2000, non_aligned_directory_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto non_aligned_directory_result = onix360::xex::XexPeMapper::map(
+            non_aligned_directory_pe, non_aligned_directory_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> non_aligned_directory_after{};
+        if (non_aligned_directory_result ||
+            non_aligned_directory_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            non_aligned_directory_ram.read(0x2000, non_aligned_directory_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            non_aligned_directory_after != non_aligned_directory_sentinel) {
+            std::cerr << "Non-DWORD-sized PE relocation directory was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Relocation blocks describe 4 KiB-aligned image pages. An
     // unaligned page RVA is malformed even when its computed target is in range.
     {
