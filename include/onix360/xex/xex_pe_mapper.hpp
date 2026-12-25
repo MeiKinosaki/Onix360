@@ -287,7 +287,7 @@ public:
                     if ((page_rva & 0x0FFFu) != 0 || page_rva >= mapped.size())
                         return fail(PeMapError::InvalidRelocations);
                     if (block_size < 8 || block_size > end - cursor ||
-                        ((block_size - 8) & 1u))
+                        (block_size & 3u) != 0u)
                         return fail(PeMapError::InvalidRelocations);
                     for (std::size_t off = cursor + 8; off < cursor + block_size; off += 2) {
                         const auto item = le16(mapped, off);
