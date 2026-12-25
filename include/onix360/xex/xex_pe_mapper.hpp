@@ -127,6 +127,13 @@ public:
             layout = memory_image_ranges_fit && !raw_section_ranges_fit
                 ? PeImageLayout::MemoryImage : PeImageLayout::RawSections;
         }
+        // AddressSpace installs loader-produced mappings at 4 KiB granularity.
+        // Reject misaligned bases before staging or writing the image; otherwise
+        // the returned page map would be rejected only after RAM was modified.
+        constexpr auto page_mask = memory::PhysicalMemory::page_size - 1u;
+        if ((physical_base & page_mask) != 0U ||
+            (guest_image_base & page_mask) != 0U)
+            return fail(PeMapError::InvalidImageRange);
         if (physical_base > memory.size() || size_of_image > memory.size() - physical_base ||
             guest_image_base > std::numeric_limits<std::uint32_t>::max() - size_of_image)
             return fail(PeMapError::MemoryFailure);
