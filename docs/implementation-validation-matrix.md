@@ -754,3 +754,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O cenário verifica a transição sequencial entre páginas; não representa uma instrução de quatro bytes desalinhada atravessando páginas, pois instruções PowerPC são alinhadas em quatro bytes.
 - Teste-fonte adicionado; compilação e execução ainda não confirmadas. Não há aprovação de CI inferida.
 
+
+
+### XEX/PE relocation directory structural boundaries
+
+- The relocation directory size is now required to be DWORD-aligned before parsing.
+- Regression coverage now includes a directory that declares only the 8-byte block header while the block declares a 12-byte body, a valid 12-byte block followed by a 4-byte trailing fragment, and a 13-byte non-DWORD-aligned directory.
+- Each malformed case expects `InvalidRelocations` and verifies that destination RAM retains its sentinel bytes, proving rejection before image commit.
+- The parser already bounded each block against the remaining directory span; this change makes the directory-level alignment invariant explicit and records the truncation/trailing-fragment cases.
+- Tests are authored but not compiled or executed. No build or CI success is claimed.
