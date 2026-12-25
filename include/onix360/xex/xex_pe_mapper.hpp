@@ -347,8 +347,19 @@ public:
                             const auto target_span = std::max(target_virtual_size, target_raw_size);
                             const auto target_end = static_cast<std::uint64_t>(
                                 target_virtual_address) + target_span;
+                            const auto target_raw_end = static_cast<std::uint64_t>(
+                                target_virtual_address) + target_raw_size;
+                            // A HIGHLOW fixup changes an initialized pointer,
+                            // not bytes synthesized by zero-filling VirtualSize.
+                            // In MemoryImage mode, require the four source bytes
+                            // to exist at the target RVA in the transformed input.
+                            const bool target_source_bytes_exist =
+                                layout == PeImageLayout::RawSections
+                                    ? target + 4u <= target_raw_end
+                                    : range(image.size(), target, 4u);
                             if (target >= target_virtual_address &&
-                                target + 4u <= target_end) {
+                                target + 4u <= target_end &&
+                                target_source_bytes_exist) {
                                 target_is_in_section = true;
                                 break;
                             }
