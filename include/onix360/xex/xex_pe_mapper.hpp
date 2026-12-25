@@ -285,8 +285,33 @@ public:
                         const auto type = item >> 12;
                         const auto target = static_cast<std::uint64_t>(page_rva) + (item & 0x0FFFu);
                         if (type == 0) continue;
-                        if (type != 3 || target > mapped.size() || 4 > mapped.size() - target)
+                        if (type != 3)
                             return fail(PeMapError::UnsupportedRelocation);
+                        if (target > mapped.size() || 4 > mapped.size() - target)
+                            return fail(PeMapError::InvalidRelocations);
+                        // Relocation targets must belong wholly to one declared
+                        // section. SizeOfImage also contains headers and alignment
+                        // gaps; patching those bytes can turn malformed metadata
+                        // into a guest pointer while still passing a flat bounds check.
+                        bool target_is_in_section = false;
+                        for (std::uint16_t section_index = 0;
+                             section_index < section_count; ++section_index) {
+                            const auto target_sh = section_table +
+                                static_cast<std::size_t>(section_index) * 40u;
+                            const auto target_virtual_size = le32(image, target_sh + 8);
+                            const auto target_virtual_address = le32(image, target_sh + 12);
+                            const auto target_raw_size = le32(image, target_sh + 16);
+                            const auto target_span = std::max(target_virtual_size, target_raw_size);
+                            const auto target_end = static_cast<std::uint64_t>(
+                                target_virtual_address) + target_span;
+                            if (target >= target_virtual_address &&
+                                target + 4u <= target_end) {
+                                target_is_in_section = true;
+                                break;
+                            }
+                        }
+                        if (!target_is_in_section)
+                            return fail(PeMapError::InvalidRelocations);
                         // The image machine is PowerPC big-endian. PE headers and relocation
                         // directory fields are little-endian, but relocated guest
                         // pointers inside the mapped image use target byte order.
