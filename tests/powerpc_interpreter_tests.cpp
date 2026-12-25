@@ -3175,6 +3175,21 @@ int main() {
         check(sentinel_after == protected_sentinel,
               "failed HTAB cross-page store leaves first frame unchanged");
 
+        // A failed cross-page read must not expose a prefix copied from the
+        // first frame when the second virtual page has no translation.
+        check(htab.insert(vsid, 0x9000U, 0x18000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps first page of an incomplete cross-page read range");
+        const std::array<std::uint8_t, 4> readable_prefix{
+            0x31U, 0x32U, 0x33U, 0x34U};
+        (void)ram.write_backing(0x18FFCU, readable_prefix);
+        std::array<std::uint8_t, 8> read_output{
+            0xE1U, 0xE2U, 0xE3U, 0xE4U, 0xE5U, 0xE6U, 0xE7U, 0xE8U};
+        const auto read_output_before = read_output;
+        check(!callbacks.read(callbacks.context, 0x9FFCU, read_output) &&
+              read_output == read_output_before,
+              "failed HTAB cross-page read leaves caller output unchanged");
+
         // The first page permits user writes, but the second page denies
         // them through PP=11. The whole range must be rejected in preflight.
         check(htab.insert(vsid, 0x7000U, 0x14000U, 2, ram) ==
