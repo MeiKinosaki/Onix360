@@ -739,3 +739,6 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - This prevents applying the image-base delta repeatedly to a single guest pointer.
 - Added a regression case with two HIGHLOW entries targeting RVA `0x1020`; it expects `InvalidRelocations` and verifies that destination RAM remains unchanged.
 - The regression test is authored but has not been compiled or executed. No CI run or validated build is claimed.
+
+
+- XEX/PE relocation parser: relocation block sizes must be DWORD-aligned; the valid fixture now includes an ABSOLUTE padding entry, and a non-aligned block regression verifies `InvalidRelocations` with destination RAM unchanged. Test authored; compilation/execution still pending.
