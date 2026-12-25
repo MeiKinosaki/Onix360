@@ -698,3 +698,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressão: adiciona uma seção `.data` RW no RVA `0x1100`, compartilhando a página de 4 KiB com a seção `.text` RX em `0x1000`; espera rejeição e preservação dos bytes sentinela da RAM.
 - Limite: é uma política conservadora para o modelo atual de permissões físicas por página; não implementa subpáginas ou permissões por região.
 - Validação: implementação e teste-fonte publicados; não compilados nem executados. Não há CI confirmado.
+
+## Xenon — permissão física de execução com tradução HTAB em cache (25/12/2026)
+
+- Adicionado cenário de fetch de instrução pelo callback real de `AddressSpaceMemoryBus`, usando uma tradução HTAB previamente armazenada em cache.
+- O teste primeiro busca uma instrução em frame físico executável; em seguida remove somente a permissão física Execute e exige que o fetch falhe com `PermissionDenied`, sem depender de uma nova caminhada HTAB.
+- Ao restaurar Execute, o fetch deve voltar a entregar os mesmos bytes, mantendo o número de lookups HTAB inalterado.
+- O cenário cobre a permissão física do frame de destino, não o bit N do registrador de segmento (que possui testes separados), nem uma execução completa do fluxo de exceções de instrução.
+- **Estado da evidência:** teste-fonte adicionado; ainda não compilado nem executado. Nenhum resultado de CI é inferido.
