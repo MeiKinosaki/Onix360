@@ -6,6 +6,14 @@
 #include <bit>
 #include <vector>
 #include <string>
+
+static_assert(onix360::gpu::saturating_byte_count(0U, sizeof(std::uint32_t)) == 0U);
+static_assert(onix360::gpu::saturating_byte_count(7U, sizeof(std::uint32_t)) == 28U);
+static_assert(onix360::gpu::saturating_byte_count(
+    (std::numeric_limits<std::size_t>::max)(), 2U) ==
+    (std::numeric_limits<std::size_t>::max)());
+static_assert(onix360::gpu::saturating_byte_count(
+    (std::numeric_limits<std::size_t>::max)(), 0U) == 0U);
 static_assert([] {
     std::uint32_t output = 0U;
     return onix360::gpu::apply_xenos_endian(0x11223344U, 0U, output) &&
