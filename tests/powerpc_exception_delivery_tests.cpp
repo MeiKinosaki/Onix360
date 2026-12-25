@@ -1253,11 +1253,11 @@ int main() {
         // merely because it was inspected during the all-pages preflight.
         const auto first_write_pte = denied_table.lookup(
             hashed_vsid, hashed_ea, hashed_ram);
-        std::array<std::uint8_t, 4> first_write_pte1{};
+        std::uint32_t first_write_pte1{};
         check(first_write_pte.result == onix360::memory::MemoryResult::Ok &&
-              hashed_ram.read(first_write_pte.pte_address + 4U,
+              hashed_ram.read_u32_be(first_write_pte.pte_address + 4U,
                   first_write_pte1) == onix360::memory::MemoryResult::Ok &&
-              (first_write_pte1[2] & 0x0CU) == 0U,
+              (first_write_pte1 & 0x0CU) == 0U,
               "HTAB failed STMW preflight leaves first PTE R/C bits clear");
 
         onix360::memory::PowerPcHashedPageTable denied_read_table;
@@ -1292,11 +1292,11 @@ int main() {
               "HTAB second-page LMW read denial preserves destination GPRs");
         const auto first_read_pte = denied_read_table.lookup(
             hashed_vsid, hashed_ea, hashed_ram);
-        std::array<std::uint8_t, 4> first_read_pte1{};
+        std::uint32_t first_read_pte1{};
         check(first_read_pte.result == onix360::memory::MemoryResult::Ok &&
-              hashed_ram.read(first_read_pte.pte_address + 4U,
+              hashed_ram.read_u32_be(first_read_pte.pte_address + 4U,
                   first_read_pte1) == onix360::memory::MemoryResult::Ok &&
-              (first_read_pte1[2] & 0x08U) == 0U,
+              (first_read_pte1 & 0x08U) == 0U,
               "HTAB failed LMW preflight leaves first PTE reference bit clear");
     }
 
