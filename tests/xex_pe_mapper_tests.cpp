@@ -339,6 +339,31 @@ int main() {
         }
     }
 
+    // In conventional RawSections mode, relocation metadata must be
+    // backed by initialized raw section bytes, not only the section's
+    // virtual zero-fill tail.
+    {
+        auto virtual_tail_directory_pe = reloc_pe;
+        put32(virtual_tail_directory_pe, sh + 8, 0x200);
+        put32(virtual_tail_directory_pe, sh + 16, 0x100);
+        onix360::memory::PhysicalMemory virtual_tail_directory_ram(0x10000);
+        const std::array<std::uint8_t, 4> virtual_tail_directory_sentinel{{
+            0xC7, 0x7C, 0xE8, 0x8E}};
+        if (virtual_tail_directory_ram.write(0x2000, virtual_tail_directory_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto virtual_tail_directory_result = onix360::xex::XexPeMapper::map(
+            virtual_tail_directory_pe, virtual_tail_directory_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> virtual_tail_directory_after{};
+        if (virtual_tail_directory_result ||
+            virtual_tail_directory_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            virtual_tail_directory_ram.read(0x2000, virtual_tail_directory_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            virtual_tail_directory_after != virtual_tail_directory_sentinel) {
+            std::cerr << "PE relocation directory in raw-section zero-fill tail was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Relocation blocks describe 4 KiB-aligned image pages. An
     // unaligned page RVA is malformed even when its computed target is in range.
     {
