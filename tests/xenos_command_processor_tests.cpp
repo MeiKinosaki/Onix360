@@ -3336,5 +3336,85 @@ int main() {
           primary_before_indirect_memory.primary_after == 1U,
           "nested indirect resume does not replay earlier primary side effects");
 
+
+    // A WAIT in a later top-level indirect buffer must resume at that IB.
+    // The completed earlier root buffer must not dispatch its event twice.
+    struct LaterRootIndirectWaitMemory {
+        std::array<std::uint32_t, 4> first_child{
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x51000U, 0x1111U};
+        std::array<std::uint32_t, 10> second_child{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x53000U, 0xA0B0C0D0U, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x52000U, 0x2222U};
+        std::uint32_t poll_value{0U};
+        std::size_t first_writes{0U};
+        std::size_t second_writes{0U};
+    } later_root_indirect_wait_memory;
+    XenosCommandProcessor later_root_indirect_wait_gpu;
+    later_root_indirect_wait_gpu.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t) noexcept {
+            auto* memory =
+                static_cast<LaterRootIndirectWaitMemory*>(context);
+            if (address == 0x51000U) {
+                ++memory->first_writes;
+                return true;
+            }
+            if (address == 0x52000U) {
+                ++memory->second_writes;
+                return true;
+            }
+            return false;
+        }, &later_root_indirect_wait_memory);
+    const auto read_later_root_indirect_wait =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= 0x50000U &&
+                address < 0x50000U +
+                    later_root_indirect_wait_memory.first_child.size() * 4U) {
+                value = later_root_indirect_wait_memory.first_child[
+                    (address - 0x50000U) / 4U];
+                return true;
+            }
+            if (address >= 0x51000U &&
+                address < 0x51000U +
+                    later_root_indirect_wait_memory.second_child.size() * 4U) {
+                value = later_root_indirect_wait_memory.second_child[
+                    (address - 0x51000U) / 4U];
+                return true;
+            }
+            if (address == 0x53000U) {
+                value = later_root_indirect_wait_memory.poll_value;
+                return true;
+            }
+            return false;
+        };
+    const std::array<std::uint32_t, 6> later_root_indirect_wait_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x50000U, 4U,
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x51000U, 10U};
+    check(later_root_indirect_wait_gpu.execute_stream_result(
+              later_root_indirect_wait_submission,
+              read_later_root_indirect_wait) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          later_root_indirect_wait_memory.first_writes == 1U &&
+          later_root_indirect_wait_memory.second_writes == 0U,
+          "later root indirect WAIT suspends after the earlier root commits");
+    later_root_indirect_wait_memory.poll_value = 0xA0B0C0D0U;
+    check(later_root_indirect_wait_gpu.execute_stream_result(
+              later_root_indirect_wait_submission,
+              read_later_root_indirect_wait) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          later_root_indirect_wait_memory.first_writes == 1U &&
+          later_root_indirect_wait_memory.second_writes == 1U,
+          "later root indirect WAIT resume does not replay earlier root side effects");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
