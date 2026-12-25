@@ -714,3 +714,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A target that merely falls inside `SizeOfImage` but points into headers, an alignment gap, or across a section boundary is rejected as `InvalidRelocations` before the staged image is committed to guest memory.
 - Added a regression case for a relocation targeting the first byte after the PE headers; it checks both the error and preservation of destination-memory sentinel bytes.
 - The test is authored but has not been compiled or executed in this workflow. No CI result or validated build is claimed.
+
+
+### PE base-relocation block page validation
+
+- Each base-relocation block's `VirtualAddress` is now required to be 4 KiB aligned and strictly inside `SizeOfImage`, matching the PE block format before its 12-bit entry offsets are interpreted.
+- An unaligned or out-of-image block page is rejected as `InvalidRelocations` before any staged image bytes are committed.
+- Added a regression case with page RVA `0x1001`; it verifies the error and preservation of destination-memory sentinel bytes.
+- The test is authored but has not been compiled or executed. No CI run or validated build is claimed.
