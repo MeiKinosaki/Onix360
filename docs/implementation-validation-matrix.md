@@ -722,3 +722,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - An unaligned or out-of-image block page is rejected as `InvalidRelocations` before any staged image bytes are committed.
 - Added a regression case with page RVA `0x1001`; it verifies the error and preservation of destination-memory sentinel bytes.
 - The test is authored but has not been compiled or executed. No CI run or validated build is claimed.
+
+## Xenon — revogação física de Execute e exceção de armazenamento (25/12/2026)
+
+- O teste integrado usa uma página HTAB cuja tradução já está em cache e busca bytes de instrução pelo callback real de fetch.
+- Depois remove a permissão física `Execute` do frame, mantendo leitura e escrita. O fetch deve falhar apesar da tradução em cache.
+- A falha é encaminhada por `fetch_and_execute_with_exception_delivery`: exige exceção de armazenamento de instrução (vetor `0x400`), `SRR0` no PC defeituoso, endereço efetivo correto e causa `PermissionDenied` para acesso `Execute`.
+- Ao restaurar `Execute`, o fetch deve recuperar os mesmos bytes sem nova caminhada HTAB.
+- Esse teste cobre a permissão física do frame; não substitui testes de bit N do segmento, permissões PP/ks/kp, nem execução de jogos.
+- **Estado da evidência:** teste-fonte adicionado; não compilado nem executado. Sem resultado de CI confirmado.
