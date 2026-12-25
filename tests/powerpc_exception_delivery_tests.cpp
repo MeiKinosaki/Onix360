@@ -3083,5 +3083,87 @@ int main() {
               "next-page instruction fetch reports precise instruction-storage exception");
     }
 
+
+    // Warm the next page's translation, execute the preceding instruction,
+    // then remap the next page before its fetch. The cache must observe the
+    // new physical frame and enforce its current Execute permission.
+    {
+        onix360::memory::PhysicalMemory remap_fetch_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable remap_fetch_htab;
+        onix360::cpu::XenonThreadState remap_fetch_state;
+        constexpr std::uint32_t vsid = 0x5B2345U;
+        constexpr std::uint64_t first_ea = 0xF3000000ULL;
+        constexpr std::uint64_t second_ea = 0xF3001000ULL;
+        constexpr std::uint64_t final_word_ea = first_ea + 0xFFCU;
+        constexpr std::uint32_t first_pa = 0x30000U;
+        constexpr std::uint32_t old_second_pa = 0x50000U;
+        constexpr std::uint32_t new_second_pa = 0x70000U;
+        const std::array<std::uint8_t, 4> nop{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        check(remap_fetch_htab.configure(0x10000U, 1024U,
+                                         remap_fetch_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              remap_fetch_htab.insert(vsid, first_ea, first_pa, 2U,
+                                      remap_fetch_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              remap_fetch_htab.insert(vsid, second_ea, old_second_pa, 2U,
+                                      remap_fetch_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              remap_fetch_ram.write(first_pa + 0xFFCU, nop) ==
+                  onix360::memory::MemoryResult::Ok &&
+              remap_fetch_ram.write(old_second_pa, nop) ==
+                  onix360::memory::MemoryResult::Ok &&
+              remap_fetch_ram.write(new_second_pa, nop) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures executable adjacent HTAB pages and seeds both candidate frames");
+        remap_fetch_state.reset(final_word_ea);
+        remap_fetch_state.segment_registers[15] = vsid;
+        onix360::cpu::AddressSpaceMemoryBus remap_fetch_bus{
+            nullptr, &remap_fetch_ram, &remap_fetch_state,
+            &remap_fetch_htab};
+        const auto remap_fetch_callbacks = remap_fetch_bus.callbacks();
+        const auto old_translation = remap_fetch_bus.translate(
+            second_ea, 4U, onix360::memory::Access::Execute);
+        const auto second_pte = remap_fetch_htab.lookup(
+            vsid, second_ea, remap_fetch_ram);
+        const auto lookups_before_remap = remap_fetch_htab.lookup_counters().lookups;
+        check(old_translation.result == onix360::memory::MemoryResult::Ok &&
+              old_translation.physical_address == old_second_pa &&
+              second_pte.result == onix360::memory::MemoryResult::Ok,
+              "warms cached executable translation for the following page");
+        check(fetch_and_execute_with_exception_delivery(
+                  remap_fetch_state, remap_fetch_callbacks) ==
+                  StepResult::Executed &&
+              remap_fetch_state.pc == second_ea &&
+              !remap_fetch_state.exception_pending,
+              "executes final instruction on first page before remapping next page");
+        check(remap_fetch_ram.write_u32_be(
+                  second_pte.pte_address + 4U, new_second_pa | 2U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              remap_fetch_ram.set_page_permissions(
+                  new_second_pa, onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write)) ==
+                  onix360::memory::MemoryResult::Ok,
+              "remaps second PTE to a physical frame without Execute permission");
+        onix360::cpu::GuestMemoryAccessResult remapped_fetch_fault{};
+        check(fetch_and_execute_with_exception_delivery(
+                  remap_fetch_state, remap_fetch_callbacks,
+                  &remapped_fetch_fault) == StepResult::MemoryFault &&
+              remap_fetch_state.exception_pending &&
+              remap_fetch_state.pc == 0x400U &&
+              remap_fetch_state.exception_vector == 0x400U &&
+              remap_fetch_state.srr0 == second_ea &&
+              remap_fetch_state.dar == second_ea &&
+              remapped_fetch_fault.effective_address == second_ea &&
+              remapped_fetch_fault.access ==
+                  onix360::memory::Access::Execute &&
+              remapped_fetch_fault.result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              remap_fetch_htab.lookup_counters().lookups >
+                  lookups_before_remap,
+              "next fetch observes remapped frame and delivers precise instruction-storage exception");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
