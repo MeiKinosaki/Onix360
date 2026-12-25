@@ -175,11 +175,12 @@ int main() {
     // HIGHLOW relocation is applied to the staged image before it is committed.
     auto reloc_pe = pe;
     put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
-    put32(reloc_pe, opt + 96 + 5 * 8 + 4, 10);
+    put32(reloc_pe, opt + 96 + 5 * 8 + 4, 12);
     put_be32(reloc_pe, 0x220, 0x82000123); // PowerPC BE pointer at RVA 0x1020
     put32(reloc_pe, 0x300, 0x1000);    // relocation block page RVA
-    put32(reloc_pe, 0x304, 10);        // header + one 16-bit entry
+    put32(reloc_pe, 0x304, 12);        // aligned block: HIGHLOW plus ABSOLUTE padding
     put16(reloc_pe, 0x308, 0x3020);    // HIGHLOW at RVA 0x1020
+    put16(reloc_pe, 0x30A, 0x0000);    // ABSOLUTE alignment padding
     onix360::memory::PhysicalMemory relocated_ram(0x10000);
     const auto relocated = onix360::xex::XexPeMapper::map(
         reloc_pe, relocated_ram, 0x2000, 0x83000000);
@@ -201,7 +202,7 @@ int main() {
         flat_reloc.resize(0x2000, 0);
         put_be32(flat_reloc, 0x1020, 0x82000123);
         put32(flat_reloc, 0x1100, 0x1000); // relocation block page RVA
-        put32(flat_reloc, 0x1104, 10);
+        put32(flat_reloc, 0x1104, 12);
         put16(flat_reloc, 0x1108, 0x3020);
         onix360::memory::PhysicalMemory flat_relocated_ram(0x10000);
         const auto flat_relocated = onix360::xex::XexPeMapper::map(
@@ -215,6 +216,29 @@ int main() {
             static_cast<std::uint32_t>(flat_relocated_bytes[0x3023]);
         if (!flat_relocated || flat_relocated_pointer != 0x83000123) {
             std::cerr << "MemoryImage HIGHLOW relocation failed\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // PE base-relocation blocks are DWORD-sized. Reject a structurally
+    // truncated/non-aligned block before committing any staged image bytes.
+    {
+        auto unaligned_block_pe = reloc_pe;
+        put32(unaligned_block_pe, opt + 96 + 5 * 8 + 4, 10);
+        put32(unaligned_block_pe, 0x304, 10);
+        onix360::memory::PhysicalMemory unaligned_block_ram(0x10000);
+        const std::array<std::uint8_t, 4> unaligned_block_sentinel{{0xC1, 0xC2, 0xC3, 0xC4}};
+        if (unaligned_block_ram.write(0x2000, unaligned_block_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto unaligned_block_result = onix360::xex::XexPeMapper::map(
+            unaligned_block_pe, unaligned_block_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> unaligned_block_after{};
+        if (unaligned_block_result ||
+            unaligned_block_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            unaligned_block_ram.read(0x2000, unaligned_block_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            unaligned_block_after != unaligned_block_sentinel) {
+            std::cerr << "Non-DWORD-sized PE relocation block was not rejected atomically\\n";
             return EXIT_FAILURE;
         }
     }
