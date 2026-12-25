@@ -806,3 +806,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Misaligned placement is rejected as InvalidImageRange before staging or writing guest RAM, preventing a loader result whose page mappings would later fail AddressSpace::map_pages alignment checks after the image bytes had already been committed.
 - Added separate physical-base and guest-base misalignment regressions; each verifies the error and unchanged destination sentinel bytes.
 - Tests authored; compilation, execution, and CI remain unverified.
+
+
+### PE mapper result construction before guest-memory publication
+
+- The mapper now fills and reserves the complete page_mappings result before writing image bytes or changing physical page permissions.
+- This closes an exception-safety gap where allocation of the returned mapping vector could previously fail after guest RAM had already been modified.
+- The successful fixture now verifies the exact header and executable-page virtual/physical pairs and permissions, and confirms that zero-permission image gaps are omitted.
+- This is a source-level ordering and regression-coverage improvement. Tests have not been compiled or executed; no build or CI success is claimed.
