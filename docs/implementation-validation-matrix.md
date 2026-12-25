@@ -664,3 +664,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A operação deve retornar `PermissionDenied`, sem alterar os bits R/C; após restaurar a permissão de escrita, a mesma tradução em cache deve voltar a ser aceita.
 - O cenário verifica que o caminho de cache não contorna a validação da escrita de metadados R/C. Não comprova invalidação geral de TLB, execução completa de instruções convidadas nem comportamento concorrente.
 - **Estado da evidência:** teste-fonte adicionado; ainda não compilado nem executado. Nenhum resultado de CI é inferido.
+
+
+## Xenon — DAR preciso em falha HTAB de LSWI (25/12/2026)
+
+- Reforçado o cenário negativo de LSWI que atravessa duas páginas HTAB: a primeira página é válida e a segunda nega a atualização do bit R.
+- O teste agora solicita o `GuestMemoryAccessResult` e exige que DAR e o endereço efetivo reportado apontem para a segunda página, com comprimento de quatro bytes, acesso `Read` e `PermissionDenied`.
+- Isso alinha o teste LSWI antigo à semântica de primeiro trecho efetivamente defeituoso já coberta por STMW/LMW; não altera a implementação de entrega de exceção.
+- Validação: teste-fonte atualizado; não compilado nem executado. Nenhuma execução de CI foi encontrada.
