@@ -3370,6 +3370,25 @@ int main() {
           primary_before_indirect_memory.primary_after == 1U,
           "nested indirect resume does not replay earlier primary side effects");
 
+    // Cancelling a nested WAIT must release both the retained primary stream
+    // and the now-idle root indirect staging allocation.
+    primary_before_indirect_memory.poll_value = 0U;
+    check(primary_before_indirect_gpu.execute_stream_result(
+              primary_before_indirect_submission,
+              read_primary_before_indirect) ==
+              XenosCommandProcessor::StreamResult::Pending,
+          "nested indirect submission can be suspended again before cancellation");
+    const auto nested_cancel_reserved_before =
+        primary_before_indirect_gpu.memory_usage().reserved_bytes;
+    primary_before_indirect_gpu.cancel_pending_stream();
+    const auto nested_cancel_reserved_after =
+        primary_before_indirect_gpu.memory_usage().reserved_bytes;
+    check(!primary_before_indirect_gpu.wait_pending() &&
+          nested_cancel_reserved_before >= nested_cancel_reserved_after +
+              primary_before_indirect_memory.child.size() *
+                  sizeof(std::uint32_t),
+          "cancelling nested WAIT releases retained indirect staging capacity");
+
 
     // A WAIT in a later top-level indirect buffer must resume at that IB.
     // The completed earlier root buffer must not dispatch its event twice.
