@@ -3028,7 +3028,7 @@ int main() {
         // A warm TLB entry must still validate the physical write needed
         // to set PTE1.R when the backing page's permissions change.
         constexpr std::uint64_t permission_probe_ea = 0x6000U;
-        check(htab.insert(vsid, permission_probe_ea, 0x11000U, 0U, ram) ==
+        check(htab.insert(vsid, permission_probe_ea, 0x30000U, 0U, ram) ==
                   onix360::memory::MemoryResult::Ok,
               "maps a fresh page for cached PTE metadata permission validation");
         const auto permission_probe_pte =
@@ -3080,13 +3080,13 @@ int main() {
             static_cast<std::uint8_t>(onix360::memory::Access::Write) |
             static_cast<std::uint8_t>(onix360::memory::Access::Execute);
         check(ram.set_page_permissions(
-                  0x11000U, onix360::memory::PhysicalMemory::page_size,
+                  0x30000U, onix360::memory::PhysicalMemory::page_size,
                   no_read_permissions) == onix360::memory::MemoryResult::Ok &&
               !callbacks.read(callbacks.context, permission_probe_ea,
                               permission_probe_data),
               "cached data translation rejects access after its physical frame becomes unreadable");
         check(ram.set_page_permissions(
-                  0x11000U, onix360::memory::PhysicalMemory::page_size,
+                  0x30000U, onix360::memory::PhysicalMemory::page_size,
                   static_cast<std::uint8_t>(onix360::memory::Access::Read) |
                   static_cast<std::uint8_t>(onix360::memory::Access::Write) |
                   static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
