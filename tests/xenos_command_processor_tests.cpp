@@ -3144,6 +3144,40 @@ int main() {
           !stream_result_gpu.wait_pending(),
           "top-level WAIT_REG_MEM read failure reports Error, not Pending");
 
+    // A scheduler must not accidentally replace a suspended submission
+    // with a different command stream. Reject the mismatch, but preserve the
+    // original continuation so the caller can retry it after the wait changes.
+    XenosCommandProcessor mismatched_resume_gpu;
+    std::uint32_t mismatched_resume_poll = 0U;
+    const auto read_mismatched_resume =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address != 0x4050U) return false;
+            value = mismatched_resume_poll;
+            return true;
+        };
+    const std::array<std::uint32_t, 6> mismatched_resume_wait{
+        (3U << 30U) | (4U << 16U) |
+            (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x4050U, 0x12345678U, 0xFFFFFFFFU, 0U};
+    auto altered_resume_wait = mismatched_resume_wait;
+    altered_resume_wait[3] = 0x87654321U;
+    check(mismatched_resume_gpu.execute_stream_result(
+              mismatched_resume_wait, read_mismatched_resume) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          mismatched_resume_gpu.wait_pending(),
+          "initial submission is retained while its WAIT is blocked");
+    check(mismatched_resume_gpu.execute_stream_result(
+              altered_resume_wait, read_mismatched_resume) ==
+              XenosCommandProcessor::StreamResult::Error &&
+          mismatched_resume_gpu.wait_pending(),
+          "different command stream is rejected without discarding the pending submission");
+    mismatched_resume_poll = 0x12345678U;
+    check(mismatched_resume_gpu.execute_stream_result(
+              mismatched_resume_wait, read_mismatched_resume) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          !mismatched_resume_gpu.wait_pending(),
+          "original pending stream remains resumable after a mismatched retry");
+
     // A suspended primary stream resumes at WAIT_REG_MEM rather than
     // replaying command packets that already produced guest-visible effects.
     struct ResumableStreamMemory {
