@@ -772,3 +772,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O fetch subsequente precisa observar a nova geração de mapeamento, falhar com `PermissionDenied` para `Access::Execute` e entregar exceção de armazenamento de instrução no vetor `0x400`, com SRR0/DAR no endereço da segunda página.
 - A verificação confirma que a caminhada HTAB ocorre novamente após o remapeamento. É um teste-fonte; compilação, execução e CI ainda não foram comprovados.
 
+
+
+### XEX/PE relocation metadata must be source-backed
+
+- In conventional `RawSections` mode, the relocation directory must fit inside the section's declared raw-data range; a directory that exists only in the virtual zero-fill tail is rejected.
+- In `MemoryImage` mode, the directory must be present at its RVA in the transformed input buffer as well as inside the section's mapped span.
+- Added an atomic-rejection regression where the section has a larger virtual size than raw size and the relocation directory falls into the zero-filled tail.
+- This validation distinguishes initialized PE metadata from bytes synthesized as zero during section mapping. Test authored; compilation, execution, and CI remain unverified.
