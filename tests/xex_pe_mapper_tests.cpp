@@ -775,5 +775,31 @@ int main() {
         }
     }
 
+    // Loader page mappings require 4 KiB-aligned virtual and physical
+    // bases. Reject either misalignment before modifying destination RAM.
+    {
+        const std::array<std::uint8_t, 4> base_alignment_sentinel{{
+            0x5A, 0xA5, 0x3C, 0xC3}};
+        for (const auto [physical_base, guest_base] :
+             std::array<std::pair<std::uint64_t, std::uint32_t>, 2>{{
+                 {0x2001, 0x82000000},
+                 {0x2000, 0x82000001}}}) {
+            onix360::memory::PhysicalMemory base_alignment_ram(0x10000);
+            if (base_alignment_ram.write(0x2000, base_alignment_sentinel) !=
+                onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+            const auto base_alignment_result = onix360::xex::XexPeMapper::map(
+                pe, base_alignment_ram, physical_base, guest_base);
+            std::array<std::uint8_t, 4> base_alignment_after{};
+            if (base_alignment_result ||
+                base_alignment_result.error != onix360::xex::PeMapError::InvalidImageRange ||
+                base_alignment_ram.read(0x2000, base_alignment_after) !=
+                    onix360::memory::MemoryResult::Ok ||
+                base_alignment_after != base_alignment_sentinel) {
+                std::cerr << "Misaligned PE mapping base was not rejected atomically\\n";
+                return EXIT_FAILURE;
+            }
+        }
+    }
+
     return EXIT_SUCCESS;
 }
