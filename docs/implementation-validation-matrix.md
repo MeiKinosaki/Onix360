@@ -689,3 +689,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A leitura deve falhar enquanto o frame estiver sem permissão de leitura; ao restaurar as permissões, deve voltar a funcionar sem uma nova busca HTAB, confirmada pelo contador de lookups.
 - Isso verifica a revalidação das permissões físicas no caminho de tradução em cache, sem exigir invalidação global do cache para uma alteração de permissões.
 - **Estado da evidência:** teste-fonte adicionado; ainda não compilado nem executado. Não há resultado de CI associado.
+
+
+## XEX/PE — prevenção de páginas físicas RWX por união de seções (25/12/2026)
+
+- O mapeador aplica permissões em granularidade de página física (4 KiB). Se uma seção RX e outra RW ocuparem partes diferentes da mesma página, a união ingênua das flags produziria uma página RWX.
+- Agora o mapeador rejeita a imagem com `InvalidSectionTable` quando a combinação de permissões de uma página contém simultaneamente Write e Execute.
+- Regressão: adiciona uma seção `.data` RW no RVA `0x1100`, compartilhando a página de 4 KiB com a seção `.text` RX em `0x1000`; espera rejeição e preservação dos bytes sentinela da RAM.
+- Limite: é uma política conservadora para o modelo atual de permissões físicas por página; não implementa subpáginas ou permissões por região.
+- Validação: implementação e teste-fonte publicados; não compilados nem executados. Não há CI confirmado.
