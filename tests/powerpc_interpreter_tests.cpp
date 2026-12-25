@@ -3258,6 +3258,25 @@ int main() {
         s.msr = (1ULL << 14U); // Problem state selects Kp.
         check(!callbacks.read(callbacks.context, effective, readback),
               "user key is denied by PP=00");
+
+        // A read that crosses into a PTE denied to the problem-state key
+        // must not publish bytes gathered from the first, readable page.
+        check(htab.insert(vsid, 0xD000U, 0x1A000U, 2, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab.insert(vsid, 0xE000U, 0x1B000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps cross-page read with a protected second PTE");
+        const std::array<std::uint8_t, 4> readable_permission_prefix{
+            0x41U, 0x42U, 0x43U, 0x44U};
+        (void)ram.write_backing(0x1AFFCU, readable_permission_prefix);
+        std::array<std::uint8_t, 8> permission_read_output{
+            0xF1U, 0xF2U, 0xF3U, 0xF4U, 0xF5U, 0xF6U, 0xF7U, 0xF8U};
+        const auto permission_read_before = permission_read_output;
+        check(!callbacks.read(callbacks.context, 0xDFFCU,
+                              permission_read_output) &&
+              permission_read_output == permission_read_before,
+              "HTAB cross-page read permission fault preserves caller output");
+
         constexpr std::uint64_t user_rw_ea = 0x1234U;
         check(htab.insert(vsid, user_rw_ea, 0x9000, 2, ram) ==
                   onix360::memory::MemoryResult::Ok,
