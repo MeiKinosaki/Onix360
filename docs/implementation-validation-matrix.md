@@ -763,3 +763,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Each malformed case expects `InvalidRelocations` and verifies that destination RAM retains its sentinel bytes, proving rejection before image commit.
 - The parser already bounded each block against the remaining directory span; this change makes the directory-level alignment invariant explicit and records the truncation/trailing-fragment cases.
 - Tests are authored but not compiled or executed. No build or CI success is claimed.
+
+
+## Xenon — remapeamento HTAB entre instruções sequenciais (25/12/2026)
+
+- O teste aquece a tradução executável da segunda página virtual antes de executar a instrução final da primeira página.
+- Entre as duas instruções, reescreve PTE1 para um frame físico diferente e remove Execute desse novo frame.
+- O fetch subsequente precisa observar a nova geração de mapeamento, falhar com `PermissionDenied` para `Access::Execute` e entregar exceção de armazenamento de instrução no vetor `0x400`, com SRR0/DAR no endereço da segunda página.
+- A verificação confirma que a caminhada HTAB ocorre novamente após o remapeamento. É um teste-fonte; compilação, execução e CI ainda não foram comprovados.
+
