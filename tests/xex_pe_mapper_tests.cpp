@@ -582,5 +582,44 @@ int main() {
         }
     }
 
+    // A HIGHLOW relocation is a four-byte guest pointer. It must not straddle
+    // two adjacent PE sections: validating only the starting RVA would allow
+    // the mapper to patch bytes owned by a different section.
+    {
+        auto crossing_target_pe = reloc_pe;
+        crossing_target_pe.resize(0x500, 0);
+        put16(crossing_target_pe, 0x86, 2);
+        put32(crossing_target_pe, opt + 56, 0x3000);
+        put16(crossing_target_pe, 0x308, 0x31FE); // HIGHLOW at RVA 0x11FE
+        put16(crossing_target_pe, 0x30A, 0x0000);
+        const auto adjacent_sh = sh + 40;
+        crossing_target_pe[adjacent_sh] = '.';
+        crossing_target_pe[adjacent_sh + 1] = 'd';
+        crossing_target_pe[adjacent_sh + 2] = 'a';
+        crossing_target_pe[adjacent_sh + 3] = 't';
+        crossing_target_pe[adjacent_sh + 4] = 'a';
+        put32(crossing_target_pe, adjacent_sh + 8, 0x100);
+        put32(crossing_target_pe, adjacent_sh + 12, 0x1200);
+        put32(crossing_target_pe, adjacent_sh + 16, 0x100);
+        put32(crossing_target_pe, adjacent_sh + 20, 0x400);
+        put32(crossing_target_pe, adjacent_sh + 36, 0x60000020); // read/execute
+        put_be32(crossing_target_pe, 0x3FE, 0x82000123);
+        onix360::memory::PhysicalMemory crossing_target_ram(0x10000);
+        const std::array<std::uint8_t, 4> crossing_target_sentinel{{0xB1, 0xB2, 0xB3, 0xB4}};
+        if (crossing_target_ram.write(0x2000, crossing_target_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto crossing_target_result = onix360::xex::XexPeMapper::map(
+            crossing_target_pe, crossing_target_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> crossing_target_after{};
+        if (crossing_target_result ||
+            crossing_target_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            crossing_target_ram.read(0x2000, crossing_target_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            crossing_target_after != crossing_target_sentinel) {
+            std::cerr << "Cross-section PE relocation target was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
