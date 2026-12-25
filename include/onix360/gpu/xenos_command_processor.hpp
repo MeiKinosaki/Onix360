@@ -162,6 +162,7 @@ public:
         // A suspended primary command stream owns a full copy until it is
         // resumed or cancelled; include that retained guest-command storage.
         add(pending_stream_);
+        for (const auto& buffer : pending_indirect_descendants_) add(buffer);
         for (const auto& buffer : indirect_buffer_scratch_) add(buffer);
         add(shader_load_scratch_);
         add(alu_constant_scratch_);
@@ -1691,13 +1692,24 @@ public:
             // large retained command copy instead of keeping idle capacity.
             std::vector<std::uint32_t>{}.swap(pending_stream_);
             pending_stream_cursor_ = 0U;
+            std::vector<std::vector<std::uint32_t>>{}.swap(
+                pending_indirect_descendants_);
+            pending_indirect_child_index_ = 0U;
+            pending_indirect_resume_ = false;
             wait_pending_ = false;
             return StreamResult::Error;
         };
         std::size_t total_indirect_dwords = 0;
         std::size_t total_indirect_nodes = 0;
+        bool resuming_indirect_tree = pending_indirect_resume_;
         std::vector<std::vector<std::uint32_t>> staged_descendants;
         std::size_t staged_child_index = 0U;
+        if (resuming_indirect_tree) {
+            staged_descendants = std::move(pending_indirect_descendants_);
+            staged_child_index = pending_indirect_child_index_;
+            pending_indirect_child_index_ = 0U;
+            pending_indirect_resume_ = false;
+        }
         while (cursor < stream.size()) {
             const auto packet_cursor = cursor;
             Pm4PacketView packet{};
@@ -1706,13 +1718,23 @@ public:
             if (packet.type == Pm4PacketType::Type3 &&
                 (packet.opcode == native_pm4_indirect_buffer_opcode ||
                  packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
+                const bool reuse_cached_tree = resuming_indirect_tree;
+                resuming_indirect_tree = false;
                 if (!execute_indirect_buffer(packet, read_dword, 0U,
                                              total_indirect_dwords,
-                                             total_indirect_nodes, false, {},
+                                             total_indirect_nodes, false,
+                                             reuse_cached_tree, {},
                                              staged_descendants,
-                                             staged_child_index))
-                    return wait_pending_ ? suspend_at(packet_cursor)
-                                         : abort_submission();
+                                             staged_child_index)) {
+                    if (wait_pending_) {
+                        pending_indirect_descendants_ =
+                            std::move(staged_descendants);
+                        pending_indirect_child_index_ = staged_child_index;
+                        pending_indirect_resume_ = true;
+                        return suspend_at(packet_cursor);
+                    }
+                    return abort_submission();
+                }
             } else if (packet.type == Pm4PacketType::Type3 &&
                        packet.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
@@ -1731,6 +1753,10 @@ public:
         // Completion ends the continuation lifetime. Do not retain a
         // command-buffer-sized allocation after the scheduler has finished.
         std::vector<std::uint32_t>{}.swap(pending_stream_);
+        std::vector<std::vector<std::uint32_t>>{}.swap(
+            pending_indirect_descendants_);
+        pending_indirect_child_index_ = 0U;
+        pending_indirect_resume_ = false;
         pending_stream_cursor_ = 0U;
         wait_pending_ = false;
         return StreamResult::Completed;
@@ -1745,6 +1771,10 @@ public:
         // discard those per-level allocations too rather than pinning memory
         // after the scheduler abandons the submission.
         std::vector<std::uint32_t>{}.swap(pending_stream_);
+        std::vector<std::vector<std::uint32_t>>{}.swap(
+            pending_indirect_descendants_);
+        pending_indirect_child_index_ = 0U;
+        pending_indirect_resume_ = false;
         for (auto& buffer : indirect_buffer_scratch_)
             std::vector<std::uint32_t>{}.swap(buffer);
         pending_stream_cursor_ = 0U;
@@ -2997,6 +3027,7 @@ private:
         unsigned depth, std::size_t& total_dwords,
         std::size_t& total_nodes,
         bool descendant_tree_preflighted,
+        bool reuse_cached_tree,
         std::span<const std::uint32_t> already_staged,
         std::vector<std::vector<std::uint32_t>>& staged_descendants,
         std::size_t& staged_child_index) noexcept {
@@ -3119,7 +3150,7 @@ private:
         // Preflight the complete descendant tree as well. A malformed child
         // must not be discovered only after earlier parent commands commit.
         std::size_t staged_children_expected_end = staged_descendants.size();
-        if (!descendant_tree_preflighted) {
+        if (!descendant_tree_preflighted && !reuse_cached_tree) {
             std::size_t preflight_total_dwords = total_dwords - count;
             if (!preflight_indirect_tree(packet, read_dword, depth,
                                          preflight_total_dwords,
@@ -3221,7 +3252,7 @@ private:
                         staged_descendants[staged_child_index++]);
                 if (!execute_indirect_buffer(
                         nested, read_dword, depth + 1U, total_dwords,
-                        total_nodes, true, child_staging,
+                        total_nodes, true, false, child_staging,
                         staged_descendants, staged_child_index))
                     return fail_staging();
             } else if (nested.type == Pm4PacketType::Type3 &&
@@ -3276,6 +3307,9 @@ private:
     bool interrupt_pending_{false};
     bool wait_pending_{false};
     std::vector<std::uint32_t> pending_stream_{};
+    std::vector<std::vector<std::uint32_t>> pending_indirect_descendants_{};
+    std::size_t pending_indirect_child_index_{0U};
+    bool pending_indirect_resume_{false};
     std::size_t pending_stream_cursor_{0U};
     bool blend_state_supported_{true};
     std::array<bool, 1024> alu_constant_written_{};
