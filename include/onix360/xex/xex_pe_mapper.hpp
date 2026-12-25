@@ -175,6 +175,11 @@ public:
             section_ranges.emplace_back(virtual_address, section_end);
         }
 
+        // PowerPC instructions are four-byte aligned. Reject a malformed
+        // entry RVA here, before allocating/staging or committing guest memory.
+        if ((selected_entry_rva & 3U) != 0U)
+            return fail(PeMapError::InvalidEntryPoint);
+
         // The entry point must resolve to bytes in an executable PE section.
         // Merely checking SizeOfImage allowed malformed images to jump into
         // headers, gaps, or non-executable data after a successful map.
