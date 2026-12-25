@@ -1909,8 +1909,65 @@ int main() {
               delivered_fetch_fault.result ==
                   onix360::memory::MemoryResult::PermissionDenied,
               "instruction-storage exception returns execute-inhibit cause and faulting guest PC");
-        htab_state.segment_registers[12] =
-            htab_vsid | (std::uint32_t{1} << 28U);
+        htab_state.segment_registers[12] = htab_vsid;
+
+        // Revoke physical Execute after the HTAB translation is cached.
+        const std::array<std::uint8_t, 4> physical_fetch_nop{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        check(htab_physical.write_backing(0x2000U, physical_fetch_nop) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds instruction bytes in the HTAB-mapped physical frame");
+        std::array<std::uint8_t, 4> physical_fetch_bytes{};
+        check(htab_only_callbacks.fetch(htab_only_callbacks.context, htab_ea,
+                                        physical_fetch_bytes) &&
+                  physical_fetch_bytes == physical_fetch_nop,
+              "fetches instruction through cached HTAB mapping before permission revocation");
+        const auto lookups_before_execute_revoke =
+            htab.lookup_counters().lookups;
+        const auto physical_read_write =
+            static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Write);
+        check(htab_physical.set_page_permissions(
+                  0x2000U, onix360::memory::PhysicalMemory::page_size,
+                  physical_read_write) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  !htab_only_callbacks.fetch(htab_only_callbacks.context,
+                                             htab_ea, physical_fetch_bytes),
+              "cached HTAB instruction fetch rejects a physical frame without Execute");
+        XenonThreadState physical_execute_fault_state{};
+        physical_execute_fault_state.reset(htab_ea);
+        physical_execute_fault_state.segment_registers[12] = htab_vsid;
+        onix360::cpu::AddressSpaceMemoryBus physical_execute_fault_bus{
+            nullptr, &htab_physical, &physical_execute_fault_state, &htab};
+        const auto physical_execute_fault_callbacks =
+            physical_execute_fault_bus.callbacks();
+        onix360::cpu::GuestMemoryAccessResult physical_execute_fault{};
+        check(fetch_and_execute_with_exception_delivery(
+                  physical_execute_fault_state,
+                  physical_execute_fault_callbacks,
+                  &physical_execute_fault) == StepResult::MemoryFault &&
+                  physical_execute_fault_state.exception_pending &&
+                  physical_execute_fault_state.exception_vector == 0x400U &&
+                  physical_execute_fault_state.srr0 == htab_ea &&
+                  physical_execute_fault.effective_address == htab_ea &&
+                  physical_execute_fault.access ==
+                      onix360::memory::Access::Execute &&
+                  physical_execute_fault.result ==
+                      onix360::memory::MemoryResult::PermissionDenied,
+              "physical Execute revocation delivers instruction-storage exception with faulting PC");
+        check(htab_physical.set_page_permissions(
+                  0x2000U, onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+                  htab_only_callbacks.fetch(htab_only_callbacks.context,
+                                            htab_ea, physical_fetch_bytes) &&
+                  physical_fetch_bytes == physical_fetch_nop &&
+                  htab.lookup_counters().lookups ==
+                      lookups_before_execute_revoke,
+              "physical Execute restoration resumes cached instruction fetch without another HTAB walk");
+
         const auto detailed_fetch = htab_only_bus.translate_detailed(
             htab_ea, 4U, onix360::memory::Access::Execute);
         check(detailed_fetch.effective_address == htab_ea &&
