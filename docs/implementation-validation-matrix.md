@@ -681,3 +681,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressão adicionada com RVA `0x1001`, dentro da seção `.text`: o mapeamento deve falhar e preservar os bytes sentinela no destino físico.
 - Escopo: valida alinhamento arquitetural de instruções PowerPC; não valida assinatura RSA, imports completos, boot de título comercial ou compatibilidade.
 - Validação: código e teste-fonte publicados; não compilados nem executados. CI continua sem execução/status associado ao head consultado.
+
+## Xenon — permissões físicas de dados com tradução HTAB em cache (25/12/2026)
+
+- Estendido o teste de cache HTAB para uma página de dados mapeada em frame físico independente da região do HTAB.
+- Depois de uma leitura bem-sucedida atualizar PTE1.R, o teste remove a permissão física de leitura do frame de dados e repete a leitura pelo mesmo endereço virtual.
+- A leitura deve falhar enquanto o frame estiver sem permissão de leitura; ao restaurar as permissões, deve voltar a funcionar sem uma nova busca HTAB, confirmada pelo contador de lookups.
+- Isso verifica a revalidação das permissões físicas no caminho de tradução em cache, sem exigir invalidação global do cache para uma alteração de permissões.
+- **Estado da evidência:** teste-fonte adicionado; ainda não compilado nem executado. Não há resultado de CI associado.
