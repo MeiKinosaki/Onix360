@@ -719,5 +719,32 @@ int main() {
         }
     }
 
+    // MemoryImage must not accept relocation metadata that exists only
+    // beyond the transformed input bytes, even when the section's virtual
+    // span would cover the directory after zero-fill.
+    {
+        auto truncated_memory_directory_pe = reloc_pe;
+        put32(truncated_memory_directory_pe, sh + 8, 0x200);
+        put32(truncated_memory_directory_pe, sh + 16, 0x100);
+        truncated_memory_directory_pe.resize(0x1100);
+        onix360::memory::PhysicalMemory truncated_memory_directory_ram(0x10000);
+        const std::array<std::uint8_t, 4> truncated_memory_directory_sentinel{{
+            0xD9, 0x9D, 0xE1, 0x1E}};
+        if (truncated_memory_directory_ram.write(0x2000, truncated_memory_directory_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto truncated_memory_directory_result = onix360::xex::XexPeMapper::map(
+            truncated_memory_directory_pe, truncated_memory_directory_ram, 0x2000,
+            0x83000000, 0, onix360::xex::PeImageLayout::MemoryImage);
+        std::array<std::uint8_t, 4> truncated_memory_directory_after{};
+        if (truncated_memory_directory_result ||
+            truncated_memory_directory_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            truncated_memory_directory_ram.read(0x2000, truncated_memory_directory_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            truncated_memory_directory_after != truncated_memory_directory_sentinel) {
+            std::cerr << "Missing MemoryImage relocation source bytes were not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
