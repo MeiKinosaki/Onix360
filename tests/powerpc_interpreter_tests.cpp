@@ -3096,6 +3096,50 @@ int main() {
               htab.lookup_counters().lookups == permission_probe_lookups,
               "cached data translation resumes after physical read permission returns without a new HTAB walk");
 
+        // Instruction fetch must recheck physical execute permission even
+        // when the effective-to-physical translation is already cached.
+        constexpr std::uint64_t execute_probe_ea = 0x7000U;
+        constexpr std::uint64_t execute_probe_pa = 0x31000U;
+        const std::array<std::uint8_t, 4> execute_probe_instruction{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        check(htab.insert(vsid, execute_probe_ea, execute_probe_pa, 0U, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              ram.write_backing(execute_probe_pa, execute_probe_instruction) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps and seeds a separate page for cached instruction-fetch permissions");
+        std::array<std::uint8_t, 4> fetched_probe{};
+        check(bus.translate(execute_probe_ea, fetched_probe.size(),
+                            onix360::memory::Access::Execute).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              callbacks.fetch(callbacks.context, execute_probe_ea, fetched_probe) &&
+              fetched_probe == execute_probe_instruction,
+              "warms HTAB cache and successfully fetches from executable physical frame");
+        const auto execute_probe_lookups = htab.lookup_counters().lookups;
+        const auto no_execute_permissions =
+            static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Write);
+        check(ram.set_page_permissions(
+                  execute_probe_pa,
+                  onix360::memory::PhysicalMemory::page_size,
+                  no_execute_permissions) ==
+                  onix360::memory::MemoryResult::Ok &&
+              !callbacks.fetch(callbacks.context, execute_probe_ea, fetched_probe),
+              "cached instruction fetch is denied after physical execute permission is removed");
+        const auto execute_failure = bus.last_access();
+        check(execute_failure.result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              ram.set_page_permissions(
+                  execute_probe_pa,
+                  onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              callbacks.fetch(callbacks.context, execute_probe_ea, fetched_probe) &&
+              fetched_probe == execute_probe_instruction &&
+              htab.lookup_counters().lookups == execute_probe_lookups,
+              "cached instruction fetch resumes after execute permission returns without a new HTAB walk");
+
         const auto cached_pte = htab.lookup(vsid, effective, ram);
         const auto lookups_before_remap = htab.lookup_counters().lookups;
         const std::array<std::uint8_t, 4> remapped_data{
