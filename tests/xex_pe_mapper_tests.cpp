@@ -138,6 +138,40 @@ int main() {
         }
     }
 
+    // Page-level permissions cannot represent RX and RW sections that
+    // share one 4 KiB page without accidentally granting RWX. Reject the PE
+    // before committing any bytes to guest memory.
+    {
+        auto shared_page_sections = pe;
+        put16(shared_page_sections, 0x86, 2);
+        const auto data_sh = sh + 40;
+        shared_page_sections[data_sh] = '.';
+        shared_page_sections[data_sh + 1] = 'd';
+        shared_page_sections[data_sh + 2] = 'a';
+        shared_page_sections[data_sh + 3] = 't';
+        shared_page_sections[data_sh + 4] = 'a';
+        put32(shared_page_sections, data_sh + 8, 0x80);
+        put32(shared_page_sections, data_sh + 12, 0x1100);
+        put32(shared_page_sections, data_sh + 16, 0x80);
+        put32(shared_page_sections, data_sh + 20, 0x300);
+        put32(shared_page_sections, data_sh + 36, 0xC0000040); // read/write
+        onix360::memory::PhysicalMemory shared_page_ram(0x10000);
+        const std::array<std::uint8_t, 4> shared_page_sentinel{{0x71, 0x72, 0x73, 0x74}};
+        if (shared_page_ram.write(0x2000, shared_page_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto shared_page_result = onix360::xex::XexPeMapper::map(
+            shared_page_sections, shared_page_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> shared_page_after{};
+        if (shared_page_result ||
+            shared_page_result.error != onix360::xex::PeMapError::InvalidSectionTable ||
+            shared_page_ram.read(0x2000, shared_page_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            shared_page_after != shared_page_sentinel) {
+            std::cerr << "PE sections sharing a page created an RWX mapping\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // HIGHLOW relocation is applied to the staged image before it is committed.
     auto reloc_pe = pe;
     put32(reloc_pe, opt + 96 + 5 * 8, 0x1100); // Base relocation directory RVA
