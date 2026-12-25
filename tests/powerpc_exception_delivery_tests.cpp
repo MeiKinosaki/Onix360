@@ -2794,6 +2794,16 @@ int main() {
         onix360::cpu::AddressSpaceMemoryBus read_pte_bus{
             nullptr, &read_pte_ram, &read_pte_state, &read_pte_htab};
         const auto callbacks = read_pte_bus.callbacks();
+        std::array<std::uint8_t, 8> direct_read_output{
+            0xA5U, 0xA5U, 0xA5U, 0xA5U,
+            0xA5U, 0xA5U, 0xA5U, 0xA5U};
+        const auto direct_read_before = direct_read_output;
+        check(!read_pte_bus.read_guest(first_ea + 0xFFCU, direct_read_output) &&
+                  direct_read_output == direct_read_before &&
+                  read_pte_bus.last_access().result ==
+                      onix360::memory::MemoryResult::PermissionDenied &&
+                  read_pte_bus.last_access().effective_address == second_ea,
+              "HTAB direct read keeps caller output unchanged when a later page denies access");
         const auto first_preflight = read_pte_bus.translate(
             first_ea + 0xFFCU, 4U, onix360::memory::Access::Read, false);
         const auto second_preflight = read_pte_bus.translate(
