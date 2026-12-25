@@ -238,6 +238,29 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // A relocation into PE headers is inside SizeOfImage but is not
+    // a valid section target. Reject it without committing staged image bytes.
+    {
+        auto header_target_pe = reloc_pe;
+        put32(header_target_pe, 0x300, 0x0000); // relocation page RVA
+        put16(header_target_pe, 0x308, 0x3200); // HIGHLOW at header RVA 0x200
+        onix360::memory::PhysicalMemory header_target_ram(0x10000);
+        const std::array<std::uint8_t, 4> header_target_sentinel{{0xA1, 0xB2, 0xC3, 0xD4}};
+        if (header_target_ram.write(0x2000, header_target_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto header_target_result = onix360::xex::XexPeMapper::map(
+            header_target_pe, header_target_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> header_target_after{};
+        if (header_target_result ||
+            header_target_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            header_target_ram.read(0x2000, header_target_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            header_target_after != header_target_sentinel) {
+            std::cerr << "PE relocation into headers was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Rebasing a PE without a relocation directory is unsafe: reject before
     // committing any bytes to guest memory.
     onix360::memory::PhysicalMemory missing_reloc_ram(0x10000);
