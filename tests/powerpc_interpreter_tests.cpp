@@ -3025,6 +3025,52 @@ int main() {
               readback == replacement &&
               htab.lookup_counters().lookups == lookups_before_repeat,
               "cached HTAB translation survives an R/C-only metadata update");
+        // A warm TLB entry must still validate the physical write needed
+        // to set PTE1.R when the backing page's permissions change.
+        constexpr std::uint64_t permission_probe_ea = 0x6000U;
+        check(htab.insert(vsid, permission_probe_ea, 0x11000U, 0U, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps a fresh page for cached PTE metadata permission validation");
+        const auto permission_probe_pte =
+            htab.lookup(vsid, permission_probe_ea, ram);
+        check(permission_probe_pte.result == onix360::memory::MemoryResult::Ok &&
+              bus.translate(permission_probe_ea, 4U,
+                            onix360::memory::Access::Read, false).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "warms a translation while its PTE1 R bit is still clear");
+        const auto pte_storage_page =
+            permission_probe_pte.pte_address &
+            ~std::uint64_t{onix360::memory::PhysicalMemory::page_size - 1U};
+        const auto read_execute_permissions =
+            static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Execute);
+        check(ram.set_page_permissions(
+                  pte_storage_page,
+                  onix360::memory::PhysicalMemory::page_size,
+                  read_execute_permissions) ==
+                  onix360::memory::MemoryResult::Ok &&
+              bus.translate(permission_probe_ea, 4U,
+                            onix360::memory::Access::Read, false).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "cached translation rejects an R-bit update when PTE storage becomes read-only");
+        std::array<std::uint8_t, 4> permission_probe_pte1{};
+        check(ram.read(permission_probe_pte.pte_address + 4U,
+                       permission_probe_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (permission_probe_pte1[2] & 0x0CU) == 0U,
+              "rejected cached access leaves PTE1 R/C bits unchanged");
+        check(ram.set_page_permissions(
+                  pte_storage_page,
+                  onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              bus.translate(permission_probe_ea, 4U,
+                            onix360::memory::Access::Read, false).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "cached translation succeeds again after PTE storage write permission is restored");
+
         const auto cached_pte = htab.lookup(vsid, effective, ram);
         const auto lookups_before_remap = htab.lookup_counters().lookups;
         const std::array<std::uint8_t, 4> remapped_data{
