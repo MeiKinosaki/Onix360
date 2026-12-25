@@ -746,5 +746,34 @@ int main() {
         }
     }
 
+    // A HIGHLOW target must refer to initialized source bytes, not
+    // merely to the virtual zero-fill tail of a section.
+    {
+        auto zero_fill_target_pe = reloc_pe;
+        put32(zero_fill_target_pe, opt + 96 + 5 * 8, 0x1080);
+        put32(zero_fill_target_pe, sh + 8, 0x200);
+        put32(zero_fill_target_pe, sh + 16, 0x100);
+        put32(zero_fill_target_pe, 0x280, 0x1000);
+        put32(zero_fill_target_pe, 0x284, 12);
+        put16(zero_fill_target_pe, 0x288, 0x3150); // HIGHLOW at RVA 0x1150
+        put16(zero_fill_target_pe, 0x28A, 0x0000); // ABSOLUTE padding
+        onix360::memory::PhysicalMemory zero_fill_target_ram(0x10000);
+        const std::array<std::uint8_t, 4> zero_fill_target_sentinel{{
+            0xA7, 0xB8, 0xC9, 0xDA}};
+        if (zero_fill_target_ram.write(0x2000, zero_fill_target_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto zero_fill_target_result = onix360::xex::XexPeMapper::map(
+            zero_fill_target_pe, zero_fill_target_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> zero_fill_target_after{};
+        if (zero_fill_target_result ||
+            zero_fill_target_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            zero_fill_target_ram.read(0x2000, zero_fill_target_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            zero_fill_target_after != zero_fill_target_sentinel) {
+            std::cerr << "PE relocation into virtual zero-fill was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
