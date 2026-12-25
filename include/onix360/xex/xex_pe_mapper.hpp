@@ -277,6 +277,11 @@ public:
                     if (end - cursor < 8) return fail(PeMapError::InvalidRelocations);
                     const auto page_rva = le32(mapped, cursor);
                     const auto block_size = le32(mapped, cursor + 4);
+                    // Each IMAGE_BASE_RELOCATION block describes one 4 KiB
+                    // page. Reject unaligned or out-of-image page bases before
+                    // interpreting any 12-bit per-entry offsets.
+                    if ((page_rva & 0x0FFFu) != 0 || page_rva >= mapped.size())
+                        return fail(PeMapError::InvalidRelocations);
                     if (block_size < 8 || block_size > end - cursor ||
                         ((block_size - 8) & 1u))
                         return fail(PeMapError::InvalidRelocations);
