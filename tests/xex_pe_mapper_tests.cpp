@@ -241,6 +241,30 @@ int main() {
         }
     }
 
+    // Repeating a HIGHLOW entry would apply the image-base delta twice
+    // to the same guest pointer. Reject duplicate target RVAs atomically.
+    {
+        auto duplicate_target_pe = reloc_pe;
+        put32(duplicate_target_pe, opt + 96 + 5 * 8 + 4, 12);
+        put32(duplicate_target_pe, 0x304, 12);
+        put16(duplicate_target_pe, 0x30A, 0x3020);
+        onix360::memory::PhysicalMemory duplicate_target_ram(0x10000);
+        const std::array<std::uint8_t, 4> duplicate_target_sentinel{{0xDE, 0xAD, 0xBE, 0xEF}};
+        if (duplicate_target_ram.write(0x2000, duplicate_target_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto duplicate_target_result = onix360::xex::XexPeMapper::map(
+            duplicate_target_pe, duplicate_target_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> duplicate_target_after{};
+        if (duplicate_target_result ||
+            duplicate_target_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            duplicate_target_ram.read(0x2000, duplicate_target_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            duplicate_target_after != duplicate_target_sentinel) {
+            std::cerr << "Duplicate PE relocation target was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Unknown relocation types are rejected and must not commit the staged PE.
     auto unsupported_reloc_pe = reloc_pe;
     put16(unsupported_reloc_pe, 0x308, 0x5020);
