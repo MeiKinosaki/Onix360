@@ -3018,5 +3018,70 @@ int main() {
               "HTAB overlap conservatively rejects overflowing physical range");
     }
 
+
+    // Sequential instruction fetch crosses a virtual-page boundary: the
+    // instruction at the final aligned word of page one executes, then the
+    // next fetch on page two must honor that page's physical Execute denial.
+    {
+        onix360::memory::PhysicalMemory fetch_boundary_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable fetch_boundary_htab;
+        onix360::cpu::XenonThreadState fetch_boundary_state;
+        constexpr std::uint32_t vsid = 0x5A1234U;
+        constexpr std::uint64_t first_ea = 0xF2000000ULL;
+        constexpr std::uint64_t second_ea = 0xF2001000ULL;
+        constexpr std::uint64_t last_instruction_ea = first_ea + 0xFFCU;
+        constexpr std::uint32_t first_pa = 0x30000U;
+        constexpr std::uint32_t second_pa = 0x50000U;
+        const std::array<std::uint8_t, 4> nop{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        check(fetch_boundary_htab.configure(0x10000U, 1024U,
+                                            fetch_boundary_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              fetch_boundary_htab.insert(vsid, first_ea, first_pa, 2U,
+                                         fetch_boundary_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              fetch_boundary_htab.insert(vsid, second_ea, second_pa, 2U,
+                                         fetch_boundary_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              fetch_boundary_ram.write(first_pa + 0xFFCU, nop) ==
+                  onix360::memory::MemoryResult::Ok &&
+              fetch_boundary_ram.write(second_pa, nop) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps adjacent HTAB instruction pages and seeds boundary NOPs");
+        check(fetch_boundary_ram.set_page_permissions(
+                  second_pa, onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write)) ==
+                  onix360::memory::MemoryResult::Ok,
+              "removes physical Execute from the second instruction page");
+        fetch_boundary_state.reset(last_instruction_ea);
+        fetch_boundary_state.segment_registers[15] = vsid;
+        onix360::cpu::AddressSpaceMemoryBus fetch_boundary_bus{
+            nullptr, &fetch_boundary_ram, &fetch_boundary_state,
+            &fetch_boundary_htab};
+        const auto fetch_boundary_callbacks = fetch_boundary_bus.callbacks();
+        check(fetch_and_execute_with_exception_delivery(
+                  fetch_boundary_state, fetch_boundary_callbacks) ==
+                  StepResult::Executed &&
+              !fetch_boundary_state.exception_pending &&
+              fetch_boundary_state.pc == second_ea,
+              "instruction at final aligned word executes and advances to next page");
+        onix360::cpu::GuestMemoryAccessResult boundary_fetch_fault{};
+        check(fetch_and_execute_with_exception_delivery(
+                  fetch_boundary_state, fetch_boundary_callbacks,
+                  &boundary_fetch_fault) == StepResult::MemoryFault &&
+              fetch_boundary_state.exception_pending &&
+              fetch_boundary_state.pc == 0x400U &&
+              fetch_boundary_state.exception_vector == 0x400U &&
+              fetch_boundary_state.srr0 == second_ea &&
+              fetch_boundary_state.dar == second_ea &&
+              boundary_fetch_fault.effective_address == second_ea &&
+              boundary_fetch_fault.access ==
+                  onix360::memory::Access::Execute &&
+              boundary_fetch_fault.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "next-page instruction fetch reports precise instruction-storage exception");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
