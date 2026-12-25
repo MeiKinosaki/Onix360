@@ -243,6 +243,29 @@ int main() {
         }
     }
 
+    // The relocation directory must reside wholly inside one declared
+    // PE section, not merely somewhere inside SizeOfImage (which includes gaps).
+    {
+        auto directory_gap_pe = reloc_pe;
+        put32(directory_gap_pe, opt + 96 + 5 * 8, 0x1F00);
+        put32(directory_gap_pe, opt + 96 + 5 * 8 + 4, 12);
+        onix360::memory::PhysicalMemory directory_gap_ram(0x10000);
+        const std::array<std::uint8_t, 4> directory_gap_sentinel{{0xD1, 0xD2, 0xD3, 0xD4}};
+        if (directory_gap_ram.write(0x2000, directory_gap_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto directory_gap_result = onix360::xex::XexPeMapper::map(
+            directory_gap_pe, directory_gap_ram, 0x2000, 0x83000000);
+        std::array<std::uint8_t, 4> directory_gap_after{};
+        if (directory_gap_result ||
+            directory_gap_result.error != onix360::xex::PeMapError::InvalidRelocations ||
+            directory_gap_ram.read(0x2000, directory_gap_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            directory_gap_after != directory_gap_sentinel) {
+            std::cerr << "Relocation directory in an image gap was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Relocation blocks describe 4 KiB-aligned image pages. An
     // unaligned page RVA is malformed even when its computed target is in range.
     {
