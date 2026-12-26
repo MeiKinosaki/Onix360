@@ -3412,6 +3412,16 @@ int main() {
         }
         check(found_same_page_primary,
               "finds a primary PTE sharing the secondary target metadata page");
+        const auto same_page_pte = secondary_guest_htab.lookup(
+            vsid, same_page_data_ea, secondary_guest_ram);
+        const auto same_page_pte1_offset = static_cast<std::int16_t>(
+            same_page_pte.pte_address + 4U -
+            (target_pte.pte_address & ~std::uint64_t{0xFFFU}));
+        check(same_page_pte.result == onix360::memory::MemoryResult::Ok &&
+              !same_page_pte.secondary &&
+              (same_page_pte.pte_address & ~std::uint64_t{0xFFFU}) ==
+                  (target_pte.pte_address & ~std::uint64_t{0xFFFU}),
+              "records peer primary PTE1 offset in shared HTAB metadata page");
         std::uint64_t independent_data_ea = 0U;
         const std::array<std::uint8_t, 4> independent_data{
             0xA1U, 0xB2U, 0xC3U, 0xD4U};
@@ -3541,7 +3551,25 @@ int main() {
         check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
                     same_page_data_ea, same_page_before) &&
               same_page_before == independent_data,
-              "rewarms peer translation before guest PTE0 Valid-bit mutation");
+              "rewarms peer translation before guest PTE permission mutation");
+        secondary_guest_state.gpr[3] = independent_frame | 1U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, same_page_pte1_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW revokes write permission in peer primary PTE1");
+        secondary_guest_state.segment_registers[1] =
+            vsid | onix360::cpu::segment_key_supervisor_mask;
+        const auto lookups_before_peer_permission_check =
+            secondary_guest_htab.lookup_counters().lookups;
+        const auto denied_peer_write = secondary_guest_bus.translate(
+            same_page_data_ea, 4U, onix360::memory::Access::Write);
+        check(denied_peer_write.result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              secondary_guest_htab.lookup_counters().lookups >
+                  lookups_before_peer_permission_check,
+              "peer PTE permission revocation invalidates cache and denies write");
+        secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = new_frame | 1U;
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
