@@ -5,13 +5,14 @@
 The repository contains an opt-in 32-bit PowerPC OEA hashed-page-table model:
 
 - SDR1 HTABORG/HTABMASK decoding and table-size/alignment validation.
+- Supervisor `mtspr`/`mfspr` SDR1 integration with the opt-in OEA bus: failed configuration leaves the CPU register unchanged, and successful configuration flushes the hashed-translation cache.
 - Eight-entry PTEGs, big-endian PTE0/PTE1, primary and secondary hash lookup.
 - VSID/API matching, 4 KiB page offsets, PP permissions and R/C updates.
 - Segment T (direct-store), Ks/Kp and N handling in the memory-bus adapter.
 - Cross-page accesses when the translated physical pages are contiguous.
 - Synthetic tests and an explicit XenonCore opt-in configuration path.
 
-This is a generic PowerPC OEA compatibility model. It is not proof that the Xbox 360 Xenon uses the same SDR1/HTAB mechanism.
+This is a generic PowerPC OEA compatibility model. The SDR1 instruction path is deliberately opt-in and must not be treated as an Xbox 360 Xenon hardware implementation; public Xenon research describes a console-specific hypervisor MMU instead.
 
 ## Guest address-space windows
 
