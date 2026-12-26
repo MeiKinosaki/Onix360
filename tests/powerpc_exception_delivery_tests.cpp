@@ -16,6 +16,37 @@ int main() {
         return (op << 26U) | (rt << 21U) | (ra << 16U) | (imm & 0xFFFFU);
     };
 
+    // A hashed-page-table miss during instruction fetch must retain the
+    // effective address and Execute access type through instruction-storage
+    // exception delivery (rather than collapsing into a generic bool failure).
+    {
+        onix360::memory::PhysicalMemory fault_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable fault_htab;
+        constexpr std::uint32_t fault_vsid = 0x654321U;
+        constexpr std::uint64_t fault_ea = 0x20000100ULL;
+        check(fault_htab.configure(0x10000U, 1024U, fault_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB for instruction-fetch miss delivery");
+        XenonThreadState fault_state{};
+        fault_state.reset(fault_ea);
+        fault_state.segment_registers[2] = fault_vsid;
+        onix360::cpu::AddressSpaceMemoryBus fault_bus{
+            nullptr, &fault_ram, &fault_state, &fault_htab};
+        const auto fault_callbacks = fault_bus.callbacks();
+        onix360::cpu::GuestMemoryAccessResult fetch_miss{};
+        check(fetch_and_execute_with_exception_delivery(
+                  fault_state, fault_callbacks, &fetch_miss) ==
+                  StepResult::MemoryFault &&
+              fault_state.exception_pending &&
+              fault_state.exception_vector == 0x400U &&
+              fault_state.srr0 == fault_ea &&
+              fetch_miss.effective_address == fault_ea &&
+              fetch_miss.length == 4U &&
+              fetch_miss.access == onix360::memory::Access::Execute &&
+              fetch_miss.result == onix360::memory::MemoryResult::Unmapped,
+              "HTAB instruction-fetch miss preserves address, Execute access, and Unmapped cause");
+    }
+
     std::array<std::uint8_t, 8> ram{};
     XenonThreadState state{};
     state.reset(0x1000);
