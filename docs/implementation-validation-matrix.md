@@ -831,3 +831,14 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - An undersized destination is rejected before bytes or page permissions change; a success-path regression verifies both image bytes and page permissions are published.
 - This protects the import-bearing loader's staged commit path from partial publication caused by a late destination-range or missing source-page-permission failure. It does not claim thread-safe atomicity against concurrent mutation of PhysicalMemory.
 - Regression tests are authored only. Compilation, execution, CI, and real-game loading remain unverified.
+
+
+## Xenon — colisão HTAB primária/secundária e cache de PTE secundário (26/12/2026)
+
+- O teste preenche os oito slots do grupo hash primário e força uma tradução a ser inserida no grupo secundário.
+- Confirma que a caminhada HTAB identifica a entrada como secundária.
+- Aquece essa tradução e outra entrada independente, localizada em página física distinta de metadados PTE.
+- Reescreve PTE1 da entrada secundária e verifica que ela é refeita e passa a apontar para o novo frame; a entrada independente permanece em cache.
+- Limpa PTE0.Valid da entrada secundária e confirma que o acesso passa a retornar `Unmapped`, sem invalidar a entrada independente.
+- Cobertura adicionada como teste-fonte. Compilação, execução e CI não foram confirmados.
+
