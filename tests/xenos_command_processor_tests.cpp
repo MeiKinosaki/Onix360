@@ -1865,6 +1865,7 @@ int main() {
     check(!wait_gpu.execute_stream(wait_mismatch, stream_memory_reader) &&
           wait_reads == 1U,
           "WAIT_REG_MEM rejects a comparison that is not yet satisfied");
+    wait_gpu.cancel_pending_stream();
     const std::array<std::uint32_t, 6> wait_bad_address{
         (3U << 30U) | (4U << 16U) |
             (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
@@ -1890,12 +1891,12 @@ int main() {
         multi_root_child_b, 2U
     };
     const std::array<std::uint32_t, 2> multi_root_child_words_a{
-        (3U << 30U) | (1U << 16U) |
+        (3U << 30U) |
             (XenosCommandProcessor::native_pm4_nop_opcode << 8U),
         0xA11CE001U
     };
     const std::array<std::uint32_t, 2> multi_root_child_words_b{
-        (3U << 30U) | (1U << 16U) |
+        (3U << 30U) |
             (XenosCommandProcessor::native_pm4_nop_opcode << 8U),
         0xA11CE002U
     };
@@ -2343,7 +2344,7 @@ int main() {
           partial_ring_state.event_value == 0xFACE1234U &&
           partial_ring_state.rptr_writes == 0U,
           "malformed ring tail preserves earlier committed packet progress");
-    partial_ring_words[4] = (3U << 30U) | (1U << 16U) |
+    partial_ring_words[4] = (3U << 30U) |
         (XenosCommandProcessor::native_pm4_nop_opcode << 8U);
     check(partial_ring_gpu.process_ring_buffer(
               read_partial_ring, publish_partial_ring_rptr) &&
