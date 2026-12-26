@@ -58,7 +58,7 @@ int main() {
         check(image_ram.write_backing(0x100U, original) == MemoryResult::Ok,
               "initialize backing bytes before image publication");
         const auto original_permissions = image_ram.page_permissions(0U);
-        const std::array<PagePermissionRange, 2> invalid_ranges{{
+        const std::array<PhysicalMemory::PagePermissionRange, 2> invalid_ranges{{
             {0U, PhysicalMemory::page_size,
              static_cast<std::uint8_t>(Access::Read)},
             {PhysicalMemory::page_size * 2U, 1U,
@@ -73,7 +73,7 @@ int main() {
               image_ram.page_permissions(0U) == original_permissions,
               "failed image publication preserves both bytes and permissions");
 
-        const std::array<PagePermissionRange, 2> valid_ranges{{
+        const std::array<PhysicalMemory::PagePermissionRange, 2> valid_ranges{{
             {0U, PhysicalMemory::page_size,
              static_cast<std::uint8_t>(Access::Read) |
              static_cast<std::uint8_t>(Access::Execute)},
