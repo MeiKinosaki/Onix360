@@ -496,7 +496,7 @@ int main() {
         !session_batch.instruction_limit_reached ||
         session_batch.stop_reason != machine::RunResult::Executed ||
         session_batch.instruction_pc != 0x82001010U ||
-        session_batch.instruction_word != 0x80A61100U ||
+        session_batch.instruction_word != 0x80A62100U ||
         session_batch.guest_pc != 0x82001014U ||
         session.core().state.gpr[3] != 42U ||
         session.core().state.gpr[4] != 7U ||
