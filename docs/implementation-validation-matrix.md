@@ -1115,3 +1115,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Executa MTSR guest para trocar o VSID do segmento; a leitura do mesmo endereço efetivo deve retornar os bytes do frame alternativo e incrementar a contagem de caminhadas HTAB.
 - Executa MTSR novamente para restaurar o VSID original; a leitura deve retornar os dados do mapeamento original, também exigindo nova caminhada em vez de reutilizar uma entrada de cache de outro VSID.
 - Teste-fonte publicado; compilação, execução, CI e boot de jogos ainda não foram confirmados.
+
+
+## MMU — validação de BATs sobrepostas ao restaurar snapshots (26/12/2026)
+
+- `restore_snapshot_checked` agora valida os intervalos efetivos de todas as BATs ativas no snapshot, além de validar tamanho, alinhamento, overflow e permissões.
+- Uma BAT só é aceita se não se sobrepuser a nenhuma BAT ativa anterior; janelas adjacentes continuam válidas.
+- A validação ocorre antes da troca do estado vivo. Regressão cria um snapshot com duas BATs sobrepostas, tenta restaurá-lo sobre outro AddressSpace já mapeado e verifica que a restauração falha sem perder a tradução anterior.
+- Código e teste-fonte publicados; compilação, execução dos testes, CI e boot de jogos ainda não foram confirmados.
