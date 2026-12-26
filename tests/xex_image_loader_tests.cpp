@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstddef>
+#include <new>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +12,31 @@
 #include <type_traits>
 #include <vector>
 #include <utility>
+
+namespace {
+// -1 disables injection; 0 fails the next allocation; positive values
+// allow that many allocations before failing exactly once.
+std::atomic<int> allocation_failure_countdown{-1};
+}
+
+void* operator new(std::size_t size) {
+    int remaining = allocation_failure_countdown.load(std::memory_order_relaxed);
+    while (remaining >= 0) {
+        const int next = remaining == 0 ? -1 : remaining - 1;
+        if (allocation_failure_countdown.compare_exchange_weak(
+                remaining, next, std::memory_order_relaxed)) {
+            if (remaining == 0) throw std::bad_alloc{};
+            break;
+        }
+    }
+    if (void* memory = std::malloc(size == 0 ? 1 : size)) return memory;
+    throw std::bad_alloc{};
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete[](void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
 static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
     b[o] = static_cast<std::uint8_t>(v >> 24);
@@ -519,13 +547,28 @@ int main() {
     const auto diagnostic_error =
         onix360::xex::XexImageLoader::read_complete_diagnostic(
             diagnostic_path, untouched, diagnostics);
-    std::filesystem::remove(diagnostic_path, ec);
     if (diagnostic_error != onix360::xex::LoadError::InvalidHeader ||
         diagnostics.error != onix360::xex::LoadError::InvalidHeader ||
         diagnostics.header_result != onix360::xex::ParseResult::MissingEntryPoint ||
         diagnostics.file_size != 24 ||
         untouched.bytes != std::vector<std::uint8_t>{0xA5, 0x5A}) {
         std::cerr << "XEX detailed diagnostic or failure atomicity failed\n";
+        return EXIT_FAILURE;
+    }
+
+    // Fail the first allocation during file extraction. The API must report
+    // ResourceExhausted and leave the caller's previously published image intact.
+    diagnostics = {};
+    allocation_failure_countdown.store(0, std::memory_order_relaxed);
+    const auto allocation_error =
+        onix360::xex::XexImageLoader::read_complete_diagnostic(
+            diagnostic_path, untouched, diagnostics);
+    allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+    std::filesystem::remove(diagnostic_path, ec);
+    if (allocation_error != onix360::xex::LoadError::ResourceExhausted ||
+        diagnostics.error != onix360::xex::LoadError::ResourceExhausted ||
+        untouched.bytes != std::vector<std::uint8_t>{0xA5, 0x5A}) {
+        std::cerr << "XEX extraction allocation failure changed caller output\\n";
         return EXIT_FAILURE;
     }
 
