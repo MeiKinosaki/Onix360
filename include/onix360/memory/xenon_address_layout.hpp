@@ -29,25 +29,25 @@ struct XenonAddressRegionInfo {
 // hypervisor/L2 physical-address translation table.
 [[nodiscard]] constexpr std::optional<std::uint32_t>
 xenon_physical_alias_address(std::uint32_t address) noexcept {
-    if (address < 0xA0000000U) return std::nullopt;
-    return address & 0x1FFFFFFFU;
+    if (address < XenonAddressLayout::xex_image_4k_end) return std::nullopt;
+    return address & (XenonAddressLayout::physical_alias_window_size - 1U);
 }
 
 [[nodiscard]] constexpr XenonAddressRegionInfo classify_xenon_address(
     std::uint32_t address) noexcept {
-    if (address < 0x40000000U)
+    if (address < XenonAddressLayout::virtual_4k_end)
         return {XenonAddressRegion::Virtual4K, 0x1000U, true, false, false};
-    if (address < 0x80000000U)
+    if (address < XenonAddressLayout::virtual_64k_end)
         return {XenonAddressRegion::Virtual64K, 0x10000U, true, false, false};
-    if (address < 0x8C000000U)
+    if (address < XenonAddressLayout::xex_image_64k_end)
         return {XenonAddressRegion::XexImage64K, 0x10000U, true, false, false};
-    if (address < 0x90000000U)
+    if (address < XenonAddressLayout::xex_encrypted_image_64k_end)
         return {XenonAddressRegion::XexEncryptedImage64K, 0x10000U, true, false, true};
     if (address < 0xA0000000U)
         return {XenonAddressRegion::XexImage4K, 0x1000U, true, false, false};
-    if (address < 0xC0000000U)
+    if (address < XenonAddressLayout::physical_64k_end)
         return {XenonAddressRegion::Physical64K, 0x10000U, false, true, false};
-    if (address < 0xE0000000U)
+    if (address < XenonAddressLayout::physical_16m_end)
         return {XenonAddressRegion::Physical16M, 0x1000000U, false, true, false};
     return {XenonAddressRegion::Physical4K, 0x1000U, false, true, false};
 }
