@@ -816,5 +816,29 @@ int main() {
         }
     }
 
+    // Raw section payloads must not overlap SizeOfHeaders. Otherwise a
+    // section copy can overwrite the already parsed PE header area in the
+    // staged guest image and make malformed file layouts ambiguous.
+    {
+        auto header_overlap_pe = pe;
+        put32(header_overlap_pe, sh + 20, 0x100);
+        onix360::memory::PhysicalMemory header_overlap_ram(0x10000);
+        const std::array<std::uint8_t, 4> header_overlap_sentinel{{
+            0xE2, 0x2E, 0xF3, 0x3F}};
+        if (header_overlap_ram.write(0x2000, header_overlap_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto header_overlap_result = onix360::xex::XexPeMapper::map(
+            header_overlap_pe, header_overlap_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> header_overlap_after{};
+        if (header_overlap_result ||
+            header_overlap_result.error != onix360::xex::PeMapError::InvalidSectionTable ||
+            header_overlap_ram.read(0x2000, header_overlap_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            header_overlap_after != header_overlap_sentinel) {
+            std::cerr << "PE section raw data overlapping headers was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
