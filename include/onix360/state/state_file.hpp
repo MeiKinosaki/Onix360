@@ -41,9 +41,8 @@ struct Snapshot {
  std::array<bool,1024> gpu_alu_constant_written{};
  std::array<bool,8> gpu_bool_constant_written{};
  bool gpu_interrupt_enabled{false},gpu_interrupt_pending{false};
- // Shader persistence staging DTO. Texture pointers are host bindings and
- // are represented only by presence bits; disk serialization is introduced
- // separately after the v11 wire schema is complete.
+ // Persisted shader IR and execution state. Host texture pointers are
+ // represented only by stable binding-presence bits in the v11 wire schema.
  std::vector<gpu::XenosShaderProgram::Instruction> gpu_fragment_program,gpu_fragment_alu_program;
  std::vector<gpu::XenosShaderProgram::FlowInstruction> gpu_fragment_flow_program;
  gpu::XenosShaderProgram::State gpu_fragment_state{};
