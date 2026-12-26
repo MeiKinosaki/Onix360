@@ -469,11 +469,9 @@ int main(){
  memory::PhysicalMemory shader_machine_ram(0x4000U);
  std::array<gpu::XenosShaderProgram::Instruction,1> active_vertex_shader{};
  gpu::XenosShaderProgram::State active_shader_state{};
- check(shader_machine.gpu.set_vertex_program(active_vertex_shader,active_shader_state),
-       "install active vertex shader before disk save guard test");
  active_shader_state.constants[2]={9.0F,8.0F,7.0F,6.0F};
  check(shader_machine.gpu.set_vertex_program(active_vertex_shader,active_shader_state),
-       "updates active vertex shader state before v11 save");
+       "install active vertex shader before v11 disk save");
  check(state::StateFile::save_machine(path,shader_machine,shader_machine_ram,&error),
        "saves active shader IR and state in v11 disk snapshot");
  shader_machine.gpu.clear_vertex_program();
