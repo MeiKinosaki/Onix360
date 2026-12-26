@@ -1028,7 +1028,9 @@ int main() {
               indexed_fp_memory_fault_messages[op]);
     }
 
-    // Keep MSR[FP] clear for the following unavailable-instruction checks.
+    // Force MSR[FP] off here: earlier floating-point tests may have enabled it.
+    // Do not rely on the state left by preceding test cases.
+    s.msr &= ~(std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
     s.fpr[2] = 0x1122334455667788ULL;
