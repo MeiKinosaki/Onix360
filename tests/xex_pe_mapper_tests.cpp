@@ -5,6 +5,25 @@
 #include <array>
 #include <iostream>
 #include <vector>
+#include <atomic>
+#include <new>
+#include <cstddef>
+
+namespace {
+std::atomic<bool> fail_next_allocation{false};
+}
+
+void* operator new(std::size_t size) {
+    if (fail_next_allocation.exchange(false, std::memory_order_relaxed))
+        throw std::bad_alloc{};
+    if (void* memory = std::malloc(size == 0 ? 1 : size)) return memory;
+    throw std::bad_alloc{};
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete[](void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
 static void put16(std::vector<std::uint8_t>& b, std::size_t o, std::uint16_t v) {
     b[o] = static_cast<std::uint8_t>(v); b[o + 1] = static_cast<std::uint8_t>(v >> 8);
@@ -78,6 +97,30 @@ int main() {
         std::cerr << "Mapped code section should not be writable\n";
         return EXIT_FAILURE;
     }
+    // Force the first staging allocation to fail. The mapper must convert
+    // std::bad_alloc to ResourceExhausted and leave guest bytes/permissions
+    // untouched because publication happens only after all staging succeeds.
+    {
+        onix360::memory::PhysicalMemory allocation_ram(0x10000);
+        const std::array<std::uint8_t, 4> allocation_sentinel{{0xD1, 0xD2, 0xD3, 0xD4}};
+        if (allocation_ram.write(0x2000, allocation_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto permissions_before = allocation_ram.page_permissions(0x2000);
+        fail_next_allocation.store(true, std::memory_order_relaxed);
+        const auto allocation_result = onix360::xex::XexPeMapper::map(
+            pe, allocation_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> allocation_after{};
+        if (allocation_result ||
+            allocation_result.error != onix360::xex::PeMapError::ResourceExhausted ||
+            allocation_ram.read(0x2000, allocation_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            allocation_after != allocation_sentinel ||
+            allocation_ram.page_permissions(0x2000) != permissions_before) {
+            std::cerr << "PE staging allocation failure escaped or modified guest memory\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // A denied destination page must be detected before the mapper writes
     // even the first writable page of the image.
     onix360::memory::PhysicalMemory protected_ram(0x10000);
