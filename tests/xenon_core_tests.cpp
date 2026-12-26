@@ -1,4 +1,5 @@
 #include "onix360/machine/xenon_core.hpp"
+#include <memory>
 
 #include <array>
 #include <bit>
@@ -31,7 +32,8 @@ int main() {
         static_cast<std::uint8_t>(fpu_probe)};
     check(ram.write(0x180U, fpu_probe_bytes) == memory::MemoryResult::Ok,
           "place FPU instruction for unavailable-unit exception test");
-    machine::XenonCore fpu_exception_core;
+    auto fpu_exception_core_storage = std::make_unique<machine::XenonCore>();
+    auto& fpu_exception_core = *fpu_exception_core_storage;
     fpu_exception_core.state.reset(0x180U);
     fpu_exception_core.state.fpr[3] = std::bit_cast<std::uint64_t>(99.0);
     const auto fpu_exception_result = fpu_exception_core.step(ram);
@@ -45,7 +47,8 @@ int main() {
     const std::array<std::uint8_t, 4> addi{0x38, 0x60, 0x00, 0x2A};
     check(ram.write(0x100, addi) == memory::MemoryResult::Ok,
           "place ADDI instruction in guest RAM");
-    machine::XenonCore core;
+    auto core_storage = std::make_unique<machine::XenonCore>();
+    auto& core = *core_storage;
     core.state.reset(0x100);
     check(core.step(ram) == machine::RunResult::Executed,
           "core fetches and executes instruction from guest RAM");
@@ -62,7 +65,8 @@ int main() {
     check(telemetry_ram.write(0x100U,telemetry_program)==memory::MemoryResult::Ok &&
           telemetry_ram.write(0x200U,telemetry_value)==memory::MemoryResult::Ok,
           "prepares load/store program and guest data for access counters");
-    machine::XenonCore telemetry_core;
+    auto telemetry_core_storage = std::make_unique<machine::XenonCore>();
+    auto& telemetry_core = *telemetry_core_storage;
     telemetry_core.state.reset(0x100U);
     telemetry_core.state.gpr[4]=0U;
     check(telemetry_core.step(telemetry_ram)==machine::RunResult::Executed &&
@@ -148,7 +152,8 @@ int main() {
         static_cast<std::uint8_t>(mfmsr_r3)};
     check(privilege_ram.write(0x100U, mfmsr_bytes) == memory::MemoryResult::Ok,
           "place privileged MFMSR instruction");
-    machine::XenonCore privilege_core;
+    auto privilege_core_storage = std::make_unique<machine::XenonCore>();
+    auto& privilege_core = *privilege_core_storage;
     privilege_core.state.reset(0x100U);
     privilege_core.state.msr = (std::uint64_t{1} << 14U);
     check(privilege_core.step(privilege_ram) == machine::RunResult::ExceptionTaken &&
@@ -177,7 +182,8 @@ int main() {
           "shared guest address routing preserves direct, virtual-MMU and physical-alias precedence");
 
     memory::PhysicalMemory routed_ram(0x4000U);
-    machine::XenonCore routed_core;
+    auto routed_core_storage = std::make_unique<machine::XenonCore>();
+    auto& routed_core = *routed_core_storage;
     const std::array<std::uint8_t,4> conflicting_mapping_bytes{
         0xAAU,0xBBU,0xCCU,0xDDU};
     std::array<std::uint8_t,4> physical_alias_readback{};
@@ -233,7 +239,8 @@ int main() {
     check(ram.write(0x300U, alias_lwarx) == memory::MemoryResult::Ok &&
           ram.write(0x304U, alias_stwcx) == memory::MemoryResult::Ok,
           "places LWARX/STWCX pair for Xenon physical-alias reservation test");
-    machine::XenonCore alias_reservation_core;
+    auto alias_reservation_core_storage = std::make_unique<machine::XenonCore>();
+    auto& alias_reservation_core = *alias_reservation_core_storage;
     alias_reservation_core.state.reset(0x300U);
     alias_reservation_core.state.gpr[3] = 0xA0000000U;
     alias_reservation_core.state.gpr[4] = 0x200U;
@@ -257,7 +264,8 @@ int main() {
     // CPU effective addresses map to non-contiguous physical pages, while the
     // GPU command buffer is fetched through a third guest virtual page.
     memory::PhysicalMemory hashed_reservation_ram(1U << 20U);
-    machine::XenonCore hashed_reservation_core;
+    auto hashed_reservation_core_storage = std::make_unique<machine::XenonCore>();
+    auto& hashed_reservation_core = *hashed_reservation_core_storage;
     constexpr std::uint32_t hashed_reservation_vsid = 0x23456U;
     constexpr std::uint64_t hashed_code_ea = 0x234U;
     constexpr std::uint64_t hashed_data_ea = 0x1234U;
@@ -370,7 +378,8 @@ int main() {
     // The real XenonCore step loop must use the segment/HTAB bus, not only
     // the standalone translation helper.
     memory::PhysicalMemory hashed_ram(1U << 20U);
-    machine::XenonCore hashed_core;
+    auto hashed_core_storage = std::make_unique<machine::XenonCore>();
+    auto& hashed_core = *hashed_core_storage;
     check(hashed_core.configure_hashed_mmu(0x00010000U, hashed_ram) ==
               memory::MemoryResult::Ok,
           "XenonCore configures HTAB from SDR1");
@@ -416,7 +425,8 @@ int main() {
     check(batch_ram.write(0x100, addi_r3_1) == memory::MemoryResult::Ok &&
           batch_ram.write(0x104, addi_r4_2) == memory::MemoryResult::Ok,
           "place two instructions for bounded execution");
-    machine::XenonCore batch_core;
+    auto batch_core_storage = std::make_unique<machine::XenonCore>();
+    auto& batch_core = *batch_core_storage;
     batch_core.state.reset(0x100);
     const auto one_step = batch_core.run(batch_ram, 1);
     check(one_step.instructions_executed == 1 && one_step.instruction_limit_reached &&
@@ -436,7 +446,8 @@ int main() {
     memory::PhysicalMemory pause_ram(0x4000);
     check(pause_ram.write(0x100, addi_r3_1) == memory::MemoryResult::Ok,
           "place synthetic instruction for pause/resume test");
-    machine::XenonCore pause_core;
+    auto pause_core_storage = std::make_unique<machine::XenonCore>();
+    auto& pause_core = *pause_core_storage;
     pause_core.state.reset(0x100);
     pause_core.pause();
     const auto paused_batch = pause_core.run(pause_ram, 8);
@@ -464,7 +475,8 @@ int main() {
     };
     check(fault_batch_ram.write(0x100, fault_batch_code) == memory::MemoryResult::Ok,
           "place valid instructions followed by unsupported instruction");
-    machine::XenonCore fault_batch_core;
+    auto fault_batch_core_storage = std::make_unique<machine::XenonCore>();
+    auto& fault_batch_core = *fault_batch_core_storage;
     fault_batch_core.state.reset(0x100);
     const auto fault_batch = fault_batch_core.run(fault_batch_ram, 5);
     check(fault_batch.instructions_executed == 2 &&
@@ -488,7 +500,8 @@ int main() {
 
     std::cerr << "CHECKPOINT 3\n";
     // The machine core owns the staged GPU, controller and audio queue.
-    machine::XenonCore subsystem_core;
+    auto subsystem_core_storage = std::make_unique<machine::XenonCore>();
+    auto& subsystem_core = *subsystem_core_storage;
     check(subsystem_core.gpu.configure_framebuffer(4, 4),
           "machine-owned Xenos framebuffer configures");
     subsystem_core.gpu.framebuffer();
@@ -528,7 +541,8 @@ int main() {
     // instruction dispatcher. The non-Windows CI backend reports disconnected.
     memory::PhysicalMemory xam_ram(0x4000);
     kernel::KernelRuntime xam_runtime;
-    machine::XenonCore xam_core;
+    auto xam_core_storage = std::make_unique<machine::XenonCore>();
+    auto& xam_core = *xam_core_storage;
     xam_core.attach_kernel_runtime(xam_runtime);
     check(xam_core.register_guest_xam_input_get_state(0x800, xam_ram),
           "register source-listed XamInputGetState guest service and trampoline");
@@ -560,7 +574,8 @@ int main() {
     std::cerr << "CHECKPOINT 4\n";
     // Guest thread scheduling is exposed through the machine core.
     kernel::KernelRuntime thread_runtime;
-    machine::XenonCore thread_core;
+    auto thread_core_storage = std::make_unique<machine::XenonCore>();
+    auto& thread_core = *thread_core_storage;
     thread_core.attach_kernel_runtime(thread_runtime);
     cpu::XenonThreadState low_priority{}, high_priority{};
     low_priority.reset(0x1000);
@@ -602,7 +617,8 @@ int main() {
     const std::array<std::uint8_t, 4> lwz_r4_r3{0x80, 0x83, 0x00, 0x00};
     check(data_ram.write(0x200, lwz_r4_r3) == memory::MemoryResult::Ok,
           "place LWZ instruction for data-alignment exception test");
-    machine::XenonCore data_core;
+    auto data_core_storage = std::make_unique<machine::XenonCore>();
+    auto& data_core = *data_core_storage;
     data_core.state.reset(0x200);
     data_core.state.gpr[3] = 0x101;
     check(data_core.step(data_ram) == machine::RunResult::ExceptionTaken,
@@ -616,7 +632,8 @@ int main() {
     memory::PhysicalMemory virtual_ram(0x4000);
     check(virtual_ram.write(0x100, addi) == memory::MemoryResult::Ok,
           "place instruction at translated physical address");
-    machine::XenonCore virtual_core;
+    auto virtual_core_storage = std::make_unique<machine::XenonCore>();
+    auto& virtual_core = *virtual_core_storage;
     virtual_core.state.reset(0x1100);
     check(virtual_core.map_guest_page(0x1000, 0x0000,
           static_cast<std::uint8_t>(memory::Access::Read) |
@@ -774,7 +791,8 @@ int main() {
     kernel::KernelRuntime runtime;
     check(runtime.register_service(0x42U, &kernel_test_service),
           "register host-backed kernel service");
-    machine::XenonCore integrated_core;
+    auto integrated_core_storage = std::make_unique<machine::XenonCore>();
+    auto& integrated_core = *integrated_core_storage;
     integrated_core.attach_kernel_runtime(runtime);
     integrated_core.state.reset(0x300);
     integrated_core.state.gpr[0] = 0x42U;
@@ -825,7 +843,8 @@ int main() {
     {
         memory::PhysicalMemory range_command_ram(
             memory::PhysicalMemory::page_size * 2U);
-        machine::XenonCore range_command_core;
+        auto range_command_core_storage = std::make_unique<machine::XenonCore>();
+        auto& range_command_core = *range_command_core_storage;
         check(range_command_core.gpu.configure_framebuffer(4U, 4U),
               "configure framebuffer for cross-page command read rejection");
         const auto initial_front_buffer =
@@ -855,7 +874,8 @@ int main() {
     // from the interpreter's MMIO write callback. This checks observable
     // instruction -> device command ordering on the serialized machine path.
     {
-        machine::XenonCore ring_dispatch_core;
+        auto ring_dispatch_core_storage = std::make_unique<machine::XenonCore>();
+        auto& ring_dispatch_core = *ring_dispatch_core_storage;
         constexpr std::uint32_t ring_base = 0x1800U;
         const std::array<std::uint32_t, 3> ring_nop{
             (3U << 30U) | (1U << 16U) |
@@ -901,7 +921,8 @@ int main() {
 
     // CPU-submitted primary command buffers are guest virtual accesses and
     // must pass through the active MMU before the GPU parses their DWORDs.
-    machine::XenonCore translated_gpu_core;
+    auto translated_gpu_core_storage = std::make_unique<machine::XenonCore>();
+    auto& translated_gpu_core = *translated_gpu_core_storage;
     check(translated_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Read)) ==
               memory::MemoryResult::Ok,
@@ -916,7 +937,8 @@ int main() {
 
     // A primary command buffer may cross a virtual-page boundary whose
     // adjacent guest pages are backed by non-contiguous physical RAM.
-    machine::XenonCore split_page_gpu_core;
+    auto split_page_gpu_core_storage = std::make_unique<machine::XenonCore>();
+    auto& split_page_gpu_core = *split_page_gpu_core_storage;
     check(split_page_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Read)) ==
               memory::MemoryResult::Ok &&
@@ -937,7 +959,9 @@ int main() {
           split_page_gpu_core.gpu.framebuffer().front_buffer()[0] == 0xFF123456U,
           "cross-page translated command buffer reaches Xenos packet execution");
 
-    machine::XenonCore denied_gpu_core;
+    auto denied_gpu_core_storage = std::make_unique<machine::XenonCore>();
+
+    auto& denied_gpu_core = *denied_gpu_core_storage;
     check(denied_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Write)) ==
               memory::MemoryResult::Ok &&
@@ -1247,7 +1271,8 @@ int main() {
     // physical reservation-generation tracking as PM4 DMA writes.
     {
         memory::PhysicalMemory scratch_ram(0x4000U);
-        machine::XenonCore scratch_core;
+        auto scratch_core_storage = std::make_unique<machine::XenonCore>();
+        auto& scratch_core = *scratch_core_storage;
         const std::array<std::uint8_t, 4> initial_scratch_word{
             0x00U, 0x00U, 0x00U, 0x00U};
         check(scratch_ram.write(0x1300U, initial_scratch_word) ==
@@ -1297,7 +1322,8 @@ int main() {
     // path: this is distinct from merely checking the RAM generation counter.
     {
         memory::PhysicalMemory scratch_reservation_ram(0x4000U);
-        machine::XenonCore scratch_reservation_core;
+        auto scratch_reservation_core_storage = std::make_unique<machine::XenonCore>();
+        auto& scratch_reservation_core = *scratch_reservation_core_storage;
         const auto lwarx =
             (31U << 26U) | (7U << 21U) | (3U << 16U) |
             (5U << 11U) | (20U << 1U);
@@ -1360,7 +1386,8 @@ int main() {
     // Xenos PM4_MEM_WRITE changes the same physical word, and STWCX must fail.
     {
         memory::PhysicalMemory reservation_gpu_ram(0x4000U);
-        machine::XenonCore reservation_gpu_core;
+        auto reservation_gpu_core_storage = std::make_unique<machine::XenonCore>();
+        auto& reservation_gpu_core = *reservation_gpu_core_storage;
         const auto lwarx =
             (31U << 26U) | (7U << 21U) | (3U << 16U) |
             (5U << 11U) | (20U << 1U);
@@ -1433,7 +1460,8 @@ int main() {
     // The explicit Xenos interrupt bridge latches a Xenon external request.
     // It is independent from EVENT_WRITE_SHD until native event routing is
     // specified, and delivery remains governed by MSR[EE] at CPU boundaries.
-    machine::XenonCore gpu_irq_core;
+    auto gpu_irq_core_storage = std::make_unique<machine::XenonCore>();
+    auto& gpu_irq_core = *gpu_irq_core_storage;
     const std::array<std::uint8_t, 4> gpu_irq_nop{0x60U, 0x00U, 0x00U, 0x00U};
     check(data_ram.write(0xA00U, gpu_irq_nop) == memory::MemoryResult::Ok,
           "write instruction for GPU IRQ bridge test");
@@ -1465,7 +1493,8 @@ int main() {
 
     // Exercise the documented CP source-status path through the real XenonCore
     // interrupt callback, rather than raising only the generic GPU IRQ latch.
-    machine::XenonCore cp_irq_core;
+    auto cp_irq_core_storage = std::make_unique<machine::XenonCore>();
+    auto& cp_irq_core = *cp_irq_core_storage;
     check(data_ram.write(0xA00U, gpu_irq_nop) == memory::MemoryResult::Ok,
           "write instruction for CP source IRQ integration test");
     cp_irq_core.state.reset(0xA00U);
@@ -1516,7 +1545,8 @@ int main() {
     const std::array<std::uint8_t, 4> execute_only_addi{0x38, 0x60, 0x00, 0x07};
     check(execute_only_ram.write(0x1000, execute_only_addi) == memory::MemoryResult::Ok,
           "store synthetic instruction in physical backing page");
-    machine::XenonCore execute_only_core;
+    auto execute_only_core_storage = std::make_unique<machine::XenonCore>();
+    auto& execute_only_core = *execute_only_core_storage;
     check(execute_only_core.map_guest_page(0x9000, 0x1000,
           static_cast<std::uint8_t>(memory::Access::Execute)) == memory::MemoryResult::Ok,
           "map guest code page with Execute but without Read permission");
@@ -1533,7 +1563,8 @@ int main() {
     const std::array<std::uint8_t, 4> irq_nop{0x60, 0x00, 0x00, 0x00};
     check(irq_ram.write(0x300, irq_nop) == memory::MemoryResult::Ok,
           "write synthetic instruction before external interrupt test");
-    machine::XenonCore irq_core;
+    auto irq_core_storage = std::make_unique<machine::XenonCore>();
+    auto& irq_core = *irq_core_storage;
     irq_core.state.reset(0x300);
     irq_core.state.msr = 0;
     irq_core.state.request_external_interrupt();
@@ -1555,7 +1586,8 @@ int main() {
     memory::PhysicalMemory dec_ram(0x4000);
     check(dec_ram.write(0x600, irq_nop) == memory::MemoryResult::Ok,
           "write synthetic instruction for decrementer interrupt test");
-    machine::XenonCore dec_core;
+    auto dec_core_storage = std::make_unique<machine::XenonCore>();
+    auto& dec_core = *dec_core_storage;
     dec_core.state.reset(0x600);
     dec_core.state.request_decrementer_interrupt();
     check(dec_core.step(dec_ram) == machine::RunResult::Executed &&
@@ -1617,7 +1649,8 @@ int main() {
     // instruction and delivers underflow at the following instruction boundary.
     check(dec_ram.write(0x604, irq_nop) == memory::MemoryResult::Ok,
           "write second synthetic instruction for integrated DEC timing");
-    machine::XenonCore timed_core;
+    auto timed_core_storage = std::make_unique<machine::XenonCore>();
+    auto& timed_core = *timed_core_storage;
     timed_core.state.reset(0x600);
     timed_core.state.msr = 0x8000U;
     timed_core.state.write_decrementer(1U);
@@ -1651,7 +1684,8 @@ int main() {
     check(spr_ram.write(0x700, mfspr_dec) == memory::MemoryResult::Ok &&
           spr_ram.write(0x704, mtspr_dec) == memory::MemoryResult::Ok,
           "write mfspr DEC and mtspr DEC instructions");
-    machine::XenonCore spr_core;
+    auto spr_core_storage = std::make_unique<machine::XenonCore>();
+    auto& spr_core = *spr_core_storage;
     spr_core.state.reset(0x700);
     spr_core.state.write_decrementer(0x12345679U);
     check(spr_core.step(spr_ram) == machine::RunResult::Executed &&
@@ -1662,7 +1696,8 @@ int main() {
     check(spr_core.step(spr_ram) == machine::RunResult::Executed &&
           spr_core.state.decrementer == 0xCAFEBABEU,
           "mtspr writes the DEC register from a guest GPR");
-    machine::XenonCore protected_spr_core;
+    auto protected_spr_core_storage = std::make_unique<machine::XenonCore>();
+    auto& protected_spr_core = *protected_spr_core_storage;
     protected_spr_core.state.reset(0x700);
     protected_spr_core.state.msr = std::uint64_t{1} << 14U;
     check(protected_spr_core.step(spr_ram) == machine::RunResult::ExceptionTaken &&
@@ -1672,7 +1707,8 @@ int main() {
     // Unified checkpoint restores CPU, RAM permissions and both software
     // translation layers as one validated machine state.
     memory::PhysicalMemory snapshot_ram(0x40000);
-    machine::XenonCore snapshot_core;
+    auto snapshot_core_storage = std::make_unique<machine::XenonCore>();
+    auto& snapshot_core = *snapshot_core_storage;
     snapshot_core.state.reset(0x81234U);
     snapshot_core.state.gpr[7] = 0xAABBCCDDEEFF0011ULL;
     snapshot_core.state.msr = 0x8000U;
@@ -1694,7 +1730,8 @@ int main() {
     // A kernel-less checkpoint must not be restored into a machine that has
     // an attached live kernel runtime: doing so would mix two machine timelines.
     kernel::KernelRuntime mismatched_kernel;
-    machine::XenonCore mismatched_kernel_core;
+    auto mismatched_kernel_core_storage = std::make_unique<machine::XenonCore>();
+    auto& mismatched_kernel_core = *mismatched_kernel_core_storage;
     mismatched_kernel_core.attach_kernel_runtime(mismatched_kernel);
     mismatched_kernel_core.state.reset(0x3450U);
     mismatched_kernel_core.state.gpr[9] = 0x1234U;
@@ -1731,7 +1768,8 @@ int main() {
           "unified checkpoint restores CPU registers, mappings, RAM and permissions");
     // A pending Xenos IRQ must survive the complete machine restore.
     memory::PhysicalMemory gpu_irq_snapshot_ram(0x4000);
-    machine::XenonCore gpu_irq_snapshot_core;
+    auto gpu_irq_snapshot_core_storage = std::make_unique<machine::XenonCore>();
+    auto& gpu_irq_snapshot_core = *gpu_irq_snapshot_core_storage;
     gpu_irq_snapshot_core.state.reset(0x1000U);
     gpu_irq_snapshot_core.state.msr = 0x8000U;
     gpu_irq_snapshot_core.bind_gpu_physical_writeback(gpu_irq_snapshot_ram);
@@ -1795,7 +1833,8 @@ int main() {
 
     // The machine snapshot also carries the attached guest kernel runtime.
     kernel::KernelRuntime snapshot_kernel;
-    machine::XenonCore kernel_snapshot_core;
+    auto kernel_snapshot_core_storage = std::make_unique<machine::XenonCore>();
+    auto& kernel_snapshot_core = *kernel_snapshot_core_storage;
     kernel_snapshot_core.attach_kernel_runtime(snapshot_kernel);
     cpu::XenonThreadState kernel_thread_context{};
     kernel_thread_context.reset(0xA000);
@@ -1853,7 +1892,8 @@ int main() {
 
     // Restore a machine checkpoint while a guest APC routine is active.
     kernel::KernelRuntime active_apc_kernel;
-    machine::XenonCore active_apc_core;
+    auto active_apc_core_storage = std::make_unique<machine::XenonCore>();
+    auto& active_apc_core = *active_apc_core_storage;
     active_apc_core.attach_kernel_runtime(active_apc_kernel);
     cpu::XenonThreadState active_thread_context{};
     active_thread_context.reset(0xA000U);
@@ -1896,7 +1936,8 @@ int main() {
     check(scheduler_ram.write(0x1000, guest_nop) == memory::MemoryResult::Ok,
           "write guest NOP for scheduler idle/resume test");
     kernel::KernelRuntime idle_kernel;
-    machine::XenonCore idle_core;
+    auto idle_core_storage = std::make_unique<machine::XenonCore>();
+    auto& idle_core = *idle_core_storage;
     idle_core.attach_kernel_runtime(idle_kernel);
     idle_core.guest_scheduler_enabled = true;
     idle_core.state.reset(0x1000);
@@ -1929,7 +1970,8 @@ int main() {
     // The unified machine checkpoint must preserve the complete architectural
     // CPU context, not only the integer registers and program counter.
     memory::PhysicalMemory cpu_context_ram(0x4000U);
-    machine::XenonCore cpu_context_core;
+    auto cpu_context_core_storage = std::make_unique<machine::XenonCore>();
+    auto& cpu_context_core = *cpu_context_core_storage;
     auto& cpu_context = cpu_context_core.state;
     cpu_context.reset(0x12345678U);
     cpu_context.gpr[31] = 0xFEDCBA9876543210ULL;
@@ -2037,7 +2079,8 @@ int main() {
         check(gpu_wait_ram.write_u32_be(0x7100U + i * 4U,
                                         gpu_wait_child[i]) == memory::MemoryResult::Ok,
               "write child indirect buffer into guest RAM");
-    machine::XenonCore gpu_wait_source;
+    auto gpu_wait_source_storage = std::make_unique<machine::XenonCore>();
+    auto& gpu_wait_source = *gpu_wait_source_storage;
     gpu_wait_source.bind_gpu_physical_writeback(gpu_wait_ram);
     std::size_t gpu_wait_root_reads = 0U;
     std::size_t gpu_wait_child_reads = 0U;
@@ -2067,7 +2110,9 @@ int main() {
     const auto root_reads_at_checkpoint = gpu_wait_root_reads;
     const auto child_reads_at_checkpoint = gpu_wait_child_reads;
 
-    machine::XenonCore gpu_wait_restored;
+    auto gpu_wait_restored_storage = std::make_unique<machine::XenonCore>();
+
+    auto& gpu_wait_restored = *gpu_wait_restored_storage;
     memory::PhysicalMemory gpu_wait_restored_ram(0x10000U);
     gpu_wait_restored.bind_gpu_physical_writeback(gpu_wait_restored_ram);
     check(gpu_wait_restored.restore_snapshot(
