@@ -130,6 +130,27 @@ int main(){
 
 
 
+ // In-memory GPU snapshots preserve installed shader IR and guest constants.
+ gpu::XenosCommandProcessor shader_snapshot_source;
+ std::array<gpu::XenosShaderProgram::Instruction,1> snapshot_vertex_program{};
+ snapshot_vertex_program[0].opcode=gpu::XenosShaderProgram::Opcode::Mov;
+ snapshot_vertex_program[0].destination=7U;
+ snapshot_vertex_program[0].source_a=3U;
+ gpu::XenosShaderProgram::State snapshot_vertex_state{};
+ snapshot_vertex_state.constants[4]={1.0F,2.0F,3.0F,4.0F};
+ check(shader_snapshot_source.set_vertex_program(snapshot_vertex_program,snapshot_vertex_state),
+       "install vertex shader for in-memory snapshot");
+ auto shader_snapshot=shader_snapshot_source.capture_snapshot();
+ shader_snapshot_source.clear_vertex_program();
+ check(shader_snapshot_source.restore_snapshot(shader_snapshot),
+       "restore in-memory snapshot containing vertex shader");
+ auto shader_snapshot_roundtrip=shader_snapshot_source.capture_snapshot();
+ check(shader_snapshot_roundtrip.vertex_program_enabled&&
+       shader_snapshot_roundtrip.vertex_program.size()==1U&&
+       shader_snapshot_roundtrip.vertex_program[0].opcode==gpu::XenosShaderProgram::Opcode::Mov&&
+       shader_snapshot_roundtrip.vertex_state.constants[4][2]==3.0F,
+       "in-memory snapshot restores vertex shader IR and constants");
+
  // Disk persistence must fail closed while shader IR/state is not serialized.
  machine::XenonCore shader_machine;
  memory::PhysicalMemory shader_machine_ram(0x4000U);
