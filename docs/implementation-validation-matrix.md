@@ -907,3 +907,14 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressão de conflito: um VA já ocupado rejeita a publicação e verifica que os bytes físicos sentinela e a tradução anterior permanecem intactos.
 - Regressão de sucesso: confirma bytes/instrução no destino físico, tradução executável no novo VA e preservação de um mapeamento virtual preexistente não conflitante.
 - O caminho sem imports de `load_validated` agora usa essa operação comum. Os testes foram adicionados ao fonte, mas ainda não foram compilados ou executados; CI e boot de jogos continuam sem comprovação. Não há garantia de atomicidade perante mutações concorrentes sem sincronização externa.
+
+
+## Xenon — escrita guest na região física da HTAB (26/12/2026)
+
+- Cria uma tradução guest que aponta para a própria região física da HTAB.
+- Localiza um slot PTE ainda inválido e executa uma instrução guest `STW` para alterar apenas seu PTE1, mantendo PTE0.Valid limpo.
+- Confirma que a escrita guest foi aceita, que os bytes de metadados foram atualizados e que o slot não se tornou uma tradução válida.
+- Verifica que qualquer escrita física sobreposta à HTAB invalida todas as entradas do cache de traduções; o próximo acesso precisa realizar nova caminhada.
+- Isso documenta a política atual: a região HTAB não é globalmente somente-leitura para o guest; escritas são permitidas se a tradução/permissões autorizarem, com invalidação do cache para manter coerência.
+- Teste-fonte adicionado; compilação, execução e CI não foram confirmados.
+
