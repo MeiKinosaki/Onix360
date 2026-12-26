@@ -87,6 +87,43 @@ int main() {
         }
     }
 
+    // Import decoding must leave the caller's previous output intact if
+    // allocation fails while normalizing a library name or staging records.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory ram(0x10000);
+        memory::AddressSpace mmu;
+        if (mmu.map_page(0x1000, 0x5000,
+                static_cast<std::uint8_t>(memory::Access::Read)) != memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const std::array<std::uint8_t, 4> record{{0x00, 0x00, 0x00, 0x2A}};
+        if (ram.write(0x5000, record) != memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        xex::ImportTable table{};
+        xex::ImportLibraryRecord library{};
+        library.name = "xboxkrnl";
+        library.import_thunks.push_back(0x1000);
+        table.libraries.push_back(std::move(library));
+        std::vector<kernel::XexImport> prior{{"sentinel", 7, 0x2220,
+            kernel::ImportKind::Variable, 0x3330}};
+        bool exhausted = false;
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        try {
+            (void)xex::decode_import_records_virtual(table, mmu, ram, prior);
+        } catch (const std::bad_alloc&) {
+            exhausted = true;
+        }
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        if (!exhausted || prior.size() != 1 || prior[0].library != "sentinel" ||
+            prior[0].ordinal != 7 || prior[0].value_address != 0x3330) {
+            std::cerr << "Import decode allocation failure changed caller output\\n";
+            return EXIT_FAILURE;
+        }
+        if (xex::ImportTableError::ResourceExhausted == xex::ImportTableError::Ok ||
+            kernel::ImportResolveError::ResourceExhausted == kernel::ImportResolveError::None)
+            return EXIT_FAILURE;
+    }
+
     // Allocation while preparing the permission publication must remain a
     // resource-exhaustion exception, not be misreported as an invalid range.
     // No guest bytes, permissions, or generations may change before preflight.
