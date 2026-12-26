@@ -138,6 +138,55 @@ enum class NormalTransformError : std::uint8_t {
 
 class XexImageLoader {
 public:
+    // Publish a previously staged PE image. All bounds, source permissions,
+    // and destination page ranges are checked before the first destination
+    // byte is changed. The final permission updates are then non-allocating.
+    [[nodiscard]] static memory::MemoryResult commit_staged_image(
+        const memory::PhysicalMemory& staged_memory,
+        memory::PhysicalMemory& guest_memory,
+        std::uint64_t physical_base,
+        std::uint32_t image_size) {
+        const auto source = staged_memory.raw_bytes();
+        const auto destination = std::as_const(guest_memory).raw_bytes();
+        if (image_size == 0 || physical_base > source.size() ||
+            image_size > source.size() - static_cast<std::size_t>(physical_base) ||
+            physical_base > destination.size() ||
+            image_size > destination.size() - static_cast<std::size_t>(physical_base))
+            return memory::MemoryResult::OutOfRange;
+
+        const auto first_page = physical_base / memory::PhysicalMemory::page_size;
+        const auto last_page = (physical_base + image_size - 1U) /
+                               memory::PhysicalMemory::page_size;
+        std::vector<std::pair<std::uint64_t, std::uint8_t>> pages;
+        try {
+            pages.reserve(static_cast<std::size_t>(last_page - first_page + 1U));
+            for (auto page = first_page; page <= last_page; ++page) {
+                const auto address = page * memory::PhysicalMemory::page_size;
+                if (address >= destination.size())
+                    return memory::MemoryResult::OutOfRange;
+                const auto permissions = staged_memory.page_permissions(address);
+                if (!permissions) return memory::MemoryResult::OutOfRange;
+                pages.emplace_back(address, *permissions);
+            }
+        } catch (...) {
+            return memory::MemoryResult::OutOfRange;
+        }
+
+        const auto bytes = source.subspan(
+            static_cast<std::size_t>(physical_base), image_size);
+        const auto copied = guest_memory.write_backing(physical_base, bytes);
+        if (copied != memory::MemoryResult::Ok) return copied;
+        for (const auto& [address, permissions] : pages) {
+            const auto length = std::min<std::size_t>(
+                memory::PhysicalMemory::page_size,
+                destination.size() - static_cast<std::size_t>(address));
+            const auto updated = guest_memory.set_page_permissions(
+                address, length, permissions);
+            if (updated != memory::MemoryResult::Ok) return updated;
+        }
+        return memory::MemoryResult::Ok;
+    }
+
     static constexpr std::size_t kHeaderWindow = 0x10000;
     static constexpr std::uint64_t kMaximumImageSize = 2ull * 1024ull * 1024ull * 1024ull;
 
