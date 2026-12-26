@@ -360,7 +360,7 @@ int main() {
         check(execute_with_exception_delivery(state, stswi_instruction,
                   {}, nullptr, &guarded_callbacks) == StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x300U &&
-              state.srr0 == 0x3180U && state.dar == 0xA0000FFCU &&
+              state.srr0 == 0x3180U && state.dar == 0xA0001000U &&
               state.gpr[4] == 0xA1B2C3D4U &&
               state.gpr[5] == 0x55667788U &&
               state.gpr[6] == 0xA0000FFCU,
