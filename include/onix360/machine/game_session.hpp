@@ -533,9 +533,12 @@ private:
         }
 
         result.failure_stage = 24U;
+        const bool has_import_libraries = image.header.has_import_libraries;
         const auto validated = xex::XexImageLoader::load_validated(
             image, *ram_, kPhysicalImageBase, kGuestImageBase,
-            crypto::XexKeySet::Retail, &kernel_runtime_, &core_.address_space,
+            crypto::XexKeySet::Retail,
+            has_import_libraries ? &kernel_runtime_ : nullptr,
+            has_import_libraries ? &core_.address_space : nullptr,
             &result.diagnostics);
         if (!validated) {
             ram_.reset();
