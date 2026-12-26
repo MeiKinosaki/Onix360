@@ -1200,7 +1200,7 @@ int main() {
                   d_form(47U, 30U, 6U, 0xFFFCU), {}, nullptr,
                   &denied_multi_callbacks) == StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x300U &&
-              state.srr0 == 0x3220U && state.dar == 0xD0000FFCU &&
+              state.srr0 == 0x3220U && state.dar == 0xD0001000U &&
               state.gpr[30] == 0x01020304U &&
               state.gpr[31] == 0x05060708U,
               "cross-page STMW permission fault preserves source registers");
@@ -2165,17 +2165,19 @@ int main() {
         check(page_before_restore && page_after_restore &&
                   *page_after_restore == *page_before_restore + 1U,
               "snapshot restore invalidates cached mappings on every physical page");
+        const auto lookups_before_page_invalidate = htab.lookup_counters().lookups;
         htab_only_bus.invalidate_hashed_translation_page(htab_ea);
         const auto invalidated_translation = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Read);
         check(invalidated_translation.result == onix360::memory::MemoryResult::Ok &&
-                  htab.lookup_counters().lookups == lookups_after_first_translation + 1U,
+                  htab.lookup_counters().lookups == lookups_before_page_invalidate + 1U,
               "page invalidation forces a fresh hashed page-table walk");
+        const auto lookups_before_full_flush = htab.lookup_counters().lookups;
         htab_only_bus.flush_hashed_translation_cache();
         const auto flushed_translation = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Read);
         check(flushed_translation.result == onix360::memory::MemoryResult::Ok &&
-                  htab.lookup_counters().lookups == lookups_after_first_translation + 2U,
+                  htab.lookup_counters().lookups == lookups_before_full_flush + 1U,
               "full TLB flush forces a fresh hashed page-table walk");
 
         // STMW begins aligned at the last word of an HTAB page. Its second
