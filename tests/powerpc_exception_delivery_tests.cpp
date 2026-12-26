@@ -3595,6 +3595,37 @@ int main() {
         check(denied_secondary_write.result ==
                   onix360::memory::MemoryResult::PermissionDenied,
               "secondary PTE permission revocation blocks subsequent guest write");
+
+        // Kp is selected only in problem state. PP=01 permits writes with
+        // Kp clear, but becomes read-only when Kp is set. Exercise both the
+        // secondary target and its primary peer using the live translation
+        // cache after the guest PTE mutations above.
+        secondary_guest_state.msr = (1ULL << 14U);
+        secondary_guest_state.segment_registers[1] =
+            vsid | onix360::cpu::segment_key_problem_mask;
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "problem-state Kp=1 makes secondary PP=01 mapping read-only");
+        check(secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "problem-state Kp=1 makes primary peer PP=01 mapping read-only");
+        secondary_guest_state.segment_registers[1] = vsid;
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "problem-state Kp=0 permits writes to both PP=01 mappings");
+        secondary_guest_state.msr = 0U;
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = new_frame;
         check(execute_with_exception_delivery(secondary_guest_state,
