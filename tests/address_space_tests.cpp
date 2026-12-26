@@ -297,6 +297,31 @@ int main() {
          MemoryResult::PermissionDenied,
          "warm TLB cannot bypass physical PAGE_NOACCESS permissions");
  }
+ // A cross-page span must re-check BAT priority after leaving an ordinary
+ // page. A shadow page-table entry at the BAT base must not leak through.
+ {
+   PhysicalMemory bat_boundary_ram(0x100000U);
+   AddressSpace bat_boundary_mmu;
+   check(bat_boundary_mmu.map_page(0x1F000U,0x5F000U,7U)==MemoryResult::Ok &&
+         bat_boundary_mmu.map_page(0x20000U,0x60000U,7U)==MemoryResult::Ok,
+         "maps ordinary pages on both sides of a BAT boundary");
+   check(bat_boundary_mmu.map_bat(0U,0x20000U,0x40000U,
+         AddressSpace::minimum_bat_size,1U)==MemoryResult::Ok,
+         "installs read-only BAT beginning at the second page");
+   const auto bat_page=bat_boundary_mmu.translate(0x20000U,Access::Read,
+         bat_boundary_ram);
+   check(bat_page.result==MemoryResult::Ok &&
+         bat_page.physical_address==0x40000U,
+         "single-page translation gives BAT precedence over shadow page mapping");
+   const auto crossing_bat=bat_boundary_mmu.translate_range(0x1FFF8U,16U,
+         Access::Read,bat_boundary_ram);
+   check(crossing_bat.result==MemoryResult::Unmapped,
+         "cross-page span cannot expose shadow page mapping across BAT boundary");
+   check(bat_boundary_mmu.translate_range(0x1FFF8U,16U,Access::Write,
+         bat_boundary_ram).result==MemoryResult::PermissionDenied,
+         "cross-page span enforces BAT permissions when entering BAT window");
+ }
+
  // A range crossing two contiguous guest/physical pages must honor the
  // permissions of the second physical page, not just the first one.
  {
