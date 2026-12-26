@@ -14,6 +14,8 @@
 #include <utility>
 #include <optional>
 #include <map>
+#include <cmath>
+#include <cstring>
 
 namespace onix360::state {
 struct Snapshot {
@@ -26,10 +28,13 @@ struct Snapshot {
  bool hashed_mmu_enabled{false};
  bool execution_paused{false};
  std::optional<kernel::KernelRuntime::Snapshot> kernel;
+ // Persistent subset: Xenos registers and software framebuffer only.
+ std::vector<std::uint32_t> gpu_registers;
+ gpu::XenosFramebuffer::Snapshot gpu_framebuffer;
 };
 class StateFile {
 public:
- static constexpr std::uint32_t kVersion=8;
+ static constexpr std::uint32_t kVersion=9;
  static constexpr std::uint32_t kMaxAddressMappings=1U<<20U;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
@@ -93,6 +98,21 @@ public:
    for(const auto& e:sync.events){if(e.waiters.size()+e.granted_waiters.size()>sch.threads.size())return fail(error,"too many event waiters");put32(payload,e.id);put8(payload,e.manual_reset);put8(payload,e.signaled);put32(payload,static_cast<std::uint32_t>(e.waiters.size()));for(auto id:e.waiters)put32(payload,id);put32(payload,static_cast<std::uint32_t>(e.granted_waiters.size()));for(auto id:e.granted_waiters)put32(payload,id);}
    put32(payload,static_cast<std::uint32_t>(sync.semaphores.size()));
    for(const auto& sem:sync.semaphores){if(sem.waiters.size()+sem.granted_waiters.size()>sch.threads.size())return fail(error,"too many semaphore waiters");put32(payload,sem.id);put32(payload,sem.count);put32(payload,sem.maximum_count);put32(payload,static_cast<std::uint32_t>(sem.waiters.size()));for(auto id:sem.waiters)put32(payload,id);put32(payload,static_cast<std::uint32_t>(sem.granted_waiters.size()));for(auto id:sem.granted_waiters)put32(payload,id);}
+  }
+  if(!snapshot.gpu_registers.empty()){
+   if(snapshot.gpu_registers.size()>65536U)return fail(error,"GPU register image exceeds safety limit");
+   if(!gpu::XenosFramebuffer::valid_snapshot(snapshot.gpu_framebuffer))return fail(error,"invalid GPU framebuffer snapshot");
+   put32(payload,static_cast<std::uint32_t>(snapshot.gpu_registers.size()));
+   for(auto value:snapshot.gpu_registers)put32(payload,value);
+   const auto& fb=snapshot.gpu_framebuffer;
+   put32(payload,fb.width);put32(payload,fb.height);put64(payload,fb.present_count);put64(payload,fb.generation);put8(payload,fb.alpha_blend_enabled);
+   const auto put_pixels=[&](const std::vector<std::uint32_t>& values){put32(payload,static_cast<std::uint32_t>(values.size()));for(auto value:values)put32(payload,value);};
+   put_pixels(fb.pixels);put_pixels(fb.front_buffer);
+   put32(payload,static_cast<std::uint32_t>(fb.depth_buffer.size()));
+   for(float value:fb.depth_buffer){if(!std::isfinite(value)||value<0.0F||value>1.0F)return fail(error,"invalid GPU depth-buffer value");std::uint32_t bits=0;std::memcpy(&bits,&value,sizeof(bits));put32(payload,bits);}
+  }else{
+   if(!snapshot.gpu_framebuffer.pixels.empty()||snapshot.gpu_framebuffer.width!=0U||snapshot.gpu_framebuffer.height!=0U)return fail(error,"GPU framebuffer cannot be saved without a register image");
+   put32(payload,0U);
   }
   std::ofstream out(path,std::ios::binary|std::ios::trunc);
   if(!out)return fail(error,"cannot create save-state file");
@@ -198,6 +218,24 @@ public:
     kernel::KernelRuntime validator;if(!validator.restore_snapshot(k))return fail(error,"invalid kernel runtime snapshot");candidate.kernel=std::move(k);
    }
   }
+  if(version>=9U){
+   if(p+4U>payload.size())return fail(error,"truncated GPU register count");
+   const auto count=get32(payload,p);
+   if(count>65536U||static_cast<std::uint64_t>(count)*4ULL>payload.size()-p)return fail(error,"invalid GPU register count");
+   candidate.gpu_registers.reserve(count);for(std::uint32_t i=0;i<count;++i)candidate.gpu_registers.push_back(get32(payload,p));
+   if(count!=0U){
+    if(p+25U>payload.size())return fail(error,"truncated GPU framebuffer header");
+    auto& fb=candidate.gpu_framebuffer;fb.width=get32(payload,p);fb.height=get32(payload,p);fb.present_count=get64(payload,p);fb.generation=get64(payload,p);fb.alpha_blend_enabled=get8(payload,p)!=0U;
+    const auto expected=static_cast<std::uint64_t>(fb.width)*fb.height;
+    if(fb.width>1920U||fb.height>1080U||((fb.width==0U)!=(fb.height==0U))||expected>2073600ULL)return fail(error,"invalid GPU framebuffer dimensions");
+    const auto read_pixels=[&](std::vector<std::uint32_t>& values)->bool{if(p+4U>payload.size())return false;const auto n=get32(payload,p);if(n>2073600U||static_cast<std::uint64_t>(n)*4ULL>payload.size()-p)return false;values.reserve(n);for(std::uint32_t i=0;i<n;++i)values.push_back(get32(payload,p));return true;};
+    if(!read_pixels(fb.pixels)||!read_pixels(fb.front_buffer))return fail(error,"invalid GPU framebuffer pixel count");
+    if(p+4U>payload.size())return fail(error,"truncated GPU depth-buffer count");const auto depths=get32(payload,p);
+    if(depths>2073600U||static_cast<std::uint64_t>(depths)*4ULL>payload.size()-p)return fail(error,"invalid GPU depth-buffer count");
+    fb.depth_buffer.reserve(depths);for(std::uint32_t i=0;i<depths;++i){const auto bits=get32(payload,p);float value=0.0F;std::memcpy(&value,&bits,sizeof(value));if(!std::isfinite(value)||value<0.0F||value>1.0F)return fail(error,"invalid GPU depth-buffer value");fb.depth_buffer.push_back(value);}
+    if(!gpu::XenosFramebuffer::valid_snapshot(fb))return fail(error,"invalid GPU framebuffer snapshot");
+   }
+  }
   if(p!=payload.size())return fail(error,"unexpected save-state payload fields");
   destination=std::move(candidate);if(error)error->clear();return true;
  }
@@ -224,6 +262,8 @@ public:
   file_snapshot.hashed_mmu_enabled=machine_snapshot.hashed_mmu_enabled;
   file_snapshot.execution_paused=machine_snapshot.execution_paused;
   file_snapshot.kernel=machine_snapshot.kernel;
+  file_snapshot.gpu_registers=machine_snapshot.gpu.registers;
+  file_snapshot.gpu_framebuffer=machine_snapshot.gpu.framebuffer;
   return save(path,file_snapshot,error);
  }
 
@@ -247,12 +287,14 @@ public:
   machine_snapshot.hashed_mmu_enabled=file_snapshot.hashed_mmu_enabled;
   machine_snapshot.execution_paused=file_snapshot.execution_paused;
   machine_snapshot.kernel=std::move(file_snapshot.kernel);
-  // GPU state is not part of the current disk schema. Restore a clean device
-  // checkpoint explicitly; a default-constructed GPU Snapshot has no register
-  // image and would be rejected by XenonCore's full-machine validator.
+  // Restore the persisted register/framebuffer subset over a clean GPU state.
   gpu::XenosCommandProcessor reset_gpu;
   if(!reset_gpu.capture_snapshot(machine_snapshot.gpu))
    return fail(error,"cannot stage reset GPU state for disk load");
+  if(!file_snapshot.gpu_registers.empty()){
+   machine_snapshot.gpu.registers=std::move(file_snapshot.gpu_registers);
+   machine_snapshot.gpu.framebuffer=std::move(file_snapshot.gpu_framebuffer);
+  }
   if(!core.restore_snapshot(machine_snapshot,ram))
    return fail(error,"machine rejected save-state snapshot");
   if(error)error->clear();
