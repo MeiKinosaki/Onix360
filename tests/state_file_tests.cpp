@@ -165,9 +165,8 @@ int main(){
        restored_gpu_snapshot.framebuffer.pixels.size()==4U,
        "disk load restores persisted Xenos register image and framebuffer dimensions");
 
- // A suspended Xenos WAIT is present in XenonCore's in-memory checkpoint,
- // but the current disk format does not encode GPU state. Saving must fail
- // explicitly instead of producing a file that silently drops the continuation.
+ // The v9 disk format persists the GPU register/framebuffer subset, but not
+ // a suspended command-stream continuation. Saving must reject this case.
  machine::XenonCore pending_gpu_core;
  memory::PhysicalMemory pending_gpu_ram(0x10000U);
  const std::array<std::uint32_t, 3> pending_gpu_root{
