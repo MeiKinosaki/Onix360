@@ -1153,3 +1153,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Adiciona caso de alias `RT == RB`: o índice de segmento é consumido antes de o valor do SR substituir o registrador GPR compartilhado.
 - Fortalece a exceção de privilégio em problem state: vetor `0x700`, `exception_pending` e preservação de um valor sentinela no GPR de destino.
 - Testes adicionados ao código-fonte; compilação, execução local/CI e compatibilidade de jogos permanecem não confirmadas.
+
+
+### Banco completo de registradores de segmento — MFSR/MTSR/MFSRIN/MTSRIN
+
+- Amplia MTSRIN para percorrer os 16 seletores SR0–SR15 e confirmar que cada escrita alcança o registrador selecionado por `RB[0:3]`.
+- Inclui alias `RT == RB` em MTSRIN para verificar que o índice é lido antes da escrita do registrador de segmento.
+- Amplia MFSR/MTSR diretos para percorrer os 16 valores do campo SR da instrução, validando escrita e leitura em cada posição.
+- MFSRIN já possui varredura completa e caso `RT == RB`; os testes anteriores de privilégio permanecem em vigor.
+- Tudo isso é cobertura adicionada ao código-fonte. Não há confirmação de compilação, execução dos testes, CI ou boot de jogos.
