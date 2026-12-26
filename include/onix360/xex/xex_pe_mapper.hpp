@@ -399,6 +399,7 @@ public:
                         // gaps; patching those bytes can turn malformed metadata
                         // into a guest pointer while still passing a flat bounds check.
                         bool target_is_in_section = false;
+                        const auto target_access_end = target + 4u;
                         for (std::uint16_t section_index = 0;
                              section_index < section_count; ++section_index) {
                             const auto target_sh = section_table +
@@ -411,19 +412,26 @@ public:
                                 target_virtual_address) + target_span;
                             const auto target_raw_end = static_cast<std::uint64_t>(
                                 target_virtual_address) + target_raw_size;
-                            // A HIGHLOW fixup changes an initialized pointer,
-                            // not bytes synthesized by zero-filling VirtualSize.
-                            // In MemoryImage mode, require the four source bytes
-                            // to exist at the target RVA in the transformed input.
-                            const bool target_source_bytes_exist =
-                                layout == PeImageLayout::RawSections
-                                    ? target + 4u <= target_raw_end
-                                    : range(image.size(), target, 4u);
-                            if (target >= target_virtual_address &&
-                                target + 4u <= target_end &&
-                                target_source_bytes_exist) {
+                            // A HIGHLOW fixup must be wholly owned by exactly one
+                            // section. Merely finding one containing section is not
+                            // sufficient: malformed overlapping sections can make a
+                            // four-byte fixup straddle ownership boundaries.
+                            if (target < target_end &&
+                                target_access_end > target_virtual_address) {
+                                const bool wholly_owned =
+                                    target >= target_virtual_address &&
+                                    target_access_end <= target_end;
+                                // A HIGHLOW fixup changes initialized pointer bytes,
+                                // never zero-fill. MemoryImage requires those bytes
+                                // to exist in the transformed input at the target RVA.
+                                const bool target_source_bytes_exist =
+                                    layout == PeImageLayout::RawSections
+                                        ? target_access_end <= target_raw_end
+                                        : range(image.size(), target, 4u);
+                                if (!wholly_owned || !target_source_bytes_exist ||
+                                    target_is_in_section)
+                                    return fail(PeMapError::InvalidRelocations);
                                 target_is_in_section = true;
-                                break;
                             }
                         }
                         if (!target_is_in_section)
