@@ -65,6 +65,7 @@ public:
         memory::PhysicalMemory& guest_memory,
         std::uint64_t* failed_address = nullptr,
         memory::MemoryResult* failed_result = nullptr) const {
+        try {
         const auto report_failure = [&](std::uint64_t address, memory::MemoryResult result) {
             if (failed_address) *failed_address = address;
             if (failed_result) *failed_result = result;
@@ -92,11 +93,17 @@ public:
             physical_imports.push_back(std::move(translated));
         }
         return resolve(physical_imports, guest_memory);
+        } catch (const std::bad_alloc&) {
+            return ImportResolveError::ResourceExhausted;
+        } catch (const std::length_error&) {
+            return ImportResolveError::ResourceExhausted;
+        }
     }
 
     [[nodiscard]] ImportResolveError resolve(
         std::span<const XexImport> imports,
         memory::PhysicalMemory& guest_memory) const {
+        try {
         struct Patch {
             std::uint64_t address{};
             std::array<std::uint8_t, 16> bytes{};
@@ -194,6 +201,11 @@ public:
                 return ImportResolveError::MemoryWriteFailed;
         }
         return ImportResolveError::None;
+        } catch (const std::bad_alloc&) {
+            return ImportResolveError::ResourceExhausted;
+        } catch (const std::length_error&) {
+            return ImportResolveError::ResourceExhausted;
+        }
     }
 
 private:
