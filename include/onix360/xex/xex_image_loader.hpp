@@ -428,11 +428,9 @@ public:
                 return fail();
             const auto staging_size =
                 static_cast<std::size_t>(physical_base) + *mapped_image_size;
-            try {
-                staged_guest_memory.emplace(staging_size);
-            } catch (...) {
-                return fail();
-            }
+            // Let allocation failures reach the outer handler so callers
+            // receive ResourceExhausted instead of a misleading PE-stage error.
+            staged_guest_memory.emplace(staging_size);
         }
         auto& load_memory = staged_guest_memory ? *staged_guest_memory : guest_memory;
         const auto mapped = XexPeMapper::map(
@@ -584,12 +582,15 @@ public:
                                  image.header.default_stack_size, image.header.has_default_stack_size,
                                  physical_base, mapped.image_size, mapped.page_mappings);
         } catch (const std::bad_alloc&) {
-            // Transform buffers, import staging, and diagnostics may allocate.
-            // Convert resource exhaustion to the stage-specific loader error;
-            // all guest-visible writes remain deferred to the final commit.
-            return fail();
+            // Resource exhaustion is distinct from malformed input or a
+            // failed transform, regardless of the stage that needed memory.
+            if (load_diagnostics)
+                load_diagnostics->error = LoadError::ResourceExhausted;
+            return std::nullopt;
         } catch (const std::length_error&) {
-            return fail();
+            if (load_diagnostics)
+                load_diagnostics->error = LoadError::ResourceExhausted;
+            return std::nullopt;
         }
     }
 
