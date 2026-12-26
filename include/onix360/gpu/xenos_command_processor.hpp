@@ -1075,8 +1075,7 @@ public:
                 if (static_cast<std::uint8_t>(instruction.opcode) >
                         static_cast<std::uint8_t>(XenosShaderProgram::FlowOpcode::End) ||
                     instruction.predicate_register >= 128U ||
-                    instruction.predicate_component >= 4U ||
-                    instruction.predicate_bool_index >= 256U)
+                    instruction.predicate_component >= 4U)
                     return false;
                 if (instruction.opcode == XenosShaderProgram::FlowOpcode::Alu &&
                     instruction.alu_index >= alu_size)
@@ -1089,7 +1088,7 @@ public:
                      instruction.opcode == XenosShaderProgram::FlowOpcode::Call ||
                      instruction.opcode == XenosShaderProgram::FlowOpcode::LoopBegin ||
                      instruction.opcode == XenosShaderProgram::FlowOpcode::LoopEnd) &&
-                    instruction.target >= flow.size())
+                    instruction.target > flow.size())
                     return false;
             }
             return true;
