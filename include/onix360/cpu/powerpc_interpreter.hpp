@@ -595,18 +595,13 @@ struct AddressSpaceMemoryBus {
                 return false;
             }
         }
-        // Guest stores into the HTAB can change RPN/PP/valid/hash fields.
-        // PhysicalMemory advances generations for the affected metadata pages;
-        // cache entries on those pages will re-walk, while entries backed by
-        // unrelated PTE pages remain eligible for a hit.
-        if (modified_htab_storage) {
-            for (const auto& chunk : chunks) {
-                if (!hashed_page_table->overlaps_storage(chunk.physical, chunk.size))
-                    continue;
-                invalidate_hashed_translation_cache_range(
-                    chunk.physical, chunk.size);
-            }
-        }
+        // Any guest-visible write into the HTAB can alter a PTEG search,
+        // including insertion into a previously invalid slot or a secondary
+        // PTE that competes with a cached primary hit. Invalidate the complete
+        // software cache rather than only entries whose PTE bytes overlap the
+        // write; the next access must observe the current table contents.
+        if (modified_htab_storage)
+            flush_hashed_translation_cache();
         return true;
     }
 
