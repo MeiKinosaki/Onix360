@@ -46,7 +46,7 @@ int main(){
         decoded_state.has_color_export&&decoded_state.fragment_killed,
         "round-trips complete shader registers, constants, bindings, samplers and execution state");
   auto bad_state_wire=state_wire;
-  bad_state_wire[ (128U+256U)*4U+256U+16U ]=0xFFU;
+  bad_state_wire[ ((128U+256U)*16U+256U+16U) ]=0xFFU;
   state_offset=0U;
   check(!state::ShaderStateCodec::decode_state(bad_state_wire,state_offset,decoded_state,decoded_bindings)&&
         state_offset==0U,"rejects invalid sampler filter without committing decoded state");
