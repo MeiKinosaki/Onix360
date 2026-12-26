@@ -47,6 +47,18 @@ void invalidate_test_translation(void* opaque, std::uint64_t address) noexcept {
 void flush_test_translations(void* opaque) noexcept {
     ++static_cast<TlbMaintenanceContext*>(opaque)->full_flushes;
 }
+struct Sdr1WriteContext {
+    std::uint32_t value{};
+    onix360::memory::MemoryResult result{onix360::memory::MemoryResult::Ok};
+    unsigned calls{};
+};
+onix360::memory::MemoryResult configure_test_sdr1(void* opaque,
+                                                   std::uint32_t value) noexcept {
+    auto& context = *static_cast<Sdr1WriteContext*>(opaque);
+    ++context.calls;
+    context.value = value;
+    return context.result;
+}
 struct ReservationTokenContext {
     std::uint64_t physical_base{0x2000U};
     std::uint64_t page_epoch{3U};
@@ -1697,6 +1709,37 @@ int main() {
         return (31U << 26U) | (rt << 21U) | ((spr & 0x1FU) << 16U) |
                ((spr >> 5U) << 11U) | (xo << 1U);
     };
+    // SDR1 is wired only to the explicitly experimental generic OEA HTAB bus.
+    // The register is committed to CPU state only after the bus accepts it.
+    s.reset(0x1680U);
+    Sdr1WriteContext sdr1_context{};
+    MemoryAccess sdr1_bus{};
+    sdr1_bus.context = &sdr1_context;
+    sdr1_bus.configure_hashed_page_table = configure_test_sdr1;
+    s.gpr[6] = 0x00FF0000U;
+    check(execute(s, encode_spr(6, 25, 467), {}, nullptr, &sdr1_bus) ==
+              StepResult::Executed && s.sdr1 == 0x00FF0000U &&
+          sdr1_context.calls == 1U && sdr1_context.value == 0x00FF0000U,
+          "MTSPR SDR1 configures the attached OEA page-table adapter");
+    check(execute(s, encode_spr(7, 25, 339)) == StepResult::Executed &&
+          s.gpr[7] == 0x00FF0000U,
+          "MFSPR SDR1 reads the committed page-table configuration");
+    sdr1_context.result = onix360::memory::MemoryResult::OutOfRange;
+    s.gpr[6] = 0x00FE0000U;
+    check(execute(s, encode_spr(6, 25, 467), {}, nullptr, &sdr1_bus) ==
+              StepResult::MemoryFault && s.sdr1 == 0x00FF0000U &&
+          sdr1_context.calls == 2U,
+          "rejected SDR1 configuration leaves the prior CPU register unchanged");
+    s.msr = 0x4000U;
+    check(execute(s, encode_spr(6, 25, 467), {}, nullptr, &sdr1_bus) ==
+              StepResult::ProgramException && s.sdr1 == 0x00FF0000U &&
+          sdr1_context.calls == 2U,
+          "MTSPR SDR1 remains privileged and does not call the adapter in problem state");
+    s.msr = 0U;
+    check(execute(s, encode_spr(6, 25, 467)) == StepResult::UnsupportedInstruction &&
+          s.sdr1 == 0x00FF0000U,
+          "MTSPR SDR1 requires an attached page-table configuration interface");
+
     s.lr = 0x1122334455667788ULL;
     check(execute(s, encode_spr(4, 8, 339)) == StepResult::Executed, "MFSPR reads LR");
     check(s.gpr[4] == s.lr, "MFSPR copies LR to RT");
