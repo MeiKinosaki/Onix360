@@ -4061,5 +4061,92 @@ int main() {
         (void)unrelated_pte;
     }
 
+
+    // The 64-entry translation cache uses round-robin replacement. Verify
+    // that the 65th distinct page evicts only the oldest entry, then that
+    // subsequent misses advance the replacement slot predictably.
+    {
+        onix360::memory::PhysicalMemory cache_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable cache_htab;
+        onix360::cpu::XenonThreadState cache_state;
+        constexpr std::uint32_t cache_vsid = 0x334455U;
+        constexpr std::uint64_t cache_base_ea = 0x14000000ULL;
+        constexpr std::uint32_t cache_frame = 0x30000U;
+        constexpr std::size_t cache_capacity = 64U;
+        constexpr std::size_t page_count = cache_capacity + 1U;
+        const std::array<std::uint8_t, 4> cache_payload{
+            0xC1U, 0xD2U, 0xE3U, 0xF4U};
+        check(cache_htab.configure(0x10000U, 1024U, cache_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              cache_ram.write(cache_frame, cache_payload) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB cache-capacity fixture");
+        bool all_pages_mapped = true;
+        for (std::size_t page = 0; page < page_count; ++page) {
+            const auto ea = cache_base_ea + page * 0x1000ULL;
+            if (cache_htab.insert(cache_vsid, ea, cache_frame, 2U,
+                                  cache_ram) !=
+                onix360::memory::MemoryResult::Ok) {
+                all_pages_mapped = false;
+                break;
+            }
+        }
+        check(all_pages_mapped,
+              "maps 65 distinct effective pages for a 64-entry cache");
+        cache_state.reset();
+        cache_state.segment_registers[1] = cache_vsid;
+        onix360::cpu::AddressSpaceMemoryBus cache_bus{
+            nullptr, &cache_ram, &cache_state, &cache_htab};
+        const auto cache_callbacks = cache_bus.callbacks();
+        std::array<std::uint8_t, 4> cache_read{};
+        bool warmed_all_slots = true;
+        for (std::size_t page = 0; page < cache_capacity; ++page) {
+            cache_read.fill(0U);
+            const auto ea = cache_base_ea + page * 0x1000ULL;
+            if (!cache_callbacks.read(cache_callbacks.context, ea, cache_read) ||
+                cache_read != cache_payload) {
+                warmed_all_slots = false;
+                break;
+            }
+        }
+        check(warmed_all_slots,
+              "warms all 64 hashed translation cache entries");
+        const auto lookups_before_overflow =
+            cache_htab.lookup_counters().lookups;
+        cache_read.fill(0U);
+        check(cache_callbacks.read(
+                  cache_callbacks.context,
+                  cache_base_ea + cache_capacity * 0x1000ULL, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_before_overflow + 1U,
+              "65th distinct page incurs one HTAB walk and replaces oldest cache entry");
+        const auto lookups_after_overflow =
+            cache_htab.lookup_counters().lookups;
+        cache_read.fill(0U);
+        check(cache_callbacks.read(cache_callbacks.context,
+                                   cache_base_ea + 0x1000ULL, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_after_overflow,
+              "second-oldest entry remains cached after first-slot eviction");
+        cache_read.fill(0U);
+        check(cache_callbacks.read(cache_callbacks.context,
+                                   cache_base_ea, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_after_overflow + 1U,
+              "oldest entry is evicted and must be walked again");
+        const auto lookups_after_oldest_refill =
+            cache_htab.lookup_counters().lookups;
+        cache_read.fill(0U);
+        check(cache_callbacks.read(cache_callbacks.context,
+                                   cache_base_ea + 0x1000ULL, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_after_oldest_refill + 1U,
+              "round-robin replacement advances to the next cache slot");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
