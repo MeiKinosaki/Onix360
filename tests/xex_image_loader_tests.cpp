@@ -49,6 +49,46 @@ int main() {
     // XEX publication relies on a non-throwing final AddressSpace move.
     static_assert(std::is_nothrow_move_assignable_v<onix360::memory::AddressSpace>);
 
+    // Allocation while preparing the permission publication must remain a
+    // resource-exhaustion exception, not be misreported as an invalid range.
+    // No guest bytes, permissions, or generations may change before preflight.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory staged(0x4000);
+        memory::PhysicalMemory guest(0x4000);
+        const std::array<std::uint8_t, 4> code{{0x38, 0x60, 0x00, 0x2A}};
+        const std::array<std::uint8_t, 4> guard{{0xA5, 0x5A, 0xC3, 0x3C}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rw = read | static_cast<std::uint8_t>(memory::Access::Write);
+        const auto rx = read | static_cast<std::uint8_t>(memory::Access::Execute);
+        if (staged.write(0x1000, code) != memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x1000, memory::PhysicalMemory::page_size, rx) !=
+                memory::MemoryResult::Ok ||
+            guest.write(0x1000, guard) != memory::MemoryResult::Ok ||
+            guest.set_page_permissions(0x1000, memory::PhysicalMemory::page_size, rw) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto write_before = guest.write_generation();
+        const auto mapping_before = guest.mapping_generation();
+        bool exhausted = false;
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        try {
+            (void)xex::XexImageLoader::commit_staged_image(
+                staged, guest, 0x1000, 0x1000);
+        } catch (const std::bad_alloc&) {
+            exhausted = true;
+        }
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        std::array<std::uint8_t, 4> after{};
+        if (!exhausted || guest.read(0x1000, after) != memory::MemoryResult::Ok ||
+            after != guard || guest.page_permissions(0x1000) != rw ||
+            guest.write_generation() != write_before ||
+            guest.mapping_generation() != mapping_before) {
+            std::cerr << "XEX publication allocation failure was swallowed or mutated guest RAM\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Permission ranges are applied in caller order. If two descriptors
     // cover the same physical page, the later descriptor is authoritative.
     {
