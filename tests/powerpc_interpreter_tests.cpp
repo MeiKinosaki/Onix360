@@ -3375,6 +3375,29 @@ int main() {
     check(execute(s, x_form(24, 0, 23, 659)) == StepResult::Executed &&
           s.gpr[24] == 0xD2345678U && s.pc == 0x6274U,
           "MFSRIN reads the segment register selected by RB effective address");
+    // Sweep all sixteen SR selectors and verify MFSRIN samples RB
+    // before writing RT, including the RT==RB aliasing case.
+    s.reset(0x6278U);
+    bool mfsrin_all_segments = true;
+    for (unsigned sr = 0U; sr < 16U; ++sr) {
+        const auto expected = 0xA5000000U | (sr << 16U) | (sr * 0x101U);
+        s.segment_registers[sr] = expected;
+        s.gpr[23] = sr << 28U;
+        if (execute(s, x_form(24, 0, 23, 659)) != StepResult::Executed ||
+            s.gpr[24] != expected) {
+            mfsrin_all_segments = false;
+            break;
+        }
+    }
+    check(mfsrin_all_segments,
+          "MFSRIN selects and reads every one of the sixteen segment registers");
+    s.reset(0x627CU);
+    s.segment_registers[12] = 0xC1234567U;
+    s.gpr[7] = 0xC0000000U;
+    check(execute(s, x_form(7, 0, 7, 659)) == StepResult::Executed &&
+          s.gpr[7] == 0xC1234567U,
+          "MFSRIN reads selector from RB before overwriting aliased RT/RB");
+
     s.reset(0x6280);
     s.gpr[25] = 0xE7654321U;
     s.gpr[26] = 0xF0000000U;
