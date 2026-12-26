@@ -2225,7 +2225,7 @@ int main() {
         // word lands on a read-only page; the full range must be validated
         // before the first word is written.
         const auto htab_second_page = htab_ea + 0x1000U;
-        check(htab.insert(htab_vsid, htab_second_page, 0x3000U, 1U,
+        check(htab.insert(htab_vsid, htab_second_page, 0x3000U, 3U,
                           htab_physical) == onix360::memory::MemoryResult::Ok,
               "installs read-only second HTAB page for cross-page store fault");
         const std::array<std::uint8_t, 4> htab_boundary_seed{
