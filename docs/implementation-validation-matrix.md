@@ -1170,3 +1170,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O handler executa MTSRIN, com RB apontando para o segmento 8, limpa N e em seguida executa RFI.
 - Verifica entrada no vetor de instrução, atualização do SR8, restauração de PC/MSR via RFI e retomada da busca da instrução guest.
 - O caso complementa o handler anterior baseado em MTSR direto. É teste-fonte; não há compilação, execução ou CI confirmadas.
+
+
+### Restauração explícita de SR temporário no handler MTSRIN
+
+- Expande o handler integrado de exceção: MTSRIN corrige SR8 para permitir a retomada, altera SR9 temporariamente usando o seletor RB e restaura SR9 a partir de um GPR salvo antes de RFI.
+- Verifica cada etapa do handler, o valor restaurado de SR9, a manutenção da correção de SR8, a restauração de PC/MSR e a retomada do guest.
+- O teste evita restaurar o bit N do segmento que contém o endereço de retorno, o que causaria uma nova falha de busca. É cobertura de fonte; compilação, execução e CI não foram confirmadas.
