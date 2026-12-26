@@ -96,6 +96,15 @@ int main(){
   malformed=wire;malformed[20]=2U;offset=0U;
   check(!state::ShaderStateCodec::decode_instruction(malformed,offset,decoded)&&offset==0U,
         "rejects non-canonical shader instruction boolean fields");
+  malformed=wire;malformed[1]=128U;offset=0U;
+  check(!state::ShaderStateCodec::decode_instruction(malformed,offset,decoded)&&offset==0U,
+        "rejects vector register indices outside the 128-register file");
+  malformed=wire;malformed[7]=16U;offset=0U;
+  check(!state::ShaderStateCodec::decode_instruction(malformed,offset,decoded)&&offset==0U,
+        "rejects texture slots outside the 16-slot binding table");
+  malformed=wire;malformed[28]=128U;offset=0U;
+  check(!state::ShaderStateCodec::decode_instruction(malformed,offset,decoded)&&offset==0U,
+        "rejects scalar register indices outside the 128-register file");
   gpu::XenosShaderProgram::FlowInstruction flow{};
   flow.opcode=gpu::XenosShaderProgram::FlowOpcode::LoopBegin;
   flow.target=0x10203040U;flow.alu_index=0x50607080U;
@@ -111,6 +120,10 @@ int main(){
   wire[0]=0xFFU;offset=0U;
   check(!state::ShaderStateCodec::decode_flow_instruction(wire,offset,decoded_flow)&&offset==0U,
         "rejects unknown shader control-flow opcode");
+  wire.clear();state::ShaderStateCodec::encode_flow_instruction(wire,flow);
+  wire[9]=128U;offset=0U;
+  check(!state::ShaderStateCodec::decode_flow_instruction(wire,offset,decoded_flow)&&offset==0U,
+        "rejects control-flow predicate registers outside the 128-register file");
  }
  state::Snapshot source; source.cpu.pc=0x123456789ABCDEF0ULL;source.cpu.gpr[3]=0xDEADBEEF12345678ULL;
  source.cpu.lr=0x1000;source.cpu.ctr=77;source.cpu.xer=0x20000000;source.cpu.cr=0xA1234567;
