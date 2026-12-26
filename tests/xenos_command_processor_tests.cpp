@@ -825,7 +825,7 @@ int main() {
                     (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U);
                 memory.levels[i][1] = 0x4000U +
                     static_cast<std::uint32_t>(i + 1U) * 0x100U;
-                memory.levels[i][2] = 3U;
+                memory.levels[i][2] = (i + 2U < levels) ? 3U : 1U;
             } else {
                 memory.levels[i][0] = 0x80000000U;
             }
@@ -859,7 +859,7 @@ int main() {
         eight_level_processor.execute_stream(depth_submission);
     if (!eight_level_result || eight_level_memory.reads != 22U) {
         std::cerr << "eight-level IB diagnostic: result=" << eight_level_result
-                  << ", reads=" << eight_level_memory.reads << '\\n';
+                  << ", reads=" << eight_level_memory.reads << '\n';
     }
     check(eight_level_result && eight_level_memory.reads == 22U,
           "accepts the maximum eight nested indirect-buffer levels");
