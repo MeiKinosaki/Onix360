@@ -71,10 +71,12 @@ public:
 
     // Validate into temporary storage first so a bad snapshot never partially
     // changes the live address space.
-    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) noexcept {
+    // Allocation-aware variant for transactional loaders. Unlike the
+    // compatibility wrapper below, this preserves bad_alloc/length_error so
+    // callers can distinguish resource exhaustion from an invalid snapshot.
+    [[nodiscard]] bool restore_snapshot_checked(const Snapshot& snapshot) {
         std::vector<Entry> restored_entries;
-        try { restored_entries.reserve(snapshot.pages.size()); }
-        catch (...) { return false; }
+        restored_entries.reserve(snapshot.pages.size());
         for (std::size_t i = 0; i < snapshot.pages.size(); ++i) {
             const auto& page = snapshot.pages[i];
             if ((page.virtual_address & (page_size - 1U)) != 0U ||
@@ -107,6 +109,11 @@ public:
                         source.permissions, source.valid};
         }
         return true;
+    }
+
+    [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) noexcept {
+        try { return restore_snapshot_checked(snapshot); }
+        catch (...) { return false; }
     }
 
     [[nodiscard]] MemoryResult map_page(std::uint64_t va, std::uint64_t pa,
@@ -236,7 +243,10 @@ public:
 
     // Install a complete loader-produced page map atomically after validating
     // every entry. This is a software page table, not the Xenon hardware TLB.
-    [[nodiscard]] MemoryResult map_pages(std::span<const PageMapping> mappings) noexcept {
+    // Allocation-aware variant used by loaders that report resource
+    // exhaustion separately from malformed/conflicting mappings.
+    [[nodiscard]] MemoryResult map_pages_checked(
+        std::span<const PageMapping> mappings) {
         for (std::size_t i = 0; i < mappings.size(); ++i) {
             if (has_page_mapping(mappings[i].virtual_address))
                 return MemoryResult::PermissionDenied;
@@ -256,8 +266,7 @@ public:
         // earlier entries have already been installed.
         if (mappings.size() > entries_.max_size() - entries_.size())
             return MemoryResult::OutOfRange;
-        try { entries_.reserve(entries_.size() + mappings.size()); }
-        catch (...) { return MemoryResult::OutOfRange; }
+        entries_.reserve(entries_.size() + mappings.size());
         for (const auto& mapping : mappings) {
             const auto result = map_page(mapping.virtual_address,
                 mapping.physical_address, mapping.permissions);
@@ -265,6 +274,13 @@ public:
         }
         return MemoryResult::Ok;
     }
+
+    [[nodiscard]] MemoryResult map_pages(
+        std::span<const PageMapping> mappings) noexcept {
+        try { return map_pages_checked(mappings); }
+        catch (...) { return MemoryResult::OutOfRange; }
+    }
+
     // BAT-style block windows. These explicit mappings model large,
     // aligned translation regions; raw architectural BAT SPR decoding is separate.
     [[nodiscard]] MemoryResult map_bat(std::size_t index, std::uint64_t va,
