@@ -3659,7 +3659,7 @@ int main() {
                       << ", secondary=" << target_pte.secondary
                       << ", last=" << static_cast<unsigned>(access.result)
                       << ", EA=" << access.effective_address
-                      << ", PA=" << access.physical_address << '\\n';
+                      << ", PA=" << access.physical_address << '\n';
         }
         check(warmed_secondary && before == old_data,
               "warms guest-accessible secondary translation before mutation");
