@@ -649,7 +649,7 @@ struct XenonCore {
         const auto alias = memory::xenon_physical_alias_address(guest_address);
         if (!alias || remaining == 0U) return 0U;
         return (std::min)(remaining,
-            static_cast<std::size_t>(0x20000000ULL - *alias));
+            static_cast<std::size_t>(memory::XenonAddressLayout::physical_alias_window_size - *alias));
     }
 
     [[nodiscard]] static memory::MemoryResult read_physical_alias(
