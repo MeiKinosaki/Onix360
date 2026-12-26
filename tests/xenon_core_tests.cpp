@@ -965,6 +965,8 @@ int main() {
     // must pass through the active MMU before the GPU parses their DWORDs.
     auto translated_gpu_core_storage = std::make_unique<machine::XenonCore>();
     auto& translated_gpu_core = *translated_gpu_core_storage;
+    check(translated_gpu_core.gpu.configure_framebuffer(4U, 4U),
+          "configure framebuffer for translated GPU command buffer");
     check(translated_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Read)) ==
               memory::MemoryResult::Ok,
@@ -981,6 +983,8 @@ int main() {
     // adjacent guest pages are backed by non-contiguous physical RAM.
     auto split_page_gpu_core_storage = std::make_unique<machine::XenonCore>();
     auto& split_page_gpu_core = *split_page_gpu_core_storage;
+    check(split_page_gpu_core.gpu.configure_framebuffer(4U, 4U),
+          "configure framebuffer for split-page GPU command buffer");
     check(split_page_gpu_core.map_guest_page(0x9000U, 0x0000U,
               static_cast<std::uint8_t>(memory::Access::Read)) ==
               memory::MemoryResult::Ok &&
@@ -1096,7 +1100,7 @@ int main() {
     // A single native PM4_MEM_WRITE range crossing a reservation-granule
     // boundary must advance both physical tokens exactly once.
     const std::array<std::uint32_t, 4> cross_granule_gpu_words{
-        (3U << 30U) | (1U << 16U) |
+        (3U << 30U) | (2U << 16U) |
             (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
         0x121CU, 0xA1B2C3D4U, 0xE5F60718U};
     std::array<std::uint8_t, 16> cross_granule_gpu_bytes{};
