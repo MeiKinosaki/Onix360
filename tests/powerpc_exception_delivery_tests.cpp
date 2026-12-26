@@ -880,40 +880,62 @@ int main() {
               !state.exception_pending,
               "guest resumes instruction fetch after N-bit exception handler");
 
-        // Repeat the recovery path using indexed MTSRIN. RB selects SR8
-        // from the faulting effective address's top nibble.
-        const auto mtsrin_sr8_r20_r21 =
-            (31U << 26U) | (20U << 21U) | (21U << 11U) | (242U << 1U);
-        const auto mtsrin_bytes = encode_be(mtsrin_sr8_r20_r21);
-        std::copy(mtsrin_bytes.begin(), mtsrin_bytes.end(), handler.begin());
-        std::copy(rfi_bytes.begin(), rfi_bytes.end(), handler.begin() + 4);
-        check(physical.write(0x5400U, handler) ==
+        // Indexed handler repairs SR8, temporarily changes SR9, restores
+        // SR9 explicitly, then returns. This checks handler state hygiene
+        // without re-enabling N on the segment containing the resume PC.
+        const auto encode_mtsrin = [](unsigned rt, unsigned rb) {
+            return (31U << 26U) | (rt << 21U) | (rb << 11U) |
+                   (242U << 1U);
+        };
+        const auto mtsrin_sr8 = encode_be(encode_mtsrin(20U, 21U));
+        const auto mtsrin_sr9_temporary = encode_be(encode_mtsrin(23U, 22U));
+        const auto mtsrin_sr9_restore = encode_be(encode_mtsrin(24U, 22U));
+        std::array<std::uint8_t, 16> indexed_handler{};
+        std::copy(mtsrin_sr8.begin(), mtsrin_sr8.end(), indexed_handler.begin());
+        std::copy(mtsrin_sr9_temporary.begin(), mtsrin_sr9_temporary.end(),
+                  indexed_handler.begin() + 4);
+        std::copy(mtsrin_sr9_restore.begin(), mtsrin_sr9_restore.end(),
+                  indexed_handler.begin() + 8);
+        std::copy(rfi_bytes.begin(), rfi_bytes.end(), indexed_handler.begin() + 12);
+        check(physical.write(0x5400U, indexed_handler) ==
                   onix360::memory::MemoryResult::Ok,
-              "writes MTSRIN/RFI indexed segment recovery handler");
+              "writes indexed MTSRIN repair/save-restore/RFI handler");
         state.reset(0x80002000U);
         state.msr = 0x8000U;
         state.segment_registers[8] = segment_no_execute_mask;
+        state.segment_registers[9] = 0x009ABCDEU;
         state.gpr[20] = 0U;
         state.gpr[21] = 0x80000000U;
+        state.gpr[22] = 0x90000000U;
+        state.gpr[23] = 0x00999999U;
+        state.gpr[24] = 0x009ABCDEU;
         check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
                   StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x400U &&
               state.srr0 == 0x80002000U,
-              "indexed recovery scenario enters instruction-storage handler");
+              "indexed save-restore scenario enters instruction-storage handler");
         check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
                   StepResult::Executed &&
-              state.segment_registers[8] == 0U && state.pc == 0x404U &&
-              state.exception_pending,
-              "handler MTSRIN clears N in the segment selected by RB");
+              state.segment_registers[8] == 0U && state.pc == 0x404U,
+              "handler MTSRIN clears N in SR8 selected by RB");
+        check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+                  StepResult::Executed &&
+              state.segment_registers[9] == 0x00999999U && state.pc == 0x408U,
+              "handler MTSRIN applies temporary SR9 state");
+        check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
+                  StepResult::Executed &&
+              state.segment_registers[9] == 0x009ABCDEU && state.pc == 0x40CU,
+              "handler MTSRIN restores saved SR9 value before RFI");
         check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
                   StepResult::Executed &&
               state.pc == 0x80002000U && state.msr == 0x8000U &&
-              !state.exception_pending && state.segment_registers[8] == 0U,
-              "RFI returns after indexed segment-register repair");
+              !state.exception_pending && state.segment_registers[8] == 0U &&
+              state.segment_registers[9] == 0x009ABCDEU,
+              "RFI returns with repaired SR8 and original SR9 context");
         check(fetch_and_execute_with_exception_delivery(state, callbacks) ==
                   StepResult::Executed &&
               state.pc == 0x80002004U && !state.exception_pending,
-              "guest resumes fetch after MTSRIN/RFI recovery");
+              "guest resumes fetch after indexed save-restore/RFI recovery");
     }
     // Hashed-translation misses must reach the architectural data-storage
     // exception path with the original effective address in DAR.
