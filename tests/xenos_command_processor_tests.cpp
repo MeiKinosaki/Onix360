@@ -2721,6 +2721,10 @@ int main() {
           blocked_indirect_wait_memory.child_dword_reads ==
               blocked_indirect_wait_memory.child.size(),
           "nested indirect WAIT caches child words without side effects");
+    // Mutating guest command RAM while suspended must not replace the
+    // already-preflighted root buffer on resume.
+    blocked_indirect_wait_memory.child[8] = 0x18000U;
+    blocked_indirect_wait_memory.child[9] = 0xDEADBEEFU;
     blocked_indirect_wait_memory.poll_value = 0x2468ACE0U;
     check(blocked_indirect_wait_gpu.execute_stream_result(
               blocked_indirect_wait_submission,
