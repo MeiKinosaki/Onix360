@@ -1069,3 +1069,5 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
 
 - Complemento da matriz de permissões `PP=01` (26/12/2026): para o PTE primário peer e para o PTE secundário, após a escrita guest alterar PP com `Ks` supervisor ativo, o teste exige leitura permitida dos dados corretos e escrita negada. Isso distingue a política arquitetural de leitura/escrita de um simples bloqueio geral e verifica que a tradução em cache não contorna a mudança. Teste-fonte publicado; compilação/execução ainda não comprovadas.
+
+- Matriz ampliada de permissões `PP=00` e `PP=11` (26/12/2026): testes guest `STW` alteram PTEs primários e secundários. Para `PP=00`, com `Ks` supervisor ativo, leitura e escrita são negadas; sem `Ks`, ambas são permitidas. Para `PP=11`, leitura é permitida e escrita negada com `Ks` ativo ou inativo. A cobertura complementa `PP=01` e verifica novamente a invalidação/reavaliação do cache após as escritas guest. Código-fonte adicionado; compilação, execução e CI não comprovadas.
