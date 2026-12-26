@@ -292,7 +292,7 @@ public:
  }
 
  // Capture the live machine and persist it using the versioned state format.
- // The v9 disk schema persists Xenos registers and framebuffer only.
+ // The v10 disk schema persists Xenos registers, framebuffer, draw and vertex metadata.
  // Refuse a pending command continuation rather than silently losing its
  // WAIT scheduler state; shader/draw metadata and audio/device state remain out.
  static bool save_machine(const std::string& path,
@@ -302,7 +302,7 @@ public:
   const auto machine_snapshot=core.capture_snapshot(ram);
   if(machine_snapshot.gpu.wait_pending &&
      !machine_snapshot.gpu.pending_stream.empty())
-   return fail(error,"GPU command continuation is pending; disk save format does not yet serialize GPU state");
+   return fail(error,"GPU command continuation is pending; disk save format does not yet serialize command continuations");
   Snapshot file_snapshot;
   file_snapshot.cpu=machine_snapshot.cpu;
   file_snapshot.ram=machine_snapshot.physical_memory.bytes;
