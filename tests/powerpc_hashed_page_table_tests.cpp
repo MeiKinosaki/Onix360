@@ -186,5 +186,55 @@ int main() {
           (rc_after[2] & 0x0CU) == 0U,
           "failed R/C update leaves PTE1 and both R/C bits unchanged");
 
+
+    // Exercise exact-end HTAB placement, SDR1 size growth, and overlap
+    // arithmetic at the physical-memory boundary.
+    {
+        PhysicalMemory boundary_ram(1U << 20U);
+        PowerPcHashedPageTable boundary_table;
+        constexpr std::uint32_t boundary_vsid = 0x234567U;
+        constexpr std::uint64_t boundary_ea = 0x1234U;
+        constexpr std::uint32_t boundary_frame = 0x30000U;
+        check(boundary_table.configure(0xF0000U, 1024U, boundary_ram) ==
+                  MemoryResult::Ok,
+              "accepts minimum HTAB ending exactly at physical RAM boundary");
+        check(boundary_table.insert(boundary_vsid, boundary_ea, boundary_frame,
+                                    2U, boundary_ram) == MemoryResult::Ok,
+              "inserts mapping into HTAB at final aligned physical region");
+        const auto boundary_hit =
+            boundary_table.lookup(boundary_vsid, boundary_ea, boundary_ram);
+        check(boundary_hit.result == MemoryResult::Ok &&
+              boundary_hit.pte_address >= 0xF0000U &&
+              boundary_hit.pte_address < 0x100000U,
+              "walks PTE stored entirely inside final physical RAM region");
+        check(boundary_table.overlaps_storage(0xEFFFFU, 2U) &&
+              boundary_table.overlaps_storage(0xF0000U, 8U) &&
+              !boundary_table.overlaps_storage(0x100000U, 4U) &&
+              !boundary_table.overlaps_storage(0xF0000U, 0U),
+              "detects HTAB overlap while allowing adjacent and empty ranges");
+        check(boundary_table.overlaps_storage(
+                  std::numeric_limits<std::uint64_t>::max() - 3U, 8U),
+              "treats overflowing physical ranges as overlapping conservatively");
+        const auto boundary_generation =
+            boundary_table.configuration_generation();
+        check(boundary_table.configure_from_sdr1(0x0000001FU, boundary_ram) ==
+                  MemoryResult::OutOfRange &&
+              boundary_table.configuration_generation() ==
+                  boundary_generation,
+              "rejects SDR1 HTAB larger than RAM without replacing active configuration");
+        const auto retained_hit =
+            boundary_table.lookup(boundary_vsid, boundary_ea, boundary_ram);
+        check(retained_hit.result == MemoryResult::Ok &&
+              retained_hit.pte_address == boundary_hit.pte_address,
+              "preserves final-region HTAB mapping after oversized SDR1 rejection");
+        check(boundary_table.configure_from_sdr1(0xE0000001U, boundary_ram) ==
+                  MemoryResult::Ok &&
+              boundary_table.group_count() == 2048U,
+              "accepts larger 2048-group SDR1 HTAB ending exactly at RAM boundary");
+        check(boundary_table.configure(0xE1000U, 1024U, boundary_ram) ==
+                  MemoryResult::AlignmentFault,
+              "rejects HTAB base misaligned to the full table byte size");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
