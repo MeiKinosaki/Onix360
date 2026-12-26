@@ -174,6 +174,23 @@ int main(){
        "ignores unused scalar opcode field when scalar ALU is absent");
  check(shader_snapshot_source.restore_snapshot(shader_snapshot),
        "restores valid shader after malformed scalar opcode rejection");
+ invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_state.constants[2][1]=
+     std::numeric_limits<float>::quiet_NaN();
+ check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "rejects shader snapshot containing non-finite constant state");
+ invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_state.samplers[0].min_filter=
+     static_cast<gpu::XenosTexture::Filter>(0xFFU);
+ check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "rejects shader snapshot containing unknown sampler filter");
+ invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_state.samplers[0].min_lod=8.0F;
+ invalid_shader_snapshot.vertex_state.samplers[0].max_lod=2.0F;
+ check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "rejects shader snapshot with inverted sampler LOD range");
+ check(shader_snapshot_source.restore_snapshot(shader_snapshot),
+       "restores valid shader after malformed shader-state rejection");
 
  // The machine-level transaction must carry the same shader snapshot through
  // XenonCore staging and GPU state publication, not only the device API.
