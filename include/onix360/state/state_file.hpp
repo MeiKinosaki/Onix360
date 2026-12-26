@@ -435,7 +435,7 @@ private:
       sampler.mag_filter!=gpu::XenosTexture::Filter::Nearest||
       sampler.u!=gpu::XenosTexture::Address::Clamp||
       sampler.v!=gpu::XenosTexture::Address::Clamp||
-      sampler.min_lod!=0.0F||sampler.max_lod!=16.0F||sampler.lod_bias!=0.0F)
+      !is_positive_zero(sampler.min_lod)||sampler.max_lod!=16.0F||!is_positive_zero(sampler.lod_bias))
     return false;
   }
   return state.instruction_pointer==0U&&state.instruction_budget==4096U&&
