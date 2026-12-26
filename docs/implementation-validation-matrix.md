@@ -1080,3 +1080,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Se o intervalo iniciado dentro da BAT ultrapassar o fim da janela, a operação retorna `Unmapped`; permissões da BAT são aplicadas também quando ela é encontrada no meio do intervalo.
 - Regressão adicionada com mapeamento comum sombreado na segunda página: a tradução unitária confirma a prioridade BAT; a faixa cruzada deve rejeitar a falsa continuidade física e negar escrita na BAT somente-leitura.
 - Código e teste-fonte publicados. Compilação, execução dos testes, CI e boot de jogos não foram confirmados.
+
+
+## Xenon — chave Kp em estado problemário com PTEs HTAB em cache (26/12/2026)
+
+- Expande a regressão de permissões guest em PTE primário e secundário para alternar o MSR para problem state e selecionar Kp, em vez de Ks.
+- Com PP=01 e Kp=1, leitura permanece permitida e escrita é negada tanto no mapeamento secundário quanto no PTE primário peer.
+- Com PP=01 e Kp=0, escrita volta a ser permitida nos dois mapeamentos.
+- O cenário usa traduções previamente aquecidas e consulta o barramento após a troca do estado/chave; valida a seleção de Kp pelo estado problemário, sem afirmar cobertura de concorrência.
+- Teste-fonte publicado; compilação, execução e CI ainda não foram confirmadas.
