@@ -175,6 +175,10 @@ public:
                     destination.size() - static_cast<std::size_t>(address));
                 pages.push_back({address, length, *permissions});
             }
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::length_error&) {
+            throw;
         } catch (...) {
             return memory::MemoryResult::OutOfRange;
         }
@@ -450,6 +454,10 @@ public:
                     guest_address_space->capture_snapshot();
                 if (!staged_address_space.restore_snapshot(address_space_snapshot))
                     return fail();
+            } catch (const std::bad_alloc&) {
+                throw;
+            } catch (const std::length_error&) {
+                throw;
             } catch (...) {
                 return fail();
             }
