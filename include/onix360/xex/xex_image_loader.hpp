@@ -188,6 +188,34 @@ public:
         return memory::MemoryResult::Ok;
     }
 
+    // Commit a non-import XEX image together with its virtual page map.
+    // The candidate AddressSpace is fully prepared before physical publication;
+    // its final move assignment cannot throw after the bytes are committed.
+    [[nodiscard]] static memory::MemoryResult commit_staged_image_with_mappings(
+        const memory::PhysicalMemory& staged_memory,
+        memory::PhysicalMemory& guest_memory,
+        std::uint64_t physical_base,
+        std::uint32_t image_size,
+        std::span<const memory::AddressSpace::PageMapping> mappings,
+        memory::AddressSpace& guest_address_space) {
+        memory::AddressSpace staged_address_space;
+        try {
+            const auto snapshot = guest_address_space.capture_snapshot();
+            if (!staged_address_space.restore_snapshot(snapshot))
+                return memory::MemoryResult::OutOfRange;
+        } catch (...) {
+            return memory::MemoryResult::OutOfRange;
+        }
+        const auto mapped = staged_address_space.map_pages(mappings);
+        if (mapped != memory::MemoryResult::Ok) return mapped;
+        const auto committed = commit_staged_image(
+            staged_memory, guest_memory, physical_base, image_size);
+        if (committed != memory::MemoryResult::Ok) return committed;
+        static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
+        guest_address_space = std::move(staged_address_space);
+        return memory::MemoryResult::Ok;
+    }
+
     static constexpr std::size_t kHeaderWindow = 0x10000;
     static constexpr std::uint64_t kMaximumImageSize = 2ull * 1024ull * 1024ull * 1024ull;
 
@@ -514,23 +542,11 @@ public:
             // when the caller requested an AddressSpace-backed launch. Keep
             // the caller's page table untouched until both the mapping batch
             // and physical image commit have succeeded.
-            memory::AddressSpace staged_address_space;
-            try {
-                const auto snapshot = guest_address_space->capture_snapshot();
-                if (!staged_address_space.restore_snapshot(snapshot))
-                    return fail();
-            } catch (...) {
-                return fail();
-            }
-            if (staged_address_space.map_pages(mapped.page_mappings) !=
-                memory::MemoryResult::Ok)
-                return fail();
             mark_stage(LoadStage::Commit);
-            const auto committed = commit_staged_image(
-                load_memory, guest_memory, physical_base, mapped.image_size);
+            const auto committed = commit_staged_image_with_mappings(
+                load_memory, guest_memory, physical_base, mapped.image_size,
+                mapped.page_mappings, *guest_address_space);
             if (committed != memory::MemoryResult::Ok) return fail();
-            static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
-            *guest_address_space = std::move(staged_address_space);
         }
         mark_stage(LoadStage::Complete);
         return ValidatedXexImage(mapped.mapped_entry,
