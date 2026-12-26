@@ -1047,3 +1047,6 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Adicionado teste de regressão para substituir uma BAT já ativa no mesmo índice, alterando simultaneamente a base física e as permissões.
 - O cenário verifica que a tradução passa imediatamente para a nova base, que escrita é negada após tornar a BAT somente leitura e que o unmap remove a tradução.
 - O teste cobre o contrato de invalidação de estado de tradução na reprogramação BAT; não foi compilado nem executado nesta etapa.
+
+
+- Complemento da regressão de PTE secundário: após aquecer novamente uma tradução primária peer na mesma página física de metadados, um `STW` guest que limpa `PTE0.Valid` deve invalidar também essa tradução peer. O alvo passa a `Unmapped`; o peer continua acessível, mas exige nova caminhada HTAB. Teste-fonte adicionado em 26/12/2026; sem evidência de compilação/execução.
