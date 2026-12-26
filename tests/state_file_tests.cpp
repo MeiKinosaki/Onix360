@@ -492,6 +492,64 @@ int main(){
        restored_disk_shader.fragment_state.constants[1][2]==5.0F,
        "v11 disk round-trip restores vertex and fragment shader programs and constants");
 
+ // v11 also persists both control-flow shader stages, their ALU streams,
+ // execution state, sampler state, and vertex register mapping.
+ machine::XenonCore control_flow_machine;
+ memory::PhysicalMemory control_flow_ram(0x4000U);
+ using ShaderFlow = gpu::XenosShaderProgram::FlowInstruction;
+ using ShaderInstruction = gpu::XenosShaderProgram::Instruction;
+ std::array<ShaderFlow,2> vertex_flow{};
+ vertex_flow[0].opcode=gpu::XenosShaderProgram::FlowOpcode::Alu;
+ vertex_flow[0].alu_index=0U;
+ vertex_flow[1].opcode=gpu::XenosShaderProgram::FlowOpcode::End;
+ std::array<ShaderInstruction,1> vertex_alu{};
+ vertex_alu[0].opcode=gpu::XenosShaderProgram::Opcode::Mov;
+ vertex_alu[0].destination=12U;
+ std::array<ShaderFlow,2> fragment_flow{};
+ fragment_flow[0].opcode=gpu::XenosShaderProgram::FlowOpcode::Alu;
+ fragment_flow[0].alu_index=0U;
+ fragment_flow[1].opcode=gpu::XenosShaderProgram::FlowOpcode::End;
+ std::array<ShaderInstruction,1> fragment_alu{};
+ fragment_alu[0].opcode=gpu::XenosShaderProgram::Opcode::Add;
+ fragment_alu[0].destination=13U;
+ gpu::XenosShaderProgram::State control_vertex_state{};
+ control_vertex_state.constants[9]={2.0F,4.0F,6.0F,8.0F};
+ gpu::XenosShaderProgram::State control_fragment_state{};
+ control_fragment_state.constants[10]={3.0F,5.0F,7.0F,9.0F};
+ control_vertex_state.samplers[2].min_filter=gpu::XenosTexture::Filter::Linear;
+ check(control_flow_machine.gpu.set_vertex_control_flow_program(
+       vertex_flow,vertex_alu,control_vertex_state,10U,11U,12U,13U,14U,15U),
+       "install vertex control-flow shader before v11 disk save");
+ check(control_flow_machine.gpu.set_fragment_control_flow_program(
+       fragment_flow,fragment_alu,control_fragment_state),
+       "install fragment control-flow shader before v11 disk save");
+ check(state::StateFile::save_machine(path,control_flow_machine,control_flow_ram,&error),
+       "saves both control-flow shader stages in v11");
+ control_flow_machine.gpu.clear_vertex_control_flow_program();
+ control_flow_machine.gpu.clear_fragment_program();
+ check(state::StateFile::load_machine(path,control_flow_machine,control_flow_ram,&error),
+       "loads both control-flow shader stages from v11");
+ gpu::XenosCommandProcessor::Snapshot restored_control_flow;
+ check(control_flow_machine.gpu.capture_snapshot(restored_control_flow)&&
+       restored_control_flow.vertex_control_flow_enabled&&
+       restored_control_flow.vertex_flow_program.size()==2U&&
+       restored_control_flow.vertex_flow_program[0].opcode==
+           gpu::XenosShaderProgram::FlowOpcode::Alu&&
+       restored_control_flow.vertex_alu_program.size()==1U&&
+       restored_control_flow.vertex_alu_program[0].destination==12U&&
+       restored_control_flow.vertex_state.constants[9][2]==6.0F&&
+       restored_control_flow.vertex_state.samplers[2].min_filter==
+           gpu::XenosTexture::Filter::Linear&&
+       restored_control_flow.vertex_register_mapping==
+           std::array<std::uint8_t,6>{10U,11U,12U,13U,14U,15U}&&
+       restored_control_flow.fragment_control_flow_enabled&&
+       restored_control_flow.fragment_flow_program.size()==2U&&
+       restored_control_flow.fragment_alu_program.size()==1U&&
+       restored_control_flow.fragment_alu_program[0].opcode==
+           gpu::XenosShaderProgram::Opcode::Add&&
+       restored_control_flow.fragment_state.constants[10][2]==7.0F,
+       "v11 round-trips vertex/fragment control flow, ALU, samplers and register mapping");
+
  // Version 11 disk round-trip persists CPU/RAM, Xenos state and shader IR.
  // Host texture pointers and audio/device backend state remain excluded.
  machine::XenonCore disk_machine;
