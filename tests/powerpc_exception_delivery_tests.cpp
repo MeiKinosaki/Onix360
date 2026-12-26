@@ -3165,5 +3165,92 @@ int main() {
               "next fetch observes remapped frame and delivers precise instruction-storage exception");
     }
 
+
+    // A guest store targeting the physical HTAB backing region is allowed
+    // only through its translated mapping, but must invalidate cached walks
+    // because it can alter guest-visible PTE contents.
+    {
+        onix360::memory::PhysicalMemory htab_store_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable htab_store_table;
+        onix360::cpu::XenonThreadState htab_store_state;
+        constexpr std::uint32_t htab_store_vsid = 0x56789AU;
+        constexpr std::uint64_t htab_store_ea = 0x40000000ULL;
+        constexpr std::uint32_t htab_store_page = 0x10000U;
+        constexpr std::uint32_t guest_store_value = 0xA1B2C3D4U;
+        check(htab_store_table.configure(0x10000U, 1024U, htab_store_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab_store_table.insert(htab_store_vsid, htab_store_ea,
+                                      htab_store_page, 2U, htab_store_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures guest mapping into HTAB physical backing storage");
+        const auto mapped_store_pte = htab_store_table.lookup(
+            htab_store_vsid, htab_store_ea, htab_store_ram);
+        std::uint64_t target_pte1 = 0U;
+        bool found_invalid_slot = false;
+        for (std::uint64_t address = 0x10000U;
+             address + 8U <= 0x20000U; address += 8U) {
+            std::uint32_t pte0{};
+            if (htab_store_ram.read_u32_be(address, pte0) !=
+                    onix360::memory::MemoryResult::Ok)
+                continue;
+            if ((pte0 & 0x80000000U) == 0U &&
+                address != mapped_store_pte.pte_address) {
+                target_pte1 = address + 4U;
+                found_invalid_slot = true;
+                break;
+            }
+        }
+        check(mapped_store_pte.result == onix360::memory::MemoryResult::Ok &&
+              found_invalid_slot,
+              "finds an unused PTE slot in the mapped HTAB storage page");
+        htab_store_state.reset(0x3A00U);
+        htab_store_state.segment_registers[4] = htab_store_vsid;
+        htab_store_state.gpr[3] = guest_store_value;
+        htab_store_state.gpr[6] = htab_store_ea +
+            (target_pte1 - htab_store_page);
+        onix360::cpu::AddressSpaceMemoryBus htab_store_bus{
+            nullptr, &htab_store_ram, &htab_store_state, &htab_store_table};
+        const auto htab_store_callbacks = htab_store_bus.callbacks();
+        const auto warmed_store_translation = htab_store_bus.translate(
+            htab_store_ea, 4U, onix360::memory::Access::Write);
+        check(warmed_store_translation.result ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab_store_table.overlaps_storage(
+                  warmed_store_translation.physical_address, 4U) &&
+              std::any_of(htab_store_bus.hashed_translation_cache.begin(),
+                          htab_store_bus.hashed_translation_cache.end(),
+                          [](const auto& entry) { return entry.valid; }),
+              "warms a cached guest-write translation into HTAB storage");
+        const auto htab_lookups_before_store =
+            htab_store_table.lookup_counters().lookups;
+        check(execute_with_exception_delivery(
+                  htab_store_state, d_form(36U, 3U, 6U,
+                      static_cast<std::int16_t>(target_pte1 - htab_store_page)),
+                  {}, nullptr, &htab_store_callbacks) == StepResult::Executed &&
+              !htab_store_state.exception_pending &&
+              htab_store_state.pc == 0x3A04U,
+              "guest STW writes through the translated HTAB backing mapping");
+        std::uint32_t stored_pte1{};
+        std::uint32_t target_pte0{};
+        check(htab_store_ram.read_u32_be(target_pte1, stored_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab_store_ram.read_u32_be(target_pte1 - 4U, target_pte0) ==
+                  onix360::memory::MemoryResult::Ok &&
+              stored_pte1 == guest_store_value &&
+              (target_pte0 & 0x80000000U) == 0U,
+              "guest STW updates unused PTE1 data without making its PTE valid");
+        check(std::none_of(htab_store_bus.hashed_translation_cache.begin(),
+                           htab_store_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "guest write overlapping HTAB storage flushes every cached translation");
+        const auto post_store_translation = htab_store_bus.translate(
+            htab_store_ea, 4U, onix360::memory::Access::Read);
+        check(post_store_translation.result ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab_store_table.lookup_counters().lookups >
+                  htab_lookups_before_store,
+              "next guest access performs a fresh HTAB walk after storage write");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
