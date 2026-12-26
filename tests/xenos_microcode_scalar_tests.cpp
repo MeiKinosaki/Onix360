@@ -226,6 +226,26 @@ int main() {
           bounded_vertex_flow[0].alu_index == 123U,
           "vertex control-flow translation rejects generated IR beyond 65536 and preserves caller output");
 
+    // The cap is inclusive: 65535 ALU operations plus the terminal END
+    // instruction must remain representable without truncation.
+    std::vector<std::uint32_t> maximum_vertex_control(4096U * 3U);
+    for (std::size_t record = 0U; record < 4096U; ++record) {
+        const auto base = record * 3U;
+        const auto second_opcode = record == 4095U
+            ? static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)
+            : static_cast<std::uint32_t>(XenosControlFlowOpcode::Exec);
+        maximum_vertex_control[base] = 7U << 12U;
+        maximum_vertex_control[base + 1U] =
+            (1U << 12U) | ((record == 4095U ? 6U : 7U) << 28U);
+        maximum_vertex_control[base + 2U] = second_opcode << 28U;
+    }
+    std::vector<XenosShaderProgram::FlowInstruction> maximum_vertex_flow;
+    check(XenosMicrocodeFetchDecoder::translate_control_flow_stream(
+              maximum_vertex_control, 8U, maximum_vertex_flow) &&
+          maximum_vertex_flow.size() == 65536U &&
+          maximum_vertex_flow.back().opcode == XenosShaderProgram::FlowOpcode::End,
+          "vertex control-flow translation accepts exactly 65536 IR instructions");
+
     auto unsupported_slot=coissued_slot;
     unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
         (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
