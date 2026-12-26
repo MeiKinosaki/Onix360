@@ -16,6 +16,8 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -301,6 +303,7 @@ public:
             }
             return std::nullopt;
         };
+        try {
         mark_stage(LoadStage::Metadata);
         if ((image.header.has_import_libraries &&
              (!kernel_runtime || !guest_address_space)) ||
@@ -552,6 +555,14 @@ public:
                                  mapped.stack_reserve_size, mapped.stack_commit_size,
                                  image.header.default_stack_size, image.header.has_default_stack_size,
                                  physical_base, mapped.image_size, mapped.page_mappings);
+        } catch (const std::bad_alloc&) {
+            // Transform buffers, import staging, and diagnostics may allocate.
+            // Convert resource exhaustion to the stage-specific loader error;
+            // all guest-visible writes remain deferred to the final commit.
+            return fail();
+        } catch (const std::length_error&) {
+            return fail();
+        }
     }
 
     [[nodiscard]] static crypto::AesResult decrypt_normal_payload(
