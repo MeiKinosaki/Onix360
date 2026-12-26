@@ -424,7 +424,7 @@ int main() {
         check(execute_with_exception_delivery(state, lswi_instruction,
                   {}, nullptr, &denied_callbacks) == StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x300U &&
-              state.srr0 == 0x31C0U && state.dar == 0xB0000FFCU &&
+              state.srr0 == 0x31C0U && state.dar == 0xB0001000U &&
               state.gpr[8] == 0xDEADBEEFU &&
               state.gpr[9] == 0xCAFEBABEU,
               "LSWI later-page read fault preserves destination GPRs");
@@ -1997,6 +1997,8 @@ int main() {
                   htab.lookup_counters().lookups ==
                       lookups_before_permission_switch,
               "cached HTAB translation rechecks segment no-execute on every fetch");
+        htab_state.segment_registers[12] =
+            htab_vsid | onix360::cpu::segment_no_execute_mask;
         std::array<std::uint8_t, 4> blocked_instruction{};
         check(!diagnostic_callbacks.fetch(diagnostic_callbacks.context,
                     htab_ea, blocked_instruction),
