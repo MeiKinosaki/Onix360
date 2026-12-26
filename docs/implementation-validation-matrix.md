@@ -1015,3 +1015,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A validação ocorre antes de clonar/alterar o espaço virtual e antes de publicar bytes ou permissões da imagem.
 - Regressão adicionada: destino da imagem válido, mas mapeamento aponta para a primeira página além do fim da RAM; espera `OutOfRange` e verifica preservação dos bytes, gerações de mutação e tradução anterior.
 - Código e teste adicionados; compilação, execução e CI ainda não confirmadas.
+
+
+## Xenon — escrita guest de PTE completo (PTE0 + PTE1) (26/12/2026)
+
+- A regressão secundária agora inclui uma escrita guest de 8 bytes pelo alias, cobrindo o PTE inteiro em uma única operação.
+- O teste verifica que a tradução secundária editada é refeita após a escrita e que uma tradução primária independente, armazenada em outra página física de metadados, continua em cache.
+- A cobertura complementa o STW de 4 bytes já existente: exercita o intervalo completo PTE0/PTE1 e a invalidação seletiva após uma escrita mais larga.
+- Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
