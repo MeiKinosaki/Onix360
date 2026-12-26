@@ -861,3 +861,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Após recarregar a primeira, confirma que a substituição circular avança para a segunda posição.
 - O teste verifica a política round-robin observável por meio do contador de caminhadas HTAB. Teste-fonte adicionado; compilação, execução e CI não foram confirmados.
 
+
+
+## AddressSpace — pré-validação de mapeamentos em lote (26/12/2026)
+
+- Foram adicionadas regressões para quatro rejeições de `AddressSpace::map_pages`: VA já ocupado por página, VA coberto por BAT, VA duplicado no próprio lote e permissões inválidas.
+- Cada caso verifica que nenhuma página anterior do lote foi parcialmente instalada; nos conflitos com estado preexistente, a tradução/mapeamento original permanece intacto.
+- A implementação já faz a validação completa e reserva a capacidade antes de inserir entradas; esta etapa acrescenta cobertura explícita para a garantia usada pelo estágio privado do loader XEX.
+- Código de teste publicado. Compilação, execução e CI não foram confirmadas; não declarar regressões aprovadas até execução real.
