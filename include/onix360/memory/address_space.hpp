@@ -363,13 +363,38 @@ public:
             const auto chunk = std::min<std::size_t>(
                 remaining, static_cast<std::size_t>(page_size - offset));
             const auto vpn = current_va / page_size;
-            std::uint64_t physical_page = 0U;
+            std::uint64_t page_physical = 0U;
             std::uint8_t page_permissions = 0U;
-            if (!find_cached_entry(vpn, physical_page, page_permissions))
-                return {MemoryResult::Unmapped, 0};
+            bool translated_by_bat = false;
+            // BATs outrank software page entries for every page in the range,
+            // not only when the initial effective address lies inside a BAT.
+            for (const auto& bat : bats_) {
+                if (!bat.valid || current_va < bat.virtual_base ||
+                    current_va - bat.virtual_base >= bat.size) continue;
+                const auto bat_offset = current_va - bat.virtual_base;
+                if (remaining > bat.size - bat_offset)
+                    return {MemoryResult::Unmapped, 0};
+                if ((bat.permissions & static_cast<std::uint8_t>(access)) == 0)
+                    return {MemoryResult::PermissionDenied, 0};
+                if (bat_offset > std::numeric_limits<std::uint64_t>::max() -
+                                     bat.physical_base)
+                    return {MemoryResult::OutOfRange, 0};
+                page_physical = bat.physical_base + bat_offset;
+                page_permissions = bat.permissions;
+                translated_by_bat = true;
+                break;
+            }
+            if (!translated_by_bat) {
+                std::uint64_t physical_page = 0U;
+                if (!find_cached_entry(vpn, physical_page, page_permissions))
+                    return {MemoryResult::Unmapped, 0};
+                if (physical_page > (std::numeric_limits<std::uint64_t>::max() -
+                                     offset) / page_size)
+                    return {MemoryResult::OutOfRange, 0};
+                page_physical = physical_page * page_size + offset;
+            }
             if ((page_permissions & static_cast<std::uint8_t>(access)) == 0)
                 return {MemoryResult::PermissionDenied, 0};
-            const std::uint64_t page_physical = physical_page * page_size + offset;
             if (first_page) {
                 first_physical = page_physical;
                 first_page = false;
