@@ -484,7 +484,7 @@ int main() {
         allocation_guard_after != allocation_guard ||
         runtime.dispatch_import_thunk(0x82000300U, allocation_failure_state) ||
         allocation_failure_state.gpr[3] != 0x5678U ||
-        !runtime.dispatch_import_thunk(0x82000120U, retained_dispatch_state) ||
+        !runtime.dispatch_import_thunk(0x82000100U, retained_dispatch_state) ||
         retained_dispatch_state.gpr[3] != 0xC0DEU) {
         std::cerr << "Dispatch-map allocation failure partially published guest or host state\\n";
         return EXIT_FAILURE;
@@ -529,7 +529,7 @@ int main() {
         late_allocation_after != late_allocation_guard ||
         runtime.dispatch_import_thunk(0x82000400U, late_unpublished_state) ||
         late_unpublished_state.gpr[3] != 0x789AU ||
-        !runtime.dispatch_import_thunk(0x82000120U, late_retained_state) ||
+        !runtime.dispatch_import_thunk(0x82000100U, late_retained_state) ||
         late_retained_state.gpr[3] != 0xC0DEU) {
         std::cerr << "Later dispatch-map staging failure partially published state\\n";
         return EXIT_FAILURE;
