@@ -997,3 +997,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Novo teste publica um byte exatamente no último endereço válido da RAM e confirma conteúdo e permissão da página final.
 - Esses casos documentam o comportamento atual de `publish_backing_with_permissions`; a faixa de permissão é aplicada por página, não por subintervalo de bytes.
 - Testes adicionados ao código-fonte; ainda sem compilação, execução ou CI confirmadas.
+
+
+## Xenon — invalidação seletiva do cache HTAB após escrita guest (26/12/2026)
+
+- A escrita guest que altera a HTAB não limpa mais indiscriminadamente todas as 64 entradas do cache.
+- As entradas cujo PTE é diretamente atingido pelo intervalo escrito são marcadas inválidas.
+- A geração por página física continua sendo a salvaguarda para outros PTEs localizados na mesma página de metadados: qualquer entrada dessa página falha na validação de geração e é refeita na próxima consulta.
+- O teste de regressão exige que uma tradução primária independente, localizada em outra página física de PTE, continue em cache após a mutação guest de um PTE secundário; a tradução secundária alterada deve ser refeita.
+- Isso reduz invalidações globais sem relaxar a coerência para escritas dentro da mesma página física de metadados.
+- Teste-fonte adicionado; compilação, execução e CI ainda não confirmados.
