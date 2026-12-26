@@ -166,7 +166,7 @@ public:
         // In conventional PE layout, raw file ranges must also be disjoint.
         // Otherwise two sections can alias the same source bytes even though
         // their destination RVAs do not overlap.
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> raw_section_ranges;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> raw_section_ranges;
         raw_section_ranges.reserve(section_count);
         for (std::uint16_t i = 0; i < section_count; ++i) {
             const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
@@ -193,7 +193,7 @@ public:
                     if (raw_offset < size_of_headers ||
                         !range(image.size(), raw_offset, raw_size))
                         return fail(PeMapError::InvalidSectionTable);
-                    const auto raw_end = raw_offset + raw_size;
+                    const auto raw_end = static_cast<std::uint64_t>(raw_offset) + raw_size;
                     for (const auto& [other_begin, other_end] : raw_section_ranges) {
                         if (raw_offset < other_end && other_begin < raw_end)
                             return fail(PeMapError::InvalidSectionTable);
