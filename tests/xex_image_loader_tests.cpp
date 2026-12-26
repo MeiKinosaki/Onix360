@@ -124,6 +124,36 @@ int main() {
             return EXIT_FAILURE;
     }
 
+    // Resolver allocation exhaustion must be a typed result and must not
+    // publish any import patch into guest RAM.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory ram(0x4000);
+        const auto rw = static_cast<std::uint8_t>(memory::Access::Read) |
+                        static_cast<std::uint8_t>(memory::Access::Write);
+        const std::array<std::uint8_t, 4> guard{{0xA5, 0x5A, 0xC3, 0x3C}};
+        if (ram.write(0x1000, guard) != memory::MemoryResult::Ok ||
+            ram.set_page_permissions(0x1000, memory::PhysicalMemory::page_size, rw) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        kernel::XexImportResolver resolver;
+        if (!resolver.register_export({"xboxkrnl.exe", 42, 0x2000,
+                kernel::ImportKind::Variable}))
+            return EXIT_FAILURE;
+        const std::array<kernel::XexImport, 1> imports{{
+            {"xboxkrnl.exe", 42, 0, kernel::ImportKind::Variable, 0x1000}
+        }};
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        const auto result = resolver.resolve(imports, ram);
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        std::array<std::uint8_t, 4> after{};
+        if (result != kernel::ImportResolveError::ResourceExhausted ||
+            ram.read(0x1000, after) != memory::MemoryResult::Ok || after != guard) {
+            std::cerr << "Import resolver exhaustion was swallowed or patched guest RAM\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Allocation while preparing the permission publication must remain a
     // resource-exhaustion exception, not be misreported as an invalid range.
     // No guest bytes, permissions, or generations may change before preflight.
