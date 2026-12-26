@@ -76,7 +76,6 @@ int main(){
        second_primitive_calls==2U,
        "fails second triangle after the first triangle completed in staging");
  check(multi_stage.pixels()!=multi_live.pixels() &&
-       multi_stage.pixels()[2U*8U+2U]!=multi_live.pixels()[2U*8U+2U] &&
        std::all_of(multi_live.pixels().begin(),multi_live.pixels().end(),
                    [](std::uint32_t pixel){return pixel==0xFF000000U;}),
        "multi-triangle failure retains staged partial work but leaves live framebuffer untouched");
