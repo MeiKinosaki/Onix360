@@ -3467,6 +3467,42 @@ int main() {
               secondary_guest_htab.lookup_counters().lookups ==
                     lookups_before_independent_recheck,
               "secondary PTE guest write preserves independent primary cache entry");
+        // A complete 8-byte guest PTE store spans PTE0 and PTE1. It must
+        // invalidate the edited translation and same-metadata-page entries,
+        // but leave a cached translation backed by another physical PTE page.
+        std::array<std::uint8_t,
+            onix360::memory::PowerPcHashedPageTable::pte_size> full_pte_image{};
+        const auto pte_bytes = secondary_guest_ram.raw_bytes();
+        std::copy_n(pte_bytes.begin() +
+                        static_cast<std::size_t>(target_pte.pte_address),
+                    full_pte_image.size(), full_pte_image.begin());
+        std::array<std::uint8_t, 4> target_before_full_store{};
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, target_before_full_store) &&
+              target_before_full_store == new_data,
+              "warms secondary PTE translation before full-width PTE store");
+        check(secondary_guest_callbacks.write(
+                    secondary_guest_callbacks.context,
+                    alias_ea + static_cast<std::uint64_t>(pte_offset - 4U),
+                    full_pte_image),
+              "guest bus accepts full 8-byte PTE0/PTE1 metadata store");
+        const auto lookups_before_full_store_recheck =
+            secondary_guest_htab.lookup_counters().lookups;
+        after.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, after) && after == new_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                    lookups_before_full_store_recheck,
+              "full-width PTE store forces edited secondary mapping to re-walk");
+        const auto lookups_before_full_store_independent =
+            secondary_guest_htab.lookup_counters().lookups;
+        independent_before.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    independent_data_ea, independent_before) &&
+              independent_before == independent_data &&
+              secondary_guest_htab.lookup_counters().lookups ==
+                    lookups_before_full_store_independent,
+              "full-width secondary PTE store preserves unrelated primary cache entry");
         secondary_guest_state.gpr[3] = new_frame | 1U;
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
