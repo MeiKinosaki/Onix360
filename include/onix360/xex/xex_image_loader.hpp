@@ -199,6 +199,17 @@ public:
         std::uint32_t image_size,
         std::span<const memory::AddressSpace::PageMapping> mappings,
         memory::AddressSpace& guest_address_space) {
+        // XEX mappings must resolve to complete physical RAM pages. The
+        // generic AddressSpace can describe wider architectural address
+        // spaces, but this concrete image commit must not publish a page
+        // outside the backing PhysicalMemory supplied by the caller.
+        const auto physical_size = guest_memory.raw_bytes().size();
+        for (const auto& mapping : mappings) {
+            if (mapping.physical_address > physical_size ||
+                memory::AddressSpace::page_size >
+                    physical_size - static_cast<std::size_t>(mapping.physical_address))
+                return memory::MemoryResult::OutOfRange;
+        }
         memory::AddressSpace staged_address_space;
         try {
             const auto snapshot = guest_address_space.capture_snapshot();
