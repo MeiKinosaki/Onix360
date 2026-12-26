@@ -20,6 +20,7 @@ This is a generic PowerPC OEA compatibility model. The SDR1 instruction path is 
 Physical alias reads, writes and instruction fetches split transfers at 512 MiB window boundaries and restart at physical offset zero. A lightweight regression checks the boundary chunk sizes without allocating a 512 MiB RAM image.
 
 A separate classifier now models the software-visible 32-bit guest address windows used by Xenia: 4 KiB/64 KiB virtual ranges, XEX image ranges (including the encrypted window), and physical aliases using 64 KiB, 16 MiB and 4 KiB windows. This is a guest mapping policy reference; it does not replace the Xenon hypervisor page table.
+The adjacent region boundaries and the 512 MiB physical-alias window size are now named constants shared by the classifier and transfer splitter; regression checks exercise each transition exactly at the boundary.
 
 ## Xbox 360-specific gap
 
