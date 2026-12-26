@@ -2254,7 +2254,7 @@ public:
                         ring_packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 if (!execute_indirect_buffer(ring_packet, read_dword, 0U,
                                              indirect_dwords_consumed,
-                                             indirect_nodes_consumed, false, {},
+                                             indirect_nodes_consumed, false, false, {},
                                              staged_descendants,
                                              staged_child_index)) {
                     ring_scratch_.clear();
