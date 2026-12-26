@@ -1966,5 +1966,102 @@ int main() {
               snapshot_ram).result == memory::MemoryResult::Ok,
           "invalid staged HTAB rejects full restore without publishing staged RAM, CPU or MMU");
 
+
+    // A machine-wide snapshot must carry a suspended indirect Xenos stream
+    // together with guest RAM, then resume it without refetching mutable IBs.
+    memory::PhysicalMemory gpu_wait_ram(0x10000U);
+    const std::array<std::uint32_t, 3> gpu_wait_root{
+        (3U << 30U) | (1U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x7100U, 10U};
+    const std::array<std::uint32_t, 10> gpu_wait_child{
+        (3U << 30U) | (4U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+        0x13U, 0x4500U, 0xA1B2C3D4U, 0xFFFFFFFFU, 0U,
+        (3U << 30U) | (2U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+        0U, 0x4400U, 0x2222U};
+    for (std::size_t i = 0U; i < gpu_wait_root.size(); ++i)
+        check(gpu_wait_ram.write_u32_be(0x7000U + i * 4U,
+                                        gpu_wait_root[i]) == memory::MemoryResult::Ok,
+              "write root indirect buffer into guest RAM");
+    for (std::size_t i = 0U; i < gpu_wait_child.size(); ++i)
+        check(gpu_wait_ram.write_u32_be(0x7100U + i * 4U,
+                                        gpu_wait_child[i]) == memory::MemoryResult::Ok,
+              "write child indirect buffer into guest RAM");
+    machine::XenonCore gpu_wait_source;
+    gpu_wait_source.bind_gpu_physical_writeback(gpu_wait_ram);
+    std::size_t gpu_wait_root_reads = 0U;
+    std::size_t gpu_wait_child_reads = 0U;
+    const auto read_gpu_wait_ram =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= 0x7000U && address < 0x7000U + 12U)
+                ++gpu_wait_root_reads;
+            if (address >= 0x7100U && address < 0x7100U + 40U)
+                ++gpu_wait_child_reads;
+            std::array<std::uint32_t, 1> word{};
+            if (gpu_wait_ram.read_u32_be(address, word) != memory::MemoryResult::Ok)
+                return false;
+            value = word[0];
+            return true;
+        };
+    const std::array<std::uint32_t, 3> gpu_wait_submission{
+        (3U << 30U) | (1U << 16U) |
+            (gpu::XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x7000U, 3U};
+    check(gpu_wait_source.gpu.execute_stream_result(
+              gpu_wait_submission, read_gpu_wait_ram) ==
+              gpu::XenosCommandProcessor::StreamResult::Pending &&
+          gpu_wait_source.gpu.wait_pending(),
+          "machine GPU suspends on nested WAIT before coordinated checkpoint");
+    const auto gpu_wait_machine_snapshot =
+        gpu_wait_source.capture_snapshot(gpu_wait_ram);
+    const auto root_reads_at_checkpoint = gpu_wait_root_reads;
+    const auto child_reads_at_checkpoint = gpu_wait_child_reads;
+
+    machine::XenonCore gpu_wait_restored;
+    memory::PhysicalMemory gpu_wait_restored_ram(0x10000U);
+    gpu_wait_restored.bind_gpu_physical_writeback(gpu_wait_restored_ram);
+    check(gpu_wait_restored.restore_snapshot(
+              gpu_wait_machine_snapshot, gpu_wait_restored_ram) &&
+          gpu_wait_restored.gpu.wait_pending(),
+          "machine restore reinstates suspended Xenos continuation with RAM");
+    // Change both levels after restore. The pending command must still execute
+    // the pre-snapshot event write from the saved staging tree.
+    check(gpu_wait_restored_ram.write_u32_be(0x7004U, 0x7200U) ==
+              memory::MemoryResult::Ok &&
+          gpu_wait_restored_ram.write_u32_be(0x7008U, 4U) ==
+              memory::MemoryResult::Ok &&
+          gpu_wait_restored_ram.write_u32_be(0x7120U, 0x7300U) ==
+              memory::MemoryResult::Ok &&
+          gpu_wait_restored_ram.write_u32_be(0x7124U, 0xDEADBEEFU) ==
+              memory::MemoryResult::Ok &&
+          gpu_wait_restored_ram.write_u32_be(0x4500U, 0xA1B2C3D4U) ==
+              memory::MemoryResult::Ok,
+          "mutate restored guest IB memory and satisfy nested WAIT");
+    const auto read_restored_gpu_wait_ram =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= 0x7000U && address < 0x7000U + 12U)
+                ++gpu_wait_root_reads;
+            if (address >= 0x7100U && address < 0x7100U + 40U)
+                ++gpu_wait_child_reads;
+            std::array<std::uint32_t, 1> word{};
+            if (gpu_wait_restored_ram.read_u32_be(address, word) !=
+                memory::MemoryResult::Ok) return false;
+            value = word[0];
+            return true;
+        };
+    check(gpu_wait_restored.gpu.execute_stream_result(
+              gpu_wait_submission, read_restored_gpu_wait_ram) ==
+              gpu::XenosCommandProcessor::StreamResult::Completed &&
+          gpu_wait_root_reads == root_reads_at_checkpoint &&
+          gpu_wait_child_reads == child_reads_at_checkpoint,
+          "restored machine resumes cached indirect tree without guest command rereads");
+    std::array<std::uint32_t, 1> gpu_wait_event_result{};
+    check(gpu_wait_restored_ram.read_u32_be(0x4400U, gpu_wait_event_result) ==
+              memory::MemoryResult::Ok &&
+          gpu_wait_event_result[0] == 0x2222U,
+          "restored machine commits original cached event write after WAIT");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
