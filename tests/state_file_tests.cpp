@@ -575,7 +575,7 @@ int main(){
  check(disk_machine.gpu.configure_framebuffer(1U,1U),
        "mutate GPU framebuffer after disk save");
  auto gpu_after_mutation=disk_machine.gpu.capture_snapshot();
- gpu_after_mutation.last_draw.indices={99U};
+ gpu_after_mutation.last_draw.indices={99U,98U,97U};
  gpu_after_mutation.vertex_layout.streams[0].guest_address=0x900U;
  gpu_after_mutation.draw_count=99U;
  gpu_after_mutation.alu_constant_written[7]=false;
