@@ -1,5 +1,6 @@
 #include "onix360/xex/xex_image_loader.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
