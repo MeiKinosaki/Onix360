@@ -2411,7 +2411,8 @@ int main() {
     constexpr std::uint32_t wrapped_ring_wait_base = 0x7200U;
     constexpr std::uint32_t wrapped_ring_wait_poll_address = 0x1800U;
     const std::array<std::uint32_t, 8> wrapped_ring_wait_words{
-        0xA5A55A5AU, 0xFFFFFFFFU, 0U, 0U, 0U, 0U,
+        wrapped_ring_wait_poll_address, 0xA5A55A5AU, 0xFFFFFFFFU, 0U,
+        0U, 0U,
         (3U << 30U) | (4U << 16U) |
             (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
         0x13U};
