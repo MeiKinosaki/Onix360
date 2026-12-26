@@ -869,3 +869,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Cada caso verifica que nenhuma página anterior do lote foi parcialmente instalada; nos conflitos com estado preexistente, a tradução/mapeamento original permanece intacto.
 - A implementação já faz a validação completa e reserva a capacidade antes de inserir entradas; esta etapa acrescenta cobertura explícita para a garantia usada pelo estágio privado do loader XEX.
 - Código de teste publicado. Compilação, execução e CI não foram confirmadas; não declarar regressões aprovadas até execução real.
+
+
+## Xenon — reconfiguração SDR1 e invalidação do cache HTAB (26/12/2026)
+
+- Aquece uma tradução na tabela HTAB original, configurada em base física 0x10000.
+- Envia SDR1 malformado e verifica `AlignmentFault`, preservando a tradução e o acesso à tabela ativa.
+- Prepara uma segunda HTAB em base física distinta (0x20000), com a mesma VA/VSID apontando para outro frame.
+- Reconfigura o barramento por SDR1 válido e verifica incremento da geração de configuração, limpeza de todas as entradas em cache e leitura dos dados do novo frame após nova caminhada.
+- Teste-fonte adicionado; compilação, execução e CI ainda não foram confirmados.
+
