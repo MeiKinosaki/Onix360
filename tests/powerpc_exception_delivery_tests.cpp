@@ -4278,10 +4278,31 @@ int main() {
         // bit; otherwise this STW writes into the mapped data frame instead.
         secondary_guest_state.gpr[6] = static_cast<std::uint32_t>(alias_ea);
         secondary_guest_state.gpr[3] = 0U;
-        check(execute_with_exception_delivery(secondary_guest_state,
-                    d_form(36U, 3U, 6U,
-                        static_cast<std::int16_t>(pte_offset - 4U)),
-                    {}, nullptr, &secondary_guest_callbacks) == StepResult::Executed &&
+        const auto clear_valid_step = execute_with_exception_delivery(
+            secondary_guest_state,
+            d_form(36U, 3U, 6U, static_cast<std::int16_t>(pte_offset - 4U)),
+            {}, nullptr, &secondary_guest_callbacks);
+        if (clear_valid_step != StepResult::Executed ||
+            secondary_guest_state.exception_pending) {
+            const auto alias_translation = secondary_guest_bus.translate(
+                alias_ea + static_cast<std::uint64_t>(pte_offset - 4U), 4U,
+                onix360::memory::Access::Write);
+            const auto access = secondary_guest_bus.last_access();
+            std::cerr << "secondary PTE0 STW diagnostic: step="
+                      << static_cast<unsigned>(clear_valid_step)
+                      << ", pending=" << secondary_guest_state.exception_pending
+                      << ", pc=0x" << std::hex << secondary_guest_state.pc
+                      << ", dar=0x" << secondary_guest_state.dar
+                      << ", aliasEA=0x" << alias_ea
+                      << ", aliasPA=0x" << alias_translation.physical_address
+                      << ", expectedPA=0x" << target_pte.pte_address
+                      << ", SR2=0x" << secondary_guest_state.segment_registers[2]
+                      << ", r6=0x" << secondary_guest_state.gpr[6]
+                      << std::dec << ", last=" << static_cast<unsigned>(access.result)
+                      << ", lastEA=0x" << std::hex << access.effective_address
+                      << ", lastPA=0x" << access.physical_address << std::dec << '\n';
+        }
+        check(clear_valid_step == StepResult::Executed &&
               !secondary_guest_state.exception_pending,
               "guest STW clears Valid bit in active secondary PTE0");
         const auto denied_secondary_read = secondary_guest_bus.translate(
