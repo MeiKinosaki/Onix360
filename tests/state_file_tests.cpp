@@ -128,6 +128,42 @@ int main(){
  check(!state::StateFile::save(path,permissions_source,&error),
        "rejects page permission count inconsistent with RAM size");
 
+
+ // A suspended Xenos WAIT is present in XenonCore's in-memory checkpoint,
+ // but the current disk format does not encode GPU state. Saving must fail
+ // explicitly instead of producing a file that silently drops the continuation.
+ machine::XenonCore pending_gpu_core;
+ memory::PhysicalMemory pending_gpu_ram(0x10000U);
+ const std::array<std::uint32_t, 3> pending_gpu_root{
+  (3U<<30U)|(1U<<16U)|(gpu::XenosCommandProcessor::native_pm4_indirect_buffer_opcode<<8U),
+  0x7100U,10U};
+ const std::array<std::uint32_t, 10> pending_gpu_child{
+  (3U<<30U)|(4U<<16U)|(gpu::XenosCommandProcessor::native_pm4_wait_reg_mem_opcode<<8U),
+  0x13U,0x4500U,0xA1B2C3D4U,0xFFFFFFFFU,0U,
+  (3U<<30U)|(2U<<16U)|(gpu::XenosCommandProcessor::native_pm4_event_write_shd_opcode<<8U),
+  0U,0x4400U,0x2222U};
+ for(std::size_t i=0;i<pending_gpu_root.size();++i)
+  check(pending_gpu_ram.write_u32_be(0x7000U+i*4U,pending_gpu_root[i])==memory::MemoryResult::Ok,
+        "writes pending GPU root command buffer to RAM");
+ for(std::size_t i=0;i<pending_gpu_child.size();++i)
+  check(pending_gpu_ram.write_u32_be(0x7100U+i*4U,pending_gpu_child[i])==memory::MemoryResult::Ok,
+        "writes pending GPU child command buffer to RAM");
+ const std::array<std::uint32_t,3> pending_gpu_submission{
+  (3U<<30U)|(1U<<16U)|(gpu::XenosCommandProcessor::native_pm4_indirect_buffer_opcode<<8U),
+  0x7000U,3U};
+ const auto read_pending_gpu_word=[&](std::uint64_t address,std::uint32_t& value) noexcept {
+  std::array<std::uint32_t,1> word{};
+  if(pending_gpu_ram.read_u32_be(address,word)!=memory::MemoryResult::Ok)return false;
+  value=word[0];return true;
+ };
+ check(pending_gpu_core.gpu.execute_stream_result(pending_gpu_submission,read_pending_gpu_word)==
+       gpu::XenosCommandProcessor::StreamResult::Pending,
+       "creates pending GPU continuation for disk-save safety check");
+ error.clear();
+ check(!state::StateFile::save_machine(path,pending_gpu_core,pending_gpu_ram,&error)&&
+       error=="GPU command continuation is pending; disk save format does not yet serialize GPU state",
+       "refuses disk save that would discard suspended GPU command continuation");
+
  // Build a minimal legacy v1 file to preserve backward compatibility.
  std::vector<std::uint8_t> legacy_payload;
  auto put32=[](std::vector<std::uint8_t>& b,std::uint32_t v){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
