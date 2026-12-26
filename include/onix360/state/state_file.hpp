@@ -320,10 +320,9 @@ public:
  }
 
  // Capture the live machine and persist it using the versioned state format.
- // The v10 disk schema persists Xenos registers, framebuffer, draw and vertex metadata.
- // Refuse active shaders and pending command continuations rather than silently
- // losing shader IR/state or the WAIT scheduler continuation. Audio/device
- // backend state is also not part of this disk format.
+ // The v11 disk schema also persists both shader stages, their IR and execution
+ // state. Refuse pending command continuations rather than silently losing the
+ // WAIT scheduler continuation. Audio/device backend state remains excluded.
  static bool save_machine(const std::string& path,
                           const machine::XenonCore& core,
                           const memory::PhysicalMemory& ram,
