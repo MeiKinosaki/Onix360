@@ -3904,6 +3904,32 @@ int main() {
               selective_htab.lookup_counters().lookups ==
                   lookups_after_changed_page,
               "unrelated cached mapping remains valid without another HTAB walk");
+        // Clearing PTE0.Valid must also invalidate the cached translation:
+        // the next access must walk the table and observe an unmapped page.
+        const auto lookups_before_invalidate =
+            selective_htab.lookup_counters().lookups;
+        check(selective_ram.write_u32_be(changed_pte.pte_address, 0U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "clears the valid bit in the remapped guest PTE0");
+        changed_read.fill(0U);
+        const bool invalid_mapping_read = selective_callbacks.read(
+            selective_callbacks.context, changed_ea, changed_read);
+        const auto invalid_mapping_access = selective_bus.last_access();
+        check(!invalid_mapping_read &&
+              selective_htab.lookup_counters().lookups >
+                  lookups_before_invalidate &&
+              invalid_mapping_access.result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "invalidated cached translation is re-walked and rejected when PTE0.Valid is clear");
+        independent_read.fill(0U);
+        const auto lookups_before_independent_recheck =
+            selective_htab.lookup_counters().lookups;
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       independent_ea, independent_read) &&
+              independent_read == independent_data &&
+              selective_htab.lookup_counters().lookups ==
+                  lookups_before_independent_recheck,
+              "unrelated cached translation survives invalidation of the first PTE");
         (void)independent_pte;
     }
 
