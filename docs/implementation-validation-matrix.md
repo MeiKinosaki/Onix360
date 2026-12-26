@@ -1130,3 +1130,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Adiciona regressão com instrução MTSRIN real: RB contém `0x10000000`, selecionando SR1, e RT fornece o VSID alternativo.
 - Confirma que o mesmo endereço efetivo passa a ler o frame do VSID alternativo e que a contagem HTAB aumenta; em seguida, MTSRIN restaura o VSID original e a leitura retorna ao frame original após nova caminhada.
 - É cobertura de código-fonte; não representa compilação, execução validada, CI ou compatibilidade de jogos.
+
+
+### MTSRIN — proteção de privilégio
+
+- Acrescenta regressão em problem state: MTSRIN deve entregar ProgramException no vetor `0x700` e não alterar o registrador de segmento selecionado.
+- Complementa os testes de seleção de VSID via MTSRIN em supervisor state e confirma a proteção de acesso privilegiado no caminho de instrução.
+- Teste-fonte adicionado; ainda sem compilação ou execução confirmada.
