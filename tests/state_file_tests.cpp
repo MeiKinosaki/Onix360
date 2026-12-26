@@ -28,6 +28,32 @@ int main(){
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
        "refuses to silently discard shader constants from the disk format");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.bool_constants[12]=true;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to silently discard shader boolean constants");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_state.samplers[2].mag_filter=
+     gpu::XenosTexture::Filter::Linear;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to silently discard shader sampler configuration");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_texture_bound[4]=true;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to silently discard shader texture binding masks");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_register_mapping[1]=7U;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to silently discard vertex shader register mapping");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.instruction_pointer=3U;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to silently discard shader execution position");
  error.clear();
  check(state::StateFile::save(path,source,&error),"saves CPU and RAM snapshot");
  state::Snapshot restored;check(state::StateFile::load(path,restored,&error),"loads valid snapshot");
