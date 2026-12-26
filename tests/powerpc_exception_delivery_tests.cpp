@@ -1745,7 +1745,18 @@ int main() {
         stack_state.msr = 0U;
         stack_state.segment_registers[14] =
             stack_vsid | onix360::cpu::segment_key_supervisor_mask;
-        check(!preflight_htab_frame(stack_ea, 12U),
+        const bool pp01_supervisor_store_allowed =
+            preflight_htab_frame(stack_ea, 12U);
+        if (pp01_supervisor_store_allowed) {
+            std::cerr << "HTAB PP diagnostic: second-page PP="
+                      << static_cast<unsigned>(stack_htab.lookup(
+                             stack_vsid, 0xE0001000ULL, stack_ram).pp)
+                      << ", Ks="
+                      << onix360::cpu::decode_segment_register(
+                             stack_state.segment_registers[14]).key_supervisor
+                      << ", MSR=" << stack_state.msr << '\\n';
+        }
+        check(!pp01_supervisor_store_allowed,
               "HTAB frame preflight rejects PP=01 store under supervisor Ks");
         std::array<std::uint8_t, 4> first_pte1_after_key_denial{};
         check(stack_ram.read(first_pte.pte_address + 4U,
@@ -1997,6 +2008,20 @@ int main() {
         htab_state.segment_registers[12] = htab_vsid;
         const auto execute_after_clear = htab_only_bus.translate(
             htab_ea, 4U, onix360::memory::Access::Execute);
+        if (no_execute_cached.result !=
+                onix360::memory::MemoryResult::PermissionDenied ||
+            execute_after_clear.result != onix360::memory::MemoryResult::Ok ||
+            execute_after_clear.physical_address != 0x2000U ||
+            htab.lookup_counters().lookups != lookups_before_permission_switch) {
+            std::cerr << "cached HTAB execute diagnostic: noexec="
+                      << static_cast<unsigned>(no_execute_cached.result)
+                      << ", clear=" << static_cast<unsigned>(execute_after_clear.result)
+                      << ", physical=" << execute_after_clear.physical_address
+                      << ", lookups=" << htab.lookup_counters().lookups
+                      << ", before=" << lookups_before_permission_switch
+                      << ", SR=" << htab_state.segment_registers[12]
+                      << ", MSR=" << htab_state.msr << '\\n';
+        }
         check(no_execute_cached.result ==
                   onix360::memory::MemoryResult::PermissionDenied &&
                   execute_after_clear.result == onix360::memory::MemoryResult::Ok &&
