@@ -60,6 +60,8 @@ public:
  static constexpr std::uint32_t kMaxAddressMappings=1U<<20U;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
+  if(has_unserialized_shader_data(snapshot))
+   return fail(error,"GPU shader state is present; disk save format does not yet serialize shader programs");
   if(snapshot.ram.size()>kMaxRamBytes)return fail(error,"RAM snapshot exceeds safety limit");
   const std::size_t page_count=(snapshot.ram.size()+memory::PhysicalMemory::page_size-1U)/memory::PhysicalMemory::page_size;
   if(!snapshot.page_permissions.empty()&&snapshot.page_permissions.size()!=page_count)return fail(error,"RAM page-permission count does not match RAM size");
@@ -419,6 +421,45 @@ public:
   return true;
  }
 private:
+ static bool shader_state_is_default(const gpu::XenosShaderProgram::State& state) noexcept {
+  for(const auto& reg:state.registers)for(const auto lane:reg)if(lane!=0.0F)return false;
+  for(const auto& constant:state.constants)for(const auto lane:constant)if(lane!=0.0F)return false;
+  for(const auto value:state.bool_constants)if(value)return false;
+  for(const auto* texture:state.textures)if(texture!=nullptr)return false;
+  for(const auto& sampler:state.samplers){
+   if(sampler.min_filter!=gpu::XenosTexture::Filter::Nearest||
+      sampler.mag_filter!=gpu::XenosTexture::Filter::Nearest||
+      sampler.u!=gpu::XenosTexture::Address::Clamp||
+      sampler.v!=gpu::XenosTexture::Address::Clamp||
+      sampler.min_lod!=0.0F||sampler.max_lod!=16.0F||sampler.lod_bias!=0.0F)
+    return false;
+  }
+  return state.instruction_pointer==0U&&state.instruction_budget==4096U&&
+         state.previous_scalar==-std::numeric_limits<float>::max()&&
+         state.exported_color==gpu::XenosShaderProgram::Vec4{}&&
+         state.exported_depth==1.0F&&!state.has_color_export&&
+         !state.has_depth_export&&!state.fragment_killed;
+ }
+ static bool has_unserialized_shader_data(const Snapshot& snapshot) noexcept {
+  const auto any_bound=[](const auto& mask){return std::any_of(mask.begin(),mask.end(),[](bool value){return value;});};
+  return !snapshot.gpu_fragment_program.empty()||
+         !snapshot.gpu_fragment_flow_program.empty()||
+         !snapshot.gpu_fragment_alu_program.empty()||
+         snapshot.gpu_fragment_program_enabled||
+         snapshot.gpu_fragment_control_flow_enabled||
+         any_bound(snapshot.gpu_fragment_texture_bound)||
+         !shader_state_is_default(snapshot.gpu_fragment_state)||
+         !snapshot.gpu_vertex_program.empty()||
+         !snapshot.gpu_vertex_flow_program.empty()||
+         !snapshot.gpu_vertex_alu_program.empty()||
+         snapshot.gpu_vertex_program_enabled||
+         snapshot.gpu_vertex_control_flow_enabled||
+         any_bound(snapshot.gpu_vertex_texture_bound)||
+         !shader_state_is_default(snapshot.gpu_vertex_state)||
+         std::any_of(snapshot.gpu_vertex_register_mapping.begin(),
+                     snapshot.gpu_vertex_register_mapping.end(),
+                     [](std::uint8_t value){return value!=0U;});
+ }
  static constexpr std::uint64_t kCpuV1Bytes=32ULL*8+5ULL*8+4+4;
  static constexpr std::uint64_t kCpuV2Bytes=32ULL*8+32ULL*8+128ULL*16+
      10ULL*8+4+4+16ULL*4+4+4+4;
