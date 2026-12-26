@@ -52,10 +52,14 @@ int main(){
   bad_state_wire=state_wire;
   // The first sampler LOD starts after registers/constants, bools, binding bits and four enum bytes.
   constexpr std::size_t first_sampler_lod=(128U+256U)*16U+256U+16U+4U;
+  bad_state_wire[first_sampler_lod+0U]=0U;
+  bad_state_wire[first_sampler_lod+1U]=0U;
+  bad_state_wire[first_sampler_lod+2U]=0U;
+  bad_state_wire[first_sampler_lod+3U]=0x40U; // min_lod = 2.0
   bad_state_wire[first_sampler_lod+4U]=0U;
   bad_state_wire[first_sampler_lod+5U]=0U;
   bad_state_wire[first_sampler_lod+6U]=0x80U;
-  bad_state_wire[first_sampler_lod+7U]=0x3FU;
+  bad_state_wire[first_sampler_lod+7U]=0x3FU; // max_lod = 1.0
   state_offset=0U;
   check(!state::ShaderStateCodec::decode_state(bad_state_wire,state_offset,decoded_state,decoded_bindings)&&
         state_offset==0U,"rejects inverted sampler LOD range without advancing reader");
