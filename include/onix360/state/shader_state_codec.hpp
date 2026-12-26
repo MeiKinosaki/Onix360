@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -84,6 +85,73 @@ public:
         return true;
     }
 
+    // Serializes execution data and sampler configuration. Host texture
+    // pointers are deliberately omitted; texture_bound is the stable guest
+    // binding-presence bitmap restored by the caller.
+    static void encode_state(std::vector<std::uint8_t>& out,
+                             const Program::State& value,
+                             const std::array<bool,16>& texture_bound) {
+        for (const auto& reg : value.registers) for (float lane : reg) put_float(out,lane);
+        for (const auto& constant : value.constants) for (float lane : constant) put_float(out,lane);
+        for (bool flag : value.bool_constants) put_bool(out,flag);
+        for (bool flag : texture_bound) put_bool(out,flag);
+        for (const auto& sampler : value.samplers) {
+            put8(out,static_cast<std::uint8_t>(sampler.min_filter));
+            put8(out,static_cast<std::uint8_t>(sampler.mag_filter));
+            put8(out,static_cast<std::uint8_t>(sampler.u));
+            put8(out,static_cast<std::uint8_t>(sampler.v));
+            put_float(out,sampler.min_lod); put_float(out,sampler.max_lod);
+            put_float(out,sampler.lod_bias);
+        }
+        put32(out,value.instruction_pointer); put32(out,value.instruction_budget);
+        put_float(out,value.previous_scalar);
+        for (float lane : value.exported_color) put_float(out,lane);
+        put_float(out,value.exported_depth);
+        put_bool(out,value.has_color_export); put_bool(out,value.has_depth_export);
+        put_bool(out,value.fragment_killed);
+    }
+
+    static bool decode_state(std::span<const std::uint8_t> bytes,
+                             std::size_t& offset, Program::State& destination,
+                             std::array<bool,16>& texture_bound) noexcept {
+        constexpr std::size_t float_count = (128U+256U)*4U+16U*3U+1U+4U+1U;
+        constexpr std::size_t bool_count = 256U+16U+3U;
+        constexpr std::size_t sampler_bytes = 16U*16U;
+        constexpr std::size_t fixed_bytes = float_count*4U+bool_count+sampler_bytes+8U;
+        if(offset>bytes.size()||fixed_bytes>bytes.size()-offset)return false;
+        std::size_t p=offset;
+        Program::State value{};
+        std::array<bool,16> bindings{};
+        for(auto& reg:value.registers)for(auto& lane:reg)if(!get_float(bytes,p,lane))return false;
+        for(auto& constant:value.constants)for(auto& lane:constant)if(!get_float(bytes,p,lane))return false;
+        for(auto& flag:value.bool_constants)if(!get_bool(bytes,p,flag))return false;
+        for(auto& flag:bindings)if(!get_bool(bytes,p,flag))return false;
+        for(auto& sampler:value.samplers){
+            std::uint8_t min_filter=0,mag_filter=0,u=0,v=0;
+            if(!get8(bytes,p,min_filter)||min_filter>static_cast<std::uint8_t>(gpu::XenosTexture::Filter::Linear)||
+               !get8(bytes,p,mag_filter)||mag_filter>static_cast<std::uint8_t>(gpu::XenosTexture::Filter::Linear)||
+               !get8(bytes,p,u)||u>static_cast<std::uint8_t>(gpu::XenosTexture::Address::Mirror)||
+               !get8(bytes,p,v)||v>static_cast<std::uint8_t>(gpu::XenosTexture::Address::Mirror))return false;
+            sampler.min_filter=static_cast<gpu::XenosTexture::Filter>(min_filter);
+            sampler.mag_filter=static_cast<gpu::XenosTexture::Filter>(mag_filter);
+            sampler.u=static_cast<gpu::XenosTexture::Address>(u);
+            sampler.v=static_cast<gpu::XenosTexture::Address>(v);
+            if(!get_float(bytes,p,sampler.min_lod)||!get_float(bytes,p,sampler.max_lod)||
+               !get_float(bytes,p,sampler.lod_bias)||!std::isfinite(sampler.min_lod)||
+               !std::isfinite(sampler.max_lod)||!std::isfinite(sampler.lod_bias)||
+               sampler.min_lod>sampler.max_lod)return false;
+        }
+        if(!get32(bytes,p,value.instruction_pointer)||!get32(bytes,p,value.instruction_budget)||
+           value.instruction_budget>1048576U||!get_float(bytes,p,value.previous_scalar))return false;
+        for(auto& lane:value.exported_color)if(!get_float(bytes,p,lane))return false;
+        if(!get_float(bytes,p,value.exported_depth)||!get_bool(bytes,p,value.has_color_export)||
+           !get_bool(bytes,p,value.has_depth_export)||!get_bool(bytes,p,value.fragment_killed))return false;
+        destination=value;
+        texture_bound=bindings;
+        offset=p;
+        return true;
+    }
+
     static void encode_flow_instruction(std::vector<std::uint8_t>& out,
                                         const Program::FlowInstruction& value) {
         put8(out, static_cast<std::uint8_t>(value.opcode));
@@ -117,6 +185,14 @@ public:
     }
 
 private:
+    static void put_float(std::vector<std::uint8_t>& out,float value) {
+        const auto bits=std::bit_cast<std::uint32_t>(value);
+        put32(out,bits);
+    }
+    static bool get_float(std::span<const std::uint8_t> bytes,std::size_t& p,float& value) noexcept {
+        std::uint32_t bits=0;if(!get32(bytes,p,bits))return false;
+        value=std::bit_cast<float>(bits);return true;
+    }
     static void put8(std::vector<std::uint8_t>& out, std::uint8_t v) { out.push_back(v); }
     static void put_bool(std::vector<std::uint8_t>& out, bool v) { put8(out, v ? 1U : 0U); }
     static void put16(std::vector<std::uint8_t>& out, std::uint16_t v) {
