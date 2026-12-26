@@ -233,5 +233,29 @@ int main() {
  cached.unmap_bat(0U);
  check(cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
        "removing BAT mapping restores the current software page translation");
+ // Reprogramming an already-valid BAT slot must immediately replace
+ // both its physical base and access mask; no previous translation may leak.
+ {
+   PhysicalMemory bat_ram(0x80000U);
+   AddressSpace bat_reprogram;
+   check(bat_reprogram.map_bat(0U,0x40000000ULL,0x20000ULL,
+         AddressSpace::minimum_bat_size,3U)==MemoryResult::Ok,
+         "installs initial BAT mapping for replacement test");
+   const auto initial=bat_reprogram.translate(0x40001234ULL,Access::Write,bat_ram);
+   check(initial.result==MemoryResult::Ok && initial.physical_address==0x21234ULL,
+         "initial BAT translation resolves expected physical address");
+   check(bat_reprogram.map_bat(0U,0x40000000ULL,0x40000ULL,
+         AddressSpace::minimum_bat_size,1U)==MemoryResult::Ok,
+         "reprograms existing BAT slot with new base and read-only access");
+   const auto replaced=bat_reprogram.translate(0x40001234ULL,Access::Read,bat_ram);
+   const auto denied_write=bat_reprogram.translate(0x40001234ULL,Access::Write,bat_ram);
+   check(replaced.result==MemoryResult::Ok && replaced.physical_address==0x41234ULL &&
+         denied_write.result==MemoryResult::PermissionDenied,
+         "BAT replacement exposes new physical base and permissions immediately");
+   bat_reprogram.unmap_bat(0U);
+   check(bat_reprogram.translate(0x40001234ULL,Access::Read,bat_ram).result==
+         MemoryResult::Unmapped,
+         "unmapping replaced BAT removes its translation");
+ }
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
