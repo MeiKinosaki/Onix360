@@ -21,6 +21,51 @@ int main() {
     // XEX publication relies on a non-throwing final AddressSpace move.
     static_assert(std::is_nothrow_move_assignable_v<onix360::memory::AddressSpace>);
 
+    // Permission ranges are applied in caller order. If two descriptors
+    // cover the same physical page, the later descriptor is authoritative.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory guest(0x3000);
+        const std::array<std::uint8_t, 4> code{{0x38, 0x60, 0x00, 0x2A}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rx = read | static_cast<std::uint8_t>(memory::Access::Execute);
+        const std::array<memory::PhysicalMemory::PagePermissionRange, 2> ranges{{
+            {0x2000, memory::PhysicalMemory::page_size, read},
+            {0x2800, 0x100, rx}
+        }};
+        const auto result = guest.publish_backing_with_permissions(
+            0x2FFC, code, ranges);
+        std::array<std::uint8_t, 4> actual{};
+        if (result != memory::MemoryResult::Ok ||
+            guest.read(0x2FFC, actual) != memory::MemoryResult::Ok ||
+            actual != code || guest.page_permissions(0x2000) != rx) {
+            std::cerr << "Overlapping XEX page-permission ranges lost ordered semantics\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // The final byte of physical memory is a valid one-byte publication;
+    // arithmetic must not wrap when checking the end boundary.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory guest(0x3000);
+        const std::array<std::uint8_t, 1> final_byte{{0x7B}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const memory::PhysicalMemory::PagePermissionRange last_page{
+            0x2000, memory::PhysicalMemory::page_size, read};
+        if (guest.publish_backing_with_permissions(
+                0x2FFF, final_byte,
+                std::span<const memory::PhysicalMemory::PagePermissionRange>(&last_page, 1)) !=
+                memory::MemoryResult::Ok) {
+            std::cerr << "XEX publication rejected the final valid physical byte\\n";
+            return EXIT_FAILURE;
+        }
+        std::array<std::uint8_t, 1> actual{};
+        if (guest.read(0x2FFF, actual) != memory::MemoryResult::Ok ||
+            actual != final_byte || guest.page_permissions(0x2000) != read)
+            return EXIT_FAILURE;
+    }
+
     // Invalid later permission ranges must reject the whole physical
     // publication before changing bytes, permissions, or mutation generations.
     {
