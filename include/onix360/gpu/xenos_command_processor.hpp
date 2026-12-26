@@ -981,8 +981,8 @@ public:
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
             snapshot.pending_stream.size() > maximum_command_stream_dwords ||
-            snapshot.pending_indirect_root.size() > maximum_indirect_buffer_dwords ||
-            snapshot.pending_indirect_descendants.size() > maximum_indirect_buffer_nodes ||
+             snapshot.pending_indirect_root.size() > maximum_retained_indirect_buffer_dwords ||
+            snapshot.pending_indirect_descendants.size() > 4096U ||
             (snapshot.pending_stream.empty()
                 ? (snapshot.pending_stream_cursor != 0U ||
                    !snapshot.pending_indirect_root.empty() ||
@@ -1008,6 +1008,16 @@ public:
              snapshot.last_draw.indices.size() != snapshot.last_draw.index_count) ||
             (snapshot.last_draw.triangles_available &&
              (snapshot.last_draw.triangle_indices.size() % 3U) != 0U))
+            return false;
+        std::size_t snapshot_indirect_dwords =
+            snapshot.pending_indirect_root.size();
+        for (const auto& child : snapshot.pending_indirect_descendants) {
+            if (child.size() > maximum_retained_indirect_buffer_dwords -
+                                   snapshot_indirect_dwords)
+                return false;
+            snapshot_indirect_dwords += child.size();
+        }
+        if (snapshot_indirect_dwords > maximum_retained_indirect_buffer_dwords)
             return false;
         if (!XenosFramebuffer::valid_snapshot(snapshot.framebuffer))
             return false;
