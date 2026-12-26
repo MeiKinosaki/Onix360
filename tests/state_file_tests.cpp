@@ -54,6 +54,42 @@ int main(){
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
        "refuses to silently discard shader execution position");
+
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_program_enabled=true;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard fragment shader enable state");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_control_flow_enabled=true;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard vertex shader control-flow mode");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_flow_program.emplace_back();
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard fragment control-flow instructions");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_alu_program.emplace_back();
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard vertex ALU instruction stream");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.has_color_export=true;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard fragment shader export state");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_state.fragment_killed=true;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard fragment-kill execution state");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_state.samplers[1].lod_bias=0.5F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard sampler LOD bias");
  error.clear();
  check(state::StateFile::save(path,source,&error),"saves CPU and RAM snapshot");
  state::Snapshot restored;check(state::StateFile::load(path,restored,&error),"loads valid snapshot");
