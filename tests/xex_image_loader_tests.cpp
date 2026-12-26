@@ -513,7 +513,7 @@ int main() {
             0x82000000, memory::Access::Read, guest_ram);
         if (allocation_result ||
             allocation_diagnostics.stage != xex::LoadStage::Transform ||
-            allocation_diagnostics.error != xex::LoadError::TransformIncomplete ||
+            allocation_diagnostics.error != xex::LoadError::ResourceExhausted ||
             guest_ram.read(0x1000, after) != memory::MemoryResult::Ok ||
             after != guard ||
             guest_ram.page_permissions(0x1000) != permissions_before ||
