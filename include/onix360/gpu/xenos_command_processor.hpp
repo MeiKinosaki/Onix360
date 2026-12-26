@@ -679,17 +679,23 @@ public:
            position_input>=128U||color_input>=128U||texcoord_input>=128U||
            position_output>=128U||color_output>=128U||texcoord_output>=128U)
             return false;
+        // Stage every allocation before touching the live vertex stage. If
+        // either copy fails, the previously installed shader and its state
+        // remain usable rather than being left half-cleared.
+        std::vector<XenosShaderProgram::FlowInstruction> staged_flow;
+        std::vector<XenosShaderProgram::Instruction> staged_alu;
         try {
-            vertex_flow_program_.assign(flow.begin(),flow.end());
-            vertex_alu_program_.assign(alu.begin(),alu.end());
+            staged_flow.assign(flow.begin(),flow.end());
+            staged_alu.assign(alu.begin(),alu.end());
         } catch (...) {
-            vertex_flow_program_.clear();
-            vertex_alu_program_.clear();
             return false;
         }
-        vertex_state_=initial_state;
-        sync_vertex_constants(vertex_state_);
-        vertex_state_.instruction_budget=65536U;
+        auto staged_state=initial_state;
+        sync_vertex_constants(staged_state);
+        staged_state.instruction_budget=65536U;
+        vertex_flow_program_.swap(staged_flow);
+        vertex_alu_program_.swap(staged_alu);
+        vertex_state_=staged_state;
         vertex_position_input_=position_input;
         vertex_color_input_=color_input;
         vertex_texcoord_input_=texcoord_input;
