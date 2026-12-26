@@ -334,6 +334,48 @@ int main(){
 
 
 
+ // Bounded program-stream codec round-trips both linear and flow streams.
+ {
+  std::vector<gpu::XenosShaderProgram::Instruction> linear(2U);
+  linear[0].opcode=gpu::XenosShaderProgram::Opcode::Mov;
+  linear[0].destination=4U;
+  linear[1].opcode=gpu::XenosShaderProgram::Opcode::Add;
+  linear[1].source_a=2U;linear[1].source_b=3U;
+  std::vector<gpu::XenosShaderProgram::FlowInstruction> flow(2U);
+  flow[0].opcode=gpu::XenosShaderProgram::FlowOpcode::LoopBegin;
+  flow[0].target=1U;flow[0].alu_index=0U;flow[0].loop_count=5U;
+  flow[1].opcode=gpu::XenosShaderProgram::FlowOpcode::End;
+  std::vector<std::uint8_t> wire;
+  state::ShaderStateCodec::encode_instruction_program(wire,linear);
+  state::ShaderStateCodec::encode_flow_program(wire,flow);
+  std::size_t cursor=0U;
+  std::vector<gpu::XenosShaderProgram::Instruction> linear_copy;
+  std::vector<gpu::XenosShaderProgram::FlowInstruction> flow_copy;
+  check(state::ShaderStateCodec::decode_instruction_program(wire,cursor,linear_copy)&&
+        linear_copy.size()==linear.size()&&
+        linear_copy[1].opcode==linear[1].opcode&&
+        linear_copy[1].source_b==3U,
+        "round-trips bounded linear shader instruction stream");
+  check(state::ShaderStateCodec::decode_flow_program(wire,cursor,flow_copy)&&
+        cursor==wire.size()&&flow_copy.size()==flow.size()&&
+        flow_copy[0].opcode==flow[0].opcode&&flow_copy[0].loop_count==5U,
+        "round-trips bounded shader control-flow stream");
+  auto truncated=wire;truncated.pop_back();cursor=0U;
+  std::vector<gpu::XenosShaderProgram::FlowInstruction> unchanged(1U);
+  unchanged[0].target=99U;
+  const auto rejected=state::ShaderStateCodec::decode_instruction_program(
+      std::span<const std::uint8_t>(truncated),cursor,linear_copy);
+  check(rejected&&
+        !state::ShaderStateCodec::decode_flow_program(truncated,cursor,unchanged)&&
+        cursor==4U&&unchanged.size()==1U&&unchanged[0].target==99U,
+        "rejects truncated flow stream without publishing partial vector");
+  std::vector<std::uint8_t> excessive;
+  excessive.push_back(0x01U);excessive.push_back(0x00U);
+  excessive.push_back(0x10U);excessive.push_back(0x00U);
+  cursor=0U;
+  check(!state::ShaderStateCodec::decode_instruction_program(excessive,cursor,linear_copy)&&
+        cursor==0U,"rejects shader stream count above configured safety limit");
+ }
  // In-memory GPU snapshots preserve installed shader IR and guest constants.
  gpu::XenosCommandProcessor shader_snapshot_source;
  std::array<gpu::XenosShaderProgram::Instruction,1> snapshot_vertex_program{};
