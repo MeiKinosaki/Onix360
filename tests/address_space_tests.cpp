@@ -137,14 +137,14 @@ int main() {
        batch_conflict.translate(0x5000U,Access::Read,ram).physical_address==0x15000U,
        "existing VA conflict rejects whole batch without partial installation");
  AddressSpace bat_conflict;
- check(bat_conflict.map_bat(0U,0x7000U,0x17000U,
+ check(bat_conflict.map_bat(0U,0x20000U,0x40000U,
        AddressSpace::minimum_bat_size,3U)==MemoryResult::Ok,
        "sets up BAT overlap for batch conflict test");
  const std::vector<AddressSpace::PageMapping> bat_conflicting_batch{
-     {0x6000U,0x16000U,3U}, {0x7000U,0x27000U,3U}};
+     {0x1F000U,0x3F000U,3U}, {0x20000U,0x50000U,3U}};
  check(bat_conflict.map_pages(bat_conflicting_batch)==MemoryResult::PermissionDenied &&
-       !bat_conflict.has_page_mapping(0x6000U) &&
-       bat_conflict.has_page_mapping(0x7000U),
+       !bat_conflict.has_page_mapping(0x1F000U) &&
+       bat_conflict.has_page_mapping(0x20000U),
        "BAT-hidden VA conflict rejects whole batch without partial installation");
  AddressSpace duplicate_batch;
  const std::vector<AddressSpace::PageMapping> duplicate_batch_pages{
@@ -185,20 +185,20 @@ int main() {
    conflicting_bat_snapshot.bats[1U]={0x40000000ULL,0x40000ULL,
          snapshot_bat_size,1U,true};
    AddressSpace snapshot_target;
-   check(snapshot_target.map_bat(0U,0x50000000ULL,0x50000ULL,
+   check(snapshot_target.map_bat(0U,0x50000000ULL,0x60000ULL,
          snapshot_bat_size,3U)==MemoryResult::Ok,
          "installs an independent live BAT before invalid restore");
    const auto live_before_restore=snapshot_target.translate(
          0x50001234ULL,Access::Read,ram);
    check(live_before_restore.result==MemoryResult::Ok &&
-         live_before_restore.physical_address==0x51234ULL,
+         live_before_restore.physical_address==0x61234ULL,
          "warms target translation before conflicting snapshot restore");
    check(!snapshot_target.restore_snapshot(conflicting_bat_snapshot),
          "rejects snapshot containing overlapping active BAT windows");
    const auto live_after_restore=snapshot_target.translate(
          0x50001234ULL,Access::Read,ram);
    check(live_after_restore.result==MemoryResult::Ok &&
-         live_after_restore.physical_address==0x51234ULL,
+         live_after_restore.physical_address==0x61234ULL,
          "failed BAT snapshot restore preserves prior live mapping");
  }
 
