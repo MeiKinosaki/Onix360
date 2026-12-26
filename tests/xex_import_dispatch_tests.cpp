@@ -490,8 +490,8 @@ int main() {
         return EXIT_FAILURE;
     }
 
-    // Let the existing dispatch-map copy succeed, then fail allocation
-    // of the new staged thunk node. The old map and guest memory must survive.
+    // Fail a later allocation while copying the existing dispatch map.
+    // This exercises rollback after staging has already made partial progress.
     constexpr std::uint16_t late_allocation_ordinal = 0x0126U;
     if (!runtime.register_function_export("xboxkrnl.exe",
             late_allocation_ordinal, 0x0048U, 0x1890U,
@@ -511,8 +511,8 @@ int main() {
         kernel::XexImport{"xboxkrnl.exe", late_allocation_ordinal,
             0x82000400U, kernel::ImportKind::Function, 0x82000420U}
     };
-    // One existing thunk is copied successfully; the next allocation is
-    // the newly staged map node (std::map implementation on this test target).
+    // The countdown permits one allocation before failing the next copy
+    // allocation; do not assume a particular standard-library map node layout.
     kernel::ImportResolveError late_allocation_result{};
     {
         AllocationFailureScope fail_late_staging_allocation(1);
@@ -531,7 +531,7 @@ int main() {
         late_unpublished_state.gpr[3] != 0x789AU ||
         !runtime.dispatch_import_thunk(0x82000120U, late_retained_state) ||
         late_retained_state.gpr[3] != 0xC0DEU) {
-        std::cerr << "Late dispatch-node allocation failure partially published state\\n";
+        std::cerr << "Later dispatch-map staging failure partially published state\\n";
         return EXIT_FAILURE;
     }
 
