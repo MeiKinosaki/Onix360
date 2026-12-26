@@ -311,17 +311,19 @@ struct AddressSpaceMemoryBus {
                 if (pte.result != memory::MemoryResult::Ok)
                     return {pte.result, 0};
                 if (!pte_allows_access(pte.pp, key, access))
-                    return {memory::MemoryResult::PermissionDenied, 0};
+                    return {memory::MemoryResult::PermissionDenied,
+                            pte.physical_address};
                 const auto page_remaining = memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current_ea & 0xFFFU);
                 const auto chunk = (std::min)(length - completed, page_remaining);
                 if (completed == 0) first_physical = pte.physical_address;
                 else if (pte.physical_address != first_physical + completed)
-                    return {memory::MemoryResult::Unmapped, 0};
+                    return {memory::MemoryResult::Unmapped,
+                            pte.physical_address};
                 const auto permission = physical_memory->check_access(
                     pte.physical_address, chunk, access);
                 if (permission != memory::MemoryResult::Ok)
-                    return {permission, 0};
+                    return {permission, pte.physical_address};
                 const auto reference_status = update_reference_bits
                     ? hashed_page_table->mark_access(
                           pte, access, *physical_memory)
