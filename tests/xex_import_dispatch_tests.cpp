@@ -476,6 +476,49 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Let the existing dispatch-map copy succeed, then fail allocation
+    // of the new staged thunk node. The old map and guest memory must survive.
+    constexpr std::uint16_t late_allocation_ordinal = 0x0126U;
+    if (!runtime.register_function_export("xboxkrnl.exe",
+            late_allocation_ordinal, 0x0048U, 0x1890U,
+            &synthetic_import_service, ram)) {
+        std::cerr << "Could not register late-allocation export\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array<std::uint8_t, 16> late_allocation_guard{
+        0x21,0x32,0x43,0x54,0x65,0x76,0x87,0x98,
+        0xA9,0xBA,0xCB,0xDC,0xED,0xFE,0x0F,0x10
+    };
+    if (ram.write(0x1400U, late_allocation_guard) != memory::MemoryResult::Ok) {
+        std::cerr << "Could not prepare late-allocation thunk guard\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array late_allocation_imports{
+        kernel::XexImport{"xboxkrnl.exe", late_allocation_ordinal,
+            0x82000400U, kernel::ImportKind::Function, 0x82000420U}
+    };
+    // One existing thunk is copied successfully; the next allocation is
+    // the newly staged map node (std::map implementation on this test target).
+    allocation_failure_countdown.store(1, std::memory_order_relaxed);
+    const auto late_allocation_result = runtime.resolve_imports_virtual(
+        late_allocation_imports, core.address_space, ram);
+    allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+    std::array<std::uint8_t, 16> late_allocation_after{};
+    cpu::XenonThreadState late_unpublished_state{};
+    late_unpublished_state.gpr[3] = 0x789AU;
+    cpu::XenonThreadState late_retained_state{};
+    late_retained_state.gpr[3] = 0x1234U;
+    if (late_allocation_result != kernel::ImportResolveError::ResourceExhausted ||
+        ram.read(0x1400U, late_allocation_after) != memory::MemoryResult::Ok ||
+        late_allocation_after != late_allocation_guard ||
+        runtime.dispatch_import_thunk(0x82000400U, late_unpublished_state) ||
+        late_unpublished_state.gpr[3] != 0x789AU ||
+        !runtime.dispatch_import_thunk(0x82000120U, late_retained_state) ||
+        late_retained_state.gpr[3] != 0xC0DEU) {
+        std::cerr << "Late dispatch-node allocation failure partially published state\\n";
+        return EXIT_FAILURE;
+    }
+
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
     return EXIT_SUCCESS;
 }
