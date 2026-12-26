@@ -2958,6 +2958,28 @@ int main() {
         std::array<std::uint8_t, 4> second_after{};
         std::uint32_t first_pte1_after = 0U;
         std::uint32_t second_pte1_after = 0U;
+        if (result != StepResult::MemoryFault ||
+            !pte_write_state.exception_pending ||
+            pte_write_state.pc != 0x300U ||
+            pte_write_state.srr0 != 0x3800U ||
+            pte_write_state.dar != second_ea ||
+            first_after != first_seed || second_after != second_seed ||
+            (first_pte1_after & 0x0C00U) != 0U ||
+            (second_pte1_after & 0x0C00U) != 0U) {
+            std::cerr << "STSWI atomic diagnostic: step="
+                      << static_cast<unsigned>(result)
+                      << ", pending=" << pte_write_state.exception_pending
+                      << ", PC=0x" << std::hex << pte_write_state.pc
+                      << ", SRR0=0x" << pte_write_state.srr0
+                      << ", DAR=0x" << pte_write_state.dar
+                      << ", expectedDAR=0x" << second_ea
+                      << ", firstPTE1=0x" << first_pte1_after
+                      << ", secondPTE1=0x" << second_pte1_after
+                      << std::dec << ", firstDataChanged="
+                      << (first_after != first_seed)
+                      << ", secondDataChanged=" << (second_after != second_seed)
+                      << '\n';
+        }
         check(result == StepResult::MemoryFault &&
                   pte_write_state.exception_pending &&
                   pte_write_state.pc == 0x300U &&
