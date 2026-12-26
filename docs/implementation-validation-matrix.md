@@ -842,3 +842,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Limpa PTE0.Valid da entrada secundária e confirma que o acesso passa a retornar `Unmapped`, sem invalidar a entrada independente.
 - Cobertura adicionada como teste-fonte. Compilação, execução e CI não foram confirmados.
 
+
+
+## XEX — garantia de publicação final do AddressSpace (26/12/2026)
+
+- Após o commit dos bytes e permissões físicas da imagem, o loader publica a tabela de páginas preparada por meio de move-assignment de `AddressSpace`.
+- Foi adicionada uma asserção de compilação (`std::is_nothrow_move_assignable_v`) no ponto de commit e no teste do loader. Isso torna explícito que a última etapa não pode lançar exceção nem exigir uma nova alocação depois da publicação física.
+- A tabela temporária continua sendo construída e validada antes do commit físico; conflitos de VA e falhas de alocação em `map_pages` permanecem no estágio privado.
+- Limite: isso não oferece atomicidade contra mutações concorrentes sem sincronização externa; também não comprova que o código compila ou executa.
+- Código e teste-fonte publicados; compilação, execução e CI ainda não confirmadas.
