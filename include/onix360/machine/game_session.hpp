@@ -577,15 +577,17 @@ private:
         // inside load_validated(); images without imports need the explicit
         // validated mapping step here.
         result.failure_stage = 27U;
-        if (image.header.has_import_libraries) {
-            // The loader committed import patches and the page table together.
-            core_.mmu_enabled = true;
-        } else if (core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
+        if (!has_import_libraries &&
+            core_.map_validated_xex(*validated) != memory::MemoryResult::Ok) {
             ram_.reset();
             status_ = Status::LaunchFailed;
             result.status = status_;
             return result;
         }
+        // Both paths now have a complete virtual image: the import-bearing
+        // loader committed it transactionally; the no-import path mapped it
+        // above. Guest instruction fetches must use that AddressSpace.
+        core_.mmu_enabled = true;
 
         result.failure_stage = 28U;
         result.launch_result = core_.start_xex(*validated, *ram_);
