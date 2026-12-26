@@ -171,8 +171,9 @@ int main() {
         non_executable_entry[data_section + 4] = 'a';
         put32(non_executable_entry, data_section + 8, 0x100);
         put32(non_executable_entry, data_section + 12, 0x2000);
-        put32(non_executable_entry, data_section + 16, 0x100);
-        put32(non_executable_entry, data_section + 20, 0x300);
+        put32(non_executable_entry, data_section + 16, 0x200);
+        put32(non_executable_entry, data_section + 20, 0x400);
+        non_executable_entry.resize(0x600);
         put32(non_executable_entry, data_section + 36, 0xC0000040);
         onix360::memory::PhysicalMemory entry_ram(0x10000);
         const std::array<std::uint8_t, 4> entry_sentinel{{0xE1, 0xE2, 0xE3, 0xE4}};
