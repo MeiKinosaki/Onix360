@@ -3421,6 +3421,8 @@ int main() {
         std::uint32_t poll_value{0U};
         std::size_t first_writes{0U};
         std::size_t second_writes{0U};
+        std::size_t first_child_dword_reads{0U};
+        std::size_t second_child_dword_reads{0U};
     } later_root_indirect_wait_memory;
     XenosCommandProcessor later_root_indirect_wait_gpu;
     later_root_indirect_wait_gpu.set_physical_writeback(
@@ -3445,6 +3447,7 @@ int main() {
                     later_root_indirect_wait_memory.first_child.size() * 4U) {
                 value = later_root_indirect_wait_memory.first_child[
                     (address - 0x50000U) / 4U];
+                ++later_root_indirect_wait_memory.first_child_dword_reads;
                 return true;
             }
             if (address >= 0x51000U &&
@@ -3452,6 +3455,7 @@ int main() {
                     later_root_indirect_wait_memory.second_child.size() * 4U) {
                 value = later_root_indirect_wait_memory.second_child[
                     (address - 0x51000U) / 4U];
+                ++later_root_indirect_wait_memory.second_child_dword_reads;
                 return true;
             }
             if (address == 0x53000U) {
@@ -3472,8 +3476,12 @@ int main() {
               read_later_root_indirect_wait) ==
               XenosCommandProcessor::StreamResult::Pending &&
           later_root_indirect_wait_memory.first_writes == 1U &&
-          later_root_indirect_wait_memory.second_writes == 0U,
-          "later root indirect WAIT suspends after the earlier root commits");
+          later_root_indirect_wait_memory.second_writes == 0U &&
+          later_root_indirect_wait_memory.first_child_dword_reads ==
+              later_root_indirect_wait_memory.first_child.size() &&
+          later_root_indirect_wait_memory.second_child_dword_reads ==
+              later_root_indirect_wait_memory.second_child.size(),
+          "later root indirect WAIT suspends after staging both root trees");
     // Repeated scheduler polling must leave the completed first root
     // untouched while the later root's WAIT remains blocked.
     check(later_root_indirect_wait_gpu.execute_stream_result(
@@ -3481,16 +3489,24 @@ int main() {
               read_later_root_indirect_wait) ==
               XenosCommandProcessor::StreamResult::Pending &&
           later_root_indirect_wait_memory.first_writes == 1U &&
-          later_root_indirect_wait_memory.second_writes == 0U,
-          "repeated later-root WAIT polling does not replay earlier root effects");
+          later_root_indirect_wait_memory.second_writes == 0U &&
+          later_root_indirect_wait_memory.first_child_dword_reads ==
+              later_root_indirect_wait_memory.first_child.size() &&
+          later_root_indirect_wait_memory.second_child_dword_reads ==
+              later_root_indirect_wait_memory.second_child.size(),
+          "repeated later-root WAIT polling reuses both staged child buffers");
     later_root_indirect_wait_memory.poll_value = 0xA0B0C0D0U;
     check(later_root_indirect_wait_gpu.execute_stream_result(
               later_root_indirect_wait_submission,
               read_later_root_indirect_wait) ==
               XenosCommandProcessor::StreamResult::Completed &&
           later_root_indirect_wait_memory.first_writes == 1U &&
-          later_root_indirect_wait_memory.second_writes == 1U,
-          "later root indirect WAIT resume does not replay earlier root side effects");
+          later_root_indirect_wait_memory.second_writes == 1U &&
+          later_root_indirect_wait_memory.first_child_dword_reads ==
+              later_root_indirect_wait_memory.first_child.size() &&
+          later_root_indirect_wait_memory.second_child_dword_reads ==
+              later_root_indirect_wait_memory.second_child.size(),
+          "later root indirect WAIT resume reuses staged children and commits once");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
