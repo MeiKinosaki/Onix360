@@ -3512,5 +3512,98 @@ int main() {
               later_root_indirect_wait_memory.second_child.size(),
           "later root indirect WAIT resume reuses staged children and commits once");
 
+    // Save/restore a nested indirect WAIT as a complete continuation.
+    // Mutating both guest IB levels after suspension must not change the
+    // already-preflighted command tree used by the restored processor.
+    struct SnapshotIndirectWaitMemory {
+        std::array<std::uint32_t, 3> root{
+            (3U << 30U) | (1U << 16U) |
+                (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+            0x71000U, 10U};
+        std::array<std::uint32_t, 10> child{
+            (3U << 30U) | (4U << 16U) |
+                (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
+            0x13U, 0x4500U, 0xA1B2C3D4U, 0xFFFFFFFFU, 0U,
+            (3U << 30U) | (2U << 16U) |
+                (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
+            0U, 0x4400U, 0x2222U};
+        std::uint32_t poll_value{0U};
+        std::size_t root_reads{0U};
+        std::size_t child_reads{0U};
+        std::uint32_t write_address{0U};
+        std::uint32_t write_value{0U};
+        std::size_t writes{0U};
+    } snapshot_indirect_memory;
+    const auto read_snapshot_indirect =
+        [&](std::uint64_t address, std::uint32_t& value) noexcept {
+            if (address >= 0x70000U &&
+                address < 0x70000U + snapshot_indirect_memory.root.size() * 4U) {
+                value = snapshot_indirect_memory.root[
+                    (address - 0x70000U) / 4U];
+                ++snapshot_indirect_memory.root_reads;
+                return true;
+            }
+            if (address >= 0x71000U &&
+                address < 0x71000U + snapshot_indirect_memory.child.size() * 4U) {
+                value = snapshot_indirect_memory.child[
+                    (address - 0x71000U) / 4U];
+                ++snapshot_indirect_memory.child_reads;
+                return true;
+            }
+            if (address == 0x4500U) {
+                value = snapshot_indirect_memory.poll_value;
+                return true;
+            }
+            return false;
+        };
+    const std::array<std::uint32_t, 3> snapshot_indirect_submission{
+        (3U << 30U) | (1U << 16U) |
+            (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
+        0x70000U, 3U};
+    XenosCommandProcessor snapshot_indirect_source;
+    check(snapshot_indirect_source.execute_stream_result(
+              snapshot_indirect_submission, read_snapshot_indirect) ==
+              XenosCommandProcessor::StreamResult::Pending &&
+          snapshot_indirect_source.wait_pending(),
+          "nested indirect WAIT retains a resumable command tree before snapshot");
+    XenosCommandProcessor::Snapshot suspended_indirect_snapshot;
+    check(snapshot_indirect_source.capture_snapshot(suspended_indirect_snapshot) &&
+          suspended_indirect_snapshot.pending_stream ==
+              std::vector<std::uint32_t>(snapshot_indirect_submission.begin(),
+                                         snapshot_indirect_submission.end()) &&
+          suspended_indirect_snapshot.pending_indirect_resume &&
+          suspended_indirect_snapshot.pending_indirect_root.size() == 10U &&
+          suspended_indirect_snapshot.pending_indirect_descendants.size() == 0U,
+          "GPU snapshot includes primary stream and cached root IB words");
+    const auto snapshot_root_reads = snapshot_indirect_memory.root_reads;
+    const auto snapshot_child_reads = snapshot_indirect_memory.child_reads;
+    snapshot_indirect_memory.root[1] = 0x72000U;
+    snapshot_indirect_memory.root[2] = 4U;
+    snapshot_indirect_memory.child[8] = 0x7300U;
+    snapshot_indirect_memory.child[9] = 0xDEADBEEFU;
+    XenosCommandProcessor snapshot_indirect_restored;
+    snapshot_indirect_restored.set_physical_writeback(
+        [](void* context, std::uint32_t address,
+           std::uint32_t value) noexcept {
+            auto* memory = static_cast<SnapshotIndirectWaitMemory*>(context);
+            memory->write_address = address;
+            memory->write_value = value;
+            ++memory->writes;
+            return true;
+        }, &snapshot_indirect_memory);
+    check(snapshot_indirect_restored.restore_snapshot(suspended_indirect_snapshot) &&
+          snapshot_indirect_restored.wait_pending(),
+          "restores suspended indirect command continuation into another GPU");
+    snapshot_indirect_memory.poll_value = 0xA1B2C3D4U;
+    check(snapshot_indirect_restored.execute_stream_result(
+              snapshot_indirect_submission, read_snapshot_indirect) ==
+              XenosCommandProcessor::StreamResult::Completed &&
+          snapshot_indirect_memory.writes == 1U &&
+          snapshot_indirect_memory.write_address == 0x4400U &&
+          snapshot_indirect_memory.write_value == 0x2222U &&
+          snapshot_indirect_memory.root_reads == snapshot_root_reads &&
+          snapshot_indirect_memory.child_reads == snapshot_child_reads,
+          "restored nested indirect WAIT resumes from cached root words without guest RAM rereads");
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
