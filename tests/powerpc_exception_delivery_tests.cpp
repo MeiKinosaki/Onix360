@@ -3799,9 +3799,40 @@ int main() {
               "peer PTE permission revocation denies write after re-walk");
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = new_frame | 1U;
-        check(execute_with_exception_delivery(secondary_guest_state,
-                    d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
-                    &secondary_guest_callbacks) == StepResult::Executed &&
+        const auto secondary_pte_write_step = execute_with_exception_delivery(
+            secondary_guest_state, d_form(36U, 3U, 6U, pte_offset),
+            {}, nullptr, &secondary_guest_callbacks);
+        const auto secondary_pte_after_write = secondary_guest_htab.lookup(
+            vsid, target_ea, secondary_guest_ram);
+        std::uint32_t secondary_pte1_after_write{};
+        (void)secondary_guest_ram.read_u32_be(
+            secondary_pte_after_write.pte_address + 4U,
+            secondary_pte1_after_write);
+        const bool target_cache_still_valid = std::any_of(
+            secondary_guest_bus.hashed_translation_cache.begin(),
+            secondary_guest_bus.hashed_translation_cache.end(),
+            [&](const auto& entry) {
+                return entry.valid && entry.vsid == vsid &&
+                       entry.effective_page ==
+                           (target_ea & ~std::uint64_t{0xFFFU});
+            });
+        if (secondary_pte_write_step != StepResult::Executed ||
+            secondary_pte_after_write.physical_address != new_frame ||
+            target_cache_still_valid) {
+            std::cerr << "secondary PTE write diagnostic: step="
+                      << static_cast<unsigned>(secondary_pte_write_step)
+                      << ", ptePA=0x" << std::hex
+                      << secondary_pte_after_write.physical_address
+                      << ", pteAddr=0x" << secondary_pte_after_write.pte_address
+                      << ", metadataPage=0x" << pte_page
+                      << ", pteOffset=0x" << pte_offset
+                      << ", pte1=0x" << secondary_pte1_after_write
+                      << ", aliasVSID=0x" << alias_vsid
+                      << ", SR2=0x" << secondary_guest_state.segment_registers[2]
+                      << std::dec << ", cacheTargetValid="
+                      << target_cache_still_valid << '\n';
+        }
+        check(secondary_pte_write_step == StepResult::Executed &&
               !secondary_guest_state.exception_pending,
               "guest STW changes PP field in active secondary PTE1");
         secondary_guest_state.segment_registers[1] =
@@ -4222,6 +4253,17 @@ int main() {
               "guest STW clears Valid bit in active secondary PTE0");
         const auto denied_secondary_read = secondary_guest_bus.translate(
             target_ea, 4U, onix360::memory::Access::Read);
+        const auto target_pte_after_valid_clear = secondary_guest_htab.lookup(
+            vsid, target_ea, secondary_guest_ram);
+        if (denied_secondary_read.result != onix360::memory::MemoryResult::Unmapped) {
+            std::cerr << "secondary PTE valid-clear diagnostic: result="
+                      << static_cast<unsigned>(denied_secondary_read.result)
+                      << ", physical=0x" << std::hex
+                      << denied_secondary_read.physical_address
+                      << ", lookupPA=0x" << target_pte_after_valid_clear.physical_address
+                      << ", pteAddr=0x" << target_pte_after_valid_clear.pte_address
+                      << std::dec << '\n';
+        }
         check(denied_secondary_read.result ==
                   onix360::memory::MemoryResult::Unmapped,
               "secondary PTE Valid revocation prevents stale mapping reuse");
