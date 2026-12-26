@@ -1071,3 +1071,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Complemento da matriz de permissões `PP=01` (26/12/2026): para o PTE primário peer e para o PTE secundário, após a escrita guest alterar PP com `Ks` supervisor ativo, o teste exige leitura permitida dos dados corretos e escrita negada. Isso distingue a política arquitetural de leitura/escrita de um simples bloqueio geral e verifica que a tradução em cache não contorna a mudança. Teste-fonte publicado; compilação/execução ainda não comprovadas.
 
 - Matriz ampliada de permissões `PP=00` e `PP=11` (26/12/2026): testes guest `STW` alteram PTEs primários e secundários. Para `PP=00`, com `Ks` supervisor ativo, leitura e escrita são negadas; sem `Ks`, ambas são permitidas. Para `PP=11`, leitura é permitida e escrita negada com `Ks` ativo ou inativo. A cobertura complementa `PP=01` e verifica novamente a invalidação/reavaliação do cache após as escritas guest. Código-fonte adicionado; compilação, execução e CI não comprovadas.
+
+
+## MMU — prioridade BAT em intervalos que atravessam páginas (26/12/2026)
+
+- Corrigido `AddressSpace::translate_range`: cada página visitada agora verifica se está coberta por BAT antes de consultar o cache de páginas.
+- A tradução de um intervalo que começa numa página comum e entra numa BAT passa a usar a base física e as permissões da BAT; uma entrada de página sombreada não pode ser exposta à CPU.
+- Se o intervalo iniciado dentro da BAT ultrapassar o fim da janela, a operação retorna `Unmapped`; permissões da BAT são aplicadas também quando ela é encontrada no meio do intervalo.
+- Regressão adicionada com mapeamento comum sombreado na segunda página: a tradução unitária confirma a prioridade BAT; a faixa cruzada deve rejeitar a falsa continuidade física e negar escrita na BAT somente-leitura.
+- Código e teste-fonte publicados. Compilação, execução dos testes, CI e boot de jogos não foram confirmados.
