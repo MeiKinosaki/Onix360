@@ -291,6 +291,38 @@ public:
         return MemoryResult::Ok;
     }
 
+    // Publish image bytes and their page permissions as one failure-atomic
+    // operation. Every range and the complete byte span are validated before
+    // the first mutation; after preflight, the commit path cannot fail.
+    [[nodiscard]] MemoryResult publish_backing_with_permissions(
+        std::uint64_t address, std::span<const std::uint8_t> input,
+        std::span<const PagePermissionRange> ranges) noexcept {
+        if (input.empty() || address > bytes_.size() ||
+            input.size() > bytes_.size() - static_cast<std::size_t>(address))
+            return MemoryResult::OutOfRange;
+        for (const auto& range : ranges) {
+            if (range.length == 0 || range.address >= bytes_.size() ||
+                range.length > bytes_.size() -
+                    static_cast<std::size_t>(range.address))
+                return MemoryResult::OutOfRange;
+        }
+
+        std::copy(input.begin(), input.end(),
+                  bytes_.begin() + static_cast<std::size_t>(address));
+        for (const auto& range : ranges) {
+            const auto first = static_cast<std::size_t>(range.address) / page_size;
+            const auto last = (static_cast<std::size_t>(range.address) +
+                range.length - 1U) / page_size;
+            for (std::size_t page = first; page <= last; ++page)
+                page_permissions_[page] = range.permissions & 0x7U;
+        }
+        ++write_generation_;
+        ++mapping_generation_;
+        advance_mapping_page_generations(address, input.size());
+        advance_reservation_generations(address, input.size());
+        return MemoryResult::Ok;
+    }
+
     // Privileged host-side image commit. It validates physical bounds but
     // intentionally bypasses guest page permissions; callers must complete
     // their own preflight and publish guest permissions only after the copy.
