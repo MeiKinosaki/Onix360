@@ -840,5 +840,39 @@ int main() {
         }
     }
 
+    // Distinct virtual sections must not alias overlapping raw file bytes.
+    {
+        auto overlapping_raw_pe = pe;
+        put16(overlapping_raw_pe, 0x86, 2);
+        put32(overlapping_raw_pe, opt + 56, 0x3000);
+        const auto second_raw_sh = sh + 40;
+        overlapping_raw_pe[second_raw_sh] = '.';
+        overlapping_raw_pe[second_raw_sh + 1] = 'd';
+        overlapping_raw_pe[second_raw_sh + 2] = 'a';
+        overlapping_raw_pe[second_raw_sh + 3] = 't';
+        overlapping_raw_pe[second_raw_sh + 4] = 'a';
+        put32(overlapping_raw_pe, second_raw_sh + 8, 0x100);
+        put32(overlapping_raw_pe, second_raw_sh + 12, 0x2000);
+        put32(overlapping_raw_pe, second_raw_sh + 16, 0x100);
+        put32(overlapping_raw_pe, second_raw_sh + 20, 0x280); // overlaps .text raw [0x200, 0x400)
+        put32(overlapping_raw_pe, second_raw_sh + 36, 0xC0000040);
+        onix360::memory::PhysicalMemory overlapping_raw_ram(0x10000);
+        const std::array<std::uint8_t, 4> overlapping_raw_sentinel{{
+            0x7B, 0x6A, 0x59, 0x48}};
+        if (overlapping_raw_ram.write(0x2000, overlapping_raw_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto overlapping_raw_result = onix360::xex::XexPeMapper::map(
+            overlapping_raw_pe, overlapping_raw_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> overlapping_raw_after{};
+        if (overlapping_raw_result ||
+            overlapping_raw_result.error != onix360::xex::PeMapError::InvalidSectionTable ||
+            overlapping_raw_ram.read(0x2000, overlapping_raw_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            overlapping_raw_after != overlapping_raw_sentinel) {
+            std::cerr << "Overlapping PE raw section ranges were not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
