@@ -1007,3 +1007,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O teste de regressão exige que uma tradução primária independente, localizada em outra página física de PTE, continue em cache após a mutação guest de um PTE secundário; a tradução secundária alterada deve ser refeita.
 - Isso reduz invalidações globais sem relaxar a coerência para escritas dentro da mesma página física de metadados.
 - Teste-fonte adicionado; compilação, execução e CI ainda não confirmados.
+
+
+## XEX — preflight dos destinos físicos dos mapeamentos (26/12/2026)
+
+- Corrigido `commit_staged_image_with_mappings` para rejeitar qualquer mapeamento cuja página física completa não caiba na `PhysicalMemory` de destino.
+- A validação ocorre antes de clonar/alterar o espaço virtual e antes de publicar bytes ou permissões da imagem.
+- Regressão adicionada: destino da imagem válido, mas mapeamento aponta para a primeira página além do fim da RAM; espera `OutOfRange` e verifica preservação dos bytes, gerações de mutação e tradução anterior.
+- Código e teste adicionados; compilação, execução e CI ainda não confirmadas.
