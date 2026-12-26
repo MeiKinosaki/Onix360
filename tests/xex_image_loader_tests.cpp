@@ -154,6 +154,47 @@ int main() {
         }
     }
 
+    // Virtual import translation staging must also report allocation
+    // exhaustion before touching either the guest thunk or its descriptor.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory ram(0x4000);
+        memory::AddressSpace mmu;
+        const auto rw = static_cast<std::uint8_t>(memory::Access::Read) |
+                        static_cast<std::uint8_t>(memory::Access::Write);
+        const std::array<std::uint8_t, 16> thunk_guard{{
+            0xA5,0x5A,0xC3,0x3C,0x11,0x22,0x33,0x44,
+            0x55,0x66,0x77,0x88,0x99,0xAA,0xBB,0xCC
+        }};
+        const std::array<std::uint8_t, 4> descriptor_guard{{0xDE,0xAD,0xBE,0xEF}};
+        if (mmu.map_page(0x82000000U, 0x1000U, rw) != memory::MemoryResult::Ok ||
+            ram.set_page_permissions(0x1000U, memory::PhysicalMemory::page_size, rw) !=
+                memory::MemoryResult::Ok ||
+            ram.write(0x1100U, thunk_guard) != memory::MemoryResult::Ok ||
+            ram.write(0x1120U, descriptor_guard) != memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        kernel::XexImportResolver resolver;
+        if (!resolver.register_export({"xboxkrnl.exe", 43, 0x2000U,
+                kernel::ImportKind::Function}))
+            return EXIT_FAILURE;
+        const std::array<kernel::XexImport, 1> imports{{
+            {"xboxkrnl.exe", 43, 0x82000100U,
+                kernel::ImportKind::Function, 0x82000120U}
+        }};
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        const auto result = resolver.resolve_virtual(imports, mmu, ram);
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        std::array<std::uint8_t, 16> thunk_after{};
+        std::array<std::uint8_t, 4> descriptor_after{};
+        if (result != kernel::ImportResolveError::ResourceExhausted ||
+            ram.read(0x1100U, thunk_after) != memory::MemoryResult::Ok ||
+            ram.read(0x1120U, descriptor_after) != memory::MemoryResult::Ok ||
+            thunk_after != thunk_guard || descriptor_after != descriptor_guard) {
+            std::cerr << "Virtual import staging exhaustion changed guest RAM\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Allocation while preparing the permission publication must remain a
     // resource-exhaustion exception, not be misreported as an invalid range.
     // No guest bytes, permissions, or generations may change before preflight.
