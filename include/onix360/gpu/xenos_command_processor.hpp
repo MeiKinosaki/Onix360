@@ -939,6 +939,17 @@ public:
         // The callback/context are host wiring and are deliberately not saved.
         bool interrupt_enabled{false};
         bool interrupt_pending{false};
+        // Shader IR is copied into in-memory snapshots; texture pointers are
+        // host bindings and are deliberately excluded.
+        std::vector<XenosShaderProgram::Instruction> fragment_program,fragment_alu_program;
+        std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_program;
+        XenosShaderProgram::State fragment_state{};
+        bool fragment_program_enabled{false},fragment_control_flow_enabled{false};
+        std::vector<XenosShaderProgram::Instruction> vertex_program,vertex_alu_program;
+        std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_program;
+        XenosShaderProgram::State vertex_state{};
+        std::array<std::uint8_t,6> vertex_register_mapping{};
+        bool vertex_program_enabled{false},vertex_control_flow_enabled{false};
         // A suspended execute_stream_result submission is a scheduler
         // continuation, not merely a WAIT flag. Preserve its immutable
         // primary stream and the preflighted indirect tree across save states.
@@ -950,14 +961,9 @@ public:
         bool pending_indirect_resume{false};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
-        return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
-                        last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
-                        event_write_completion_count_, blend_state_supported_,
-                        alu_constant_written_, bool_constant_written_,
-                        interrupt_enabled_, interrupt_pending_, pending_stream_,
-                        pending_stream_cursor_, pending_indirect_root_,
-                        pending_indirect_descendants_, pending_indirect_child_index_,
-                        pending_indirect_resume_};
+        Snapshot result{};
+        if(!capture_snapshot(result)) throw std::runtime_error("GPU snapshot allocation failed");
+        return result;
     }
     [[nodiscard]] bool capture_snapshot(Snapshot& destination) const noexcept {
         if (!framebuffer_.capture_snapshot(destination.framebuffer)) return false;
@@ -967,6 +973,12 @@ public:
             destination.pending_stream = pending_stream_;
             destination.pending_indirect_root = pending_indirect_root_;
             destination.pending_indirect_descendants = pending_indirect_descendants_;
+            destination.fragment_program=fragment_program_;
+            destination.fragment_flow_program=fragment_flow_program_;
+            destination.fragment_alu_program=fragment_alu_program_;
+            destination.vertex_program=vertex_program_;
+            destination.vertex_flow_program=vertex_flow_program_;
+            destination.vertex_alu_program=vertex_alu_program_;
         } catch (...) {
             return false;
         }
@@ -983,6 +995,15 @@ public:
         destination.bool_constant_written = bool_constant_written_;
         destination.interrupt_enabled = interrupt_enabled_;
         destination.interrupt_pending = interrupt_pending_;
+        destination.fragment_state=fragment_state_;
+        destination.vertex_state=vertex_state_;
+        destination.fragment_state.textures.fill(nullptr);
+        destination.vertex_state.textures.fill(nullptr);
+        destination.fragment_program_enabled=fragment_program_enabled_;
+        destination.fragment_control_flow_enabled=fragment_control_flow_enabled_;
+        destination.vertex_program_enabled=vertex_program_enabled_;
+        destination.vertex_control_flow_enabled=vertex_control_flow_enabled_;
+        destination.vertex_register_mapping={vertex_position_input_,vertex_color_input_,vertex_texcoord_input_,vertex_position_output_,vertex_color_output_,vertex_texcoord_output_};
         return true;
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
@@ -1011,6 +1032,11 @@ public:
             snapshot.last_draw.point_indices.size() > 65535U ||
             snapshot.last_draw.adjacency_indices.size() > 65535U ||
             snapshot.last_draw.index_count > 65535U ||
+            snapshot.fragment_program.size()>4096U || snapshot.fragment_flow_program.size()>32768U || snapshot.fragment_alu_program.size()>65536U ||
+            snapshot.vertex_program.size()>4096U || snapshot.vertex_flow_program.size()>32768U || snapshot.vertex_alu_program.size()>65536U ||
+            (snapshot.fragment_program_enabled&&snapshot.fragment_control_flow_enabled) ||
+            (snapshot.vertex_program_enabled&&snapshot.vertex_control_flow_enabled) ||
+            snapshot.vertex_register_mapping[0]>=128U || snapshot.vertex_register_mapping[1]>=128U || snapshot.vertex_register_mapping[2]>=128U || snapshot.vertex_register_mapping[3]>=128U || snapshot.vertex_register_mapping[4]>=128U || snapshot.vertex_register_mapping[5]>=128U ||
             (snapshot.last_draw.indices_available &&
              snapshot.last_draw.indices.size() != snapshot.last_draw.index_count) ||
             (snapshot.last_draw.triangles_available &&
@@ -1056,12 +1082,16 @@ public:
         std::vector<std::uint32_t> restored_pending_stream;
         std::vector<std::uint32_t> restored_indirect_root;
         std::vector<std::vector<std::uint32_t>> restored_indirect_descendants;
+        std::vector<XenosShaderProgram::Instruction> restored_fragment_program,restored_fragment_alu,restored_vertex_program,restored_vertex_alu;
+        std::vector<XenosShaderProgram::FlowInstruction> restored_fragment_flow,restored_vertex_flow;
         try {
             restored_registers = snapshot.registers;
             restored_draw = snapshot.last_draw;
             restored_pending_stream = snapshot.pending_stream;
             restored_indirect_root = snapshot.pending_indirect_root;
             restored_indirect_descendants = snapshot.pending_indirect_descendants;
+            restored_fragment_program=snapshot.fragment_program; restored_fragment_flow=snapshot.fragment_flow_program; restored_fragment_alu=snapshot.fragment_alu_program;
+            restored_vertex_program=snapshot.vertex_program; restored_vertex_flow=snapshot.vertex_flow_program; restored_vertex_alu=snapshot.vertex_alu_program;
         } catch (...) {
             return false;
         }
@@ -1089,6 +1119,14 @@ public:
         bool_constant_written_ = snapshot.bool_constant_written;
         interrupt_enabled_ = snapshot.interrupt_enabled;
         interrupt_pending_ = snapshot.interrupt_pending;
+        fragment_program_.swap(restored_fragment_program); fragment_flow_program_.swap(restored_fragment_flow); fragment_alu_program_.swap(restored_fragment_alu);
+        vertex_program_.swap(restored_vertex_program); vertex_flow_program_.swap(restored_vertex_flow); vertex_alu_program_.swap(restored_vertex_alu);
+        fragment_state_=snapshot.fragment_state; vertex_state_=snapshot.vertex_state;
+        fragment_program_enabled_=snapshot.fragment_program_enabled; fragment_control_flow_enabled_=snapshot.fragment_control_flow_enabled;
+        vertex_program_enabled_=snapshot.vertex_program_enabled; vertex_control_flow_enabled_=snapshot.vertex_control_flow_enabled;
+        vertex_position_input_=snapshot.vertex_register_mapping[0]; vertex_color_input_=snapshot.vertex_register_mapping[1]; vertex_texcoord_input_=snapshot.vertex_register_mapping[2];
+        vertex_position_output_=snapshot.vertex_register_mapping[3]; vertex_color_output_=snapshot.vertex_register_mapping[4]; vertex_texcoord_output_=snapshot.vertex_register_mapping[5];
+        for(std::size_t slot=0;slot<16U;++slot){fragment_state_.textures[slot]=&texture_bindings_[slot];}
         if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
             interrupt_request_(interrupt_request_context_);
         return true;
@@ -1116,6 +1154,12 @@ public:
         swap(bool_constant_written_, other.bool_constant_written_);
         swap(interrupt_enabled_, other.interrupt_enabled_);
         swap(interrupt_pending_, other.interrupt_pending_);
+        fragment_program_.swap(other.fragment_program_); fragment_flow_program_.swap(other.fragment_flow_program_); fragment_alu_program_.swap(other.fragment_alu_program_); swap(fragment_state_,other.fragment_state_);
+        swap(fragment_program_enabled_,other.fragment_program_enabled_); swap(fragment_control_flow_enabled_,other.fragment_control_flow_enabled_);
+        vertex_program_.swap(other.vertex_program_); vertex_flow_program_.swap(other.vertex_flow_program_); vertex_alu_program_.swap(other.vertex_alu_program_); swap(vertex_state_,other.vertex_state_);
+        swap(vertex_program_enabled_,other.vertex_program_enabled_); swap(vertex_control_flow_enabled_,other.vertex_control_flow_enabled_);
+        swap(vertex_position_input_,other.vertex_position_input_); swap(vertex_color_input_,other.vertex_color_input_); swap(vertex_texcoord_input_,other.vertex_texcoord_input_);
+        swap(vertex_position_output_,other.vertex_position_output_); swap(vertex_color_output_,other.vertex_color_output_); swap(vertex_texcoord_output_,other.vertex_texcoord_output_);
         // IRQ delivery is intentionally not performed here. The machine
         // owner publishes the CPU snapshot first, then reconciles the line;
         // invoking a host callback mid-commit could mutate a half-restored CPU.
