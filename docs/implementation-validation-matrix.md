@@ -928,3 +928,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Limpa PTE0.Valid por meio do alias e confirma que o mapeamento passa a ser `Unmapped`, sem reaproveitamento de tradução antiga.
 - Teste de integração guest-instruction adicionado; compilação, execução e CI não foram confirmados.
 
+
+
+## XEX — rollback do commit combinado após falha física (26/12/2026)
+
+- Nova regressão chama `commit_staged_image_with_mappings` com uma RAM de destino menor que o intervalo da imagem, depois que o lote de mapeamentos virtuais já foi preparado na cópia privada.
+- Espera `OutOfRange` e verifica que os bytes sentinela e as permissões físicas continuam iguais, que o novo VA permanece `Unmapped` e que um mapeamento virtual preexistente continua válido.
+- O cenário cobre a falha de pré-validação física após a preparação do AddressSpace privado; não testa falha real de alocação nem mutações concorrentes.
+- Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
