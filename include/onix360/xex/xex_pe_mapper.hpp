@@ -475,11 +475,10 @@ public:
         // All parsing, relocation, allocations, and permission-range validation
         // are complete before the backing bytes and page permissions are published.
         if (memory.check_access(physical_base, mapped.size(), memory::Access::Write) !=
-                memory::MemoryResult::Ok ||
-            memory.write_backing(physical_base, mapped) != memory::MemoryResult::Ok)
-            return fail(PeMapError::MemoryFailure);
-        if (memory.set_page_permissions_batch(permission_ranges) !=
-            memory::MemoryResult::Ok)
+            memory::MemoryResult::Ok ||
+            memory.publish_backing_with_permissions(
+                physical_base, mapped, permission_ranges) !=
+                memory::MemoryResult::Ok)
             return fail(PeMapError::MemoryFailure);
         return result;
     }
