@@ -257,5 +257,45 @@ int main() {
          MemoryResult::Unmapped,
          "unmapping replaced BAT removes its translation");
  }
+ // Physical page permissions are checked on every access, even when the
+ // virtual translation itself is served from a warm software TLB entry.
+ {
+   PhysicalMemory permission_ram(0x20000U);
+   AddressSpace permission_mmu;
+   check(permission_mmu.map_page(0x1000U,0x5000U,7U)==MemoryResult::Ok,
+         "maps fully accessible virtual page for physical permission test");
+   check(permission_mmu.translate(0x1234U,Access::Read,permission_ram).result==
+         MemoryResult::Ok,
+         "warms software TLB before physical permission changes");
+   check(permission_ram.set_page_permissions(0x5000U,PhysicalMemory::page_size,
+         static_cast<std::uint8_t>(Access::Read))==MemoryResult::Ok,
+         "changes backing physical page to read-only");
+   permission_mmu.reset_translation_cache_stats();
+   const auto read_only_read=permission_mmu.translate(0x1234U,Access::Read,permission_ram);
+   const auto read_only_write=permission_mmu.translate(0x1234U,Access::Write,permission_ram);
+   const auto read_only_execute=permission_mmu.translate(0x1234U,Access::Execute,permission_ram);
+   check(read_only_read.result==MemoryResult::Ok &&
+         read_only_write.result==MemoryResult::PermissionDenied &&
+         read_only_execute.result==MemoryResult::PermissionDenied &&
+         permission_mmu.translation_cache_stats().hits>=3U,
+         "warm TLB retains mapping but enforces newly restricted physical permissions");
+   check(permission_ram.set_page_permissions(0x5000U,PhysicalMemory::page_size,
+         static_cast<std::uint8_t>(Access::Read) |
+         static_cast<std::uint8_t>(Access::Execute))==MemoryResult::Ok,
+         "changes backing physical page to read-execute");
+   const auto executable=permission_mmu.translate(0x1234U,Access::Execute,permission_ram);
+   const auto no_write=permission_mmu.translate(0x1234U,Access::Write,permission_ram);
+   check(executable.result==MemoryResult::Ok &&
+         no_write.result==MemoryResult::PermissionDenied,
+         "warm TLB observes physical execute grant and continued write denial");
+   check(permission_ram.set_page_permissions(0x5000U,PhysicalMemory::page_size,0U)==
+         MemoryResult::Ok,
+         "removes all backing physical page permissions");
+   check(permission_mmu.translate(0x1234U,Access::Read,permission_ram).result==
+         MemoryResult::PermissionDenied &&
+         permission_mmu.translate(0x1234U,Access::Execute,permission_ram).result==
+         MemoryResult::PermissionDenied,
+         "warm TLB cannot bypass physical PAGE_NOACCESS permissions");
+ }
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
