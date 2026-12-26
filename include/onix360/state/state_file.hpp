@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "onix360/cpu/xenon_state.hpp"
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/memory/address_space.hpp"
