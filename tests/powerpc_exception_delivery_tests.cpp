@@ -2032,6 +2032,9 @@ int main() {
               delivered_fetch_fault.result ==
                   onix360::memory::MemoryResult::PermissionDenied,
               "instruction-storage exception returns execute-inhibit cause and faulting guest PC");
+        // The instruction-storage exception above is intentional. Clear
+        // its pending state before testing physical-page Execute permissions.
+        htab_state.reset(0x3400U);
         htab_state.segment_registers[12] = htab_vsid;
 
         // Revoke physical Execute after the HTAB translation is cached.
