@@ -471,12 +471,23 @@ int main(){
  gpu::XenosShaderProgram::State active_shader_state{};
  check(shader_machine.gpu.set_vertex_program(active_vertex_shader,active_shader_state),
        "install active vertex shader before disk save guard test");
- check(!state::StateFile::save_machine(path,shader_machine,shader_machine_ram,&error)&&
-       error=="GPU shader program is active; disk save format does not yet serialize shader programs",
-       "refuses disk save that would silently discard active shader program");
+ active_shader_state.constants[2]={9.0F,8.0F,7.0F,6.0F};
+ check(shader_machine.gpu.set_vertex_program(active_vertex_shader,active_shader_state),
+       "updates active vertex shader state before v11 save");
+ check(state::StateFile::save_machine(path,shader_machine,shader_machine_ram,&error),
+       "saves active shader IR and state in v11 disk snapshot");
+ shader_machine.gpu.clear_vertex_program();
+ check(state::StateFile::load_machine(path,shader_machine,shader_machine_ram,&error),
+       "loads active shader IR and state from v11 disk snapshot");
+ gpu::XenosCommandProcessor::Snapshot restored_disk_shader;
+ check(shader_machine.gpu.capture_snapshot(restored_disk_shader)&&
+       restored_disk_shader.vertex_program_enabled&&
+       restored_disk_shader.vertex_program.size()==1U&&
+       restored_disk_shader.vertex_state.constants[2][2]==7.0F,
+       "v11 disk round-trip restores vertex shader program and constants");
 
- // Version 10 disk round-trip persists CPU/RAM plus Xenos registers/framebuffer.
- // Other GPU execution metadata and host audio/device state remain excluded.
+ // Version 11 disk round-trip persists CPU/RAM, Xenos state and shader IR.
+ // Host texture pointers and audio/device backend state remain excluded.
  machine::XenonCore disk_machine;
  memory::PhysicalMemory disk_machine_ram(0x4000U);
  disk_machine.state.reset(0x123400U);
