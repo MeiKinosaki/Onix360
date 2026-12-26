@@ -123,103 +123,72 @@ int main(){
  const char* path="onix360_state_test.bin";std::string error;
  state::Snapshot shader_disk_guard=source;
  shader_disk_guard.gpu_fragment_program.emplace_back();
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error)&&
-       error=="GPU shader state is present; disk save format does not yet serialize shader programs",
-       "refuses to silently discard staged shader IR in the disk format");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_state.constants[3][2]=1.0F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to silently discard shader constants from the disk format");
-
- shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_program[0].opcode=gpu::XenosShaderProgram::Opcode::Mov;
+ shader_disk_guard.gpu_fragment_program[0].destination=6U;
+ shader_disk_guard.gpu_fragment_program_enabled=true;
  shader_disk_guard.gpu_fragment_state.registers[2][1]=-0.0F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard negative-zero shader register state");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_state.constants[1][0]=-0.0F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard negative-zero shader constant state");
- shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.constants[3][2]=1.0F;
  shader_disk_guard.gpu_fragment_state.exported_color[3]=-0.0F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard signed-zero shader export state");
- shader_disk_guard=source;
  shader_disk_guard.gpu_fragment_state.samplers[4].min_lod=-0.0F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard negative-zero sampler minimum LOD");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_state.samplers[7].lod_bias=-0.0F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard negative-zero sampler LOD bias");
- shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.samplers[7].lod_bias=0.5F;
  shader_disk_guard.gpu_fragment_state.bool_constants[12]=true;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to silently discard shader boolean constants");
- shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.instruction_pointer=3U;
+ shader_disk_guard.gpu_fragment_state.has_color_export=true;
+ shader_disk_guard.gpu_fragment_texture_bound[4]=true;
+ shader_disk_guard.gpu_vertex_flow_program.emplace_back();
+ shader_disk_guard.gpu_vertex_flow_program[0].opcode=gpu::XenosShaderProgram::FlowOpcode::End;
+ shader_disk_guard.gpu_vertex_alu_program.emplace_back();
+ shader_disk_guard.gpu_vertex_alu_program[0].opcode=gpu::XenosShaderProgram::Opcode::Mov;
+ shader_disk_guard.gpu_vertex_alu_program[0].destination=9U;
+ shader_disk_guard.gpu_vertex_control_flow_enabled=true;
+ shader_disk_guard.gpu_vertex_state.constants[1][0]=-0.0F;
  shader_disk_guard.gpu_vertex_state.samplers[2].mag_filter=
      gpu::XenosTexture::Filter::Linear;
+ shader_disk_guard.gpu_vertex_state.fragment_killed=true;
+ shader_disk_guard.gpu_vertex_texture_bound[2]=true;
+ shader_disk_guard.gpu_vertex_register_mapping={1U,7U,3U,4U,5U,6U};
+ error.clear();
+ check(state::StateFile::save(path,shader_disk_guard,&error),
+       "saves shader execution state, texture bindings and vertex mapping in v11");
+ state::Snapshot shader_disk_restored;
+ check(state::StateFile::load(path,shader_disk_restored,&error),
+       "loads v11 shader execution state and control-flow stage");
+ check(shader_disk_restored.gpu_fragment_program_enabled&&
+       shader_disk_restored.gpu_fragment_program.size()==1U&&
+       shader_disk_restored.gpu_fragment_program[0].destination==6U&&
+       std::signbit(shader_disk_restored.gpu_fragment_state.registers[2][1])&&
+       shader_disk_restored.gpu_fragment_state.constants[3][2]==1.0F&&
+       shader_disk_restored.gpu_fragment_state.samplers[7].lod_bias==0.5F&&
+       shader_disk_restored.gpu_fragment_state.bool_constants[12]&&
+       shader_disk_restored.gpu_fragment_state.instruction_pointer==3U&&
+       shader_disk_restored.gpu_fragment_state.has_color_export&&
+       shader_disk_restored.gpu_fragment_texture_bound[4]&&
+       shader_disk_restored.gpu_vertex_control_flow_enabled&&
+       shader_disk_restored.gpu_vertex_flow_program.size()==1U&&
+       shader_disk_restored.gpu_vertex_alu_program.size()==1U&&
+       shader_disk_restored.gpu_vertex_alu_program[0].destination==9U&&
+       shader_disk_restored.gpu_vertex_state.samplers[2].mag_filter==
+           gpu::XenosTexture::Filter::Linear&&
+       shader_disk_restored.gpu_vertex_texture_bound[2]&&
+       shader_disk_restored.gpu_vertex_register_mapping==
+           std::array<std::uint8_t,6>{1U,7U,3U,4U,5U,6U},
+       "round-trips all serialized shader state fields");
+ // Invalid topology and out-of-range vertex mappings must fail before a file
+ // is emitted, rather than creating a save that the live GPU cannot restore.
+ shader_disk_guard.gpu_vertex_register_mapping[5]=128U;
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to silently discard shader sampler configuration");
- shader_disk_guard=source;
- shader_disk_guard.gpu_fragment_texture_bound[4]=true;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to silently discard shader texture binding masks");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_register_mapping[1]=7U;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to silently discard vertex shader register mapping");
- shader_disk_guard=source;
- shader_disk_guard.gpu_fragment_state.instruction_pointer=3U;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to silently discard shader execution position");
-
+       "rejects out-of-range vertex shader register mapping");
  shader_disk_guard=source;
  shader_disk_guard.gpu_fragment_program_enabled=true;
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard fragment shader enable state");
+       "rejects enabled shader stage with an empty program");
  shader_disk_guard=source;
  shader_disk_guard.gpu_vertex_control_flow_enabled=true;
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard vertex shader control-flow mode");
- shader_disk_guard=source;
- shader_disk_guard.gpu_fragment_flow_program.emplace_back();
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard fragment control-flow instructions");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_alu_program.emplace_back();
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard vertex ALU instruction stream");
- shader_disk_guard=source;
- shader_disk_guard.gpu_fragment_state.has_color_export=true;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard fragment shader export state");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_state.fragment_killed=true;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard fragment-kill execution state");
- shader_disk_guard=source;
- shader_disk_guard.gpu_vertex_state.samplers[1].lod_bias=0.5F;
- error.clear();
- check(!state::StateFile::save(path,shader_disk_guard,&error),
-       "refuses to discard sampler LOD bias");
+       "rejects control-flow stage without flow and ALU programs");
  error.clear();
  check(state::StateFile::save(path,source,&error),"saves CPU and RAM snapshot");
  state::Snapshot restored;check(state::StateFile::load(path,restored,&error),"loads valid snapshot");
