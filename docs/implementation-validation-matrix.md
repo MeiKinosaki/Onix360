@@ -879,3 +879,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Reconfigura o barramento por SDR1 válido e verifica incremento da geração de configuração, limpeza de todas as entradas em cache e leitura dos dados do novo frame após nova caminhada.
 - Teste-fonte adicionado; compilação, execução e CI ainda não foram confirmados.
 
+
+
+## XEX — publicação de mapeamentos virtuais para imagens sem imports (26/12/2026)
+
+- Quando `load_validated` recebe um `AddressSpace`, imagens XEX sem bibliotecas de importação também são preparadas em RAM física temporária e em uma cópia privada da tabela de páginas.
+- O lote `mapped.page_mappings` é validado no espaço privado; somente depois do commit físico bem-sucedido a tabela preparada é publicada por move-assignment sem exceção.
+- Isso corrige o caminho em que uma imagem sem imports podia ter seus bytes mapeados, mas não deixava suas traduções virtuais disponíveis no `AddressSpace` fornecido.
+- Chamadas sem `AddressSpace` mantêm o caminho legado direto. O caminho com imports mantém a resolução e o commit transacional existentes.
+- Alteração de código publicada; ainda não há teste específico executado, compilação, CI ou boot de jogo confirmado. Atomicidade contra mutações concorrentes continua dependendo de sincronização externa.
