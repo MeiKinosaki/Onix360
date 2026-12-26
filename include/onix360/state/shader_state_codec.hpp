@@ -40,7 +40,7 @@ public:
     static bool decode_instruction(std::span<const std::uint8_t> bytes,
                                    std::size_t& offset,
                                    Program::Instruction& destination) noexcept {
-        constexpr std::size_t wire_size = 34U;
+        constexpr std::size_t wire_size = 37U;
         if (offset > bytes.size() || wire_size > bytes.size() - offset)
             return false;
         std::size_t p = offset;
@@ -95,7 +95,7 @@ public:
     static bool decode_flow_instruction(std::span<const std::uint8_t> bytes,
                                         std::size_t& offset,
                                         Program::FlowInstruction& destination) noexcept {
-        constexpr std::size_t wire_size = 13U;
+        constexpr std::size_t wire_size = 14U;
         if (offset > bytes.size() || wire_size > bytes.size() - offset)
             return false;
         std::size_t p = offset;
