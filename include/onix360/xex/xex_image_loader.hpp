@@ -233,12 +233,16 @@ public:
                     if (overlaps) return memory::MemoryResult::PermissionDenied;
                 }
             }
-            if (!staged_address_space.restore_snapshot(snapshot))
+            if (!staged_address_space.restore_snapshot_checked(snapshot))
                 return memory::MemoryResult::OutOfRange;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::length_error&) {
+            throw;
         } catch (...) {
             return memory::MemoryResult::OutOfRange;
         }
-        const auto mapped = staged_address_space.map_pages(mappings);
+        const auto mapped = staged_address_space.map_pages_checked(mappings);
         if (mapped != memory::MemoryResult::Ok) return mapped;
         const auto committed = commit_staged_image(
             staged_memory, guest_memory, physical_base, image_size);
@@ -452,7 +456,7 @@ public:
             try {
                 const auto address_space_snapshot =
                     guest_address_space->capture_snapshot();
-                if (!staged_address_space.restore_snapshot(address_space_snapshot))
+                if (!staged_address_space.restore_snapshot_checked(address_space_snapshot))
                     return fail();
             } catch (const std::bad_alloc&) {
                 throw;
@@ -469,7 +473,7 @@ public:
             auto writable_mappings = mapped.page_mappings;
             for (auto& mapping : writable_mappings)
                 mapping.permissions |= static_cast<std::uint8_t>(memory::Access::Write);
-            if (staged_address_space.map_pages(writable_mappings) !=
+            if (staged_address_space.map_pages_checked(writable_mappings) !=
                 memory::MemoryResult::Ok)
                 return fail();
 
