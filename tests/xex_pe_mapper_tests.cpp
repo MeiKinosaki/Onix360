@@ -617,11 +617,12 @@ int main() {
     section_pe[data_sh + 4] = 'a';
     put32(section_pe, data_sh + 8, 0x100);
     put32(section_pe, data_sh + 12, 0x2000);
-    put32(section_pe, data_sh + 16, 0x100);
-    put32(section_pe, data_sh + 20, 0x300);
+    put32(section_pe, data_sh + 16, 0x200);
+    put32(section_pe, data_sh + 20, 0x400);
     put32(section_pe, data_sh + 36, 0xC0000040); // initialized, read/write data
-    section_pe[0x300] = 0xDE; section_pe[0x301] = 0xAD;
-    section_pe[0x302] = 0xBE; section_pe[0x303] = 0xEF;
+    section_pe.resize(0x600);
+    section_pe[0x400] = 0xDE; section_pe[0x401] = 0xAD;
+    section_pe[0x402] = 0xBE; section_pe[0x403] = 0xEF;
     onix360::memory::PhysicalMemory section_ram(0x10000);
     const auto section_result = onix360::xex::XexPeMapper::map(
         section_pe, section_ram, 0x2000, 0x82000000);
