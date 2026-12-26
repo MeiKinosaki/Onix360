@@ -3351,5 +3351,80 @@ int main() {
               "clearing PTE0.Valid prevents stale cached mapping reuse");
     }
 
+
+    // Mutate a live secondary-hash PTE through a guest alias. This exercises
+    // the guest STW coherence path for secondary entries, not just host edits.
+    {
+        onix360::memory::PhysicalMemory secondary_guest_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable secondary_guest_htab;
+        onix360::cpu::XenonThreadState secondary_guest_state;
+        constexpr std::uint32_t vsid = 0x523456U;
+        constexpr std::uint64_t target_ea = 0x10000000ULL;
+        constexpr std::uint64_t alias_ea = 0x20000000ULL;
+        constexpr std::uint32_t old_frame = 0x30000U;
+        constexpr std::uint32_t new_frame = 0x50000U;
+        const std::array<std::uint8_t, 4> old_data{0x11U, 0x22U, 0x33U, 0x44U};
+        const std::array<std::uint8_t, 4> new_data{0x91U, 0x82U, 0x73U, 0x64U};
+        check(secondary_guest_htab.configure(0x10000U, 1024U,
+                    secondary_guest_ram) == onix360::memory::MemoryResult::Ok &&
+              secondary_guest_ram.write(old_frame, old_data) ==
+                    onix360::memory::MemoryResult::Ok &&
+              secondary_guest_ram.write(new_frame, new_data) ==
+                    onix360::memory::MemoryResult::Ok,
+              "configures guest secondary-PTE mutation fixture");
+        bool primary_full = true;
+        for (std::uint64_t slot = 1U; slot <=
+             onix360::memory::PowerPcHashedPageTable::entries_per_group; ++slot) {
+            if (secondary_guest_htab.insert(vsid,
+                    target_ea + slot * 0x400000ULL, old_frame, 2U,
+                    secondary_guest_ram) != onix360::memory::MemoryResult::Ok) {
+                primary_full = false;
+                break;
+            }
+        }
+        check(primary_full, "fills primary hash group before guest secondary-PTE test");
+        check(secondary_guest_htab.insert(vsid, target_ea, old_frame, 2U,
+                    secondary_guest_ram) == onix360::memory::MemoryResult::Ok,
+              "inserts target guest mapping into secondary hash group");
+        const auto target_pte = secondary_guest_htab.lookup(
+            vsid, target_ea, secondary_guest_ram);
+        check(target_pte.result == onix360::memory::MemoryResult::Ok &&
+              target_pte.secondary,
+              "confirms guest-mutable target is a secondary-hash PTE");
+        const auto pte_page = static_cast<std::uint32_t>(
+            target_pte.pte_address & ~std::uint64_t{0xFFFU});
+        const auto pte_offset = static_cast<unsigned>(
+            target_pte.pte_address + 4U - pte_page);
+        check(secondary_guest_htab.insert(vsid, alias_ea, pte_page, 2U,
+                    secondary_guest_ram) == onix360::memory::MemoryResult::Ok,
+              "maps physical page containing secondary PTE for guest alias writes");
+        secondary_guest_state.reset(0x3C00U);
+        secondary_guest_state.segment_registers[1] = vsid;
+        secondary_guest_state.segment_registers[2] = vsid;
+        secondary_guest_state.gpr[6] = static_cast<std::uint32_t>(alias_ea);
+        secondary_guest_state.gpr[3] = new_frame | 2U;
+        onix360::cpu::AddressSpaceMemoryBus secondary_guest_bus{
+            nullptr, &secondary_guest_ram, &secondary_guest_state,
+            &secondary_guest_htab};
+        const auto secondary_guest_callbacks = secondary_guest_bus.callbacks();
+        std::array<std::uint8_t, 4> before{};
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, before) && before == old_data,
+              "warms guest-accessible secondary translation before mutation");
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW rewrites secondary PTE1 through its HTAB alias");
+        const auto remapped = secondary_guest_htab.lookup(
+            vsid, target_ea, secondary_guest_ram);
+        std::array<std::uint8_t, 4> after{};
+        check(remapped.result == onix360::memory::MemoryResult::Ok &&
+              remapped.secondary && remapped.physical_address == new_frame &&
+              secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, after) && after == new_data,
+              "secondary mapping re-walks and reads replacement frame after guest PTE write");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
