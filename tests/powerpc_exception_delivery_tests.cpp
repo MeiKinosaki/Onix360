@@ -3399,13 +3399,20 @@ int main() {
                                       htab_store_page, 2U, htab_store_ram) ==
                   onix360::memory::MemoryResult::Ok,
               "configures guest mapping into HTAB physical backing storage");
-        const auto mapped_store_pte = htab_store_table.lookup(
+        auto mapped_store_pte = htab_store_table.lookup(
             htab_store_vsid, htab_store_ea, htab_store_ram);
         std::uint64_t target_pte1 = 0U;
         bool found_invalid_slot = false;
         const auto mapped_metadata_page =
             mapped_store_pte.pte_address &
             ~std::uint64_t{onix360::memory::PhysicalMemory::page_size - 1U};
+        check(htab_store_table.insert(
+                  htab_store_vsid, htab_store_ea,
+                  static_cast<std::uint32_t>(mapped_metadata_page), 2U,
+                  htab_store_ram) == onix360::memory::MemoryResult::Ok,
+              "maps guest alias onto the physical page containing its PTE");
+        mapped_store_pte = htab_store_table.lookup(
+            htab_store_vsid, htab_store_ea, htab_store_ram);
         for (std::uint64_t address = mapped_metadata_page;
              address + 8U <= mapped_metadata_page +
                  onix360::memory::PhysicalMemory::page_size;
@@ -3445,7 +3452,7 @@ int main() {
             htab_store_table.lookup_counters().lookups;
         check(execute_with_exception_delivery(
                   htab_store_state, d_form(36U, 3U, 6U,
-                      static_cast<std::int16_t>(target_pte1 - htab_store_page)),
+                      static_cast<std::int16_t>(target_pte1 - mapped_metadata_page)),
                   {}, nullptr, &htab_store_callbacks) == StepResult::Executed &&
               !htab_store_state.exception_pending &&
               htab_store_state.pc == 0x3A04U,
