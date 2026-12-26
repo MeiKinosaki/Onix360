@@ -221,6 +221,51 @@ int main() {
         }
     }
 
+    // Reject XEX virtual mappings whose physical page is outside guest RAM.
+    // This preflight must happen before either image bytes or virtual mappings
+    // are published, even when the image destination itself is valid.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory staged(0x8000);
+        memory::PhysicalMemory guest(0x8000);
+        memory::AddressSpace address_space;
+        const std::array<std::uint8_t, 4> staged_code{{0x38, 0x60, 0x00, 0x2A}};
+        const std::array<std::uint8_t, 4> guest_guard{{0xD1, 0xC2, 0xB3, 0xA4}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rx = read | static_cast<std::uint8_t>(memory::Access::Execute);
+        const memory::AddressSpace::PageMapping invalid_physical{
+            0x85000000, 0x8000, rx};
+        if (staged.write(0x2000, staged_code) != memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x2000, memory::PhysicalMemory::page_size, rx) !=
+                memory::MemoryResult::Ok ||
+            guest.write(0x2000, guest_guard) != memory::MemoryResult::Ok ||
+            address_space.map_page(0x81000000, 0x1000, read) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto write_before = guest.write_generation();
+        const auto mapping_before = guest.mapping_generation();
+        const auto failed = xex::XexImageLoader::commit_staged_image_with_mappings(
+            staged, guest, 0x2000, 0x1000,
+            std::span<const memory::AddressSpace::PageMapping>(&invalid_physical, 1),
+            address_space);
+        std::array<std::uint8_t, 4> guest_after{};
+        const auto invalid_translation = address_space.translate(
+            0x85000000, memory::Access::Read, guest);
+        const auto existing_translation = address_space.translate(
+            0x81000000, memory::Access::Read, guest);
+        if (failed != memory::MemoryResult::OutOfRange ||
+            guest.read(0x2000, guest_after) != memory::MemoryResult::Ok ||
+            guest_after != guest_guard ||
+            guest.write_generation() != write_before ||
+            guest.mapping_generation() != mapping_before ||
+            invalid_translation.result != memory::MemoryResult::Unmapped ||
+            existing_translation.result != memory::MemoryResult::Ok ||
+            existing_translation.physical_address != 0x1000) {
+            std::cerr << "Out-of-range XEX physical mapping changed guest state\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // A cross-page image publication installs each staged physical page
     // permission and advances live-memory mutation generations only once.
     {
