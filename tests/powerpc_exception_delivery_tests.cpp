@@ -3558,6 +3558,7 @@ int main() {
         onix360::memory::PowerPcHashedPageTable secondary_guest_htab;
         onix360::cpu::XenonThreadState secondary_guest_state;
         constexpr std::uint32_t vsid = 0x523456U;
+        constexpr std::uint32_t alias_vsid = vsid + 1U;
         constexpr std::uint64_t target_ea = 0x10000000ULL;
         constexpr std::uint64_t alias_ea = 0x20000000ULL;
         constexpr std::uint32_t old_frame = 0x30000U;
@@ -3653,12 +3654,12 @@ int main() {
             target_pte.pte_address & ~std::uint64_t{0xFFFU});
         const auto pte_offset = static_cast<unsigned>(
             target_pte.pte_address + 4U - pte_page);
-        check(secondary_guest_htab.insert(vsid, alias_ea, pte_page, 2U,
+        check(secondary_guest_htab.insert(alias_vsid, alias_ea, pte_page, 2U,
                     secondary_guest_ram) == onix360::memory::MemoryResult::Ok,
-              "maps physical page containing secondary PTE for guest alias writes");
+              "maps physical page containing secondary PTE with a distinct alias VSID");
         secondary_guest_state.reset(0x3C00U);
         secondary_guest_state.segment_registers[1] = vsid;
-        secondary_guest_state.segment_registers[2] = vsid;
+        secondary_guest_state.segment_registers[2] = alias_vsid;
         secondary_guest_state.gpr[6] = static_cast<std::uint32_t>(alias_ea);
         secondary_guest_state.gpr[3] = new_frame | 2U;
         onix360::cpu::AddressSpaceMemoryBus secondary_guest_bus{
