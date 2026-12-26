@@ -685,7 +685,17 @@ int main() {
         const auto batch = vm_call_session.run_batch(1U);
         if (batch.instructions_executed != 1U ||
             batch.stop_reason != machine::RunResult::Executed) {
-            std::cerr << "Guest failed while reading NtAllocateVirtualMemory outputs\n";
+            std::cerr << "Guest failed while reading NtAllocateVirtualMemory outputs"
+                      << " iteration=" << i
+                      << " executed=" << batch.instructions_executed
+                      << " stop=" << static_cast<unsigned>(batch.stop_reason)
+                      << " status=" << static_cast<unsigned>(vm_call_session.status())
+                      << " pc=0x" << std::hex << vm_call_session.core().state.pc
+                      << " r8=0x" << vm_call_session.core().state.gpr[8]
+                      << " r9=0x" << vm_call_session.core().state.gpr[9]
+                      << " r10=0x" << vm_call_session.core().state.gpr[10]
+                      << " r11=0x" << vm_call_session.core().state.gpr[11]
+                      << std::dec << '\n';
             return EXIT_FAILURE;
         }
     }
