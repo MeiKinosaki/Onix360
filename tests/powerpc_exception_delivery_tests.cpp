@@ -3998,6 +3998,67 @@ int main() {
               vsid_observed == new_data,
               "resumed guest sees original VSID mapping rather than handler mapping");
 
+        // A second handler path exercises Ks/PP denial after switching
+        // VSID. The denied store must report DAR/SRR0; the nested handler
+        // restores the original VSID and RFI retries the guest store.
+        const auto alternate_pte = secondary_guest_htab.lookup(
+            alternate_vsid, target_ea, secondary_guest_ram);
+        check(alternate_pte.result == onix360::memory::MemoryResult::Ok &&
+              secondary_guest_ram.write_u32_be(
+                  alternate_pte.pte_address + 4U, alternate_frame | 1U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "sets alternate VSID PTE to PP=01 for supervisor-key denial");
+        const std::array<std::uint8_t, 4> alternate_before_denied_store{
+            0xC1U, 0xD2U, 0xE3U, 0xF4U};
+        secondary_guest_state.reset(0x3F20U);
+        secondary_guest_state.segment_registers[1] =
+            alternate_vsid | onix360::cpu::segment_key_supervisor_mask;
+        secondary_guest_state.gpr[6] = static_cast<std::uint32_t>(target_ea);
+        secondary_guest_state.gpr[3] = 0x55667788U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, 0), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::MemoryFault &&
+              secondary_guest_state.exception_pending &&
+              secondary_guest_state.pc == 0x300U &&
+              secondary_guest_state.srr0 == 0x3F20U &&
+              secondary_guest_state.dar == target_ea,
+              "Ks with alternate PP=01 delivers store fault with correct DAR/SRR0");
+        std::array<std::uint8_t, 4> denied_alternate_after{};
+        check(secondary_guest_ram.read(alternate_frame, denied_alternate_after) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_alternate_after == alternate_before_denied_store,
+              "Ks-denied alternate-VSID store leaves physical data unchanged");
+        secondary_guest_state.gpr[20] = vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == vsid &&
+              secondary_guest_state.pc == 0x304U,
+              "nested handler restores original VSID after permission exception");
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    0x4C000064U, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.pc == 0x3F20U &&
+              secondary_guest_state.msr == 0U &&
+              !secondary_guest_state.exception_pending,
+              "RFI retries interrupted guest store with original segment context");
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, 0), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "retried store succeeds after restoring writable original VSID");
+        std::array<std::uint8_t, 4> original_after_retry{};
+        check(secondary_guest_ram.read(new_frame, original_after_retry) ==
+                  onix360::memory::MemoryResult::Ok &&
+              original_after_retry == std::array<std::uint8_t, 4>{
+                  0x55U, 0x66U, 0x77U, 0x88U},
+              "RFI-retried store updates original VSID frame");
+        denied_alternate_after.fill(0U);
+        check(secondary_guest_ram.read(alternate_frame, denied_alternate_after) ==
+                  onix360::memory::MemoryResult::Ok &&
+              denied_alternate_after == alternate_before_denied_store,
+              "permission-recovery retry does not alter alternate read-only frame");
+
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = 0U;
         check(execute_with_exception_delivery(secondary_guest_state,
