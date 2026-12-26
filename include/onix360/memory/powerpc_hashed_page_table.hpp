@@ -240,6 +240,69 @@ public:
         return lookup_group(~primary, true, vsid, effective_address, ram);
     }
 
+    // Validate a cached translation against the exact PTE and the
+    // earlier search slots that could shadow it. Page-wide generations are
+    // too coarse: changing an unrelated PTE in the same 4 KiB HTAB page must
+    // not evict independent translations.
+    [[nodiscard]] bool validate_cached_lookup(
+        const Lookup& cached, std::uint32_t vsid, std::uint64_t ea,
+        const PhysicalMemory& ram) const noexcept {
+        if (!configured_ || cached.result != MemoryResult::Ok ||
+            cached.pte_address < base_)
+            return false;
+        constexpr std::uint64_t bytes_per_group =
+            entries_per_group * pte_size;
+        const auto table_bytes =
+            static_cast<std::uint64_t>(groups_) * bytes_per_group;
+        if (cached.pte_address - base_ >= table_bytes)
+            return false;
+
+        const auto primary_hash = page_hash(vsid, ea);
+        const auto primary_first = group_address(primary_hash);
+        const auto secondary_first = group_address(~primary_hash);
+        const auto cached_group_first =
+            cached.secondary ? secondary_first : primary_first;
+        if (cached.pte_address < cached_group_first ||
+            cached.pte_address >= cached_group_first + bytes_per_group ||
+            ((cached.pte_address - cached_group_first) % pte_size) != 0U)
+            return false;
+
+        const auto slot = static_cast<std::size_t>(
+            (cached.pte_address - cached_group_first) / pte_size);
+        const auto expected = make_pte0(vsid, ea, cached.secondary);
+        constexpr std::uint32_t tag_mask =
+            valid_bit | (vsid_mask << 7U) | secondary_hash_bit | 0x3FU;
+
+        // A primary match always shadows a secondary match, regardless of
+        // where the secondary PTE is stored.
+        const auto scan_for_shadow = [&](std::uint64_t group,
+                                         std::size_t count,
+                                         std::uint32_t tag) noexcept {
+            for (std::size_t i = 0; i < count; ++i) {
+                std::uint32_t pte0{};
+                if (!read_word(ram, group + i * pte_size, pte0))
+                    return true;
+                if ((pte0 & tag_mask) == tag) return true;
+            }
+            return false;
+        };
+        if (cached.secondary &&
+            scan_for_shadow(primary_first, entries_per_group,
+                            make_pte0(vsid, ea, false)))
+            return false;
+        if (scan_for_shadow(cached_group_first, slot, expected))
+            return false;
+
+        std::uint32_t pte0{}, pte1{};
+        if (!read_word(ram, cached.pte_address, pte0) ||
+            !read_word(ram, cached.pte_address + 4U, pte1))
+            return false;
+        return (pte0 & tag_mask) == expected &&
+               (pte1 & rpn_mask) ==
+                   (static_cast<std::uint32_t>(cached.physical_address) & rpn_mask) &&
+               (pte1 & 3U) == cached.pp;
+    }
+
     // Validate the backing PTE1 write needed for R/C bookkeeping without
     // changing guest-visible metadata. Multi-page memory operations call this
     // during preflight so a later protected PTE cannot leave earlier R/C bits
