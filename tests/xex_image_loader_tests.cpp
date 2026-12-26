@@ -60,6 +60,63 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Staged image publication must reject an undersized destination before
+    // changing either its bytes or page permissions.
+    {
+        onix360::memory::PhysicalMemory staged(0x8000);
+        onix360::memory::PhysicalMemory undersized_guest(0x4000);
+        const std::array<std::uint8_t, 4> staged_bytes{{0xDE, 0xAD, 0xBE, 0xEF}};
+        const std::array<std::uint8_t, 4> guest_guard{{0x12, 0x34, 0x56, 0x78}};
+        if (staged.write(0x2000, staged_bytes) != onix360::memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x2000,
+                onix360::memory::PhysicalMemory::page_size,
+                static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                static_cast<std::uint8_t>(onix360::memory::Access::Execute)) !=
+                    onix360::memory::MemoryResult::Ok ||
+            undersized_guest.write(0x2000, guest_guard) !=
+                onix360::memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto prior_permissions = undersized_guest.page_permissions(0x2000);
+        const auto commit_result =
+            onix360::xex::XexImageLoader::commit_staged_image(
+                staged, undersized_guest, 0x2000, 0x3000);
+        std::array<std::uint8_t, 4> guest_after{};
+        if (commit_result != onix360::memory::MemoryResult::OutOfRange ||
+            undersized_guest.read(0x2000, guest_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            guest_after != guest_guard ||
+            undersized_guest.page_permissions(0x2000) != prior_permissions) {
+            std::cerr << "Out-of-range staged XEX commit modified guest state\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    // A successful staged commit publishes both bytes and the staged page
+    // permissions after its complete destination preflight.
+    {
+        onix360::memory::PhysicalMemory staged(0x8000);
+        onix360::memory::PhysicalMemory guest(0x8000);
+        const std::array<std::uint8_t, 4> staged_bytes{{0xCA, 0xFE, 0xBA, 0xBE}};
+        if (staged.write(0x2000, staged_bytes) != onix360::memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x2000,
+                onix360::memory::PhysicalMemory::page_size,
+                static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                static_cast<std::uint8_t>(onix360::memory::Access::Execute)) !=
+                    onix360::memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto commit_result =
+            onix360::xex::XexImageLoader::commit_staged_image(
+                staged, guest, 0x2000, 0x1000);
+        std::array<std::uint8_t, 4> guest_after{};
+        if (commit_result != onix360::memory::MemoryResult::Ok ||
+            guest.read(0x2000, guest_after) != onix360::memory::MemoryResult::Ok ||
+            guest_after != staged_bytes ||
+            guest.page_permissions(0x2000) != staged.page_permissions(0x2000)) {
+            std::cerr << "Staged XEX commit failed to publish bytes and permissions\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Detailed diagnostics preserve the exact parser stage while the legacy
     // LoadError API remains unchanged. No real game image is used.
     const auto diagnostic_path = std::filesystem::temp_directory_path() /
