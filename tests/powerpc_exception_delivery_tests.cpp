@@ -47,6 +47,39 @@ int main() {
               "HTAB instruction-fetch miss preserves address, Execute access, and Unmapped cause");
     }
 
+    // Data-side hash misses must enter the data-storage vector and retain the
+    // failed read context, distinct from the instruction-storage path above.
+    {
+        onix360::memory::PhysicalMemory fault_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable fault_htab;
+        constexpr std::uint32_t fault_vsid = 0x345678U;
+        constexpr std::uint64_t fault_ea = 0x20000240ULL;
+        check(fault_htab.configure(0x10000U, 1024U, fault_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB for data-read miss delivery");
+        XenonThreadState fault_state{};
+        fault_state.reset(0x7060U);
+        fault_state.segment_registers[2] = fault_vsid;
+        fault_state.gpr[6] = static_cast<std::uint32_t>(fault_ea);
+        onix360::cpu::AddressSpaceMemoryBus fault_bus{
+            nullptr, &fault_ram, &fault_state, &fault_htab};
+        const auto fault_callbacks = fault_bus.callbacks();
+        onix360::cpu::GuestMemoryAccessResult data_miss{};
+        check(execute_with_exception_delivery(
+                  fault_state, d_form(32U, 3U, 6U, 0U), {}, nullptr,
+                  &fault_callbacks, &data_miss) == StepResult::MemoryFault &&
+              fault_state.exception_pending &&
+              fault_state.exception_vector == 0x300U &&
+              fault_state.srr0 == 0x7060U &&
+              fault_state.dar == fault_ea &&
+              fault_state.dsisr == 0U &&
+              data_miss.effective_address == fault_ea &&
+              data_miss.length == 4U &&
+              data_miss.access == onix360::memory::Access::Read &&
+              data_miss.result == onix360::memory::MemoryResult::Unmapped,
+              "HTAB data-read miss preserves DAR, read context, and data-storage vector");
+    }
+
     std::array<std::uint8_t, 8> ram{};
     XenonThreadState state{};
     state.reset(0x1000);
