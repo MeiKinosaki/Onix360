@@ -1031,3 +1031,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A verificação usa o snapshot do AddressSpace antes de publicar RAM. Isso evita sucesso aparente: a tradução prioriza BAT e poderia ocultar a página recém-mapeada.
 - Regressão verifica rejeição, preservação dos bytes, manutenção da tradução BAT e manutenção de um mapeamento de página anterior.
 - Código e teste adicionados; compilação, execução e CI ainda não confirmadas.
+
+
+## Xenon — coerência entre PTEs na mesma página física de HTAB (26/12/2026)
+
+- A regressão de escrita guest sobre PTE secundário agora também aquece uma tradução primária independente cujo PTE está na mesma página física de metadados.
+- Após o STW guest alterar o PTE secundário, o teste exige nova caminhada para esse PTE primário vizinho, cobrindo a geração por página física.
+- Em paralelo, a tradução primária localizada em outra página física continua elegível para cache hit.
+- Isso valida a distinção entre invalidação direta do PTE tocado, invalidação indireta dos PTEs da mesma página física e preservação de entradas em páginas de metadados distintas.
+- Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
