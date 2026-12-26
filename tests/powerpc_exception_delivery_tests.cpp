@@ -3725,6 +3725,101 @@ int main() {
                       onix360::memory::MemoryResult::PermissionDenied,
                   "PP=11 allows peer primary read and denies write for either key");
         }
+        // Drive segment-key changes through guest MTSR rather than host
+        // edits. Restore PP=01 on both mappings, then switch Ks and Kp while
+        // preserving warmed HTAB translations.
+        secondary_guest_state.segment_registers[1] = vsid;
+        secondary_guest_state.gpr[3] = new_frame | 1U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed,
+              "restores secondary PTE to PP=01 for guest MTSR key tests");
+        secondary_guest_state.gpr[3] = independent_frame | 1U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, same_page_pte1_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed,
+              "restores primary peer PTE to PP=01 for guest MTSR key tests");
+        std::array<std::uint8_t, 4> key_warm{};
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, key_warm) && key_warm == new_data &&
+              secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    same_page_data_ea, key_warm) &&
+              key_warm == independent_data,
+              "warms both PTE translations before guest MTSR updates");
+
+        const auto mtsr_sr1_r20 =
+            (31U << 26U) | (20U << 21U) | (1U << 16U) | (210U << 1U);
+        secondary_guest_state.gpr[20] =
+            vsid | onix360::cpu::segment_key_supervisor_mask;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] ==
+                  (vsid | onix360::cpu::segment_key_supervisor_mask),
+              "guest MTSR sets Ks in the active segment register");
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "guest MTSR Ks change immediately restricts cached primary and secondary writes");
+        secondary_guest_state.gpr[20] = vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == vsid &&
+              secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "guest MTSR clears Ks and restores cached mapping write access");
+
+        secondary_guest_state.gpr[20] =
+            vsid | onix360::cpu::segment_key_problem_mask;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed,
+              "guest MTSR programs Kp before entering problem state");
+        secondary_guest_state.msr = (1ULL << 14U);
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "problem-state Kp set by guest MTSR restricts both cached mappings");
+        secondary_guest_state.msr = 0U;
+        secondary_guest_state.gpr[20] = vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == vsid,
+              "guest MTSR clears Kp before returning to problem state");
+        secondary_guest_state.msr = (1ULL << 14U);
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "problem-state Kp cleared by guest MTSR restores write access");
+        secondary_guest_state.msr = 0U;
+
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = 0U;
         check(execute_with_exception_delivery(secondary_guest_state,
