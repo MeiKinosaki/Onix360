@@ -1069,6 +1069,31 @@ public:
             for (const auto component : ins.swizzle_c) if (component >= 4U) return false;
             return true;
         };
+        const auto valid_shader_state = [](const XenosShaderProgram::State& state) noexcept {
+            const auto finite_vec=[](const XenosShaderProgram::Vec4& value) noexcept {
+                return std::all_of(value.begin(),value.end(),
+                    [](float lane){return std::isfinite(lane);});
+            };
+            for(const auto& value:state.registers)if(!finite_vec(value))return false;
+            for(const auto& value:state.constants)if(!finite_vec(value))return false;
+            if(!finite_vec(state.exported_color)||!std::isfinite(state.exported_depth)||
+               !std::isfinite(state.previous_scalar)||state.instruction_budget>1048576U)
+                return false;
+            for(const auto& sampler:state.samplers){
+                if(static_cast<std::uint8_t>(sampler.min_filter)>
+                       static_cast<std::uint8_t>(XenosTexture::Filter::Linear)||
+                   static_cast<std::uint8_t>(sampler.mag_filter)>
+                       static_cast<std::uint8_t>(XenosTexture::Filter::Linear)||
+                   static_cast<std::uint8_t>(sampler.u)>
+                       static_cast<std::uint8_t>(XenosTexture::Address::Mirror)||
+                   static_cast<std::uint8_t>(sampler.v)>
+                       static_cast<std::uint8_t>(XenosTexture::Address::Mirror)||
+                   !std::isfinite(sampler.min_lod)||!std::isfinite(sampler.max_lod)||
+                   !std::isfinite(sampler.lod_bias)||sampler.min_lod>sampler.max_lod)
+                    return false;
+            }
+            return true;
+        };
         const auto valid_linear_program = [&](const auto& program) noexcept {
             return std::all_of(program.begin(), program.end(), valid_instruction);
         };
@@ -1103,6 +1128,8 @@ public:
                                 snapshot.fragment_alu_program.size()) ||
             !valid_flow_program(snapshot.vertex_flow_program,
                                 snapshot.vertex_alu_program.size()) ||
+            !valid_shader_state(snapshot.fragment_state) ||
+            !valid_shader_state(snapshot.vertex_state) ||
             (snapshot.fragment_program_enabled &&
              (snapshot.fragment_program.empty() ||
               !snapshot.fragment_flow_program.empty() ||
