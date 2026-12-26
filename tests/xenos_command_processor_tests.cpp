@@ -1,4 +1,5 @@
 #include "onix360/gpu/xenos_command_processor.hpp"
+#include <memory>
 #include <cstdlib>
 #include <limits>
 #include <iostream>
@@ -83,8 +84,10 @@ int main() {
         const auto request = [](void* opaque) noexcept {
             ++static_cast<InterruptProbe*>(opaque)->calls;
         };
-        XenosCommandProcessor live_gpu;
-        XenosCommandProcessor staged_gpu;
+        auto live_gpu_storage = std::make_unique<XenosCommandProcessor>();
+        auto& live_gpu = *live_gpu_storage;
+        auto staged_gpu_storage = std::make_unique<XenosCommandProcessor>();
+        auto& staged_gpu = *staged_gpu_storage;
         InterruptProbe live_probe{};
         live_gpu.set_interrupt_request(request, &live_probe);
         auto pending_snapshot = live_gpu.capture_snapshot();
@@ -237,7 +240,8 @@ int main() {
     // The CP interrupt register map and basic mask/status/ack behavior are
     // covered here using public Yamato field definitions and driver patterns;
     // this is not yet hardware validation of Xenos event-source generation.
-    XenosCommandProcessor irq_register_gpu;
+    auto irq_register_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& irq_register_gpu = *irq_register_gpu_storage;
     const auto irq_read_register = [&](std::uint16_t index) {
         const auto address = XenosCommandProcessor::mmio_base +
             static_cast<std::uint32_t>(index) * 4U;
@@ -283,12 +287,15 @@ int main() {
           irq_read_register(XenosCommandProcessor::cp_int_status_index) == 0U &&
           irq_register_gpu.interrupt_pending(),
           "repeated CP_INT_ACK is idempotent and leaves the external Xenon IRQ latch untouched");
-    XenosCommandProcessor irq_unknown_source_gpu;
+    auto irq_unknown_source_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& irq_unknown_source_gpu = *irq_unknown_source_gpu_storage;
     check(!irq_unknown_source_gpu.raise_cp_interrupt(0x00000001U) &&
           !irq_unknown_source_gpu.interrupt_pending(),
           "unknown CP source bits are discarded without creating status or IRQ");
 
-    XenosCommandProcessor irq_multi_source_gpu;
+    auto irq_multi_source_gpu_storage = std::make_unique<XenosCommandProcessor>();
+
+    auto& irq_multi_source_gpu = *irq_multi_source_gpu_storage;
     const auto multi_status_address = XenosCommandProcessor::mmio_base +
         static_cast<std::uint32_t>(
             XenosCommandProcessor::cp_int_status_index) * 4U;
@@ -308,7 +315,8 @@ int main() {
           multi_status_bytes[0] == 0x40U &&
           irq_multi_source_gpu.interrupt_pending(),
           "CP_INT_ACK clears only selected source when multiple CP causes are pending");
-    XenosCommandProcessor irq_mask_late_gpu;
+    auto irq_mask_late_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& irq_mask_late_gpu = *irq_mask_late_gpu_storage;
     const auto late_status_address = XenosCommandProcessor::mmio_base +
         static_cast<std::uint32_t>(
             XenosCommandProcessor::cp_int_status_index) * 4U;
@@ -364,7 +372,8 @@ int main() {
 
     struct InterruptRestoreProbe { std::uint32_t requests{0U}; };
     InterruptRestoreProbe interrupt_restore_probe{};
-    XenosCommandProcessor irq_snapshot_gpu;
+    auto irq_snapshot_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& irq_snapshot_gpu = *irq_snapshot_gpu_storage;
     irq_snapshot_gpu.set_interrupt_request(
         +[](void* opaque) noexcept {
             ++static_cast<InterruptRestoreProbe*>(opaque)->requests;
@@ -407,7 +416,8 @@ int main() {
         std::uint32_t writes{0U};
         std::uint32_t last_address{0U};
     } physical_write_probe{};
-    XenosCommandProcessor physical_write_processor;
+    auto physical_write_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& physical_write_processor = *physical_write_processor_storage;
     physical_write_processor.set_physical_writeback(
         [](void* context, std::uint32_t address,
            std::uint32_t) noexcept {
@@ -451,7 +461,8 @@ int main() {
     };
     std::size_t cursor = 0;
     Pm4PacketView packet{};
-    XenosCommandProcessor processor;
+    auto processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& processor = *processor_storage;
     // The memory-aware overload must enforce the same primary-stream bound
     // as the memory-less path before invoking any guest-memory callback.
     std::vector<std::uint32_t> oversized_memory_stream(
@@ -473,7 +484,8 @@ int main() {
           initial_memory_usage.retained_slack_bytes() ==
               initial_memory_usage.reserved_bytes - initial_memory_usage.used_bytes,
           "reports command-processor vector usage and retained capacity");
-    XenosCommandProcessor framebuffer_memory_processor;
+    auto framebuffer_memory_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& framebuffer_memory_processor = *framebuffer_memory_processor_storage;
     check(framebuffer_memory_processor.configure_framebuffer(2U, 2U),
           "configures tiny framebuffer for memory accounting test");
     const auto framebuffer_memory_usage =
@@ -483,7 +495,8 @@ int main() {
               4U * sizeof(std::uint32_t) + 4U * sizeof(float) &&
           framebuffer_memory_usage.buffer_count >= 23U,
           "includes framebuffer color and depth buffers in GPU memory accounting");
-    XenosCommandProcessor fragment_reuse_processor;
+    auto fragment_reuse_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& fragment_reuse_processor = *fragment_reuse_processor_storage;
     using FragmentFlow = XenosShaderProgram::FlowInstruction;
     using FragmentInstruction = XenosShaderProgram::Instruction;
     std::vector<FragmentFlow> reusable_fragment_flow(1U);
@@ -516,7 +529,9 @@ int main() {
           "failed fragment installation leaves active program storage untouched");
     reusable_fragment_flow.resize(invalid_fragment_flow_size);
 
-    XenosCommandProcessor texture_memory_processor;
+    auto texture_memory_processor_storage = std::make_unique<XenosCommandProcessor>();
+
+    auto& texture_memory_processor = *texture_memory_processor_storage;
     const auto read_texture_memory = [](void*, std::uint32_t,
                                         std::uint32_t& value) noexcept {
         value = 0xFFFFFFFFU;
@@ -540,7 +555,8 @@ int main() {
     check(second_texture_memory_usage.configured_texture_count == 1U &&
           second_texture_memory_usage.guest_texture_bytes == 4U,
           "unconfigured texture slots do not inflate texture footprint accounting");
-    XenosCommandProcessor indirect_memory_processor;
+    auto indirect_memory_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_memory_processor = *indirect_memory_processor_storage;
     const auto read_indirect_stream = [](void*, std::uint32_t address,
                                          std::uint32_t& value) noexcept {
         if (address != 0x2000U) return false;
@@ -574,7 +590,8 @@ int main() {
             0U, 0x7100U, 0xC0DEC0DEU, 0xFFFFFFFFU};
         std::size_t event_writes{0U};
     } indirect_preflight_state{};
-    XenosCommandProcessor indirect_preflight_processor;
+    auto indirect_preflight_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_preflight_processor = *indirect_preflight_processor_storage;
     indirect_preflight_processor.set_physical_read(
         [](void* context, std::uint32_t address,
            std::uint32_t& value) noexcept {
@@ -613,7 +630,8 @@ int main() {
             0x7300U, 0U};
         std::size_t event_writes{0U};
     } invalid_nested_state{};
-    XenosCommandProcessor invalid_nested_processor;
+    auto invalid_nested_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& invalid_nested_processor = *invalid_nested_processor_storage;
     invalid_nested_processor.set_physical_read(
         [](void* context, std::uint32_t address,
            std::uint32_t& value) noexcept {
@@ -654,7 +672,8 @@ int main() {
         std::size_t event_writes{0U};
         std::size_t child_reads{0U};
     } malformed_nested_state{};
-    XenosCommandProcessor malformed_nested_processor;
+    auto malformed_nested_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& malformed_nested_processor = *malformed_nested_processor_storage;
     malformed_nested_processor.set_physical_read(
         [](void* context, std::uint32_t address,
            std::uint32_t& value) noexcept {
@@ -699,7 +718,8 @@ int main() {
             0x5000U, 1U, 0x80000000U};
         std::uint32_t reads{0U};
     } nested_indirect_memory{};
-    XenosCommandProcessor nested_indirect_processor;
+    auto nested_indirect_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& nested_indirect_processor = *nested_indirect_processor_storage;
     const auto read_nested_indirect = [](void* context, std::uint32_t address,
                                          std::uint32_t& value) noexcept {
         auto* memory = static_cast<NestedIndirectMemory*>(context);
@@ -740,7 +760,8 @@ int main() {
         std::uint32_t reads{0U};
         bool fail_child_once{true};
     } nested_retry_memory{};
-    XenosCommandProcessor nested_retry_processor;
+    auto nested_retry_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& nested_retry_processor = *nested_retry_processor_storage;
     const auto read_nested_retry = [](void* context, std::uint32_t address,
                                       std::uint32_t& value) noexcept {
         auto* memory = static_cast<NestedIndirectRetryMemory*>(context);
@@ -826,7 +847,8 @@ int main() {
         return true;
     };
     auto eight_level_memory = make_indirect_depth_memory(8U);
-    XenosCommandProcessor eight_level_processor;
+    auto eight_level_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& eight_level_processor = *eight_level_processor_storage;
     eight_level_processor.set_physical_read(read_indirect_depth,
                                              &eight_level_memory);
     const std::array<std::uint32_t, 3> depth_submission{
@@ -837,7 +859,8 @@ int main() {
           eight_level_memory.reads == 22U,
           "accepts the maximum eight nested indirect-buffer levels");
     auto nine_level_memory = make_indirect_depth_memory(9U);
-    XenosCommandProcessor nine_level_processor;
+    auto nine_level_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& nine_level_processor = *nine_level_processor_storage;
     nine_level_processor.set_physical_read(read_indirect_depth,
                                             &nine_level_memory);
     check(!nine_level_processor.execute_stream(depth_submission) &&
@@ -866,7 +889,8 @@ int main() {
         ++memory->reads;
         return true;
     };
-    XenosCommandProcessor alternating_indirect_processor;
+    auto alternating_indirect_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& alternating_indirect_processor = *alternating_indirect_processor_storage;
     alternating_indirect_processor.set_physical_read(
         read_alternating_indirect, &alternating_indirect_memory);
     const auto alternating_indirect_baseline =
@@ -945,7 +969,8 @@ int main() {
         }
         return false;
     };
-    XenosCommandProcessor indirect_eviction_processor;
+    auto indirect_eviction_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_eviction_processor = *indirect_eviction_processor_storage;
     indirect_eviction_processor.set_physical_read(
         read_indirect_eviction, &indirect_eviction_memory);
     const std::array<std::uint32_t, 3> warm_all_indirect_levels{
@@ -1012,7 +1037,8 @@ int main() {
         }
         return false;
     };
-    XenosCommandProcessor indirect_ancestor_processor;
+    auto indirect_ancestor_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_ancestor_processor = *indirect_ancestor_processor_storage;
     indirect_ancestor_processor.set_physical_read(
         read_indirect_ancestor_budget, &indirect_ancestor_memory);
     const std::array<std::uint32_t, 3> warm_large_root_submission{
@@ -1056,7 +1082,8 @@ int main() {
     struct FailingIndirectMemory {
         std::uint32_t reads{0U};
     } failing_indirect_memory{};
-    XenosCommandProcessor failing_indirect_processor;
+    auto failing_indirect_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& failing_indirect_processor = *failing_indirect_processor_storage;
     const auto fail_second_indirect_read = [](void* context,
                                                std::uint32_t address,
                                                std::uint32_t& value) noexcept {
@@ -1088,7 +1115,8 @@ int main() {
 
     // Ring-level IB fetch faults must leave RPTR on the IB packet so a
     // later guest-memory retry can fetch the complete indirect stream.
-    XenosCommandProcessor ring_indirect_retry_gpu;
+    auto ring_indirect_retry_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& ring_indirect_retry_gpu = *ring_indirect_retry_gpu_storage;
     constexpr std::uint32_t ring_indirect_base = 0x7400U;
     constexpr std::uint32_t indirect_retry_address = 0x7500U;
     std::array<std::uint32_t, 3> ring_indirect_words{
@@ -1285,7 +1313,9 @@ int main() {
           processor.register_value(0x7FFFU) == 0x12345678U,
           "ONE_REG_WR permits multiple writes to the final valid register");
 
-    XenosCommandProcessor stream_registers;
+    auto stream_registers_storage = std::make_unique<XenosCommandProcessor>();
+
+    auto& stream_registers = *stream_registers_storage;
     check(stream_registers.execute_stream(last_register_repeat) &&
           stream_registers.register_value(0x7FFFU) == 0x12345678U,
           "PM4 stream executes ONE_REG_WR at the final valid register");
@@ -1335,7 +1365,8 @@ int main() {
           "reports end of command stream");
 
     // Onix360-only software draw packet: 3 XY pairs (float bit patterns) + RGBA.
-    XenosCommandProcessor draw;
+    auto draw_storage = std::make_unique<XenosCommandProcessor>();
+    auto& draw = *draw_storage;
     check(draw.configure_framebuffer(32, 32), "configures command processor framebuffer");
     const std::array<std::uint32_t, 7> tri{
         std::bit_cast<std::uint32_t>(4.0F), std::bit_cast<std::uint32_t>(4.0F),
@@ -1349,7 +1380,8 @@ int main() {
           "PM4 software triangle reaches framebuffer");
     draw_packet.payload = std::span<const std::uint32_t>(tri.data(), 6);
     check(!draw.execute_packet(draw_packet), "rejects malformed software draw packet");
-    XenosCommandProcessor texture_gpu;
+    auto texture_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& texture_gpu = *texture_gpu_storage;
     check(texture_gpu.configure_framebuffer(8, 8), "configures texture command framebuffer");
     const std::array<std::uint32_t, 10> texture_command{
         2U, 2U, 1U, 1U, 4U, 4U,
@@ -1369,7 +1401,8 @@ int main() {
           "rejects texture packet with inconsistent pixel payload");
 
     // Retail PM4_DRAW_INDX_2: DMA source, 16-bit big-endian guest indices.
-    XenosCommandProcessor indexed_gpu;
+    auto indexed_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indexed_gpu = *indexed_gpu_storage;
     const std::array<std::uint32_t, 2> index_memory{
         0x00010002U, 0x00030000U};
     const auto read_index_memory = [&index_memory](std::uint64_t address,
@@ -1449,7 +1482,8 @@ int main() {
 
     const auto indexed_snapshot_draw_count = indexed_gpu.draw_count();
     auto indexed_snapshot = indexed_gpu.capture_snapshot();
-    XenosCommandProcessor indexed_restored;
+    auto indexed_restored_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indexed_restored = *indexed_restored_storage;
     check(indexed_restored.restore_snapshot(indexed_snapshot) &&
           indexed_restored.draw_count() == indexed_snapshot_draw_count &&
           indexed_restored.last_draw().indices ==
@@ -1522,7 +1556,8 @@ int main() {
           "rejects guest index DMA address-space wrap before memory access");
 
     // Invalid guest indices are rejected before vertex fetch/rasterization.
-    XenosCommandProcessor preflight_gpu;
+    auto preflight_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& preflight_gpu = *preflight_gpu_storage;
     XenosVertexPipeline::Layout preflight_layout{};
     preflight_layout.element_count = 1U;
     preflight_layout.position_element = 0U;
@@ -1565,7 +1600,8 @@ int main() {
 
     // Native VFETCH is now resolved from the PM4 fetch-constant register
     // bank when an indexed draw arrives; no host-authored vertex layout is set.
-    XenosCommandProcessor automatic_fetch_gpu;
+    auto automatic_fetch_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& automatic_fetch_gpu = *automatic_fetch_gpu_storage;
     check(automatic_fetch_gpu.configure_framebuffer(640U, 480U),
           "configures framebuffer for automatic native vertex fetch");
     const std::array<XenosShaderProgram::Instruction,1> identity_vertex_shader{{
@@ -1711,7 +1747,9 @@ int main() {
           "PM4 draw reaches fragment execution, counts the submitted draw, and preserves live and presented framebuffer state on shader failure");
     automatic_fetch_gpu.clear_fragment_program();
 
-    XenosCommandProcessor stream_gpu;
+    auto stream_gpu_storage = std::make_unique<XenosCommandProcessor>();
+
+    auto& stream_gpu = *stream_gpu_storage;
     check(stream_gpu.configure_framebuffer(8, 8), "configures stream framebuffer");
     const std::array<std::uint32_t, 4> clear_present{
         (3U << 30U) | (0xF1U << 8U), 0xFF123456U,
@@ -1751,7 +1789,8 @@ int main() {
     check(!stream_gpu.execute_stream(unknown_stream), "rejects unknown PM4 command");
 
     const auto gpu_snapshot = stream_gpu.capture_snapshot();
-    XenosCommandProcessor restored_gpu;
+    auto restored_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& restored_gpu = *restored_gpu_storage;
     check(restored_gpu.restore_snapshot(gpu_snapshot),
           "restores Xenos registers and framebuffer snapshot");
     check(restored_gpu.framebuffer().pixels() == stream_gpu.framebuffer().pixels() &&
@@ -1799,7 +1838,8 @@ int main() {
 
     // WAIT_REG_MEM memory-space polling must use the same reader supplied
     // to execute_stream, rather than requiring an unrelated callback channel.
-    XenosCommandProcessor wait_gpu;
+    auto wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& wait_gpu = *wait_gpu_storage;
     const std::array<std::uint32_t, 6> wait_equal{
         (3U << 30U) | (4U << 16U) |
             (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
@@ -1837,7 +1877,8 @@ int main() {
 
     // Multiple top-level indirect calls share one preorder staging cache.
     // Each root must consume only the descendants appended by its own preflight.
-    XenosCommandProcessor multi_root_indirect_gpu;
+    auto multi_root_indirect_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& multi_root_indirect_gpu = *multi_root_indirect_gpu_storage;
     constexpr std::uint32_t multi_root_child_a = 0x3000U;
     constexpr std::uint32_t multi_root_child_b = 0x4000U;
     const std::array<std::uint32_t, 6> multi_root_indirect_stream{
@@ -1887,7 +1928,8 @@ int main() {
     // Oversized primary command streams must be rejected before decoding.
     std::vector<std::uint32_t> oversized_stream(
         XenosCommandProcessor::maximum_command_stream_dwords + 1U, 0x80000000U);
-    XenosCommandProcessor bounded_stream_gpu;
+    auto bounded_stream_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& bounded_stream_gpu = *bounded_stream_gpu_storage;
     check(!bounded_stream_gpu.execute_stream(oversized_stream),
           "rejects primary PM4 stream above the 4 MiB input budget");
     const auto unused_memory_reader = [](std::uint64_t,
@@ -1898,7 +1940,9 @@ int main() {
     check(bounded_stream_gpu.execute_stream(std::span<const std::uint32_t>{}),
           "accepts an empty bounded PM4 stream");
 
-    XenosCommandProcessor snapshot_source_gpu;
+    auto snapshot_source_gpu_storage = std::make_unique<XenosCommandProcessor>();
+
+    auto& snapshot_source_gpu = *snapshot_source_gpu_storage;
     XenosCommandProcessor::Snapshot reusable_gpu_snapshot;
     check(snapshot_source_gpu.capture_snapshot(reusable_gpu_snapshot),
           "captures GPU state into caller-owned snapshot");
@@ -1911,7 +1955,8 @@ int main() {
 
     // Every public native shader loader applies the command-processor
     // budget before decoding or allocating intermediate translation vectors.
-    XenosCommandProcessor bounded_shader_gpu;
+    auto bounded_shader_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& bounded_shader_gpu = *bounded_shader_gpu_storage;
     const std::vector<std::uint32_t> oversized_shader_storage(
         XenosCommandProcessor::maximum_native_shader_dwords+3U,0U);
     const auto oversized_shader=std::span<const std::uint32_t>(
@@ -1934,7 +1979,8 @@ int main() {
 
     // A rejected native vertex replacement must not disturb the installed
     // control-flow/ALU pair. Compare the full public snapshot around failure.
-    XenosCommandProcessor transactional_shader_gpu;
+    auto transactional_shader_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& transactional_shader_gpu = *transactional_shader_gpu_storage;
     check(transactional_shader_gpu.set_vertex_control_flow_program(
               one_flow, placeholder_alu, empty_shader_state),
           "installs baseline vertex control-flow shader for replacement rollback");
@@ -1965,7 +2011,8 @@ int main() {
 
     // Ring staging is reused across packets, but a failed guest-memory
     // fetch must discard partial logical contents without releasing capacity.
-    XenosCommandProcessor ring_gpu;
+    auto ring_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& ring_gpu = *ring_gpu_storage;
     constexpr std::uint32_t ring_base = 0x1000U;
     std::array<std::uint32_t, 8> ring_words{};
     ring_words[0] = (3U << 30U) | (1U << 16U) |
@@ -2023,7 +2070,8 @@ int main() {
 
     // A blocked WAIT_REG_MEM is guest-visible ring state: preserve its
     // RPTR/WPTR configuration and pending flag across a GPU checkpoint.
-    XenosCommandProcessor waiting_ring_gpu;
+    auto waiting_ring_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& waiting_ring_gpu = *waiting_ring_gpu_storage;
     constexpr std::uint32_t waiting_ring_base = 0x7000U;
     constexpr std::uint32_t waiting_ring_target = 0x7100U;
     std::array<std::uint32_t, 6> waiting_ring_words{
@@ -2080,7 +2128,8 @@ int main() {
 
     // A failed RPTR memory writeback must be retryable without fetching and
     // executing the already-consumed ring packet a second time.
-    XenosCommandProcessor writeback_retry_gpu;
+    auto writeback_retry_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& writeback_retry_gpu = *writeback_retry_gpu_storage;
     constexpr std::uint32_t writeback_ring_base = 0x5000U;
     constexpr std::uint32_t writeback_pointer_address = 0x6000U;
     std::array<std::uint32_t, 3> writeback_ring_words{
@@ -2140,7 +2189,8 @@ int main() {
         std::size_t rptr_attempts{0U};
         std::size_t ring_reads{0U};
     } event_ring_state;
-    XenosCommandProcessor event_ring_gpu;
+    auto event_ring_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& event_ring_gpu = *event_ring_gpu_storage;
     constexpr std::uint32_t event_ring_base = 0x6800U;
     constexpr std::uint32_t event_ring_rptr_address = 0x6900U;
     constexpr std::uint32_t event_ring_event_address = 0x6A00U;
@@ -2207,7 +2257,8 @@ int main() {
 
     // The diagnostic completion sequence must saturate rather than wrap
     // when a valid EVENT_WRITE_SHD arrives at the uint64_t limit.
-    XenosCommandProcessor saturated_event_gpu;
+    auto saturated_event_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& saturated_event_gpu = *saturated_event_gpu_storage;
     std::size_t saturated_event_writes = 0U;
     saturated_event_gpu.set_physical_writeback(
         [](void* context, std::uint32_t, std::uint32_t) noexcept {
@@ -2238,7 +2289,8 @@ int main() {
         std::size_t rptr_writes{0U};
         std::size_t ring_reads{0U};
     } partial_ring_state;
-    XenosCommandProcessor partial_ring_gpu;
+    auto partial_ring_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& partial_ring_gpu = *partial_ring_gpu_storage;
     constexpr std::uint32_t partial_ring_base = 0x6C00U;
     constexpr std::uint32_t partial_ring_rptr_address = 0x6D00U;
     constexpr std::uint32_t partial_ring_event_address = 0x6E00U;
@@ -2303,7 +2355,8 @@ int main() {
 
     // A ring WAIT_REG_MEM remains at RPTR while its condition is false,
     // then resumes exactly once after guest memory satisfies the comparison.
-    XenosCommandProcessor ring_wait_gpu;
+    auto ring_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& ring_wait_gpu = *ring_wait_gpu_storage;
     constexpr std::uint32_t ring_wait_base = 0x7000U;
     constexpr std::uint32_t ring_wait_poll_address = 0x1000U;
     std::array<std::uint32_t, 6> ring_wait_words{
@@ -2352,7 +2405,8 @@ int main() {
 
     // A WAIT packet may straddle the physical end of the ring. Its staged
     // payload and retry cursor must preserve the wrapped packet boundary.
-    XenosCommandProcessor wrapped_ring_wait_gpu;
+    auto wrapped_ring_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& wrapped_ring_wait_gpu = *wrapped_ring_wait_gpu_storage;
     constexpr std::uint32_t wrapped_ring_wait_base = 0x7200U;
     constexpr std::uint32_t wrapped_ring_wait_poll_address = 0x1800U;
     const std::array<std::uint32_t, 8> wrapped_ring_wait_words{
@@ -2403,7 +2457,8 @@ int main() {
 
     // A failed guest RPTR publication must not commit the scheduler's
     // WAIT-pending latch. The read cursor remains on the packet for retry.
-    XenosCommandProcessor failed_wait_writeback_gpu;
+    auto failed_wait_writeback_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& failed_wait_writeback_gpu = *failed_wait_writeback_gpu_storage;
     constexpr std::uint32_t failed_wait_rptr_address = 0x7100U;
     check(failed_wait_writeback_gpu.write_register(
               XenosCommandProcessor::cp_rb_base_index, ring_wait_base) &&
@@ -2448,7 +2503,8 @@ int main() {
             fanout_child_base + static_cast<std::uint32_t>(i * 4U);
         indirect_fanout_memory.parent[offset + 2U] = 1U;
     }
-    XenosCommandProcessor indirect_fanout_processor;
+    auto indirect_fanout_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_fanout_processor = *indirect_fanout_processor_storage;
     indirect_fanout_processor.set_physical_read(
         [](void* context, std::uint32_t address,
            std::uint32_t& value) noexcept {
@@ -2497,7 +2553,8 @@ int main() {
             fanout_child_base + static_cast<std::uint32_t>(i * 4U);
         indirect_fanout_boundary_memory.parent[offset + 2U] = 1U;
     }
-    XenosCommandProcessor indirect_fanout_boundary_processor;
+    auto indirect_fanout_boundary_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_fanout_boundary_processor = *indirect_fanout_boundary_processor_storage;
     indirect_fanout_boundary_processor.set_physical_read(
         [](void* context, std::uint32_t address,
            std::uint32_t& value) noexcept {
@@ -2535,7 +2592,8 @@ int main() {
     struct TopLevelIndirectBudgetMemory {
         std::size_t reads{0U};
     } top_level_indirect_budget_memory{};
-    XenosCommandProcessor top_level_indirect_budget_processor;
+    auto top_level_indirect_budget_processor_storage = std::make_unique<XenosCommandProcessor>();
+    auto& top_level_indirect_budget_processor = *top_level_indirect_budget_processor_storage;
     top_level_indirect_budget_processor.set_physical_read(
         [](void* context, std::uint32_t address,
            std::uint32_t& value) noexcept {
@@ -2574,7 +2632,8 @@ int main() {
         std::size_t first_reads{0U};
         std::size_t second_reads{0U};
     } ring_indirect_budget_memory{};
-    XenosCommandProcessor ring_indirect_budget_gpu;
+    auto ring_indirect_budget_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& ring_indirect_budget_gpu = *ring_indirect_budget_gpu_storage;
     constexpr std::uint32_t budget_ring_base = 0x1000U;
     check(ring_indirect_budget_gpu.write_register(
               XenosCommandProcessor::cp_rb_base_index, budget_ring_base) &&
@@ -2636,7 +2695,8 @@ int main() {
         std::size_t poll_reads{0U};
         std::size_t event_writes{0U};
     } indirect_wait_memory;
-    XenosCommandProcessor indirect_wait_gpu;
+    auto indirect_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& indirect_wait_gpu = *indirect_wait_gpu_storage;
     constexpr std::uint32_t indirect_wait_child_address = 0x10000U;
     indirect_wait_gpu.set_physical_read(
         [](void* context, std::uint32_t address,
@@ -2710,7 +2770,8 @@ int main() {
         std::size_t event_writes{0U};
         std::size_t child_dword_reads{0U};
     } blocked_indirect_wait_memory;
-    XenosCommandProcessor blocked_indirect_wait_gpu;
+    auto blocked_indirect_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& blocked_indirect_wait_gpu = *blocked_indirect_wait_gpu_storage;
     constexpr std::uint32_t blocked_indirect_wait_child_address = 0x17000U;
     blocked_indirect_wait_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
@@ -2786,7 +2847,8 @@ int main() {
         std::size_t first_writes{0U};
         std::size_t second_writes{0U};
     } preflight_indirect_wait_memory;
-    XenosCommandProcessor preflight_indirect_wait_gpu;
+    auto preflight_indirect_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& preflight_indirect_wait_gpu = *preflight_indirect_wait_gpu_storage;
     constexpr std::uint32_t preflight_indirect_child_address = 0x1E000U;
     preflight_indirect_wait_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
@@ -2865,7 +2927,8 @@ int main() {
         std::size_t second_writes{0U};
         std::size_t poll_reads{0U};
     } multiple_indirect_wait_memory;
-    XenosCommandProcessor multiple_indirect_wait_gpu;
+    auto multiple_indirect_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& multiple_indirect_wait_gpu = *multiple_indirect_wait_gpu_storage;
     multiple_indirect_wait_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
            std::uint32_t) noexcept {
@@ -2929,7 +2992,8 @@ int main() {
                 XenosCommandProcessor::native_pm4_nop_opcode};
         std::size_t event_writes{0U};
     } malformed_indirect_child_memory;
-    XenosCommandProcessor malformed_indirect_child_gpu;
+    auto malformed_indirect_child_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& malformed_indirect_child_gpu = *malformed_indirect_child_gpu_storage;
     constexpr std::uint32_t malformed_indirect_child_address = 0x14000U;
     malformed_indirect_child_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
@@ -2978,7 +3042,8 @@ int main() {
                 XenosCommandProcessor::native_pm4_nop_opcode};
         std::size_t event_writes{0U};
     } malformed_nested_indirect_memory;
-    XenosCommandProcessor malformed_nested_indirect_gpu;
+    auto malformed_nested_indirect_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& malformed_nested_indirect_gpu = *malformed_nested_indirect_gpu_storage;
     constexpr std::uint32_t malformed_nested_parent_address = 0x15000U;
     malformed_nested_indirect_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
@@ -3019,7 +3084,8 @@ int main() {
     // Exercise every WAIT_REG_MEM comparison selector through the public
     // evaluator. Use register space here so the test isolates comparison
     // semantics from guest-memory addressing and endian conversion.
-    XenosCommandProcessor wait_compare_gpu;
+    auto wait_compare_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& wait_compare_gpu = *wait_compare_gpu_storage;
     constexpr std::uint16_t wait_compare_register = 0x0100U;
     check(wait_compare_gpu.write_register(wait_compare_register, 10U),
           "sets WAIT_REG_MEM comparison source register");
@@ -3120,7 +3186,8 @@ int main() {
             0x13U, 0x32000U, 0xCAFEBABEU, 0xFFFFFFFFU, 0U};
         std::size_t event_writes{0U};
     } failed_indirect_wait_memory;
-    XenosCommandProcessor failed_indirect_wait_gpu;
+    auto failed_indirect_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& failed_indirect_wait_gpu = *failed_indirect_wait_gpu_storage;
     constexpr std::uint32_t failed_indirect_wait_child_address = 0x33000U;
     failed_indirect_wait_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
@@ -3156,7 +3223,8 @@ int main() {
 
     // The stream API exposes WAIT as a scheduler result instead of
     // collapsing it together with malformed packets and failed memory reads.
-    XenosCommandProcessor stream_result_gpu;
+    auto stream_result_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& stream_result_gpu = *stream_result_gpu_storage;
     const std::array<std::uint32_t, 6> stream_result_wait{
         (3U << 30U) | (4U << 16U) |
             (XenosCommandProcessor::native_pm4_wait_reg_mem_opcode << 8U),
@@ -3196,7 +3264,8 @@ int main() {
     // A scheduler must not accidentally replace a suspended submission
     // with a different command stream. Reject the mismatch, but preserve the
     // original continuation so the caller can retry it after the wait changes.
-    XenosCommandProcessor mismatched_resume_gpu;
+    auto mismatched_resume_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& mismatched_resume_gpu = *mismatched_resume_gpu_storage;
     std::uint32_t mismatched_resume_poll = 0U;
     const auto read_mismatched_resume =
         [&](std::uint64_t address, std::uint32_t& value) noexcept {
@@ -3234,7 +3303,8 @@ int main() {
         std::size_t before_wait_writes{0U};
         std::size_t after_wait_writes{0U};
     } resumable_stream_memory;
-    XenosCommandProcessor resumable_stream_gpu;
+    auto resumable_stream_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& resumable_stream_gpu = *resumable_stream_gpu_storage;
     resumable_stream_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
            std::uint32_t) noexcept {
@@ -3281,7 +3351,8 @@ int main() {
 
     // A different submission must not replace a suspended continuation;
     // the original stream remains resumable until explicitly cancelled.
-    XenosCommandProcessor guarded_resume_gpu;
+    auto guarded_resume_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& guarded_resume_gpu = *guarded_resume_gpu_storage;
     std::uint32_t guarded_poll_value = 0U;
     const auto read_guarded_resume = [&](std::uint64_t address,
                                          std::uint32_t& value) noexcept {
@@ -3343,7 +3414,8 @@ int main() {
                 (XenosCommandProcessor::native_pm4_event_write_shd_opcode << 8U),
             0U, 0x4400U, 0x2222U};
     } primary_before_indirect_memory;
-    XenosCommandProcessor primary_before_indirect_gpu;
+    auto primary_before_indirect_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& primary_before_indirect_gpu = *primary_before_indirect_gpu_storage;
     primary_before_indirect_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
            std::uint32_t) noexcept {
@@ -3459,7 +3531,8 @@ int main() {
         std::size_t first_child_dword_reads{0U};
         std::size_t second_child_dword_reads{0U};
     } later_root_indirect_wait_memory;
-    XenosCommandProcessor later_root_indirect_wait_gpu;
+    auto later_root_indirect_wait_gpu_storage = std::make_unique<XenosCommandProcessor>();
+    auto& later_root_indirect_wait_gpu = *later_root_indirect_wait_gpu_storage;
     later_root_indirect_wait_gpu.set_physical_writeback(
         [](void* context, std::uint32_t address,
            std::uint32_t) noexcept {
@@ -3591,7 +3664,8 @@ int main() {
         (3U << 30U) | (1U << 16U) |
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x70000U, 3U};
-    XenosCommandProcessor snapshot_indirect_source;
+    auto snapshot_indirect_source_storage = std::make_unique<XenosCommandProcessor>();
+    auto& snapshot_indirect_source = *snapshot_indirect_source_storage;
     check(snapshot_indirect_source.execute_stream_result(
               snapshot_indirect_submission, read_snapshot_indirect) ==
               XenosCommandProcessor::StreamResult::Pending &&
@@ -3613,7 +3687,8 @@ int main() {
     snapshot_indirect_memory.root[2] = 4U;
     snapshot_indirect_memory.child[8] = 0x7300U;
     snapshot_indirect_memory.child[9] = 0xDEADBEEFU;
-    XenosCommandProcessor snapshot_indirect_restored;
+    auto snapshot_indirect_restored_storage = std::make_unique<XenosCommandProcessor>();
+    auto& snapshot_indirect_restored = *snapshot_indirect_restored_storage;
     snapshot_indirect_restored.set_physical_writeback(
         [](void* context, std::uint32_t address,
            std::uint32_t value) noexcept {
