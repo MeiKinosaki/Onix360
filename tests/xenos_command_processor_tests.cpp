@@ -3572,8 +3572,9 @@ int main() {
               std::vector<std::uint32_t>(snapshot_indirect_submission.begin(),
                                          snapshot_indirect_submission.end()) &&
           suspended_indirect_snapshot.pending_indirect_resume &&
-          suspended_indirect_snapshot.pending_indirect_root.size() == 10U &&
-          suspended_indirect_snapshot.pending_indirect_descendants.size() == 0U,
+          suspended_indirect_snapshot.pending_indirect_root.size() == 3U &&
+          suspended_indirect_snapshot.pending_indirect_descendants.size() == 1U &&
+          suspended_indirect_snapshot.pending_indirect_descendants[0].size() == 10U,
           "GPU snapshot includes primary stream and cached root IB words");
     const auto snapshot_root_reads = snapshot_indirect_memory.root_reads;
     const auto snapshot_child_reads = snapshot_indirect_memory.child_reads;
