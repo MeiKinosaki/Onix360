@@ -28,6 +28,22 @@ int main(){
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
        "refuses to silently discard shader constants from the disk format");
+
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.registers[2][1]=-0.0F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard negative-zero shader register state");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_state.constants[1][0]=-0.0F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard negative-zero shader constant state");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.exported_color[3]=-0.0F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard signed-zero shader export state");
  shader_disk_guard=source;
  shader_disk_guard.gpu_fragment_state.bool_constants[12]=true;
  error.clear();
