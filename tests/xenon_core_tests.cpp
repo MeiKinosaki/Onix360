@@ -180,6 +180,7 @@ int main() {
     machine::XenonCore routed_core;
     const std::array<std::uint8_t,4> conflicting_mapping_bytes{
         0xAAU,0xBBU,0xCCU,0xDDU};
+    std::array<std::uint8_t,4> physical_alias_readback{};
     check(routed_core.map_guest_page(0xA0000000U,0x1000U,7U) ==
               memory::MemoryResult::Ok &&
           routed_ram.write(0x1200U,conflicting_mapping_bytes) ==
@@ -189,9 +190,11 @@ int main() {
           routed_core.read_guest(routed_ram,0xC0000200U,alias_readback) ==
               memory::MemoryResult::Ok &&
           alias_readback==alias_bytes &&
+          routed_ram.read(0x0200U,physical_alias_readback)==memory::MemoryResult::Ok &&
+          physical_alias_readback==alias_bytes &&
           routed_ram.read(0x1200U,alias_readback)==memory::MemoryResult::Ok &&
           alias_readback==conflicting_mapping_bytes,
-          "physical aliases bypass conflicting virtual mappings while guest MMU is enabled");
+          "physical aliases bypass conflicting virtual mappings and target shared RAM while guest MMU is enabled");
 
     check(machine::XenonCore::physical_alias_chunk_size(
               0xBFFFFFFFU, 2U) == 1U &&
