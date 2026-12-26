@@ -38,6 +38,7 @@ struct MemoryAccess {
     void (*flush_translation_cache)(void*) noexcept{};
     GuestMemoryAccessResult (*last_access_result)(void*) noexcept{};
     void (*clear_last_access_result)(void*) noexcept{};
+    memory::MemoryResult (*configure_hashed_page_table)(void*, std::uint32_t) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -664,6 +665,9 @@ struct AddressSpaceMemoryBus {
             +[](void* c) noexcept {
                 static_cast<AddressSpaceMemoryBus*>(c)->set_guest_access_result(
                     0U, 0U, memory::Access::Read, memory::MemoryResult::Unmapped);
+            },
+            +[](void* c, std::uint32_t sdr1) noexcept {
+                return static_cast<AddressSpaceMemoryBus*>(c)->configure_htab_from_sdr1(sdr1);
             }};
     }
 };
@@ -2567,6 +2571,12 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     return StepResult::ProgramException;
                 result = spr == 19U ? state.dar : (spr == 26U ? state.srr0 : state.srr1);
                 break;
+            case 25: { // SDR1 is supervisor-readable in the experimental OEA HTAB model.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                result = state.sdr1;
+                break;
+            }
             case 22: { // DEC is supervisor-readable on PowerPC.
                 constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
                 if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
@@ -2632,6 +2642,18 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 if (spr == 19U) state.dar = source;
                 else if (spr == 26U) state.srr0 = source;
                 else state.srr1 = source;
+                break;
+            }
+            case 25: { // SDR1 configures the opt-in generic PowerPC OEA HTAB adapter.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                if (!bus || !bus->configure_hashed_page_table)
+                    return StepResult::UnsupportedInstruction;
+                const auto configured = bus->configure_hashed_page_table(
+                    bus->context, static_cast<std::uint32_t>(source));
+                if (configured != memory::MemoryResult::Ok)
+                    return StepResult::MemoryFault;
+                state.sdr1 = static_cast<std::uint32_t>(source);
                 break;
             }
             case 22: { // DEC is supervisor-writable on PowerPC.
