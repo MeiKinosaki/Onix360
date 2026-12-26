@@ -945,10 +945,12 @@ public:
         std::vector<XenosShaderProgram::Instruction> fragment_program,fragment_alu_program;
         std::vector<XenosShaderProgram::FlowInstruction> fragment_flow_program;
         XenosShaderProgram::State fragment_state{};
+        std::array<bool,16> fragment_texture_bound{};
         bool fragment_program_enabled{false},fragment_control_flow_enabled{false};
         std::vector<XenosShaderProgram::Instruction> vertex_program,vertex_alu_program;
         std::vector<XenosShaderProgram::FlowInstruction> vertex_flow_program;
         XenosShaderProgram::State vertex_state{};
+        std::array<bool,16> vertex_texture_bound{};
         std::array<std::uint8_t,6> vertex_register_mapping{};
         bool vertex_program_enabled{false},vertex_control_flow_enabled{false};
         // A suspended execute_stream_result submission is a scheduler
@@ -998,8 +1000,12 @@ public:
         destination.interrupt_pending = interrupt_pending_;
         destination.fragment_state=fragment_state_;
         destination.vertex_state=vertex_state_;
-        destination.fragment_state.textures.fill(nullptr);
-        destination.vertex_state.textures.fill(nullptr);
+        for(std::size_t slot=0;slot<16U;++slot){
+            destination.fragment_texture_bound[slot]=fragment_state_.textures[slot]!=nullptr;
+            destination.vertex_texture_bound[slot]=vertex_state_.textures[slot]!=nullptr;
+            destination.fragment_state.textures[slot]=nullptr;
+            destination.vertex_state.textures[slot]=nullptr;
+        }
         destination.fragment_program_enabled=fragment_program_enabled_;
         destination.fragment_control_flow_enabled=fragment_control_flow_enabled_;
         destination.vertex_program_enabled=vertex_program_enabled_;
@@ -1127,7 +1133,10 @@ public:
         vertex_program_enabled_=snapshot.vertex_program_enabled; vertex_control_flow_enabled_=snapshot.vertex_control_flow_enabled;
         vertex_position_input_=snapshot.vertex_register_mapping[0]; vertex_color_input_=snapshot.vertex_register_mapping[1]; vertex_texcoord_input_=snapshot.vertex_register_mapping[2];
         vertex_position_output_=snapshot.vertex_register_mapping[3]; vertex_color_output_=snapshot.vertex_register_mapping[4]; vertex_texcoord_output_=snapshot.vertex_register_mapping[5];
-        for(std::size_t slot=0;slot<16U;++slot){fragment_state_.textures[slot]=&texture_bindings_[slot];}
+        for(std::size_t slot=0;slot<16U;++slot){
+            fragment_state_.textures[slot]=snapshot.fragment_texture_bound[slot]?&texture_bindings_[slot]:nullptr;
+            vertex_state_.textures[slot]=snapshot.vertex_texture_bound[slot]?&texture_bindings_[slot]:nullptr;
+        }
         if (interrupt_enabled_ && interrupt_pending_ && interrupt_request_ != nullptr)
             interrupt_request_(interrupt_request_context_);
         return true;
@@ -1164,10 +1173,14 @@ public:
         // Texture bindings and reader callbacks are host-owned, so rebind the
         // restored shader states to each processor's own live texture slots.
         for(std::size_t slot=0;slot<16U;++slot){
-            fragment_state_.textures[slot]=&texture_bindings_[slot];
-            vertex_state_.textures[slot]=&texture_bindings_[slot];
-            other.fragment_state_.textures[slot]=&other.texture_bindings_[slot];
-            other.vertex_state_.textures[slot]=&other.texture_bindings_[slot];
+            const bool fragment_bound=fragment_state_.textures[slot]!=nullptr;
+            const bool vertex_bound=vertex_state_.textures[slot]!=nullptr;
+            const bool other_fragment_bound=other.fragment_state_.textures[slot]!=nullptr;
+            const bool other_vertex_bound=other.vertex_state_.textures[slot]!=nullptr;
+            fragment_state_.textures[slot]=fragment_bound?&texture_bindings_[slot]:nullptr;
+            vertex_state_.textures[slot]=vertex_bound?&texture_bindings_[slot]:nullptr;
+            other.fragment_state_.textures[slot]=other_fragment_bound?&other.texture_bindings_[slot]:nullptr;
+            other.vertex_state_.textures[slot]=other_vertex_bound?&other.texture_bindings_[slot]:nullptr;
         }
         // IRQ delivery is intentionally not performed here. The machine
         // owner publishes the CPU snapshot first, then reconciles the line;
