@@ -1145,3 +1145,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O teste exige que leitura continue permitida quando a página física passa a somente leitura, enquanto escrita e execução são negadas.
 - Ao alterar a página física para PAGE_NOACCESS, até a leitura deve ser negada, sem precisar reprogramar a BAT.
 - O cenário valida a checagem de permissões do backing físico em cada acesso pela rota BAT. Teste-fonte publicado; compilação, execução, CI e boot de jogos não confirmados.
+
+
+### MFSRIN — varredura de seletores e preservação de destino
+
+- Varre os 16 valores possíveis de `RB[0:3]` e verifica a leitura do SR correspondente por MFSRIN.
+- Adiciona caso de alias `RT == RB`: o índice de segmento é consumido antes de o valor do SR substituir o registrador GPR compartilhado.
+- Fortalece a exceção de privilégio em problem state: vetor `0x700`, `exception_pending` e preservação de um valor sentinela no GPR de destino.
+- Testes adicionados ao código-fonte; compilação, execução local/CI e compatibilidade de jogos permanecem não confirmadas.
