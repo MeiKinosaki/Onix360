@@ -3391,6 +3391,28 @@ int main() {
         check(target_pte.result == onix360::memory::MemoryResult::Ok &&
               target_pte.secondary,
               "confirms guest-mutable target is a secondary-hash PTE");
+        constexpr std::uint32_t independent_frame = 0x70000U;
+        constexpr std::uint64_t independent_data_ea = 0x10002000ULL;
+        const std::array<std::uint8_t, 4> independent_data{
+            0xA1U, 0xB2U, 0xC3U, 0xD4U};
+        bool found_primary_independent = false;
+        for (std::uint64_t page = 2U; page < 2048U; ++page) {
+            const auto candidate = target_ea + page * 0x1000ULL;
+            if (secondary_guest_htab.insert(vsid, candidate, independent_frame,
+                    2U, secondary_guest_ram) != onix360::memory::MemoryResult::Ok)
+                continue;
+            const auto candidate_pte = secondary_guest_htab.lookup(
+                vsid, candidate, secondary_guest_ram);
+            if (candidate_pte.result == onix360::memory::MemoryResult::Ok &&
+                !candidate_pte.secondary) {
+                found_primary_independent = true;
+                break;
+            }
+        }
+        check(found_primary_independent &&
+              secondary_guest_ram.write(independent_frame, independent_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "adds an independent primary-hash mapping beside secondary target");
         const auto pte_page = static_cast<std::uint32_t>(
             target_pte.pte_address & ~std::uint64_t{0xFFFU});
         const auto pte_offset = static_cast<unsigned>(
@@ -3411,6 +3433,11 @@ int main() {
         check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
                     target_ea, before) && before == old_data,
               "warms guest-accessible secondary translation before mutation");
+        std::array<std::uint8_t, 4> independent_before{};
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    independent_data_ea, independent_before) &&
+              independent_before == independent_data,
+              "warms an independent primary-hash translation before secondary PTE edit");
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
                     &secondary_guest_callbacks) == StepResult::Executed &&
@@ -3424,6 +3451,15 @@ int main() {
               secondary_guest_callbacks.read(secondary_guest_callbacks.context,
                     target_ea, after) && after == new_data,
               "secondary mapping re-walks and reads replacement frame after guest PTE write");
+        const auto lookups_before_independent_recheck =
+            secondary_guest_htab.lookup_counters().lookups;
+        independent_before.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    independent_data_ea, independent_before) &&
+              independent_before == independent_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                    lookups_before_independent_recheck,
+              "secondary PTE guest write does not corrupt independent primary mapping");
         secondary_guest_state.gpr[3] = new_frame | 1U;
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
