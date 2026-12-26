@@ -1,5 +1,9 @@
 name: Onix360 CI
 
+concurrency:
+  group: onix360-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [ main, feature/xex-game-session, gpu/native-control-flow-shader-loading ]
