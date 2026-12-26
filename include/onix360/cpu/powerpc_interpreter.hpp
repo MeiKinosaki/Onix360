@@ -615,8 +615,11 @@ struct AddressSpaceMemoryBus {
                 if (!hashed_page_table->overlaps_storage(
                         chunk.physical, chunk.size))
                     continue;
+                const auto metadata_page =
+                    chunk.physical &
+                    ~std::uint64_t{memory::PhysicalMemory::page_size - 1U};
                 invalidate_hashed_translation_cache_range(
-                    chunk.physical, chunk.size);
+                    metadata_page, memory::PhysicalMemory::page_size);
             }
         }
         return true;
