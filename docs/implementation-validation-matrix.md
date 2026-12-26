@@ -981,3 +981,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Após o guest executar `STW` sobre o PTE1 secundário, o teste volta a acessar a página primária e verifica que seus dados permanecem íntegros e que ocorre uma nova caminhada.
 - Isso documenta a política atual conservadora: escrita guest em qualquer região da HTAB invalida o cache de traduções; não há invalidação seletiva por entrada nesta implementação.
 - Teste-fonte adicionado; não compilado nem executado. CI não confirmado.
+
+
+## XEX — rollback integral em falha tardia de faixa de permissões (26/12/2026)
+
+- Novo teste chama diretamente `publish_backing_with_permissions` com uma primeira faixa física válida e uma segunda faixa fora dos limites da RAM.
+- Espera `OutOfRange` e confirma que os bytes sentinela, a máscara de permissões da primeira página, `write_generation` e `mapping_generation` permanecem inalterados.
+- O cenário verifica a pré-validação de todas as faixas antes da primeira mutação; não equivale a teste de concorrência.
+- Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
