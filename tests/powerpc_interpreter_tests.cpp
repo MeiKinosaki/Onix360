@@ -4148,5 +4148,71 @@ int main() {
               "round-robin replacement advances to the next cache slot");
     }
 
+
+    // Reconfiguring SDR1 changes the active HTAB and must invalidate every
+    // cached translation. A rejected SDR1 value must leave the prior setup
+    // and its cache usable.
+    {
+        onix360::memory::PhysicalMemory sdr1_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable sdr1_htab;
+        onix360::cpu::XenonThreadState sdr1_state;
+        constexpr std::uint32_t sdr1_vsid = 0x456789U;
+        constexpr std::uint64_t sdr1_ea = 0x22000120ULL;
+        constexpr std::uint32_t old_frame = 0x30000U;
+        constexpr std::uint32_t new_frame = 0x50000U;
+        const std::array<std::uint8_t, 4> old_table_data{
+            0x12U, 0x34U, 0x56U, 0x78U};
+        const std::array<std::uint8_t, 4> new_table_data{
+            0x9AU, 0xBCU, 0xDEU, 0xF0U};
+        check(sdr1_htab.configure(0x10000U, 1024U, sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_htab.insert(sdr1_vsid, sdr1_ea, old_frame, 2U,
+                               sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_ram.write(old_frame + 0x120U, old_table_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_ram.write(new_frame + 0x120U, new_table_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "prepares original HTAB and data for SDR1 reconfiguration");
+        sdr1_state.reset();
+        sdr1_state.segment_registers[2] = sdr1_vsid;
+        onix360::cpu::AddressSpaceMemoryBus sdr1_bus{
+            nullptr, &sdr1_ram, &sdr1_state, &sdr1_htab};
+        const auto sdr1_callbacks = sdr1_bus.callbacks();
+        std::array<std::uint8_t, 4> sdr1_read{};
+        check(sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == old_table_data &&
+              std::any_of(sdr1_bus.hashed_translation_cache.begin(),
+                          sdr1_bus.hashed_translation_cache.end(),
+                          [](const auto& entry) { return entry.valid; }),
+              "warms a translation from the original SDR1 table");
+        const auto invalid_sdr1_result =
+            sdr1_bus.configure_htab_from_sdr1(0x0002FE00U);
+        sdr1_read.fill(0U);
+        check(invalid_sdr1_result ==
+                  onix360::memory::MemoryResult::AlignmentFault &&
+              sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == old_table_data,
+              "rejects malformed SDR1 without destroying the active translation");
+        check(sdr1_htab.configure(0x20000U, 1024U, sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_htab.insert(sdr1_vsid, sdr1_ea, new_frame, 2U,
+                               sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "prepares replacement HTAB at a distinct physical base");
+        const auto old_generation = sdr1_htab.configuration_generation();
+        check(sdr1_bus.configure_htab_from_sdr1(0x00020000U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_htab.configuration_generation() != old_generation &&
+              std::none_of(sdr1_bus.hashed_translation_cache.begin(),
+                           sdr1_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "valid SDR1 switch advances HTAB generation and flushes all cached translations");
+        sdr1_read.fill(0U);
+        check(sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == new_table_data,
+              "next access walks replacement HTAB and observes its physical frame");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
