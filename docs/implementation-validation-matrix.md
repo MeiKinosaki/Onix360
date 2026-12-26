@@ -1040,3 +1040,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Em paralelo, a tradução primária localizada em outra página física continua elegível para cache hit.
 - Isso valida a distinção entre invalidação direta do PTE tocado, invalidação indireta dos PTEs da mesma página física e preservação de entradas em páginas de metadados distintas.
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
+
+
+## MMU — reprogramação de slot BAT ativo (26/12/2026)
+
+- Adicionado teste de regressão para substituir uma BAT já ativa no mesmo índice, alterando simultaneamente a base física e as permissões.
+- O cenário verifica que a tradução passa imediatamente para a nova base, que escrita é negada após tornar a BAT somente leitura e que o unmap remove a tradução.
+- O teste cobre o contrato de invalidação de estado de tradução na reprogramação BAT; não foi compilado nem executado nesta etapa.
