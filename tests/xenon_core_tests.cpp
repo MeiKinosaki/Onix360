@@ -172,6 +172,12 @@ int main() {
           machine::XenonCore::physical_alias_chunk_size(
               0xE0000000U, 2U) == 2U,
           "physical alias transfers split at both 512 MiB window boundaries");
+    const std::array<std::uint8_t, 2> overflow_probe{0x77U, 0x88U};
+    check(core.read_guest(ram, 0xFFFFFFFFULL, overflow_probe) ==
+              memory::MemoryResult::OutOfRange &&
+          core.write_guest(ram, 0xFFFFFFFFULL, overflow_probe) ==
+              memory::MemoryResult::OutOfRange,
+          "physical alias transfers reject 32-bit address wrap before touching RAM");
     // LWARX through the Xenon 0xA0000000 alias must retain the same
     // physical reservation identity as a later write through the RAM address.
     const auto indexed_instruction = [](unsigned rt, unsigned ra,
