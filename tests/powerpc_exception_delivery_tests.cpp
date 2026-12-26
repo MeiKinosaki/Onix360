@@ -3381,8 +3381,13 @@ int main() {
             htab_store_vsid, htab_store_ea, htab_store_ram);
         std::uint64_t target_pte1 = 0U;
         bool found_invalid_slot = false;
-        for (std::uint64_t address = 0x10000U;
-             address + 8U <= 0x20000U; address += 8U) {
+        const auto mapped_metadata_page =
+            mapped_store_pte.pte_address &
+            ~std::uint64_t{onix360::memory::PhysicalMemory::page_size - 1U};
+        for (std::uint64_t address = mapped_metadata_page;
+             address + 8U <= mapped_metadata_page +
+                 onix360::memory::PhysicalMemory::page_size;
+             address += 8U) {
             std::uint32_t pte0{};
             if (htab_store_ram.read_u32_be(address, pte0) !=
                     onix360::memory::MemoryResult::Ok)
