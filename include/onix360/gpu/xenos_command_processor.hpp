@@ -9,6 +9,7 @@
 #include <utility>
 #include <limits>
 #include <type_traits>
+#include <stdexcept>
 #include "onix360/gpu/xenos_framebuffer.hpp"
 #include "onix360/gpu/xenos_vertex_pipeline.hpp"
 #include "onix360/gpu/xenos_microcode.hpp"
@@ -1160,6 +1161,14 @@ public:
         swap(vertex_program_enabled_,other.vertex_program_enabled_); swap(vertex_control_flow_enabled_,other.vertex_control_flow_enabled_);
         swap(vertex_position_input_,other.vertex_position_input_); swap(vertex_color_input_,other.vertex_color_input_); swap(vertex_texcoord_input_,other.vertex_texcoord_input_);
         swap(vertex_position_output_,other.vertex_position_output_); swap(vertex_color_output_,other.vertex_color_output_); swap(vertex_texcoord_output_,other.vertex_texcoord_output_);
+        // Texture bindings and reader callbacks are host-owned, so rebind the
+        // restored shader states to each processor's own live texture slots.
+        for(std::size_t slot=0;slot<16U;++slot){
+            fragment_state_.textures[slot]=&texture_bindings_[slot];
+            vertex_state_.textures[slot]=&texture_bindings_[slot];
+            other.fragment_state_.textures[slot]=&other.texture_bindings_[slot];
+            other.vertex_state_.textures[slot]=&other.texture_bindings_[slot];
+        }
         // IRQ delivery is intentionally not performed here. The machine
         // owner publishes the CPU snapshot first, then reconciles the line;
         // invoking a host callback mid-commit could mutate a half-restored CPU.
