@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <type_traits>
 #include <vector>
 #include <utility>
 
@@ -16,6 +17,8 @@ static void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t 
 }
 
 int main() {
+    // XEX publication relies on a non-throwing final AddressSpace move.
+    static_assert(std::is_nothrow_move_assignable_v<onix360::memory::AddressSpace>);
     std::vector<std::uint8_t> bytes(0x20000, 0);
     bytes[0] = 'X'; bytes[1] = 'E'; bytes[2] = 'X'; bytes[3] = '2';
     put_be32(bytes, 8, 0x10000); // PE data offset beyond bounded header window
