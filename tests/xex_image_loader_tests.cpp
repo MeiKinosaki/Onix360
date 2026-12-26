@@ -49,6 +49,44 @@ int main() {
     // XEX publication relies on a non-throwing final AddressSpace move.
     static_assert(std::is_nothrow_move_assignable_v<onix360::memory::AddressSpace>);
 
+    // AddressSpace staging exposes allocation failures to transactional
+    // XEX callers instead of collapsing them into a generic mapping error.
+    {
+        using namespace onix360::memory;
+        PhysicalMemory ram(0x10000);
+        AddressSpace live;
+        if (live.map_page(0x1000, 0x5000, 7) != MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const std::array<AddressSpace::PageMapping, 1> additions{{
+            {0x2000, 0x6000, 7}
+        }};
+        bool map_exhausted = false;
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        try { (void)live.map_pages_checked(additions); }
+        catch (const std::bad_alloc&) { map_exhausted = true; }
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        if (!map_exhausted ||
+            live.translate(0x1000, Access::Read, ram).result != MemoryResult::Ok ||
+            live.translate(0x2000, Access::Read, ram).result != MemoryResult::Unmapped) {
+            std::cerr << "AddressSpace map staging hid allocation failure or partially mapped\\n";
+            return EXIT_FAILURE;
+        }
+
+        AddressSpace::Snapshot snapshot{};
+        snapshot.pages.push_back({0x3000, 0x7000, 7});
+        bool restore_exhausted = false;
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        try { (void)live.restore_snapshot_checked(snapshot); }
+        catch (const std::bad_alloc&) { restore_exhausted = true; }
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        if (!restore_exhausted ||
+            live.translate(0x1000, Access::Read, ram).result != MemoryResult::Ok ||
+            live.translate(0x3000, Access::Read, ram).result != MemoryResult::Unmapped) {
+            std::cerr << "AddressSpace snapshot staging hid allocation failure or changed live map\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Allocation while preparing the permission publication must remain a
     // resource-exhaustion exception, not be misreported as an invalid range.
     // No guest bytes, permissions, or generations may change before preflight.
