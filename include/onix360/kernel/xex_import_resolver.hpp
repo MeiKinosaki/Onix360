@@ -39,7 +39,8 @@ struct KernelExport {
 
 enum class ImportResolveError : std::uint8_t {
     None, DuplicateExport, MissingExport, InvalidThunk, MemoryWriteFailed,
-    KindMismatch, InvalidGuestAddress, DuplicateThunk, TranslationFailed
+    KindMismatch, InvalidGuestAddress, DuplicateThunk, TranslationFailed,
+    ResourceExhausted
 };
 
 class XexImportResolver {
