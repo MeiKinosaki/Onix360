@@ -21,6 +21,39 @@ int main() {
     // XEX publication relies on a non-throwing final AddressSpace move.
     static_assert(std::is_nothrow_move_assignable_v<onix360::memory::AddressSpace>);
 
+    // Invalid later permission ranges must reject the whole physical
+    // publication before changing bytes, permissions, or mutation generations.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory guest(0x4000);
+        const std::array<std::uint8_t, 4> guard{{0xA5, 0x5A, 0xC3, 0x3C}};
+        const std::array<std::uint8_t, 4> replacement{{0x38, 0x60, 0x00, 0x2A}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rw = read | static_cast<std::uint8_t>(memory::Access::Write);
+        if (guest.write(0x1000, guard) != memory::MemoryResult::Ok ||
+            guest.set_page_permissions(0x1000, memory::PhysicalMemory::page_size, rw) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const std::array<memory::PhysicalMemory::PagePermissionRange, 2> ranges{{
+            {0x1000, memory::PhysicalMemory::page_size, read},
+            {0x5000, memory::PhysicalMemory::page_size, read}
+        }};
+        const auto write_before = guest.write_generation();
+        const auto mapping_before = guest.mapping_generation();
+        const auto result = guest.publish_backing_with_permissions(
+            0x1000, replacement, ranges);
+        std::array<std::uint8_t, 4> after{};
+        if (result != memory::MemoryResult::OutOfRange ||
+            guest.read(0x1000, after) != memory::MemoryResult::Ok ||
+            after != guard ||
+            guest.page_permissions(0x1000) != rw ||
+            guest.write_generation() != write_before ||
+            guest.mapping_generation() != mapping_before) {
+            std::cerr << "Invalid XEX permission range partially changed guest RAM\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Non-import XEX publication prepares the virtual page map before
     // committing physical bytes. A VA conflict must preserve both objects.
     {
