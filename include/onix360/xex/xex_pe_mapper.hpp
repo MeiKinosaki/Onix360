@@ -194,6 +194,16 @@ public:
             const auto raw_size = le32(image, sh + 16);
             const auto span = std::max(virtual_size, raw_size);
             if (span == 0) continue;
+            // Section RVAs obey SectionAlignment in both transformed XEX
+            // memory images and conventional PE files.
+            if ((virtual_address % section_alignment) != 0u)
+                return fail(PeMapError::InvalidSectionTable);
+            if (layout == PeImageLayout::RawSections && raw_size != 0) {
+                const auto raw_offset = le32(image, sh + 20);
+                if ((raw_offset % file_alignment) != 0u ||
+                    (raw_size % file_alignment) != 0u)
+                    return fail(PeMapError::InvalidSectionTable);
+            }
             if (virtual_address < size_of_headers ||
                 virtual_address > size_of_image ||
                 span > size_of_image - virtual_address)
