@@ -851,3 +851,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A tabela temporária continua sendo construída e validada antes do commit físico; conflitos de VA e falhas de alocação em `map_pages` permanecem no estágio privado.
 - Limite: isso não oferece atomicidade contra mutações concorrentes sem sincronização externa; também não comprova que o código compila ou executa.
 - Código e teste-fonte publicados; compilação, execução e CI ainda não confirmadas.
+
+
+## Xenon — capacidade e substituição circular do cache HTAB (26/12/2026)
+
+- Adiciona 65 páginas efetivas mapeadas para exercitar o cache de traduções de 64 entradas.
+- Aquece as 64 posições e acessa a 65ª página, verificando uma nova caminhada HTAB.
+- Confirma que a segunda entrada mais antiga continua em cache, enquanto a primeira foi substituída.
+- Após recarregar a primeira, confirma que a substituição circular avança para a segunda posição.
+- O teste verifica a política round-robin observável por meio do contador de caminhadas HTAB. Teste-fonte adicionado; compilação, execução e CI não foram confirmados.
+
