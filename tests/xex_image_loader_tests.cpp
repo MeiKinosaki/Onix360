@@ -142,6 +142,55 @@ int main() {
         }
     }
 
+    // Virtual and physical page permissions are independent gates: neither
+    // layer may grant Execute when the other layer denies it.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory staged(0x8000);
+        memory::PhysicalMemory guest(0x8000);
+        memory::AddressSpace address_space;
+        const std::array<std::uint8_t, 4> code_a{{0x38, 0x60, 0x00, 0x2A}};
+        const std::array<std::uint8_t, 4> code_b{{0x38, 0x80, 0x00, 0x01}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto write = static_cast<std::uint8_t>(memory::Access::Write);
+        const auto execute = static_cast<std::uint8_t>(memory::Access::Execute);
+        const auto rx = read | execute;
+        const std::array<memory::AddressSpace::PageMapping, 2> mappings{{
+            {0x84000000, 0x2000, read},
+            {0x84001000, 0x3000, rx}
+        }};
+        if (staged.write(0x2000, code_a) != memory::MemoryResult::Ok ||
+            staged.write(0x3000, code_b) != memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x2000, memory::PhysicalMemory::page_size, rx) !=
+                memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x3000, memory::PhysicalMemory::page_size, read) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto committed = xex::XexImageLoader::commit_staged_image_with_mappings(
+            staged, guest, 0x2000, 0x2000, mappings, address_space);
+        std::uint32_t instruction = 0;
+        const auto virtual_execute_denied = address_space.translate(
+            0x84000000, memory::Access::Execute, guest);
+        const auto physical_execute_denied = address_space.translate(
+            0x84001000, memory::Access::Execute, guest);
+        const auto virtual_read_allowed = address_space.translate(
+            0x84000000, memory::Access::Read, guest);
+        if (committed != memory::MemoryResult::Ok ||
+            virtual_execute_denied.result != memory::MemoryResult::PermissionDenied ||
+            physical_execute_denied.result != memory::MemoryResult::PermissionDenied ||
+            virtual_read_allowed.result != memory::MemoryResult::Ok ||
+            virtual_read_allowed.physical_address != 0x2000 ||
+            guest.fetch_u32(0x2000, instruction) != memory::MemoryResult::Ok ||
+            instruction != 0x3860002A ||
+            guest.fetch_u32(0x3000, instruction) != memory::MemoryResult::PermissionDenied ||
+            guest.check_access(0x2000, 4, memory::Access::Write) !=
+                memory::MemoryResult::PermissionDenied)
+        {
+            std::cerr << "XEX virtual/physical permission layers were not enforced independently\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     std::vector<std::uint8_t> bytes(0x20000, 0);
     bytes[0] = 'X'; bytes[1] = 'E'; bytes[2] = 'X'; bytes[3] = '2';
     put_be32(bytes, 8, 0x10000); // PE data offset beyond bounded header window
