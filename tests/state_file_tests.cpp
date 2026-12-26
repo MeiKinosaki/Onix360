@@ -130,8 +130,8 @@ int main(){
 
 
 
- // Machine disk round-trip restores CPU/RAM and explicitly resets GPU state,
- // because the current file schema does not serialize GPU registers/framebuffer.
+ // Version 9 disk round-trip persists CPU/RAM plus Xenos registers/framebuffer.
+ // Other GPU execution metadata and host audio/device state remain excluded.
  machine::XenonCore disk_machine;
  memory::PhysicalMemory disk_machine_ram(0x4000U);
  disk_machine.state.reset(0x123400U);
@@ -140,6 +140,8 @@ int main(){
        "prepare machine RAM before disk save");
  check(disk_machine.gpu.write_register(gpu::XenosCommandProcessor::cp_rb_wptr_index,0x55U),
        "set GPU register before disk save");
+ check(disk_machine.gpu.configure_framebuffer(2U,2U),
+       "configure GPU framebuffer before disk save");
  check(state::StateFile::save_machine(path,disk_machine,disk_machine_ram,&error),
        "saves unified CPU and RAM machine checkpoint to disk");
  disk_machine.state.reset(0x999900U);
@@ -151,14 +153,17 @@ int main(){
  check(state::StateFile::load_machine(path,disk_machine,disk_machine_ram,&error),
        "loads disk machine checkpoint through XenonCore restore");
  std::array<std::uint32_t,1> disk_ram_word{};
- const auto reset_gpu_snapshot=disk_machine.gpu.capture_snapshot();
+ const auto restored_gpu_snapshot=disk_machine.gpu.capture_snapshot();
  check(disk_machine.state.pc==0x123400U&&
        disk_machine.state.gpr[5]==0xCAFEBABEU&&
        disk_machine_ram.read_u32_be(0x100U,disk_ram_word)==memory::MemoryResult::Ok&&
        disk_ram_word[0]==0x11223344U,
        "disk load restores saved CPU context and physical RAM");
- check(reset_gpu_snapshot.registers[gpu::XenosCommandProcessor::cp_rb_wptr_index]==0U,
-       "disk load resets non-persisted GPU registers instead of retaining abandoned timeline");
+ check(restored_gpu_snapshot.registers[gpu::XenosCommandProcessor::cp_rb_wptr_index]==0x55U&&
+       restored_gpu_snapshot.framebuffer.width==2U&&
+       restored_gpu_snapshot.framebuffer.height==2U&&
+       restored_gpu_snapshot.framebuffer.pixels.size()==4U,
+       "disk load restores persisted Xenos register image and framebuffer dimensions");
 
  // A suspended Xenos WAIT is present in XenonCore's in-memory checkpoint,
  // but the current disk format does not encode GPU state. Saving must fail
