@@ -17,6 +17,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -501,6 +502,13 @@ public:
             const auto committed = commit_staged_image(
                 load_memory, guest_memory, physical_base, mapped.image_size);
             if (committed != memory::MemoryResult::Ok) return fail();
+
+            // The physical image is now published. Keep the final software
+            // page-table publication allocation-free and non-throwing: the
+            // AddressSpace move assignment is explicitly noexcept, and this
+            // assertion prevents a future member/allocator change from
+            // silently breaking the cross-object commit ordering.
+            static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
             *guest_address_space = std::move(staged_address_space);
         }
         mark_stage(LoadStage::Complete);
