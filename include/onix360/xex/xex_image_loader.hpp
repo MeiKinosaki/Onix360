@@ -38,6 +38,7 @@ enum class LoadError : std::uint8_t {
     FileFormatInfoInvalid,
     ImportTableInvalid,
     ImportResolutionFailed,
+    ResourceExhausted,
 };
 
 struct LaunchPlan {
@@ -635,6 +636,7 @@ public:
             diagnostics.error = error;
             return error;
         };
+        try {
         std::ifstream file(path, std::ios::binary);
         if (!file) return fail(LoadError::CannotOpen);
         file.seekg(0, std::ios::end);
@@ -676,6 +678,11 @@ public:
         }
         output = std::move(parsed);
         return fail(LoadError::None);
+        } catch (const std::bad_alloc&) {
+            return fail(LoadError::ResourceExhausted);
+        } catch (const std::length_error&) {
+            return fail(LoadError::ResourceExhausted);
+        }
     }
 
     [[nodiscard]] static LoadError read_complete(
@@ -696,6 +703,7 @@ public:
             diagnostics.error = error;
             return error;
         };
+        try {
         if (bytes.size() < 24 || bytes.size() > kMaximumImageSize)
             return fail(LoadError::InvalidFileSize);
         diagnostics.file_size = bytes.size();
@@ -728,6 +736,11 @@ public:
         }
         output = std::move(parsed);
         return fail(LoadError::None);
+        } catch (const std::bad_alloc&) {
+            return fail(LoadError::ResourceExhausted);
+        } catch (const std::length_error&) {
+            return fail(LoadError::ResourceExhausted);
+        }
     }
 
     // Normal/LZX transformation followed by mandatory page-hash verification.
