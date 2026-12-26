@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <vector>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -1165,7 +1166,7 @@ int main() {
               "STMW scatters both big-endian words to their mapped frames");
 
         onix360::memory::AddressSpace denied_multi_space;
-        check(denied_multi_space.map_page(0xD0000000U, 0xA000U, 1U) ==
+        check(denied_multi_space.map_page(0xD0000000U, 0xA000U, 3U) ==
                   onix360::memory::MemoryResult::Ok &&
               denied_multi_space.map_page(0xD0001000U, 0xC000U, 4U) ==
                   onix360::memory::MemoryResult::Ok,
@@ -1297,6 +1298,12 @@ int main() {
               (stmw_second_pte1[2] & 0x0CU) == 0x0CU,
               "successful cross-page STMW sets referenced and changed bits on both PTEs");
 
+        // Configure selects HTAB storage but does not clear PTEs left by
+        // the preceding successful STMW test, so isolate this missing-PTE case.
+        std::vector<std::uint8_t> cleared_htab_storage(0x10000U, 0U);
+        check(hashed_ram.write_backing(0x10000U, cleared_htab_storage) ==
+                  onix360::memory::MemoryResult::Ok,
+              "clears reused HTAB storage before missing-second-PTE regression");
         // A missing second PTE must fault before LMW publishes even the
         // first word already readable from the first physical frame.
         onix360::memory::PowerPcHashedPageTable missing_second_table;
