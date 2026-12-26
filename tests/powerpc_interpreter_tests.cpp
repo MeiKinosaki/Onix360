@@ -3933,5 +3933,133 @@ int main() {
         (void)independent_pte;
     }
 
+
+    // Force a mapping into the secondary hash group by filling every slot
+    // in its primary group. Its cached translation must still track PTE edits
+    // without disturbing an unrelated mapping in a different PTE page.
+    {
+        onix360::memory::PhysicalMemory collision_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable collision_htab;
+        onix360::cpu::XenonThreadState collision_state;
+        constexpr std::uint32_t collision_vsid = 0x523456U;
+        constexpr std::uint64_t secondary_ea = 0x10000000ULL;
+        constexpr std::uint32_t first_frame = 0x30000U;
+        constexpr std::uint32_t replacement_frame = 0x50000U;
+        constexpr std::uint32_t unrelated_frame = 0x70000U;
+        const std::array<std::uint8_t, 4> first_data{0x11U,0x22U,0x33U,0x44U};
+        const std::array<std::uint8_t, 4> replacement_data{0x91U,0x82U,0x73U,0x64U};
+        const std::array<std::uint8_t, 4> unrelated_data{0xA1U,0xB2U,0xC3U,0xD4U};
+        check(collision_htab.configure(0x10000U, 1024U, collision_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              collision_ram.write(first_frame, first_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              collision_ram.write(replacement_frame, replacement_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              collision_ram.write(unrelated_frame, unrelated_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB secondary-group collision fixture");
+        bool primary_group_filled = true;
+        for (std::uint64_t slot = 1U; slot <=
+             onix360::memory::PowerPcHashedPageTable::entries_per_group; ++slot) {
+            const auto colliding_ea = secondary_ea + slot * 0x400000ULL;
+            if (collision_htab.insert(collision_vsid, colliding_ea,
+                                      first_frame, 2U, collision_ram) !=
+                onix360::memory::MemoryResult::Ok) {
+                primary_group_filled = false;
+                break;
+            }
+        }
+        check(primary_group_filled,
+              "fills all eight PTE slots in the target primary hash group");
+        check(collision_htab.insert(collision_vsid, secondary_ea,
+                                    first_frame, 2U, collision_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "inserts target mapping through its secondary hash group");
+        const auto secondary_pte = collision_htab.lookup(
+            collision_vsid, secondary_ea, collision_ram);
+        check(secondary_pte.result == onix360::memory::MemoryResult::Ok &&
+              secondary_pte.secondary,
+              "lookup identifies the target mapping as a secondary-hash PTE");
+
+        std::uint64_t unrelated_ea = 0U;
+        onix360::memory::PowerPcHashedPageTable::Lookup unrelated_pte{};
+        bool found_unrelated_page = false;
+        for (std::uint64_t page = 1U; page < 1024U; ++page) {
+            const auto candidate = secondary_ea + page * 0x1000ULL;
+            if (collision_htab.insert(collision_vsid, candidate,
+                                      unrelated_frame, 2U, collision_ram) !=
+                onix360::memory::MemoryResult::Ok)
+                continue;
+            const auto candidate_pte = collision_htab.lookup(
+                collision_vsid, candidate, collision_ram);
+            if (candidate_pte.result == onix360::memory::MemoryResult::Ok &&
+                (candidate_pte.pte_address & ~std::uint64_t{0xFFFU}) !=
+                    (secondary_pte.pte_address & ~std::uint64_t{0xFFFU})) {
+                unrelated_ea = candidate;
+                unrelated_pte = candidate_pte;
+                found_unrelated_page = true;
+                break;
+            }
+        }
+        check(found_unrelated_page,
+              "finds an unrelated mapping in a distinct physical PTE metadata page");
+        collision_state.reset();
+        collision_state.segment_registers[1] = collision_vsid;
+        onix360::cpu::AddressSpaceMemoryBus collision_bus{
+            nullptr, &collision_ram, &collision_state, &collision_htab};
+        const auto collision_callbacks = collision_bus.callbacks();
+        std::array<std::uint8_t, 4> secondary_read{}, unrelated_read{};
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       secondary_ea, secondary_read) &&
+              collision_callbacks.read(collision_callbacks.context,
+                                       unrelated_ea, unrelated_read) &&
+              secondary_read == first_data &&
+              unrelated_read == unrelated_data,
+              "warms secondary and unrelated HTAB cache entries");
+        const auto lookups_before_secondary_remap =
+            collision_htab.lookup_counters().lookups;
+        check(collision_ram.write_u32_be(
+                  secondary_pte.pte_address + 4U,
+                  replacement_frame | 2U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "rewrites PTE1 belonging to the secondary hash group");
+        secondary_read.fill(0U);
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       secondary_ea, secondary_read) &&
+              secondary_read == replacement_data &&
+              collision_htab.lookup_counters().lookups >
+                  lookups_before_secondary_remap,
+              "secondary-hash cache entry is refreshed after PTE1 remap");
+        const auto lookups_after_secondary_remap =
+            collision_htab.lookup_counters().lookups;
+        unrelated_read.fill(0U);
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       unrelated_ea, unrelated_read) &&
+              unrelated_read == unrelated_data &&
+              collision_htab.lookup_counters().lookups ==
+                  lookups_after_secondary_remap,
+              "unrelated cache entry survives secondary PTE1 remap");
+        check(collision_ram.write_u32_be(secondary_pte.pte_address, 0U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "clears PTE0.Valid for the secondary-hash mapping");
+        secondary_read.fill(0U);
+        const bool removed_secondary_read = collision_callbacks.read(
+            collision_callbacks.context, secondary_ea, secondary_read);
+        check(!removed_secondary_read &&
+              collision_bus.last_access().result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "removed secondary-hash PTE is rejected after a fresh lookup");
+        unrelated_read.fill(0U);
+        const auto lookups_before_unrelated_final =
+            collision_htab.lookup_counters().lookups;
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       unrelated_ea, unrelated_read) &&
+              unrelated_read == unrelated_data &&
+              collision_htab.lookup_counters().lookups ==
+                  lookups_before_unrelated_final,
+              "unrelated mapping remains cached after secondary PTE removal");
+        (void)unrelated_pte;
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
