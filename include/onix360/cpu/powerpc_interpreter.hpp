@@ -112,6 +112,7 @@ struct AddressSpaceMemoryBus {
         std::uint64_t effective_page{};
         std::uint64_t configuration_generation{};
         std::uint64_t backing_epoch{};
+        std::uint64_t physical_pte_page_generation{};
         memory::PowerPcHashedPageTable::Lookup pte{};
     };
     mutable std::array<HashedTranslationEntry, 64> hashed_translation_cache{};
@@ -218,10 +219,14 @@ struct AddressSpaceMemoryBus {
             if (!entry.valid || entry.vsid != vsid ||
                 entry.effective_page != page)
                 continue;
+            const auto pte_page_generation =
+                physical_memory->mapping_page_generation(entry.pte.pte_address);
             const bool current =
                 entry.configuration_generation ==
                     hashed_page_table->configuration_generation() &&
                 entry.backing_epoch == physical_memory->backing_epoch() &&
+                pte_page_generation.has_value() &&
+                *pte_page_generation == entry.physical_pte_page_generation &&
                 hashed_page_table->validate_cached_lookup(
                     entry.pte, vsid, effective_address, *physical_memory);
             if (!current) {
@@ -239,12 +244,17 @@ struct AddressSpaceMemoryBus {
                 hashed_translation_cache_next % hashed_translation_cache.size()];
             auto cached_pte = result;
             cached_pte.physical_address &= ~std::uint64_t{0xFFFU};
-            slot = {true, vsid, page,
-                    hashed_page_table->configuration_generation(),
-                    physical_memory->backing_epoch(), cached_pte};
-            hashed_translation_cache_next =
-                (hashed_translation_cache_next + 1U) %
-                hashed_translation_cache.size();
+            const auto pte_page_generation =
+                physical_memory->mapping_page_generation(cached_pte.pte_address);
+            if (pte_page_generation) {
+                slot = {true, vsid, page,
+                        hashed_page_table->configuration_generation(),
+                        physical_memory->backing_epoch(),
+                        *pte_page_generation, cached_pte};
+                hashed_translation_cache_next =
+                    (hashed_translation_cache_next + 1U) %
+                    hashed_translation_cache.size();
+            }
         }
         return result;
     }
