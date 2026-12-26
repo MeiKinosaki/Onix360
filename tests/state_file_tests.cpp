@@ -1,3 +1,4 @@
+#include <cmath>
 #include "onix360/state/state_file.hpp"
 #include "onix360/state/shader_state_codec.hpp"
 #include <cstdio>
