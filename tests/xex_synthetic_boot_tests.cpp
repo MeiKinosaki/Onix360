@@ -301,7 +301,7 @@ int main() {
     xex::ImportLibraryRecord import_library{};
     import_library.name = "xboxkrnl";
     import_library.import_count = 2;
-    import_library.import_thunks = {0x82001040U, 0x82001044U};
+    import_library.import_thunks = {0x82002040U, 0x82001044U};
     import_image.imports.libraries.push_back(std::move(import_library));
     // Mirror GameSession: load_validated commits the import-bearing image
     // mappings directly into the core's own address space. The session then
@@ -320,7 +320,7 @@ int main() {
     }
     std::array<std::uint8_t, 4> patched_descriptor{};
     std::array<std::uint8_t, 8> patched_thunk{};
-    if (import_ram.read(0x3040U, patched_descriptor) != memory::MemoryResult::Ok ||
+    if (import_ram.read(0x4040U, patched_descriptor) != memory::MemoryResult::Ok ||
         import_ram.read(0x3044U, patched_thunk) != memory::MemoryResult::Ok ||
         patched_descriptor != std::array<std::uint8_t,4>{0xDE,0xAD,0xC0,0xDE} ||
         patched_thunk != std::array<std::uint8_t,8>{
@@ -376,7 +376,7 @@ int main() {
         put_be32(vm_image.bytes, record_offset, ordinal);
         put_be32(vm_image.bytes, record_offset + 4U, 0x01000000U | ordinal);
         vm_library.import_thunks.push_back(
-            0x82001040U + static_cast<std::uint32_t>(i * 20U));
+            0x82002040U + static_cast<std::uint32_t>(i * 20U));
         vm_library.import_thunks.push_back(
             0x82001044U + static_cast<std::uint32_t>(i * 20U));
     }
