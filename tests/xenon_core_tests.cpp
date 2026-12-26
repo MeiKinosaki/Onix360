@@ -2,6 +2,7 @@
 #include <memory>
 
 #include <array>
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
 #include <iostream>
@@ -54,6 +55,47 @@ int main() {
           "core fetches and executes instruction from guest RAM");
     check(core.state.gpr[3] == 42 && core.state.pc == 0x104,
           "core updates GPR and PC after instruction execution");
+
+    // Public Xenon guest-memory helpers must split a range across virtual
+    // pages even when those pages are backed by non-contiguous physical RAM.
+    memory::PhysicalMemory split_range_ram(0x10000U);
+    auto split_range_core_storage = std::make_unique<machine::XenonCore>();
+    auto& split_range_core = *split_range_core_storage;
+    constexpr std::uint8_t guest_read_write =
+        static_cast<std::uint8_t>(memory::Access::Read) |
+        static_cast<std::uint8_t>(memory::Access::Write);
+    check(split_range_core.map_guest_page(0x3000U, 0x1000U,
+              guest_read_write) == memory::MemoryResult::Ok &&
+          split_range_core.map_guest_page(0x4000U, 0x5000U,
+              guest_read_write) == memory::MemoryResult::Ok,
+          "maps non-contiguous backing pages for Xenon bulk guest access");
+    const std::array<std::uint8_t, 4> split_first{0x10U,0x20U,0x30U,0x40U};
+    const std::array<std::uint8_t, 4> split_second{0x50U,0x60U,0x70U,0x80U};
+    check(split_range_ram.write(0x1FFCU, split_first) == memory::MemoryResult::Ok &&
+          split_range_ram.write(0x5000U, split_second) == memory::MemoryResult::Ok,
+          "seeds non-contiguous physical frames for Xenon bulk guest access");
+    std::array<std::uint8_t, 8> split_read{};
+    const std::array<std::uint8_t, 8> split_expected{
+        0x10U,0x20U,0x30U,0x40U,0x50U,0x60U,0x70U,0x80U};
+    check(split_range_core.read_guest(split_range_ram, 0x3FFCU, split_read) ==
+              memory::MemoryResult::Ok && split_read == split_expected,
+          "Xenon read_guest gathers a range across non-contiguous virtual pages");
+    const std::array<std::uint8_t, 8> split_replacement{
+        0xA0U,0xB0U,0xC0U,0xD0U,0xE0U,0xF0U,0x11U,0x22U};
+    check(split_range_core.write_guest(split_range_ram, 0x3FFCU,
+              split_replacement) == memory::MemoryResult::Ok,
+          "Xenon write_guest commits a range across non-contiguous virtual pages");
+    std::array<std::uint8_t, 4> split_written_first{};
+    std::array<std::uint8_t, 4> split_written_second{};
+    check(split_range_ram.read(0x1FFCU, split_written_first) ==
+              memory::MemoryResult::Ok &&
+          split_range_ram.read(0x5000U, split_written_second) ==
+              memory::MemoryResult::Ok &&
+          std::equal(split_written_first.begin(), split_written_first.end(),
+                     split_replacement.begin()) &&
+          std::equal(split_written_second.begin(), split_written_second.end(),
+                     split_replacement.begin() + 4),
+          "Xenon bulk guest store updates both physical frames without flattening them");
 
     // Count data callbacks independently from instruction fetches.
     memory::PhysicalMemory telemetry_ram(0x4000U);
