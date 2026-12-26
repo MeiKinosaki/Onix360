@@ -247,6 +247,12 @@ public:
   machine_snapshot.hashed_mmu_enabled=file_snapshot.hashed_mmu_enabled;
   machine_snapshot.execution_paused=file_snapshot.execution_paused;
   machine_snapshot.kernel=std::move(file_snapshot.kernel);
+  // GPU state is not part of the current disk schema. Restore a clean device
+  // checkpoint explicitly; a default-constructed GPU Snapshot has no register
+  // image and would be rejected by XenonCore's full-machine validator.
+  gpu::XenosCommandProcessor reset_gpu;
+  if(!reset_gpu.capture_snapshot(machine_snapshot.gpu))
+   return fail(error,"cannot stage reset GPU state for disk load");
   if(!core.restore_snapshot(machine_snapshot,ram))
    return fail(error,"machine rejected save-state snapshot");
   if(error)error->clear();
