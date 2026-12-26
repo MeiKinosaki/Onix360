@@ -221,6 +221,53 @@ int main() {
         }
     }
 
+    // BAT windows have translation priority over 4 KiB page mappings.
+    // An XEX page that would be hidden by an existing BAT must be rejected
+    // without disturbing the BAT or the previous software page map.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory staged(0x80000);
+        memory::PhysicalMemory guest(0x80000);
+        memory::AddressSpace address_space;
+        const std::array<std::uint8_t, 4> staged_code{{0x38, 0x60, 0x00, 0x2A}};
+        const std::array<std::uint8_t, 4> guest_guard{{0xE1, 0xD2, 0xC3, 0xB4}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rx = read | static_cast<std::uint8_t>(memory::Access::Execute);
+        if (staged.write(0x1000, staged_code) != memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x1000, memory::PhysicalMemory::page_size, rx) !=
+                memory::MemoryResult::Ok ||
+            guest.write(0x1000, guest_guard) != memory::MemoryResult::Ok ||
+            address_space.map_page(0x81000000, 0x3000, read) !=
+                memory::MemoryResult::Ok ||
+            address_space.map_bat(0, 0x90000000, 0x20000, 0x20000, read) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const memory::AddressSpace::PageMapping hidden_by_bat{
+            0x90001000, 0x1000, rx};
+        const auto failed = xex::XexImageLoader::commit_staged_image_with_mappings(
+            staged, guest, 0x1000, 0x1000,
+            std::span<const memory::AddressSpace::PageMapping>(&hidden_by_bat, 1),
+            address_space);
+        std::array<std::uint8_t, 4> guest_after{};
+        const auto bat_translation = address_space.translate(
+            0x90001000, memory::Access::Read, guest);
+        const auto bat_execute_denied = address_space.translate(
+            0x90001000, memory::Access::Execute, guest);
+        const auto prior_translation = address_space.translate(
+            0x81000000, memory::Access::Read, guest);
+        if (failed != memory::MemoryResult::PermissionDenied ||
+            guest.read(0x1000, guest_after) != memory::MemoryResult::Ok ||
+            guest_after != guest_guard ||
+            bat_translation.result != memory::MemoryResult::Ok ||
+            bat_translation.physical_address != 0x21000 ||
+            bat_execute_denied.result != memory::MemoryResult::PermissionDenied ||
+            prior_translation.result != memory::MemoryResult::Ok ||
+            prior_translation.physical_address != 0x3000) {
+            std::cerr << "XEX mapping shadowed by BAT changed guest state\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Reject XEX virtual mappings whose physical page is outside guest RAM.
     // This preflight must happen before either image bytes or virtual mappings
     // are published, even when the image destination itself is valid.
