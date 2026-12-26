@@ -1089,3 +1089,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Com PP=01 e Kp=0, escrita volta a ser permitida nos dois mapeamentos.
 - O cenário aquece as duas traduções antes da troca do estado/chave e confirma que as verificações de permissão não provocam novas caminhadas HTAB; valida a seleção de Kp pelo estado de problema e a reavaliação de permissões em cache, sem afirmar cobertura de concorrência.
 - Teste-fonte publicado; compilação, execução e CI ainda não foram confirmadas.
+
+
+## MMU — rejeição transacional de janelas BAT sobrepostas (26/12/2026)
+
+- `AddressSpace::map_bat` agora rejeita uma nova janela que se sobreponha ao intervalo efetivo de qualquer outra BAT ativa.
+- A validação ocorre antes de substituir o slot solicitado; uma tentativa conflitante retorna `PermissionDenied` e preserva integralmente a BAT anterior.
+- Janelas adjacentes continuam permitidas. Teste-fonte cobre BAT duplicada, janela adjacente válida e tentativa de reprogramar um slot existente para sobrepor outro, verificando que as duas traduções originais permanecem corretas.
+- A regra evita múltiplos BAT hits, tratados como erro de programação nos manuais PowerPC/Gekko. Referências: IBM PowerPC Architecture, seção 12.7; IBM Gekko User's Manual, seção 5.3.
+- Código e teste-fonte publicados; compilação, execução dos testes, CI e boot de jogos não confirmados.
