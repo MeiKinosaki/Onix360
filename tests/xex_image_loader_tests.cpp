@@ -142,6 +142,43 @@ int main() {
         }
     }
 
+    // A cross-page image publication installs each staged physical page
+    // permission and advances live-memory mutation generations only once.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory staged(0x8000);
+        memory::PhysicalMemory guest(0x8000);
+        std::vector<std::uint8_t> image_bytes(0x1200);
+        for (std::size_t i = 0; i < image_bytes.size(); ++i)
+            image_bytes[i] = static_cast<std::uint8_t>((i * 37U + 11U) & 0xFFU);
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rx = read | static_cast<std::uint8_t>(memory::Access::Execute);
+        const auto rw = read | static_cast<std::uint8_t>(memory::Access::Write);
+        if (staged.write(0x2F00, image_bytes) != memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x2000, memory::PhysicalMemory::page_size, rx) !=
+                memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x3000, memory::PhysicalMemory::page_size, read) !=
+                memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x4000, memory::PhysicalMemory::page_size, rw) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto write_generation_before = guest.write_generation();
+        const auto mapping_generation_before = guest.mapping_generation();
+        const auto published = xex::XexImageLoader::commit_staged_image(
+            staged, guest, 0x2F00, static_cast<std::uint32_t>(image_bytes.size()));
+        const auto guest_bytes = guest.raw_bytes().subspan(0x2F00, image_bytes.size());
+        if (published != memory::MemoryResult::Ok ||
+            !std::equal(guest_bytes.begin(), guest_bytes.end(), image_bytes.begin()) ||
+            guest.page_permissions(0x2000) != rx ||
+            guest.page_permissions(0x3000) != read ||
+            guest.page_permissions(0x4000) != rw ||
+            guest.write_generation() != write_generation_before + 1U ||
+            guest.mapping_generation() != mapping_generation_before + 1U) {
+            std::cerr << "Cross-page XEX publication did not atomically install bytes and permissions\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Virtual and physical page permissions are independent gates: neither
     // layer may grant Execute when the other layer denies it.
     {
