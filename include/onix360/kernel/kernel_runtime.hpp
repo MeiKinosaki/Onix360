@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <new>
+#include <stdexcept>
 #include <limits>
 #include <optional>
 #include <set>
