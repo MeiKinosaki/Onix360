@@ -88,6 +88,8 @@ public:
             return fail(PeMapError::InvalidOptionalHeader);
         const auto entry_rva = le32(image, optional + 16);
         const auto preferred_base = le32(image, optional + 28);
+        const auto section_alignment = le32(image, optional + 32);
+        const auto file_alignment = le32(image, optional + 36);
         const auto size_of_image = le32(image, optional + 56);
         const auto size_of_headers = le32(image, optional + 60);
         // Preserve PE32 stack sizing for guest ABI setup; mapping does not
@@ -97,6 +99,22 @@ public:
         const auto directory_count = le32(image, optional + 92);
         const auto selected_entry_rva = xex_entry_point == 0 ? entry_rva :
             (xex_entry_point >= guest_image_base ? xex_entry_point - guest_image_base : 0xFFFFFFFFu);
+        const auto is_power_of_two = [](std::uint32_t value) noexcept {
+            return value != 0 && (value & (value - 1u)) == 0;
+        };
+        // PE32 requires power-of-two section/file alignment. Standard images
+        // use 512-byte to 64-KiB file alignment; low-alignment images must use
+        // the same value for both fields. The complete image and headers must
+        // end on their declared alignment boundaries.
+        if (!is_power_of_two(section_alignment) ||
+            !is_power_of_two(file_alignment) ||
+            file_alignment < 0x200u || file_alignment > 0x10000u ||
+            section_alignment < file_alignment ||
+            (section_alignment < memory::PhysicalMemory::page_size &&
+             section_alignment != file_alignment) ||
+            (size_of_image % section_alignment) != 0u ||
+            (size_of_headers % file_alignment) != 0u)
+            return fail(PeMapError::InvalidOptionalHeader);
         if (size_of_image == 0 || size_of_image > 512u * 1024u * 1024u ||
             size_of_headers == 0 || size_of_headers > image.size() || size_of_headers > size_of_image ||
             selected_entry_rva >= size_of_image)
