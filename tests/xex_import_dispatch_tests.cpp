@@ -357,6 +357,58 @@ int main() {
         }
     }
 
+    // A duplicate virtual thunk must abort before either guest-memory patches
+    // or the staged host-dispatch table are published.
+    constexpr std::uint16_t second_ordinal = 0x0124U;
+    if (!runtime.register_function_export("xboxkrnl.exe", second_ordinal,
+            0x0043U, 0x1840U, &synthetic_import_service, ram)) {
+        std::cerr << "Could not register second synthetic Xbox kernel export\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array<std::uint8_t, 16> thunk_guard{
+        0xA5,0x5A,0xC3,0x3C,0x11,0x22,0x33,0x44,
+        0x55,0x66,0x77,0x88,0x99,0xAA,0xBB,0xCC
+    };
+    const std::array<std::uint8_t, 4> slot_guard{0xDE,0xAD,0xBE,0xEF};
+    if (ram.write(0x1200U, thunk_guard) != memory::MemoryResult::Ok ||
+        ram.write(0x1220U, slot_guard) != memory::MemoryResult::Ok ||
+        ram.write(0x1224U, slot_guard) != memory::MemoryResult::Ok) {
+        std::cerr << "Could not prepare duplicate-thunk rollback guards\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array duplicate_thunk_imports{
+        kernel::XexImport{"xboxkrnl.exe", ordinal, 0x82000200U,
+            kernel::ImportKind::Function, 0x82000220U},
+        kernel::XexImport{"xboxkrnl.exe", second_ordinal, 0x82000200U,
+            kernel::ImportKind::Function, 0x82000224U}
+    };
+    if (runtime.resolve_imports_virtual(
+            duplicate_thunk_imports, core.address_space, ram) !=
+            kernel::ImportResolveError::DuplicateThunk) {
+        std::cerr << "Duplicate virtual import thunk was not rejected\\n";
+        return EXIT_FAILURE;
+    }
+    std::array<std::uint8_t, 16> thunk_after_failure{};
+    std::array<std::uint8_t, 4> first_slot_after_failure{};
+    std::array<std::uint8_t, 4> second_slot_after_failure{};
+    cpu::XenonThreadState unpublished_state{};
+    unpublished_state.gpr[3] = 0x1234U;
+    cpu::XenonThreadState previously_published_state{};
+    previously_published_state.gpr[3] = 0x1234U;
+    if (ram.read(0x1200U, thunk_after_failure) != memory::MemoryResult::Ok ||
+        ram.read(0x1220U, first_slot_after_failure) != memory::MemoryResult::Ok ||
+        ram.read(0x1224U, second_slot_after_failure) != memory::MemoryResult::Ok ||
+        thunk_after_failure != thunk_guard ||
+        first_slot_after_failure != slot_guard ||
+        second_slot_after_failure != slot_guard ||
+        runtime.dispatch_import_thunk(0x82000200U, unpublished_state) ||
+        unpublished_state.gpr[3] != 0x1234U ||
+        !runtime.dispatch_import_thunk(0x82000120U, previously_published_state) ||
+        previously_published_state.gpr[3] != 0xC0DEU) {
+        std::cerr << "Duplicate-thunk failure partially published guest or dispatch state\\n";
+        return EXIT_FAILURE;
+    }
+
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";
     return EXIT_SUCCESS;
 }
