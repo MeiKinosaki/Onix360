@@ -964,3 +964,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Com Ks ativo no segmento-alvo, uma tradução de escrita subsequente deve retornar `PermissionDenied`.
 - O guest então limpa PTE0.Valid via alias; a tradução de leitura subsequente deve retornar `Unmapped`, sem reutilizar o mapeamento anterior.
 - Cobertura adicionada como teste-fonte. Compilação, execução e CI não foram confirmadas.
+
+
+## XEX — publicação física atômica de bytes e permissões em múltiplas páginas (26/12/2026)
+
+- `commit_staged_image` agora prepara descritores `PagePermissionRange` e delega a publicação a `PhysicalMemory::publish_backing_with_permissions`.
+- A operação valida o intervalo de bytes e todos os intervalos de permissões antes da primeira mutação; bytes e máscaras físicas são então publicados pela mesma operação.
+- Regressão de teste-fonte cobre uma imagem que começa no meio de uma página e termina em uma terceira página, verificando conteúdo, permissões distintas em cada página e incremento único dos contadores `write_generation` e `mapping_generation`.
+- Isso é atomicidade contra falhas de validação de intervalo, não sincronização contra threads concorrentes; `PhysicalMemory` mantém seu contrato de proprietário único.
+- Teste-fonte adicionado; compilação, execução e CI ainda não confirmadas.
