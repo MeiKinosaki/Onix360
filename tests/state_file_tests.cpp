@@ -239,7 +239,7 @@ int main(){
        "creates pending GPU continuation for disk-save safety check");
  error.clear();
  check(!state::StateFile::save_machine(path,pending_gpu_core,pending_gpu_ram,&error)&&
-       error=="GPU command continuation is pending; disk save format does not yet serialize GPU state",
+       error=="GPU command continuation is pending; disk save format does not yet serialize command continuations",
        "refuses disk save that would discard suspended GPU command continuation");
 
  // Build a minimal legacy v1 file to preserve backward compatibility.
