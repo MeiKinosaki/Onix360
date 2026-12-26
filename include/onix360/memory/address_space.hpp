@@ -90,7 +90,8 @@ public:
                                          page.physical_address / page_size,
                                          page.permissions});
         }
-        for (const auto& bat : snapshot.bats) {
+        for (std::size_t i = 0; i < snapshot.bats.size(); ++i) {
+            const auto& bat = snapshot.bats[i];
             if (!bat.valid) continue;
             if (bat.size < minimum_bat_size || bat.size > maximum_bat_size ||
                 (bat.size & (bat.size - 1U)) != 0U ||
@@ -100,6 +101,15 @@ public:
                 bat.size > std::numeric_limits<std::uint64_t>::max() - bat.physical_base ||
                 (bat.permissions & ~7U) != 0U)
                 return false;
+            const auto end = bat.virtual_base + bat.size;
+            for (std::size_t j = 0; j < i; ++j) {
+                const auto& previous = snapshot.bats[j];
+                if (!previous.valid) continue;
+                const auto previous_end = previous.virtual_base + previous.size;
+                if (bat.virtual_base < previous_end &&
+                    previous.virtual_base < end)
+                    return false;
+            }
         }
         entries_.swap(restored_entries);
         invalidate_translation_cache();
