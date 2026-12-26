@@ -472,9 +472,10 @@ struct XenonCore {
     // Only sessions that explicitly adopt a guest thread enforce scheduler gating.
     bool guest_scheduler_enabled{false};
 
-    // First unified machine checkpoint: CPU architectural context, physical
-    // RAM/permissions, software address translations and hashed-HTAB config.
-    // GPU/audio/kernel/device state is deliberately a later extension.
+    // Unified in-memory checkpoint: CPU architectural context, physical
+    // RAM/permissions, software and hashed-MMU translations, Xenos GPU state,
+    // and optional guest-kernel scheduler/synchronization state. Audio and
+    // host-device backend state remain outside this machine checkpoint.
     struct Snapshot {
         cpu::XenonThreadState cpu;
         memory::PhysicalMemory::Snapshot physical_memory;
