@@ -3596,6 +3596,48 @@ int main() {
                   onix360::memory::MemoryResult::PermissionDenied,
               "secondary PTE permission revocation blocks subsequent guest write");
         secondary_guest_state.segment_registers[1] = vsid;
+        secondary_guest_state.gpr[3] = new_frame;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW sets secondary PTE PP=00");
+        secondary_guest_state.segment_registers[1] =
+            vsid | onix360::cpu::segment_key_supervisor_mask;
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "secondary PP=00 with Ks denies both read and write");
+        secondary_guest_state.segment_registers[1] = vsid;
+        check(secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(target_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "secondary PP=00 without Ks allows read and write");
+        secondary_guest_state.gpr[3] = new_frame | 3U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW sets secondary PTE PP=11");
+        for (const auto key_mask : {
+                std::uint32_t{0U},
+                onix360::cpu::segment_key_supervisor_mask}) {
+            secondary_guest_state.segment_registers[1] = vsid | key_mask;
+            check(secondary_guest_bus.translate(target_ea, 4U,
+                        onix360::memory::Access::Read).result ==
+                      onix360::memory::MemoryResult::Ok &&
+                  secondary_guest_bus.translate(target_ea, 4U,
+                        onix360::memory::Access::Write).result ==
+                      onix360::memory::MemoryResult::PermissionDenied,
+                  "secondary PP=11 allows read and denies write for either key");
+        }
+        secondary_guest_state.segment_registers[1] = vsid;
         // PP=00: Ks denies supervisor access; without Ks, read/write are allowed.
         secondary_guest_state.gpr[3] = independent_frame;
         check(execute_with_exception_delivery(secondary_guest_state,
