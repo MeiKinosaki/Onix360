@@ -899,3 +899,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Aceita HTAB de 2.048 grupos (128 KiB) em `0xE0000`, também terminando exatamente no limite físico.
 - Teste-fonte adicionado; compilação, execução e CI não foram confirmados.
 
+
+
+## XEX — teste da publicação transacional de mapeamentos sem imports (26/12/2026)
+
+- Extraída a operação `commit_staged_image_with_mappings`: primeiro restaura uma cópia privada do AddressSpace e valida o lote de traduções; depois publica bytes/permissões físicas; por último troca a tabela de páginas por move-assignment sem exceção.
+- Regressão de conflito: um VA já ocupado rejeita a publicação e verifica que os bytes físicos sentinela e a tradução anterior permanecem intactos.
+- Regressão de sucesso: confirma bytes/instrução no destino físico, tradução executável no novo VA e preservação de um mapeamento virtual preexistente não conflitante.
+- O caminho sem imports de `load_validated` agora usa essa operação comum. Os testes foram adicionados ao fonte, mas ainda não foram compilados ou executados; CI e boot de jogos continuam sem comprovação. Não há garantia de atomicidade perante mutações concorrentes sem sincronização externa.
