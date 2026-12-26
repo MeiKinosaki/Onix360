@@ -591,24 +591,24 @@ int main() {
     constexpr std::array<std::uint32_t, 13> vm_call_code{
         0x3860FFFFU, // li   r3, -1 (current-process pseudo-handle)
         0x3C808200U, // lis  r4, 0x8200
-        0x38841100U, // addi r4, r4, 0x1100 (BaseAddress*)
+        0x38842100U, // addi r4, r4, 0x2100 (BaseAddress*)
         0x38A00000U, // li   r5, ZeroBits
         0x3CC08200U, // lis  r6, 0x8200
-        0x38C61104U, // addi r6, r6, 0x1104 (RegionSize*)
+        0x38C62104U, // addi r6, r6, 0x2104 (RegionSize*)
         0x38E03000U, // li   r7, MEM_RESERVE | MEM_COMMIT
         0x39000004U, // li   r8, PAGE_READWRITE
         0x48000025U, // bl   0x82001044 (resolved import thunk)
         0x3D208200U, // lis  r9, 0x8200
-        0x81091100U, // lwz  r8, 0x1100(r9)
-        0x81491104U, // lwz  r10, 0x1104(r9)
+        0x81292100U, // lwz  r8, 0x2100(r9)
+        0x81492104U, // lwz  r10, 0x2104(r9)
         0x81680000U  // lwz  r11, 0(r8): verify zero-filled committed page
     };
     for (std::size_t i = 0; i < vm_call_code.size(); ++i)
         put_be32(vm_call_pe, vm_call_raw + i * 4U, vm_call_code[i]);
-    put_be32(vm_call_pe, vm_call_raw + 0x40U, 0x000000CCU);
-    put_be32(vm_call_pe, vm_call_raw + 0x44U, 0x010000CCU);
-    put_be32(vm_call_pe, vm_call_raw + 0x100U, 0U);
-    put_be32(vm_call_pe, vm_call_raw + 0x104U, 0x1000U);
+    put_be32(vm_call_pe, 0x400U + 0x40U, 0x000000CCU); // type-0 descriptor in RW data
+    put_be32(vm_call_pe, vm_call_raw + 0x44U, 0x010000CCU); // type-1 thunk in RX code
+    put_be32(vm_call_pe, 0x400U + 0x100U, 0U);
+    put_be32(vm_call_pe, 0x400U + 0x104U, 0x1000U);
     const auto vm_call_xex = make_synthetic_xex2_with_kernel_import(vm_call_pe);
     machine::GameSession vm_call_session;
     const auto vm_call_start = vm_call_session.start_xex_bytes(
@@ -627,9 +627,9 @@ int main() {
     }
     if (vm_call_session.core().state.pc != 0x82001044U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[3]) != 0xFFFFFFFFU ||
-        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[4]) != 0x82001100U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[4]) != 0x82002100U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[5]) != 0U ||
-        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[6]) != 0x82001104U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[6]) != 0x82002104U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[7]) != 0x3000U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[8]) != 4U) {
         std::cerr << "Guest NtAllocateVirtualMemory ABI setup is incorrect"
