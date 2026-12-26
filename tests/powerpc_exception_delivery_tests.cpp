@@ -3560,6 +3560,12 @@ int main() {
               "guest STW revokes write permission in peer primary PTE1");
         secondary_guest_state.segment_registers[1] =
             vsid | onix360::cpu::segment_key_supervisor_mask;
+        std::array<std::uint8_t, 4> peer_read_after_revoke{};
+        check(secondary_guest_callbacks.read(
+                    secondary_guest_callbacks.context, same_page_data_ea,
+                    peer_read_after_revoke) &&
+              peer_read_after_revoke == independent_data,
+              "peer PP=01 preserves supervisor read access after cache invalidation");
         const auto lookups_before_peer_permission_check =
             secondary_guest_htab.lookup_counters().lookups;
         const auto denied_peer_write = secondary_guest_bus.translate(
@@ -3578,6 +3584,12 @@ int main() {
               "guest STW changes PP field in active secondary PTE1");
         secondary_guest_state.segment_registers[1] =
             vsid | onix360::cpu::segment_key_supervisor_mask;
+        std::array<std::uint8_t, 4> secondary_read_after_revoke{};
+        check(secondary_guest_callbacks.read(
+                    secondary_guest_callbacks.context, target_ea,
+                    secondary_read_after_revoke) &&
+              secondary_read_after_revoke == new_data,
+              "secondary PP=01 preserves supervisor read access after cache invalidation");
         const auto denied_secondary_write = secondary_guest_bus.translate(
             target_ea, 4U, onix360::memory::Access::Write);
         check(denied_secondary_write.result ==
