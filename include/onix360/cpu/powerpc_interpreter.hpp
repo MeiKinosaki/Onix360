@@ -214,18 +214,23 @@ struct AddressSpaceMemoryBus {
     [[nodiscard]] memory::PowerPcHashedPageTable::Lookup lookup_hashed_translation(
         std::uint32_t vsid, std::uint64_t effective_address) const noexcept {
         const auto page = effective_address & ~std::uint64_t{0xFFFU};
-        for (const auto& entry : hashed_translation_cache) {
-            if (entry.valid && entry.vsid == vsid &&
-                entry.effective_page == page &&
+        for (auto& entry : hashed_translation_cache) {
+            if (!entry.valid || entry.vsid != vsid ||
+                entry.effective_page != page)
+                continue;
+            const bool current =
                 entry.configuration_generation ==
                     hashed_page_table->configuration_generation() &&
                 entry.backing_epoch == physical_memory->backing_epoch() &&
                 hashed_page_table->validate_cached_lookup(
-                    entry.pte, vsid, effective_address, *physical_memory)) {
-                auto result = entry.pte;
-                result.physical_address += effective_address & 0xFFFU;
-                return result;
+                    entry.pte, vsid, effective_address, *physical_memory);
+            if (!current) {
+                entry.valid = false;
+                continue;
             }
+            auto result = entry.pte;
+            result.physical_address += effective_address & 0xFFFU;
+            return result;
         }
         auto result = hashed_page_table->lookup(
             vsid, effective_address, *physical_memory);
