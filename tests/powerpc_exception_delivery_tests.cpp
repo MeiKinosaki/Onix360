@@ -3537,6 +3537,11 @@ int main() {
               secondary_guest_htab.lookup_counters().lookups ==
                     lookups_before_full_store_independent,
               "full-width secondary PTE store preserves unrelated primary cache entry");
+        same_page_before.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    same_page_data_ea, same_page_before) &&
+              same_page_before == independent_data,
+              "rewarms peer translation before guest PTE0 Valid-bit mutation");
         secondary_guest_state.gpr[3] = new_frame | 1U;
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
@@ -3563,6 +3568,15 @@ int main() {
         check(denied_secondary_read.result ==
                   onix360::memory::MemoryResult::Unmapped,
               "secondary PTE Valid revocation prevents stale mapping reuse");
+        const auto lookups_before_peer_after_valid_clear =
+            secondary_guest_htab.lookup_counters().lookups;
+        same_page_before.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    same_page_data_ea, same_page_before) &&
+              same_page_before == independent_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                    lookups_before_peer_after_valid_clear,
+              "PTE0 Valid-bit guest store invalidates cached peer on same metadata page");
     }
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
