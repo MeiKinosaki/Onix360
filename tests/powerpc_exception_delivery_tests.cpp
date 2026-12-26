@@ -2219,10 +2219,13 @@ int main() {
                   htab.lookup_counters().lookups == lookups_before_full_flush + 1U,
               "full TLB flush forces a fresh hashed page-table walk");
 
-        // STMW begins aligned at the last word of an HTAB page. Its second
-        // word lands on a read-only page; the full range must be validated
-        // before the first word is written.
+        // STMW begins aligned at the last word of an HTAB page. Its first
+        // page must be supervisor-writable while the second page is protected;
+        // the full range must be validated before the first word is written.
         const auto htab_second_page = htab_ea + 0x1000U;
+        check(htab.insert(htab_vsid, htab_ea, 0x2000U, 2U,
+                          htab_physical) == onix360::memory::MemoryResult::Ok,
+              "makes first HTAB page supervisor-writable for cross-page STMW");
         check(htab.insert(htab_vsid, htab_second_page, 0x3000U, 3U,
                           htab_physical) == onix360::memory::MemoryResult::Ok,
               "installs read-only second HTAB page for cross-page store fault");
