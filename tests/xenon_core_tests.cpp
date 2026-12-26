@@ -313,7 +313,7 @@ int main() {
               0x9234U,
           "LWARX captures physical reservation identity through hashed MMU");
     const std::array<std::uint32_t, 4> hashed_dma_words{
-        (3U << 30U) | (1U << 16U) |
+        (3U << 30U) | (2U << 16U) |
             (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
         0x9234U, 0xDEADBEEFU, 0x80000000U};
     std::array<std::uint8_t, 16> hashed_dma_bytes{};
@@ -972,7 +972,7 @@ int main() {
     // PM4_MEM_WRITE is a GPU physical writeback: submit it through the
     // machine command-buffer path, then observe the committed big-endian word.
     const std::array<std::uint32_t, 4> gpu_mem_write_words{
-        (3U << 30U) | (1U << 16U) |
+        (3U << 30U) | (2U << 16U) |
             (gpu::XenosCommandProcessor::native_pm4_mem_write_opcode << 8U),
         0x1000U, 0x89ABCDEFU, 0x80000000U};
     std::array<std::uint8_t, 16> gpu_mem_write_bytes{};
