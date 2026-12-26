@@ -429,9 +429,10 @@ int main() {
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
         std::array<std::uint8_t, 4> descriptor{};
         std::array<std::uint8_t, 8> thunk{};
-        const auto descriptor_physical = 0x3040U + i * 20U;
+        const auto descriptor_physical = 0x4040U + i * 20U;
+        const auto thunk_physical = 0x3044U + i * 20U;
         if (vm_ram.read(descriptor_physical, descriptor) != memory::MemoryResult::Ok ||
-            vm_ram.read(descriptor_physical + 4U, thunk) != memory::MemoryResult::Ok ||
+            vm_ram.read(thunk_physical, thunk) != memory::MemoryResult::Ok ||
             descriptor != std::array<std::uint8_t, 4>{0xDE, 0xAD, 0xC0, 0xDE} ||
             thunk != std::array<std::uint8_t, 8>{
                 0x44, 0x00, 0x00, 0x42, 0x4E, 0x80, 0x00, 0x20}) {
@@ -451,10 +452,10 @@ int main() {
     xex::ImportLibraryRecord rejected_library{};
     rejected_library.name = "xboxkrnl";
     rejected_library.import_count = 2;
-    rejected_library.import_thunks = {0x82001040U, 0x82001044U};
+    rejected_library.import_thunks = {0x82002040U, 0x82001044U};
     rejected_image.imports.libraries.push_back(std::move(rejected_library));
     // Unknown ordinal 0x124: no matching function export is registered.
-    put_be32(rejected_image.bytes, 0x300U + 0x200U + 0x40U, 0x00000124U);
+    put_be32(rejected_image.bytes, 0x300U + 0x400U + 0x40U, 0x00000124U);
     put_be32(rejected_image.bytes, 0x300U + 0x200U + 0x44U, 0x01000124U);
     if (xex::XexImageLoader::load_validated(
             rejected_image, rejected_ram, 0x2000U, 0x82000000U,
