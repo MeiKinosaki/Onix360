@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "onix360/gpu/xenos_shader.hpp"
@@ -82,6 +84,68 @@ public:
             !get_bool(bytes,p,value.scalar_clamp))
             return false;
         destination = value;
+        offset = p;
+        return true;
+    }
+
+    static constexpr std::uint32_t kMaxProgramInstructions = 1U << 20U;
+
+    static void encode_instruction_program(
+        std::vector<std::uint8_t>& out,
+        const std::vector<Program::Instruction>& instructions) {
+        if (instructions.size() > kMaxProgramInstructions)
+            throw std::length_error("shader instruction program exceeds codec limit");
+        put32(out, static_cast<std::uint32_t>(instructions.size()));
+        for (const auto& instruction : instructions)
+            encode_instruction(out, instruction);
+    }
+
+    static bool decode_instruction_program(
+        std::span<const std::uint8_t> bytes, std::size_t& offset,
+        std::vector<Program::Instruction>& destination) {
+        std::size_t p = offset;
+        std::uint32_t count = 0;
+        if (!get32(bytes, p, count) || count > kMaxProgramInstructions ||
+            static_cast<std::uint64_t>(count) * 37ULL > bytes.size() - p)
+            return false;
+        std::vector<Program::Instruction> decoded;
+        decoded.reserve(count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Program::Instruction instruction{};
+            if (!decode_instruction(bytes, p, instruction)) return false;
+            decoded.push_back(instruction);
+        }
+        destination = std::move(decoded);
+        offset = p;
+        return true;
+    }
+
+    static void encode_flow_program(
+        std::vector<std::uint8_t>& out,
+        const std::vector<Program::FlowInstruction>& instructions) {
+        if (instructions.size() > kMaxProgramInstructions)
+            throw std::length_error("shader flow program exceeds codec limit");
+        put32(out, static_cast<std::uint32_t>(instructions.size()));
+        for (const auto& instruction : instructions)
+            encode_flow_instruction(out, instruction);
+    }
+
+    static bool decode_flow_program(
+        std::span<const std::uint8_t> bytes, std::size_t& offset,
+        std::vector<Program::FlowInstruction>& destination) {
+        std::size_t p = offset;
+        std::uint32_t count = 0;
+        if (!get32(bytes, p, count) || count > kMaxProgramInstructions ||
+            static_cast<std::uint64_t>(count) * 14ULL > bytes.size() - p)
+            return false;
+        std::vector<Program::FlowInstruction> decoded;
+        decoded.reserve(count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Program::FlowInstruction instruction{};
+            if (!decode_flow_instruction(bytes, p, instruction)) return false;
+            decoded.push_back(instruction);
+        }
+        destination = std::move(decoded);
         offset = p;
         return true;
     }
