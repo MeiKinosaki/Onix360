@@ -1740,7 +1740,7 @@ int main() {
               "PP denial on later page does not set R/C on first PTE");
 
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
-                                2U, stack_ram) == MemoryResult::Ok,
+                                1U, stack_ram) == MemoryResult::Ok,
               "changes second HTAB stack page to PP=01");
         stack_state.msr = 0U;
         stack_state.segment_registers[14] =
@@ -1754,7 +1754,7 @@ int main() {
                       << ", Ks="
                       << onix360::cpu::decode_segment_register(
                              stack_state.segment_registers[14]).key_supervisor
-                      << ", MSR=" << stack_state.msr << '\\n';
+                      << ", MSR=" << stack_state.msr << '\n';
         }
         check(!pp01_supervisor_store_allowed,
               "HTAB frame preflight rejects PP=01 store under supervisor Ks");
@@ -1767,7 +1767,7 @@ int main() {
         stack_state.segment_registers[14] = stack_vsid;
         check(stack_htab.insert(stack_vsid, 0xE0001000ULL, 0x50000U,
                                 1U, stack_ram) == MemoryResult::Ok,
-              "restores second HTAB stack page to PP=11");
+              "restores second HTAB stack page to PP=01");
         check(preflight_htab_frame(stack_ea, 12U),
               "HTAB preflight accepts complete non-contiguous exception frame");
         const auto second_pte = stack_htab.lookup(
@@ -2020,7 +2020,7 @@ int main() {
                       << ", lookups=" << htab.lookup_counters().lookups
                       << ", before=" << lookups_before_permission_switch
                       << ", SR=" << htab_state.segment_registers[12]
-                      << ", MSR=" << htab_state.msr << '\\n';
+                      << ", MSR=" << htab_state.msr << '\n';
         }
         check(no_execute_cached.result ==
                   onix360::memory::MemoryResult::PermissionDenied &&
