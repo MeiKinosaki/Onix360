@@ -123,6 +123,43 @@ int main() {
        !owned.has_page_mapping(0x30000000ULL) &&
        !owned.has_page_mapping(0x30001000ULL),
        "exact unmap removes only verified owned pages");
+ // Batch mapping preflight must reject conflicts before installing any
+ // earlier entries from the same batch. This is the software-MMU half of
+ // the XEX loader's private AddressSpace staging transaction.
+ AddressSpace batch_conflict;
+ check(batch_conflict.map_page(0x5000U,0x15000U,3U)==MemoryResult::Ok,
+       "sets up pre-existing mapping for batch conflict test");
+ const std::vector<AddressSpace::PageMapping> conflicting_batch{
+     {0x4000U,0x14000U,3U}, {0x5000U,0x25000U,3U}};
+ check(batch_conflict.map_pages(conflicting_batch)==MemoryResult::PermissionDenied &&
+       !batch_conflict.has_page_mapping(0x4000U) &&
+       batch_conflict.has_page_mapping(0x5000U) &&
+       batch_conflict.translate(0x5000U,Access::Read,ram).physical_address==0x15000U,
+       "existing VA conflict rejects whole batch without partial installation");
+ AddressSpace bat_conflict;
+ check(bat_conflict.map_bat(0U,0x7000U,0x17000U,
+       AddressSpace::minimum_bat_size,3U)==MemoryResult::Ok,
+       "sets up BAT overlap for batch conflict test");
+ const std::vector<AddressSpace::PageMapping> bat_conflicting_batch{
+     {0x6000U,0x16000U,3U}, {0x7000U,0x27000U,3U}};
+ check(bat_conflict.map_pages(bat_conflicting_batch)==MemoryResult::PermissionDenied &&
+       !bat_conflict.has_page_mapping(0x6000U) &&
+       bat_conflict.has_page_mapping(0x7000U),
+       "BAT-hidden VA conflict rejects whole batch without partial installation");
+ AddressSpace duplicate_batch;
+ const std::vector<AddressSpace::PageMapping> duplicate_batch_pages{
+     {0x8000U,0x18000U,3U}, {0x8000U,0x19000U,3U}};
+ check(duplicate_batch.map_pages(duplicate_batch_pages)==MemoryResult::PermissionDenied &&
+       !duplicate_batch.has_page_mapping(0x8000U),
+       "duplicate VA in batch is rejected before any page is installed");
+ AddressSpace invalid_batch;
+ const std::vector<AddressSpace::PageMapping> invalid_batch_pages{
+     {0x9000U,0x19000U,3U}, {0xA000U,0x1A000U,0x80U}};
+ check(invalid_batch.map_pages(invalid_batch_pages)==MemoryResult::PermissionDenied &&
+       !invalid_batch.has_page_mapping(0x9000U) &&
+       !invalid_batch.has_page_mapping(0xA000U),
+       "invalid permissions reject entire batch before installation");
+ 
  // BAT permissions are a three-bit mask; zero is a valid PAGE_NOACCESS mapping.
  AddressSpace no_access_bat;
  check(no_access_bat.map_bat(0,0x100000ULL,0x200000ULL,
