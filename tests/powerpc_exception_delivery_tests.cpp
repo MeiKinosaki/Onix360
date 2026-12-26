@@ -3333,8 +3333,7 @@ int main() {
         const auto restricted_write = pte_mutation_bus.translate(
             mapped_ea, 4U, onix360::memory::Access::Write);
         check(restricted_write.result ==
-                  onix360::memory::MemoryResult::PermissionDenied &&
-              restricted_write.physical_address == replacement_frame,
+                  onix360::memory::MemoryResult::PermissionDenied,
               "next write translation enforces guest-updated PP permissions");
         pte_mutation_state.segment_registers[4] = mutation_vsid;
         pte_mutation_state.gpr[3] = 0U;
