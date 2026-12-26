@@ -3447,6 +3447,28 @@ int main() {
     check(execute(s, x_form(25, 0, 26, 242)) == StepResult::Executed &&
           s.segment_registers[15] == 0xE7654321U,
           "MTSRIN writes the segment register selected by RB effective address");
+    // MTSRIN must cover the complete selector space and sample RT/RB
+    // before committing the selected segment-register write.
+    s.reset(0x6288U);
+    bool mtsrin_all_segments = true;
+    for (unsigned sr = 0U; sr < 16U; ++sr) {
+        const auto value = 0xB6000000U | (sr << 16U) | (sr * 0x111U);
+        s.gpr[25] = value;
+        s.gpr[26] = sr << 28U;
+        if (execute(s, x_form(25, 0, 26, 242)) != StepResult::Executed ||
+            s.segment_registers[sr] != value) {
+            mtsrin_all_segments = false;
+            break;
+        }
+    }
+    check(mtsrin_all_segments,
+          "MTSRIN writes all sixteen segment registers selected by RB");
+    s.reset(0x628CU);
+    s.gpr[7] = 0xC1234567U; // RT=RB; high nibble selects SR12.
+    check(execute(s, x_form(7, 0, 7, 242)) == StepResult::Executed &&
+          s.segment_registers[12] == 0xC1234567U,
+          "MTSRIN samples aliased RT/RB before writing selected segment register");
+
     s.reset(0x6290);
     s.msr = 0x4000U;
     s.gpr[23] = 0xA0000000U;
