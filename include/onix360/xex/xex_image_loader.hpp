@@ -158,7 +158,7 @@ public:
         const auto first_page = physical_base / memory::PhysicalMemory::page_size;
         const auto last_page = (physical_base + image_size - 1U) /
                                memory::PhysicalMemory::page_size;
-        std::vector<std::pair<std::uint64_t, std::uint8_t>> pages;
+        std::vector<memory::PhysicalMemory::PagePermissionRange> pages;
         try {
             pages.reserve(static_cast<std::size_t>(last_page - first_page + 1U));
             for (auto page = first_page; page <= last_page; ++page) {
@@ -167,7 +167,10 @@ public:
                     return memory::MemoryResult::OutOfRange;
                 const auto permissions = staged_memory.page_permissions(address);
                 if (!permissions) return memory::MemoryResult::OutOfRange;
-                pages.emplace_back(address, *permissions);
+                const auto length = std::min<std::size_t>(
+                    memory::PhysicalMemory::page_size,
+                    destination.size() - static_cast<std::size_t>(address));
+                pages.push_back({address, length, *permissions});
             }
         } catch (...) {
             return memory::MemoryResult::OutOfRange;
@@ -175,17 +178,12 @@ public:
 
         const auto bytes = source.subspan(
             static_cast<std::size_t>(physical_base), image_size);
-        const auto copied = guest_memory.write_backing(physical_base, bytes);
-        if (copied != memory::MemoryResult::Ok) return copied;
-        for (const auto& [address, permissions] : pages) {
-            const auto length = std::min<std::size_t>(
-                memory::PhysicalMemory::page_size,
-                destination.size() - static_cast<std::size_t>(address));
-            const auto updated = guest_memory.set_page_permissions(
-                address, length, permissions);
-            if (updated != memory::MemoryResult::Ok) return updated;
-        }
-        return memory::MemoryResult::Ok;
+        // Validate and publish the image bytes and every affected page's
+        // permissions through one PhysicalMemory operation. Once its
+        // preflight succeeds, no later per-page permission update can fail
+        // after the guest bytes have already changed.
+        return guest_memory.publish_backing_with_permissions(
+            physical_base, bytes, pages);
     }
 
     // Commit a non-import XEX image together with its virtual page map.
