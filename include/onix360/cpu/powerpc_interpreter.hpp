@@ -2517,18 +2517,28 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             state.segment_registers[sr] = static_cast<std::uint32_t>(state.gpr[d.rt]);
             break;
         }
-        case 659: { // mfsrin: read SR selected by EA[0:3] in RB.
+        case 659: { // mfsrin: read SR selected by the effective-address top nibble in RB.
             constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            constexpr std::uint64_t msr_sf = std::uint64_t{1} << 63U;
             if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
-            const unsigned sr = static_cast<unsigned>((state.gpr[d.rb] >> 28U) & 0xFU);
+            const auto effective_address =
+                normalize_effective_address(state, state.gpr[d.rb]);
+            const unsigned shift = (state.msr & msr_sf) != 0U ? 60U : 28U;
+            const unsigned sr =
+                static_cast<unsigned>((effective_address >> shift) & 0xFU);
             result = state.segment_registers[sr];
             writes_result = true;
             break;
         }
-        case 242: { // mtsrin: write SR selected by EA[0:3] in RB.
+        case 242: { // mtsrin: write SR selected by the effective-address top nibble in RB.
             constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            constexpr std::uint64_t msr_sf = std::uint64_t{1} << 63U;
             if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
-            const unsigned sr = static_cast<unsigned>((state.gpr[d.rb] >> 28U) & 0xFU);
+            const auto effective_address =
+                normalize_effective_address(state, state.gpr[d.rb]);
+            const unsigned shift = (state.msr & msr_sf) != 0U ? 60U : 28U;
+            const unsigned sr =
+                static_cast<unsigned>((effective_address >> shift) & 0xFU);
             state.segment_registers[sr] = static_cast<std::uint32_t>(state.gpr[d.rt]);
             break;
         }
