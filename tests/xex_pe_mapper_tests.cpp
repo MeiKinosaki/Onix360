@@ -789,8 +789,11 @@ int main() {
     // the mapper to patch bytes owned by a different section.
     {
         auto crossing_target_pe = reloc_pe;
-        crossing_target_pe.resize(0x500, 0);
+        crossing_target_pe.resize(0x600, 0);
         put16(crossing_target_pe, 0x86, 2);
+        // Use valid low-alignment PE section placement so the test reaches
+        // relocation ownership validation instead of failing section parsing.
+        put32(crossing_target_pe, opt + 32, 0x200);
         put32(crossing_target_pe, opt + 56, 0x3000);
         put16(crossing_target_pe, 0x308, 0x31FE); // HIGHLOW at RVA 0x11FE
         put16(crossing_target_pe, 0x30A, 0x0000);
@@ -802,7 +805,7 @@ int main() {
         crossing_target_pe[adjacent_sh + 4] = 'a';
         put32(crossing_target_pe, adjacent_sh + 8, 0x100);
         put32(crossing_target_pe, adjacent_sh + 12, 0x1200);
-        put32(crossing_target_pe, adjacent_sh + 16, 0x100);
+        put32(crossing_target_pe, adjacent_sh + 16, 0x200);
         put32(crossing_target_pe, adjacent_sh + 20, 0x400);
         put32(crossing_target_pe, adjacent_sh + 36, 0x60000020); // read/execute
         put_be32(crossing_target_pe, 0x3FE, 0x82000123);
