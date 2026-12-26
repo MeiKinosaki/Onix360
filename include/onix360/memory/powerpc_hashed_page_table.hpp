@@ -211,8 +211,17 @@ public:
         if ((physical_page & 0xFFFU) != 0U || pp > 3U)
             return MemoryResult::AlignmentFault;
         const auto primary = page_hash(vsid, effective_address);
-        auto status = insert_in_group(primary, false, vsid, effective_address,
-                                       physical_page, pp, ram);
+        // Replacing an existing mapping must update its current PTEG slot
+        // before considering an empty primary slot. Otherwise a new primary
+        // duplicate can shadow an older secondary PTE indefinitely.
+        auto status = update_in_group(primary, false, vsid, effective_address,
+                                      physical_page, pp, ram);
+        if (status != MemoryResult::Unmapped) return status;
+        status = update_in_group(~primary, true, vsid, effective_address,
+                                 physical_page, pp, ram);
+        if (status != MemoryResult::Unmapped) return status;
+        status = insert_in_group(primary, false, vsid, effective_address,
+                                 physical_page, pp, ram);
         if (status == MemoryResult::Ok) return status;
         if (status != MemoryResult::Unmapped) return status;
         return insert_in_group(~primary, true, vsid, effective_address,
@@ -332,6 +341,25 @@ private:
             static_cast<std::uint8_t>(value >> 8U),
             static_cast<std::uint8_t>(value)};
         return ram.write(address, bytes) == MemoryResult::Ok;
+    }
+
+    [[nodiscard]] MemoryResult update_in_group(
+        std::uint32_t hash, bool secondary, std::uint32_t vsid,
+        std::uint64_t ea, std::uint32_t physical_page, std::uint8_t pp,
+        PhysicalMemory& ram) const noexcept {
+        const auto first = group_address(hash);
+        const auto expected = make_pte0(vsid, ea, secondary);
+        constexpr std::uint32_t tag_mask =
+            valid_bit | (vsid_mask << 7U) | secondary_hash_bit | 0x3FU;
+        for (std::size_t i = 0; i < entries_per_group; ++i) {
+            const auto pte = first + i * pte_size;
+            std::uint32_t pte0{};
+            if (!read_word(ram, pte, pte0)) return MemoryResult::OutOfRange;
+            if ((pte0 & tag_mask) != expected) continue;
+            return write_word(ram, pte + 4U, make_pte1(physical_page, pp))
+                ? MemoryResult::Ok : MemoryResult::OutOfRange;
+        }
+        return MemoryResult::Unmapped;
     }
 
     [[nodiscard]] MemoryResult insert_in_group(
