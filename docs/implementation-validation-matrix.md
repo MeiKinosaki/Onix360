@@ -1023,3 +1023,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O teste verifica que a tradução secundária editada é refeita após a escrita e que uma tradução primária independente, armazenada em outra página física de metadados, continua em cache.
 - A cobertura complementa o STW de 4 bytes já existente: exercita o intervalo completo PTE0/PTE1 e a invalidação seletiva após uma escrita mais larga.
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
+
+
+## XEX — conflitos com janelas BAT existentes (26/12/2026)
+
+- Corrigido o commit combinado para rejeitar mapeamentos de página XEX que se sobrepõem a uma janela BAT já instalada no espaço virtual.
+- A verificação usa o snapshot do AddressSpace antes de publicar RAM. Isso evita sucesso aparente: a tradução prioriza BAT e poderia ocultar a página recém-mapeada.
+- Regressão verifica rejeição, preservação dos bytes, manutenção da tradução BAT e manutenção de um mapeamento de página anterior.
+- Código e teste adicionados; compilação, execução e CI ainda não confirmadas.
