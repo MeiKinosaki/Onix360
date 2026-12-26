@@ -203,12 +203,17 @@ public:
  }
 
  // Capture the live machine and persist it using the versioned state format.
- // Kernel, GPU, audio and device internals remain outside this checkpoint.
+ // GPU/audio/device internals are not yet serialized by this disk format.
+ // Refuse a pending GPU continuation rather than silently losing its WAIT
+ // scheduler state when the caller expects a resumable save file.
  static bool save_machine(const std::string& path,
                           const machine::XenonCore& core,
                           const memory::PhysicalMemory& ram,
                           std::string* error=nullptr) {
   const auto machine_snapshot=core.capture_snapshot(ram);
+  if(machine_snapshot.gpu.wait_pending &&
+     !machine_snapshot.gpu.pending_stream.empty())
+   return fail(error,"GPU command continuation is pending; disk save format does not yet serialize GPU state");
   Snapshot file_snapshot;
   file_snapshot.cpu=machine_snapshot.cpu;
   file_snapshot.ram=machine_snapshot.physical_memory.bytes;
