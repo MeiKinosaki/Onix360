@@ -906,5 +906,36 @@ int main() {
         }
     }
 
+    // Section RVAs and conventional raw-file ranges must obey their
+    // respective PE alignment declarations.
+    {
+        const std::array<std::pair<std::size_t, std::uint32_t>, 3> bad_section_alignments{{
+            {sh + 12, 0x1100}, // VirtualAddress violates SectionAlignment.
+            {sh + 20, 0x201},  // PointerToRawData violates FileAlignment.
+            {sh + 16, 0x201}   // SizeOfRawData violates FileAlignment.
+        }};
+        for (const auto& [field, value] : bad_section_alignments) {
+            auto malformed_section_pe = pe;
+            put32(malformed_section_pe, field, value);
+            onix360::memory::PhysicalMemory malformed_section_ram(0x10000);
+            const std::array<std::uint8_t, 4> section_sentinel{{
+                0x6D, 0x7E, 0x8F, 0x90}};
+            if (malformed_section_ram.write(0x2000, section_sentinel) !=
+                onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+            const auto malformed_section_result = onix360::xex::XexPeMapper::map(
+                malformed_section_pe, malformed_section_ram, 0x2000, 0x82000000);
+            std::array<std::uint8_t, 4> section_after{};
+            if (malformed_section_result ||
+                malformed_section_result.error !=
+                    onix360::xex::PeMapError::InvalidSectionTable ||
+                malformed_section_ram.read(0x2000, section_after) !=
+                    onix360::memory::MemoryResult::Ok ||
+                section_after != section_sentinel) {
+                std::cerr << "Misaligned PE section range was not rejected atomically\\n";
+                return EXIT_FAILURE;
+            }
+        }
+    }
+
     return EXIT_SUCCESS;
 }
