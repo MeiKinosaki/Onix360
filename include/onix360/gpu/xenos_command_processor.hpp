@@ -1049,6 +1049,76 @@ public:
             (snapshot.last_draw.triangles_available &&
              (snapshot.last_draw.triangle_indices.size() % 3U) != 0U))
             return false;
+        // Reject malformed shader IR before allocating or publishing any
+        // restored GPU state. These bounds match the architectural register,
+        // swizzle and texture-slot files exposed by XenosShaderProgram.
+        const auto valid_instruction = [](const XenosShaderProgram::Instruction& ins) noexcept {
+            if (static_cast<std::uint8_t>(ins.opcode) >
+                    static_cast<std::uint8_t>(XenosShaderProgram::Opcode::ExportDepth) ||
+                ins.destination >= 128U || ins.source_a >= 128U ||
+                ins.source_b >= 128U || ins.source_c >= 128U ||
+                ins.texture_slot >= 16U || ins.write_mask > 0x0FU ||
+                ins.scalar_destination >= 128U || ins.scalar_source_a >= 128U ||
+                ins.scalar_source_b >= 128U || ins.scalar_component_a >= 4U ||
+                ins.scalar_component_b >= 4U || ins.scalar_write_mask > 0x0FU)
+                return false;
+            for (const auto component : ins.swizzle) if (component >= 4U) return false;
+            for (const auto component : ins.swizzle_b) if (component >= 4U) return false;
+            for (const auto component : ins.swizzle_c) if (component >= 4U) return false;
+            return true;
+        };
+        const auto valid_linear_program = [&](const auto& program) noexcept {
+            return std::all_of(program.begin(), program.end(), valid_instruction);
+        };
+        const auto valid_flow_program = [](const auto& flow, std::size_t alu_size) noexcept {
+            for (const auto& instruction : flow) {
+                if (static_cast<std::uint8_t>(instruction.opcode) >
+                        static_cast<std::uint8_t>(XenosShaderProgram::FlowOpcode::End) ||
+                    instruction.predicate_register >= 128U ||
+                    instruction.predicate_component >= 4U ||
+                    instruction.predicate_bool_index >= 256U)
+                    return false;
+                if (instruction.opcode == XenosShaderProgram::FlowOpcode::Alu &&
+                    instruction.alu_index >= alu_size)
+                    return false;
+                if ((instruction.opcode == XenosShaderProgram::FlowOpcode::BranchZero ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::BranchNonZero ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::BranchBoolFalse ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::BranchBoolTrue ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::Jump ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::Call ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::LoopBegin ||
+                     instruction.opcode == XenosShaderProgram::FlowOpcode::LoopEnd) &&
+                    instruction.target >= flow.size())
+                    return false;
+            }
+            return true;
+        };
+        if (!valid_linear_program(snapshot.fragment_program) ||
+            !valid_linear_program(snapshot.fragment_alu_program) ||
+            !valid_linear_program(snapshot.vertex_program) ||
+            !valid_linear_program(snapshot.vertex_alu_program) ||
+            !valid_flow_program(snapshot.fragment_flow_program,
+                                snapshot.fragment_alu_program.size()) ||
+            !valid_flow_program(snapshot.vertex_flow_program,
+                                snapshot.vertex_alu_program.size()) ||
+            (snapshot.fragment_program_enabled &&
+             (snapshot.fragment_program.empty() ||
+              !snapshot.fragment_flow_program.empty() ||
+              !snapshot.fragment_alu_program.empty())) ||
+            (snapshot.fragment_control_flow_enabled &&
+             (snapshot.fragment_flow_program.empty() ||
+              snapshot.fragment_alu_program.empty() ||
+              !snapshot.fragment_program.empty())) ||
+            (snapshot.vertex_program_enabled &&
+             (snapshot.vertex_program.empty() ||
+              !snapshot.vertex_flow_program.empty() ||
+              !snapshot.vertex_alu_program.empty())) ||
+            (snapshot.vertex_control_flow_enabled &&
+             (snapshot.vertex_flow_program.empty() ||
+              snapshot.vertex_alu_program.empty() ||
+              !snapshot.vertex_program.empty())))
+            return false;
         std::size_t snapshot_indirect_dwords =
             snapshot.pending_indirect_root.size();
         for (const auto& child : snapshot.pending_indirect_descendants) {
