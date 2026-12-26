@@ -3405,17 +3405,22 @@ int main() {
               stored_pte1 == guest_store_value &&
               (target_pte0 & 0x80000000U) == 0U,
               "guest STW updates unused PTE1 data without making its PTE valid");
-        check(std::any_of(htab_store_bus.hashed_translation_cache.begin(),
-                          htab_store_bus.hashed_translation_cache.end(),
-                          [](const auto& entry) { return entry.valid; }),
-              "unrelated invalid-PTE data write preserves independent HTAB cache entries");
+        check(std::none_of(htab_store_bus.hashed_translation_cache.begin(),
+                           htab_store_bus.hashed_translation_cache.end(),
+                           [&](const auto& entry) {
+                               return entry.valid &&
+                                      entry.vsid == htab_store_vsid &&
+                                      entry.effective_page ==
+                                          (htab_store_ea & ~std::uint64_t{0xFFFU});
+                           }),
+              "HTAB metadata-page write invalidates the cached mapping on that page");
         const auto post_store_translation = htab_store_bus.translate(
             htab_store_ea, 4U, onix360::memory::Access::Read);
         check(post_store_translation.result ==
                   onix360::memory::MemoryResult::Ok &&
-              htab_store_table.lookup_counters().lookups ==
+              htab_store_table.lookup_counters().lookups >
                   htab_lookups_before_store,
-              "next guest access reuses cached mapping after unrelated HTAB write");
+              "next guest access re-walks the mapping after same-page HTAB write");
     }
 
 
