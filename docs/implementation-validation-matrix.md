@@ -1060,3 +1060,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Teste adicionado ao código, ainda sem compilação ou execução confirmada nesta etapa.
 
 - Nova regressão de permissão HTAB (26/12/2026): o teste aquece uma tradução primária cujo PTE está na mesma página física do PTE secundário e executa `STW` guest para alterar o campo PP do PTE primário vizinho. Com a chave de supervisor configurada, a próxima tradução de escrita deve refazer a caminhada e retornar `PermissionDenied`; isso impede que a entrada de cache anterior contorne a revogação. Teste-fonte publicado; compilação, execução e CI não confirmadas.
+
+
+## MMU — permissões físicas em acesso entre páginas (26/12/2026)
+
+- Adicionado teste de intervalo de 16 bytes que começa no fim de uma página virtual e termina na página adjacente, com mapeamentos físicos contíguos.
+- A segunda página física alterna entre somente leitura, leitura/execução e PAGE_NOACCESS; o teste verifica que leitura, escrita e execução respeitam essas permissões mesmo com as duas traduções previamente aquecidas no TLB.
+- Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
