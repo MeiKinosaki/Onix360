@@ -49,6 +49,52 @@ int main() {
                    static_cast<std::uint8_t>(Access::Execute)),
               "valid permission batch applies each page's requested flags");
     }
+    // Image bytes and page permissions are committed together only after
+    // every physical range has passed preflight validation.
+    {
+        PhysicalMemory image_ram(PhysicalMemory::page_size * 2U);
+        const std::array<std::uint8_t, 4> original{{0x10U, 0x20U, 0x30U, 0x40U}};
+        const std::array<std::uint8_t, 4> image{{0xAAU, 0xBBU, 0xCCU, 0xDDU}};
+        check(image_ram.write_backing(0x100U, original) == MemoryResult::Ok,
+              "initialize backing bytes before image publication");
+        const auto original_permissions = image_ram.page_permissions(0U);
+        const std::array<PagePermissionRange, 2> invalid_ranges{{
+            {0U, PhysicalMemory::page_size,
+             static_cast<std::uint8_t>(Access::Read)},
+            {PhysicalMemory::page_size * 2U, 1U,
+             static_cast<std::uint8_t>(Access::Read)}
+        }};
+        check(image_ram.publish_backing_with_permissions(
+                  0x100U, image, invalid_ranges) == MemoryResult::OutOfRange,
+              "atomic image publication rejects invalid later permission range");
+        std::array<std::uint8_t, 4> observed{};
+        check(image_ram.read(0x100U, observed) == MemoryResult::Ok &&
+              observed == original &&
+              image_ram.page_permissions(0U) == original_permissions,
+              "failed image publication preserves both bytes and permissions");
+
+        const std::array<PagePermissionRange, 2> valid_ranges{{
+            {0U, PhysicalMemory::page_size,
+             static_cast<std::uint8_t>(Access::Read) |
+             static_cast<std::uint8_t>(Access::Execute)},
+            {PhysicalMemory::page_size, PhysicalMemory::page_size,
+             static_cast<std::uint8_t>(Access::Read)}
+        }};
+        const auto before_generation = image_ram.write_generation();
+        check(image_ram.publish_backing_with_permissions(
+                  0x100U, image, valid_ranges) == MemoryResult::Ok,
+              "atomic image publication accepts valid byte and permission ranges");
+        observed.fill(0U);
+        check(image_ram.read(0x100U, observed) == MemoryResult::Ok &&
+              observed == image &&
+              image_ram.page_permissions(0U).value_or(0U) ==
+                  (static_cast<std::uint8_t>(Access::Read) |
+                   static_cast<std::uint8_t>(Access::Execute)) &&
+              image_ram.page_permissions(PhysicalMemory::page_size).value_or(0U) ==
+                  static_cast<std::uint8_t>(Access::Read) &&
+              image_ram.write_generation() == before_generation + 1U,
+              "successful image publication updates bytes, permissions and generation");
+    }
     const std::array<std::uint8_t, 4> instruction{0x38, 0x60, 0x00, 0x01};
     check(ram.write_generation() == 0U,
           "new physical memory starts with zero tracked write generation");
