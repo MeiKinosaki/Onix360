@@ -932,23 +932,41 @@ public:
         // The callback/context are host wiring and are deliberately not saved.
         bool interrupt_enabled{false};
         bool interrupt_pending{false};
+        // A suspended execute_stream_result submission is a scheduler
+        // continuation, not merely a WAIT flag. Preserve its immutable
+        // primary stream and the preflighted indirect tree across save states.
+        std::vector<std::uint32_t> pending_stream;
+        std::size_t pending_stream_cursor{0U};
+        std::vector<std::uint32_t> pending_indirect_root;
+        std::vector<std::vector<std::uint32_t>> pending_indirect_descendants;
+        std::size_t pending_indirect_child_index{0U};
+        bool pending_indirect_resume{false};
     };
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{registers_, wait_pending_, framebuffer_.capture_snapshot(),
                         last_draw_, vertex_layout_, vertex_layout_valid_, draw_count_,
                         event_write_completion_count_, blend_state_supported_,
                         alu_constant_written_, bool_constant_written_,
-                        interrupt_enabled_, interrupt_pending_};
+                        interrupt_enabled_, interrupt_pending_, pending_stream_,
+                        pending_stream_cursor_, pending_indirect_root_,
+                        pending_indirect_descendants_, pending_indirect_child_index_,
+                        pending_indirect_resume_};
     }
     [[nodiscard]] bool capture_snapshot(Snapshot& destination) const noexcept {
         if (!framebuffer_.capture_snapshot(destination.framebuffer)) return false;
         try {
             destination.registers = registers_;
             destination.last_draw = last_draw_;
+            destination.pending_stream = pending_stream_;
+            destination.pending_indirect_root = pending_indirect_root_;
+            destination.pending_indirect_descendants = pending_indirect_descendants_;
         } catch (...) {
             return false;
         }
         destination.wait_pending = wait_pending_;
+        destination.pending_stream_cursor = pending_stream_cursor_;
+        destination.pending_indirect_child_index = pending_indirect_child_index_;
+        destination.pending_indirect_resume = pending_indirect_resume_;
         destination.vertex_layout = vertex_layout_;
         destination.vertex_layout_valid = vertex_layout_valid_;
         destination.draw_count = draw_count_;
@@ -962,6 +980,24 @@ public:
     }
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
         if (snapshot.registers.size() != registers_.size() ||
+            snapshot.pending_stream.size() > maximum_command_stream_dwords ||
+            snapshot.pending_indirect_root.size() > maximum_indirect_buffer_dwords ||
+            snapshot.pending_indirect_descendants.size() > maximum_indirect_buffer_nodes ||
+            (snapshot.pending_stream.empty()
+                ? (snapshot.pending_stream_cursor != 0U ||
+                   !snapshot.pending_indirect_root.empty() ||
+                   !snapshot.pending_indirect_descendants.empty() ||
+                   snapshot.pending_indirect_child_index != 0U ||
+                   snapshot.pending_indirect_resume)
+                : (!snapshot.wait_pending ||
+                   snapshot.pending_stream_cursor >= snapshot.pending_stream.size())) ||
+            (snapshot.pending_indirect_resume
+                ? (snapshot.pending_indirect_root.empty() ||
+                   snapshot.pending_indirect_child_index >
+                       snapshot.pending_indirect_descendants.size())
+                : (!snapshot.pending_indirect_root.empty() ||
+                   !snapshot.pending_indirect_descendants.empty() ||
+                   snapshot.pending_indirect_child_index != 0U)) ||
             snapshot.last_draw.indices.size() > 65535U ||
             snapshot.last_draw.triangle_indices.size() > 196605U ||
             snapshot.last_draw.line_indices.size() > 131070U ||
@@ -1000,9 +1036,15 @@ public:
             return false;
         std::vector<std::uint32_t> restored_registers;
         DrawSubmission restored_draw;
+        std::vector<std::uint32_t> restored_pending_stream;
+        std::vector<std::uint32_t> restored_indirect_root;
+        std::vector<std::vector<std::uint32_t>> restored_indirect_descendants;
         try {
             restored_registers = snapshot.registers;
             restored_draw = snapshot.last_draw;
+            restored_pending_stream = snapshot.pending_stream;
+            restored_indirect_root = snapshot.pending_indirect_root;
+            restored_indirect_descendants = snapshot.pending_indirect_descendants;
         } catch (...) {
             return false;
         }
@@ -1015,6 +1057,12 @@ public:
         using std::swap;
         swap(last_draw_, restored_draw);
         wait_pending_ = snapshot.wait_pending;
+        pending_stream_.swap(restored_pending_stream);
+        pending_indirect_root_.swap(restored_indirect_root);
+        pending_indirect_descendants_.swap(restored_indirect_descendants);
+        pending_stream_cursor_ = snapshot.pending_stream_cursor;
+        pending_indirect_child_index_ = snapshot.pending_indirect_child_index;
+        pending_indirect_resume_ = snapshot.pending_indirect_resume;
         vertex_layout_ = snapshot.vertex_layout;
         vertex_layout_valid_ = snapshot.vertex_layout_valid;
         draw_count_ = snapshot.draw_count;
@@ -1034,6 +1082,12 @@ public:
         using std::swap;
         registers_.swap(other.registers_);
         swap(wait_pending_, other.wait_pending_);
+        pending_stream_.swap(other.pending_stream_);
+        pending_indirect_root_.swap(other.pending_indirect_root_);
+        pending_indirect_descendants_.swap(other.pending_indirect_descendants_);
+        swap(pending_stream_cursor_, other.pending_stream_cursor_);
+        swap(pending_indirect_child_index_, other.pending_indirect_child_index_);
+        swap(pending_indirect_resume_, other.pending_indirect_resume_);
         framebuffer_.swap_snapshot_state(other.framebuffer_);
         swap(last_draw_, other.last_draw_);
         swap(vertex_layout_, other.vertex_layout_);
