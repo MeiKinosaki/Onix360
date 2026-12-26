@@ -2813,6 +2813,28 @@ int main() {
     check(execute(s, mtsr_r7) == StepResult::Executed &&
           s.segment_registers[7] == 0xB7654321U,
           "MTSR writes selected segment register");
+    // Direct MFSR/MTSR use the instruction's SR field; sweep every
+    // architectural register rather than testing only one selector.
+    s.reset(0x6238U);
+    bool direct_segment_register_sweep = true;
+    for (unsigned sr = 0U; sr < 16U; ++sr) {
+        const auto value = 0xD0000000U | (sr << 12U) | (sr * 0x31U);
+        const auto mtsr = (31U << 26U) | (22U << 21U) |
+                          (sr << 16U) | (210U << 1U);
+        const auto mfsr = (31U << 26U) | (21U << 21U) |
+                          (sr << 16U) | (595U << 1U);
+        s.gpr[22] = value;
+        if (execute(s, mtsr) != StepResult::Executed ||
+            s.segment_registers[sr] != value ||
+            execute(s, mfsr) != StepResult::Executed ||
+            s.gpr[21] != value) {
+            direct_segment_register_sweep = false;
+            break;
+        }
+    }
+    check(direct_segment_register_sweep,
+          "MTSR and MFSR write and read all sixteen direct SR selectors");
+
     s.reset(0x6240);
     s.msr = 0x4000U;
     check(execute_with_exception_delivery(s, mfsr_r3) == StepResult::ProgramException &&
