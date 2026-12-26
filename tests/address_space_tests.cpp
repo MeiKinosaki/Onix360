@@ -357,6 +357,37 @@ int main() {
          MemoryResult::PermissionDenied,
          "warm TLB cannot bypass physical PAGE_NOACCESS permissions");
  }
+ // BAT translation must still consult live physical-page permissions
+ // after the BAT mapping itself has been warmed.
+ {
+   PhysicalMemory bat_permission_ram(0x80000U);
+   AddressSpace bat_permission_mmu;
+   check(bat_permission_mmu.map_bat(0U,0x40000000ULL,0x20000ULL,
+         AddressSpace::minimum_bat_size,7U)==MemoryResult::Ok,
+         "installs read-write-execute BAT for backing permission test");
+   const auto warmed_bat=bat_permission_mmu.translate(
+         0x40001234ULL,Access::Read,bat_permission_ram);
+   check(warmed_bat.result==MemoryResult::Ok &&
+         warmed_bat.physical_address==0x21234ULL,
+         "warms BAT translation before physical permission changes");
+   check(bat_permission_ram.set_page_permissions(0x21000ULL,
+         PhysicalMemory::page_size,static_cast<std::uint8_t>(Access::Read))==
+         MemoryResult::Ok,
+         "restricts BAT backing page to read-only");
+   check(bat_permission_mmu.translate(0x40001234ULL,Access::Read,
+         bat_permission_ram).result==MemoryResult::Ok &&
+         bat_permission_mmu.translate(0x40001234ULL,Access::Write,
+         bat_permission_ram).result==MemoryResult::PermissionDenied &&
+         bat_permission_mmu.translate(0x40001234ULL,Access::Execute,
+         bat_permission_ram).result==MemoryResult::PermissionDenied,
+         "BAT access observes live read-only backing permissions");
+   check(bat_permission_ram.set_page_permissions(0x21000ULL,
+         PhysicalMemory::page_size,0U)==MemoryResult::Ok &&
+         bat_permission_mmu.translate(0x40001234ULL,Access::Read,
+         bat_permission_ram).result==MemoryResult::PermissionDenied,
+         "BAT access observes live PAGE_NOACCESS backing permissions");
+ }
+
  // A cross-page span must re-check BAT priority after leaving an ordinary
  // page. A shadow page-table entry at the BAT base must not leak through.
  {
