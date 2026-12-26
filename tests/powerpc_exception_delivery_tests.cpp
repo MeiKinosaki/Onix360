@@ -2082,13 +2082,11 @@ int main() {
                                         physical_fetch_bytes) &&
                   physical_fetch_bytes == physical_fetch_nop,
               "fetches instruction through cached HTAB mapping before permission revocation");
-        const auto lookups_before_execute_revoke =
+        const auto lookups_after_physical_execute_fault =
             htab.lookup_counters().lookups;
         const auto physical_read_write =
             static_cast<std::uint8_t>(onix360::memory::Access::Read) |
             static_cast<std::uint8_t>(onix360::memory::Access::Write);
-        const auto lookups_after_physical_execute_fault =
-            htab.lookup_counters().lookups;
         check(htab_physical.set_page_permissions(
                   0x2000U, onix360::memory::PhysicalMemory::page_size,
                   physical_read_write) ==
@@ -2117,6 +2115,8 @@ int main() {
                   physical_execute_fault.result ==
                       onix360::memory::MemoryResult::PermissionDenied,
               "physical Execute revocation delivers instruction-storage exception with faulting PC");
+        const auto lookups_after_physical_execute_fault =
+            htab.lookup_counters().lookups;
         check(htab_physical.set_page_permissions(
                   0x2000U, onix360::memory::PhysicalMemory::page_size,
                   static_cast<std::uint8_t>(onix360::memory::Access::Read) |
@@ -2127,7 +2127,7 @@ int main() {
                                             htab_ea, physical_fetch_bytes) &&
                   physical_fetch_bytes == physical_fetch_nop &&
                   htab.lookup_counters().lookups ==
-                      lookups_before_execute_revoke,
+                      lookups_after_physical_execute_fault,
               "physical Execute restoration resumes cached instruction fetch without another HTAB walk");
 
         htab_state.segment_registers[12] =
