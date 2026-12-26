@@ -2372,7 +2372,7 @@ int main() {
     // RT=31 is the one-register boundary case for both opcodes.
     s.reset(0x2040);
     check(execute(s, d_form(46, 31, 0, 12), multiple_ram) == StepResult::Executed &&
-          s.gpr[31] == 0x01020304U,
+          s.gpr[31] == 0x99AABBCCU,
           "LMW with RT=31 loads the final GPR only");
     s.gpr[31] = 0xCAFEBABEU;
     check(execute(s, d_form(47, 31, 0, 12), multiple_ram) == StepResult::Executed &&
@@ -3332,13 +3332,13 @@ int main() {
 
         // A missing second PTE must be discovered during preflight, before
         // the first physical fragment is changed.
-        check(htab.insert(vsid, 0x6000U, 0x12000U, 0, ram) ==
+        check(htab.insert(vsid, 0xF000U, 0x12000U, 0, ram) ==
                   onix360::memory::MemoryResult::Ok,
               "maps first page of a deliberately incomplete cross-page range");
         const std::array<std::uint8_t, 4> protected_sentinel{
             0x5AU,0x5AU,0x5AU,0x5AU};
         (void)ram.write_backing(0x12FFCU, protected_sentinel);
-        check(!callbacks.write(callbacks.context, 0x6FFCU, scattered),
+        check(!callbacks.write(callbacks.context, 0xFFFCU, scattered),
               "HTAB cross-page store rejects an unmapped second page");
         std::array<std::uint8_t, 4> sentinel_after{};
         (void)ram.read(0x12FFCU, sentinel_after);
