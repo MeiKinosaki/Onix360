@@ -2962,7 +2962,7 @@ int main() {
                   pte_write_state.exception_pending &&
                   pte_write_state.pc == 0x300U &&
                   pte_write_state.srr0 == 0x3800U &&
-                  pte_write_state.dar == first_ea + 0xFFCU &&
+                  pte_write_state.dar == second_ea &&
                   pte_write_ram.read(0x30FFCU, first_after) ==
                       onix360::memory::MemoryResult::Ok &&
                   pte_write_ram.read(0x50000U, second_after) ==
