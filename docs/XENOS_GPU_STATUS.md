@@ -41,6 +41,16 @@ change the currently supported native control-flow subset or establish
 hardware compatibility. The change is source-level and has not yet been
 confirmed by a successful build or test run.
 
+## Native vertex replacement rollback regression
+
+The command-processor tests now capture a snapshot containing an installed
+vertex control-flow/ALU pair, submit an invalid empty native replacement, and
+compare the active-stage flags plus representative flow and ALU instructions.
+This verifies that validation failure at the native-loader boundary does not
+discard the previous shader. A separate allocation-failure injection test is
+not yet present. The regression is committed as source; compilation and
+execution remain unverified.
+
 ## Remaining GPU work
 
 The current software renderer is not a complete Xenos implementation. Work
