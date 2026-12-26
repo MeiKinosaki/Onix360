@@ -1104,6 +1104,7 @@ public:
         std::uint32_t* failed_ordinal = nullptr,
         std::uint64_t* failed_translation_address = nullptr,
         memory::MemoryResult* failed_translation_result = nullptr) {
+        try {
         auto staged_thunks = thunk_services_;
         for (const auto& item : imports) {
             if (item.kind != ImportKind::Function) continue;
@@ -1135,6 +1136,11 @@ public:
         if (result != ImportResolveError::None) return result;
         thunk_services_.swap(staged_thunks);
         return ImportResolveError::None;
+        } catch (const std::bad_alloc&) {
+            return ImportResolveError::ResourceExhausted;
+        } catch (const std::length_error&) {
+            return ImportResolveError::ResourceExhausted;
+        }
     }
 
     [[nodiscard]] ImportResolveError resolve_imports(
