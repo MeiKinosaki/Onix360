@@ -1087,5 +1087,5 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Expande a regressão de permissões guest em PTE primário e secundário para alternar o MSR para problem state e selecionar Kp, em vez de Ks.
 - Com PP=01 e Kp=1, leitura permanece permitida e escrita é negada tanto no mapeamento secundário quanto no PTE primário peer.
 - Com PP=01 e Kp=0, escrita volta a ser permitida nos dois mapeamentos.
-- O cenário usa traduções previamente aquecidas e consulta o barramento após a troca do estado/chave; valida a seleção de Kp pelo estado problemário, sem afirmar cobertura de concorrência.
+- O cenário aquece as duas traduções antes da troca do estado/chave e confirma que as verificações de permissão não provocam novas caminhadas HTAB; valida a seleção de Kp pelo estado de problema e a reavaliação de permissões em cache, sem afirmar cobertura de concorrência.
 - Teste-fonte publicado; compilação, execução e CI ainda não foram confirmadas.
