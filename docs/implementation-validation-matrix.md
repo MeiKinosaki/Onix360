@@ -823,3 +823,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - A tradução independente, armazenada em outra página física de metadados PTE, continua acessível sem nova caminhada.
 - O teste cobre invalidação do cache por mudança na página física do PTE e a rejeição de uma entrada agora inválida. É teste-fonte; compilação, execução e CI não foram confirmados.
 
+
+
+### Transactional preflight for staged XEX image publication
+
+- Extracted the staged-image commit into XexImageLoader::commit_staged_image. It checks the complete source and destination ranges and collects all staged page permissions before the first destination write.
+- An undersized destination is rejected before bytes or page permissions change; a success-path regression verifies both image bytes and page permissions are published.
+- This protects the import-bearing loader's staged commit path from partial publication caused by a late destination-range or missing source-page-permission failure. It does not claim thread-safe atomicity against concurrent mutation of PhysicalMemory.
+- Regression tests are authored only. Compilation, execution, CI, and real-game loading remain unverified.
