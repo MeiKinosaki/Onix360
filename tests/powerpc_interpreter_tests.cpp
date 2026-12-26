@@ -3467,7 +3467,7 @@ int main() {
         s.segment_registers[0] = segment_no_execute_mask | vsid;
         check(!callbacks.fetch(callbacks.context, effective, fetched),
               "hashed translation enforces segment N bit on instruction fetch");
-        check(callbacks.read(callbacks.context, effective, readback) &&
+        check(callbacks.read(callbacks.context, user_rw_ea, readback) &&
               readback == replacement,
               "segment N bit leaves ordinary data reads available");
         s.segment_registers[0] = vsid;
