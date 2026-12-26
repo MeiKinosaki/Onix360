@@ -1162,3 +1162,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Amplia MFSR/MTSR diretos para percorrer os 16 valores do campo SR da instrução, validando escrita e leitura em cada posição.
 - MFSRIN já possui varredura completa e caso `RT == RB`; os testes anteriores de privilégio permanecem em vigor.
 - Tudo isso é cobertura adicionada ao código-fonte. Não há confirmação de compilação, execução dos testes, CI ou boot de jogos.
+
+
+### MTSRIN dentro do handler de exceção + retorno por RFI
+
+- Adiciona um fluxo integrado de falha de busca por instrução causada pelo bit N do SR8.
+- O handler executa MTSRIN, com RB apontando para o segmento 8, limpa N e em seguida executa RFI.
+- Verifica entrada no vetor de instrução, atualização do SR8, restauração de PC/MSR via RFI e retomada da busca da instrução guest.
+- O caso complementa o handler anterior baseado em MTSR direto. É teste-fonte; não há compilação, execução ou CI confirmadas.
