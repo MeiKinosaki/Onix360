@@ -3255,6 +3255,13 @@ private:
             // Root words are already staged by the caller.
             if (staged.size() != count) return false;
         } else {
+            // The active ancestor buffers already own retained capacity while
+            // the descendant tree is preflighted. Reject an oversized child
+            // before reading its guest memory or allocating staging storage.
+            const auto retained_dwords = retained_indirect_buffer_dwords();
+            if (retained_dwords > maximum_retained_indirect_buffer_dwords ||
+                count > maximum_retained_indirect_buffer_dwords - retained_dwords)
+                return false;
             try {
                 staged_descendants.emplace_back(count);
             } catch (...) {
