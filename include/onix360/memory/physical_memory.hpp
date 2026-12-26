@@ -86,6 +86,7 @@ public:
                   page_permissions_.begin());
         ++write_generation_;
         ++mapping_generation_;
+        ++backing_epoch_;
         advance_all_mapping_page_generations();
         invalidate_all_reservation_generations();
         return true;
@@ -116,8 +117,12 @@ public:
         // backing image. Keep it monotonic for observers bound to this object.
         ++write_generation_;
         ++mapping_generation_;
+        ++backing_epoch_;
+        ++other.backing_epoch_;
         advance_all_mapping_page_generations();
+        other.advance_all_mapping_page_generations();
         invalidate_all_reservation_generations();
+        other.invalidate_all_reservation_generations();
     }
 
     explicit PhysicalMemory(std::size_t size_bytes)
@@ -145,6 +150,12 @@ public:
     // Ordinary RAM mutations invalidate translations; HTAB R/C metadata does not.
     [[nodiscard]] std::uint64_t mapping_generation() const noexcept {
         return mapping_generation_;
+    }
+
+    // Advances only when an entire backing image is published or restored.
+    // Ordinary writes are validated at the exact HTAB PTE granularity.
+    [[nodiscard]] std::uint64_t backing_epoch() const noexcept {
+        return backing_epoch_;
     }
 
     // Generation of the physical 4-KiB page containing an HTAB PTE. Unlike
@@ -466,6 +477,7 @@ private:
     std::vector<std::uint8_t> page_permissions_;
     std::uint64_t write_generation_{};
     std::uint64_t mapping_generation_{};
+    std::uint64_t backing_epoch_{};
     std::vector<std::uint64_t> mapping_page_generations_;
     // 16-bit counters: 6.25% of RAM; one 64-bit epoch per 4-KiB page adds
     // about 0.195%, for approximately 6.45% total metadata overhead.
