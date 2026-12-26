@@ -162,6 +162,19 @@ int main() {
           core.read_guest(ram, 0xC0000200U, alias_readback) == memory::MemoryResult::Ok &&
           alias_readback == alias_bytes,
           "XenonCore resolves 64 KiB and 16 MiB physical aliases to shared RAM");
+    check(machine::XenonCore::classify_guest_address_route(
+              0x00002000U, false) ==
+              machine::XenonCore::GuestAddressRoute::DirectRam &&
+          machine::XenonCore::classify_guest_address_route(
+              0x00002000U, true) ==
+              machine::XenonCore::GuestAddressRoute::VirtualMmu &&
+          machine::XenonCore::classify_guest_address_route(
+              0xA0000200U, true) ==
+              machine::XenonCore::GuestAddressRoute::PhysicalAlias &&
+          machine::XenonCore::classify_guest_address_route(
+              0x100000000ULL, true) ==
+              machine::XenonCore::GuestAddressRoute::VirtualMmu,
+          "shared guest address routing preserves direct, virtual-MMU and physical-alias precedence");
 
     check(machine::XenonCore::physical_alias_chunk_size(
               0xBFFFFFFFU, 2U) == 1U &&
