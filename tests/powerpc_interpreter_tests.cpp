@@ -4308,14 +4308,33 @@ int main() {
                           sdr1_bus.hashed_translation_cache.end(),
                           [](const auto& entry) { return entry.valid; }),
               "warms a translation from the original SDR1 table");
-        const auto invalid_sdr1_result =
-            sdr1_bus.configure_htab_from_sdr1(0x0002FE00U);
+        // Execute guest MTSPR against the real AddressSpaceMemoryBus callback.
+        sdr1_state.gpr[6] = 0x00010000U;
+        const auto sdr1_generation_before_guest_write =
+            sdr1_htab.configuration_generation();
+        check(onix360::cpu::execute(
+                  sdr1_state, encode_spr(6, 25, 467), {}, nullptr,
+                  &sdr1_callbacks) == onix360::cpu::StepResult::Executed &&
+              sdr1_state.sdr1 == 0x00010000U &&
+              sdr1_htab.configuration_generation() !=
+                  sdr1_generation_before_guest_write &&
+              std::none_of(sdr1_bus.hashed_translation_cache.begin(),
+                           sdr1_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "guest MTSPR SDR1 reaches the real OEA bus and flushes its translation cache");
         sdr1_read.fill(0U);
-        check(invalid_sdr1_result ==
-                  onix360::memory::MemoryResult::AlignmentFault &&
+        check(sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == old_table_data,
+              "translation refills after guest SDR1 reprogramming");
+        sdr1_state.gpr[6] = 0x0002FE00U;
+        const auto invalid_sdr1_result = onix360::cpu::execute(
+            sdr1_state, encode_spr(6, 25, 467), {}, nullptr, &sdr1_callbacks);
+        sdr1_read.fill(0U);
+        check(invalid_sdr1_result == onix360::cpu::StepResult::MemoryFault &&
+              sdr1_state.sdr1 == 0x00010000U &&
               sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
               sdr1_read == old_table_data,
-              "rejects malformed SDR1 without destroying the active translation");
+              "guest MTSPR rejects malformed SDR1 without destroying the active translation");
         check(sdr1_htab.configure(0x20000U, 1024U, sdr1_ram) ==
                   onix360::memory::MemoryResult::Ok &&
               sdr1_htab.insert(sdr1_vsid, sdr1_ea, new_frame, 2U,
