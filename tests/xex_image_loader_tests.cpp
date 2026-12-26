@@ -638,6 +638,50 @@ int main() {
         std::cerr << "XEX missing-file diagnostic failed\n";
         return EXIT_FAILURE;
     }
+    // A valid metadata envelope with one security page forces the first
+    // parser-owned allocation in read_complete_bytes(). Exhaustion there
+    // must not replace the caller's previously published FullXexImage.
+    {
+        std::vector<std::uint8_t> input(0x240, 0);
+        input[0] = 'X'; input[1] = 'E'; input[2] = 'X'; input[3] = '2';
+        put_be32(input, 8, 0x230);
+        put_be32(input, 16, 0x40);
+        put_be32(input, 20, 2);
+        put_be32(input, 24, 0x00010100);
+        put_be32(input, 28, 0x82000000);
+        put_be32(input, 32, 0x000003FF);
+        put_be32(input, 36, 0x220);
+
+        // SecurityInfo: fixed header plus one valid 4 KiB page descriptor.
+        put_be32(input, 0x40, 0x19C);
+        put_be32(input, 0x44, 0x1000);
+        put_be32(input, 0x40 + 0x180, 1);
+        put_be32(input, 0x40 + 0x184, 0x11);
+
+        // Uncompressed, unencrypted FileFormatInfo.
+        put_be32(input, 0x220, 8);
+        input[0x224] = 0; input[0x225] = 0;
+        input[0x226] = 0; input[0x227] = 0;
+
+        onix360::xex::FullXexImage prior_output{};
+        prior_output.bytes = {0xA5, 0x5A};
+        prior_output.header.entry_point = 0x81234567;
+        onix360::xex::LoadDiagnostics bytes_diagnostics{};
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        const auto bytes_error =
+            onix360::xex::XexImageLoader::read_complete_bytes(
+                std::move(input), prior_output, &bytes_diagnostics);
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+
+        if (bytes_error != onix360::xex::LoadError::ResourceExhausted ||
+            bytes_diagnostics.error != onix360::xex::LoadError::ResourceExhausted ||
+            prior_output.bytes != std::vector<std::uint8_t>{0xA5, 0x5A} ||
+            prior_output.header.entry_point != 0x81234567) {
+            std::cerr << "XEX byte-parser allocation failure changed caller output\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Owned container/XEX buffers can be transferred into the parser.
     // This avoids keeping the ISO/GOD staging vector alive beside a second
     // full copy while metadata is parsed.
