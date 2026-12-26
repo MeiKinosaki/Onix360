@@ -297,5 +297,46 @@ int main() {
          MemoryResult::PermissionDenied,
          "warm TLB cannot bypass physical PAGE_NOACCESS permissions");
  }
+ // A range crossing two contiguous guest/physical pages must honor the
+ // permissions of the second physical page, not just the first one.
+ {
+   PhysicalMemory cross_ram(0x20000U);
+   AddressSpace cross_mmu;
+   check(cross_mmu.map_page(0x1000U,0x5000U,7U)==MemoryResult::Ok &&
+         cross_mmu.map_page(0x2000U,0x6000U,7U)==MemoryResult::Ok,
+         "maps adjacent virtual pages to adjacent physical pages");
+   check(cross_mmu.translate(0x1FF8U,Access::Read,cross_ram).result==MemoryResult::Ok &&
+         cross_mmu.translate(0x2000U,Access::Read,cross_ram).result==MemoryResult::Ok,
+         "warms both page translations before cross-page permission checks");
+   check(cross_ram.set_page_permissions(0x5000U,PhysicalMemory::page_size,7U)==
+         MemoryResult::Ok &&
+         cross_ram.set_page_permissions(0x6000U,PhysicalMemory::page_size,
+           static_cast<std::uint8_t>(Access::Read))==MemoryResult::Ok,
+         "makes second physical page read-only");
+   check(cross_mmu.translate_range(0x1FF8U,16U,Access::Read,cross_ram).result==
+         MemoryResult::Ok &&
+         cross_mmu.translate_range(0x1FF8U,16U,Access::Write,cross_ram).result==
+         MemoryResult::PermissionDenied &&
+         cross_mmu.translate_range(0x1FF8U,16U,Access::Execute,cross_ram).result==
+         MemoryResult::PermissionDenied,
+         "cross-page range enforces read-only permissions on second physical page");
+   check(cross_ram.set_page_permissions(0x6000U,PhysicalMemory::page_size,
+         static_cast<std::uint8_t>(Access::Read) |
+         static_cast<std::uint8_t>(Access::Execute))==MemoryResult::Ok,
+         "grants read-execute access to second physical page");
+   check(cross_mmu.translate_range(0x1FF8U,16U,Access::Execute,cross_ram).result==
+         MemoryResult::Ok &&
+         cross_mmu.translate_range(0x1FF8U,16U,Access::Write,cross_ram).result==
+         MemoryResult::PermissionDenied,
+         "cross-page execute sees second-page grant without allowing writes");
+   check(cross_ram.set_page_permissions(0x6000U,PhysicalMemory::page_size,0U)==
+         MemoryResult::Ok,
+         "marks second physical page inaccessible");
+   check(cross_mmu.translate_range(0x1FF8U,16U,Access::Read,cross_ram).result==
+         MemoryResult::PermissionDenied &&
+         cross_mmu.translate_range(0x1FF8U,16U,Access::Execute,cross_ram).result==
+         MemoryResult::PermissionDenied,
+         "cross-page range cannot bypass second-page PAGE_NOACCESS");
+ }
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
