@@ -3958,6 +3958,46 @@ int main() {
                   lookups_before_mtsrin_original,
               "MTSRIN restored VSID resolves original mapping without stale reuse");
 
+        // Exception-handler context switch: temporarily install the
+        // alternate VSID, prove the same EA resolves through its mapping,
+        // restore the interrupted VSID, then RFI and re-check the guest view.
+        secondary_guest_state.pc = 0xC00U;
+        secondary_guest_state.msr = 0U;
+        secondary_guest_state.srr0 = 0x3F00U;
+        secondary_guest_state.srr1 = 0x9030U;
+        secondary_guest_state.exception_pending = true;
+        secondary_guest_state.exception_vector = 0x300U;
+        secondary_guest_state.gpr[20] = alternate_vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == alternate_vsid,
+              "exception handler installs alternate VSID before inspecting guest mapping");
+        vsid_observed.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, vsid_observed) &&
+              vsid_observed == alternate_data,
+              "handler context resolves effective address through alternate HTAB frame");
+        secondary_guest_state.gpr[20] = vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == vsid,
+              "exception handler restores interrupted VSID before RFI");
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    0x4C000064U, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.pc == 0x3F00U &&
+              secondary_guest_state.msr == 0x9030U &&
+              !secondary_guest_state.exception_pending &&
+              secondary_guest_state.segment_registers[1] == vsid,
+              "RFI restores guest PC/MSR after handler restores segment context");
+        vsid_observed.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, vsid_observed) &&
+              vsid_observed == new_data,
+              "resumed guest sees original VSID mapping rather than handler mapping");
+
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = 0U;
         check(execute_with_exception_delivery(secondary_guest_state,
