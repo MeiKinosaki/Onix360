@@ -3424,6 +3424,32 @@ int main() {
               secondary_guest_callbacks.read(secondary_guest_callbacks.context,
                     target_ea, after) && after == new_data,
               "secondary mapping re-walks and reads replacement frame after guest PTE write");
+        secondary_guest_state.gpr[3] = new_frame | 1U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW changes PP field in active secondary PTE1");
+        secondary_guest_state.segment_registers[1] =
+            vsid | onix360::cpu::segment_key_supervisor_mask;
+        const auto denied_secondary_write = secondary_guest_bus.translate(
+            target_ea, 4U, onix360::memory::Access::Write);
+        check(denied_secondary_write.result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "secondary PTE permission revocation blocks subsequent guest write");
+        secondary_guest_state.segment_registers[1] = vsid;
+        secondary_guest_state.gpr[3] = 0U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U,
+                        static_cast<std::int16_t>(pte_offset - 4U)),
+                    {}, nullptr, &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW clears Valid bit in active secondary PTE0");
+        const auto denied_secondary_read = secondary_guest_bus.translate(
+            target_ea, 4U, onix360::memory::Access::Read);
+        check(denied_secondary_read.result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "secondary PTE Valid revocation prevents stale mapping reuse");
     }
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
