@@ -243,9 +243,9 @@ public:
  }
 
  // Capture the live machine and persist it using the versioned state format.
- // GPU/audio/device internals are not yet serialized by this disk format.
- // Refuse a pending GPU continuation rather than silently losing its WAIT
- // scheduler state when the caller expects a resumable save file.
+ // The v9 disk schema persists Xenos registers and framebuffer only.
+ // Refuse a pending command continuation rather than silently losing its
+ // WAIT scheduler state; shader/draw metadata and audio/device state remain out.
  static bool save_machine(const std::string& path,
                           const machine::XenonCore& core,
                           const memory::PhysicalMemory& ram,
