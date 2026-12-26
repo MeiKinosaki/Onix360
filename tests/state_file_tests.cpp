@@ -17,6 +17,18 @@ int main(){
  source.cpu.decrementer=0x10203040U;source.cpu.timebase_ticks=0x1122334455667788ULL;source.cpu.exception_vector=0x500U;
  source.ram={0,1,2,3,0xFE,0xFF};
  const char* path="onix360_state_test.bin";std::string error;
+ state::Snapshot shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_program.emplace_back();
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error)&&
+       error=="GPU shader state is present; disk save format does not yet serialize shader programs",
+       "refuses to silently discard staged shader IR in the disk format");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_state.constants[3][2]=1.0F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to silently discard shader constants from the disk format");
+ error.clear();
  check(state::StateFile::save(path,source,&error),"saves CPU and RAM snapshot");
  state::Snapshot restored;check(state::StateFile::load(path,restored,&error),"loads valid snapshot");
  check(restored.cpu.pc==source.cpu.pc&&restored.cpu.gpr[3]==source.cpu.gpr[3],"restores PC and GPR");
