@@ -160,6 +160,20 @@ int main(){
      static_cast<gpu::XenosShaderProgram::Opcode>(0xFFU);
  check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
        "rejects shader snapshot with unknown instruction opcode");
+ invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_program[0].has_scalar_alu=true;
+ invalid_shader_snapshot.vertex_program[0].scalar_opcode=
+     static_cast<gpu::XenosScalarAluOpcode>(0xFFU);
+ check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "rejects shader snapshot with unsupported co-issued scalar opcode");
+ invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_program[0].has_scalar_alu=false;
+ invalid_shader_snapshot.vertex_program[0].scalar_opcode=
+     static_cast<gpu::XenosScalarAluOpcode>(0xFFU);
+ check(shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "ignores unused scalar opcode field when scalar ALU is absent");
+ check(shader_snapshot_source.restore_snapshot(shader_snapshot),
+       "restores valid shader after malformed scalar opcode rejection");
 
  // The machine-level transaction must carry the same shader snapshot through
  // XenonCore staging and GPU state publication, not only the device API.
