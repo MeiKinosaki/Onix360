@@ -213,6 +213,22 @@ public:
         memory::AddressSpace staged_address_space;
         try {
             const auto snapshot = guest_address_space.capture_snapshot();
+            // BAT windows take precedence over 4 KiB page-table entries in
+            // AddressSpace::translate_range. Reject an XEX page hidden by an
+            // existing BAT instead of reporting a successful but unreachable
+            // virtual mapping.
+            for (const auto& mapping : mappings) {
+                for (const auto& bat : snapshot.bats) {
+                    if (!bat.valid) continue;
+                    const bool overlaps =
+                        (mapping.virtual_address >= bat.virtual_base &&
+                         mapping.virtual_address - bat.virtual_base < bat.size) ||
+                        (bat.virtual_base >= mapping.virtual_address &&
+                         bat.virtual_base - mapping.virtual_address <
+                             memory::AddressSpace::page_size);
+                    if (overlaps) return memory::MemoryResult::PermissionDenied;
+                }
+            }
             if (!staged_address_space.restore_snapshot(snapshot))
                 return memory::MemoryResult::OutOfRange;
         } catch (...) {
