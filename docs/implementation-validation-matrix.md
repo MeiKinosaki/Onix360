@@ -1050,3 +1050,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 
 
 - Complemento da regressão de PTE secundário: após aquecer novamente uma tradução primária peer na mesma página física de metadados, um `STW` guest que limpa `PTE0.Valid` deve invalidar também essa tradução peer. O alvo passa a `Unmapped`; o peer continua acessível, mas exige nova caminhada HTAB. Teste-fonte adicionado em 26/12/2026; sem evidência de compilação/execução.
+
+
+## MMU — permissões físicas com TLB aquecido (26/12/2026)
+
+- Adicionado teste que aquece a tradução virtual e altera as permissões da página física sem remapear o endereço virtual.
+- O teste cobre transições para somente leitura, leitura/execução e PAGE_NOACCESS, verificando leitura, escrita e execução em cada estado.
+- Também verifica que as consultas continuam atingindo o cache de tradução enquanto a validação de permissões físicas reflete imediatamente as mudanças.
+- Teste adicionado ao código, ainda sem compilação ou execução confirmada nesta etapa.
