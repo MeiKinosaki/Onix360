@@ -78,7 +78,7 @@ public:
             XexImport translated = item;
             if (item.kind == ImportKind::Function) {
                 const auto thunk = address_space.translate_range(
-                    item.thunk_address, 16, memory::Access::Write, guest_memory);
+                    item.thunk_address, 16, memory::Access::Execute, guest_memory);
                 if (thunk.result != memory::MemoryResult::Ok) {
                     report_failure(item.thunk_address, thunk.result);
                     return ImportResolveError::TranslationFailed;
@@ -94,7 +94,8 @@ public:
             translated.value_address = slot.physical_address;
             physical_imports.push_back(std::move(translated));
         }
-        return resolve(physical_imports, guest_memory);
+        return resolve_with_executable_thunk_write(
+            physical_imports, guest_memory, true);
         } catch (const std::bad_alloc&) {
             return ImportResolveError::ResourceExhausted;
         } catch (const std::length_error&) {
@@ -105,20 +106,34 @@ public:
     [[nodiscard]] ImportResolveError resolve(
         std::span<const XexImport> imports,
         memory::PhysicalMemory& guest_memory) const {
+        return resolve_with_executable_thunk_write(imports, guest_memory, false);
+    }
+
+    // The virtual loader may patch an executable thunk while preserving the
+    // guest's final RX permissions. Validate Execute through the MMU first,
+    // then use the privileged backing-write path for only that code patch.
+    [[nodiscard]] ImportResolveError resolve_with_executable_thunk_write(
+        std::span<const XexImport> imports,
+        memory::PhysicalMemory& guest_memory,
+        bool privileged_executable_thunks) const {
         try {
         struct Patch {
             std::uint64_t address{};
             std::array<std::uint8_t, 16> bytes{};
             std::size_t size{};
+            bool executable_code{};
         };
         std::vector<Patch> patches;
         patches.reserve(imports.size() * 2U);
 
         const auto append_patch = [&](std::uint64_t address,
                                       std::span<const std::uint8_t> bytes,
-                                      std::vector<Patch>& staged) -> bool {
+                                      std::vector<Patch>& staged,
+                                      bool executable_code = false) -> bool {
+            const auto access = executable_code && privileged_executable_thunks
+                ? memory::Access::Execute : memory::Access::Write;
             if (address == 0 || bytes.empty() || bytes.size() > 16 ||
-                guest_memory.check_access(address, bytes.size(), memory::Access::Write) !=
+                guest_memory.check_access(address, bytes.size(), access) !=
                     memory::MemoryResult::Ok)
                 return false;
             const auto end = address + bytes.size();
@@ -129,6 +144,7 @@ public:
             Patch patch{};
             patch.address = address;
             patch.size = bytes.size();
+            patch.executable_code = executable_code && privileged_executable_thunks;
             std::copy(bytes.begin(), bytes.end(), patch.bytes.begin());
             staged.push_back(patch);
             return true;
@@ -173,7 +189,7 @@ public:
                     std::copy(encoded.begin(), encoded.end(),
                               thunk_code.begin() + static_cast<std::ptrdiff_t>(word * 4U));
                 }
-                if (!append_patch(item.thunk_address, thunk_code, patches))
+                if (!append_patch(item.thunk_address, thunk_code, patches, true))
                     return ImportResolveError::DuplicateThunk;
                 // Type-0 function descriptor is metadata, not an IAT
                 // pointer. The reverse-engineered XEX loader marks it with
@@ -197,9 +213,12 @@ public:
         }
 
         for (const auto& patch : patches) {
-            if (guest_memory.write(patch.address,
-                    std::span<const std::uint8_t>(patch.bytes.data(), patch.size)) !=
-                memory::MemoryResult::Ok)
+            const auto bytes = std::span<const std::uint8_t>(
+                patch.bytes.data(), patch.size);
+            const auto result = patch.executable_code
+                ? guest_memory.write_backing(patch.address, bytes)
+                : guest_memory.write(patch.address, bytes);
+            if (result != memory::MemoryResult::Ok)
                 return ImportResolveError::MemoryWriteFailed;
         }
         return ImportResolveError::None;
