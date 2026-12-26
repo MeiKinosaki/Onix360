@@ -1,4 +1,5 @@
 #include "onix360/state/state_file.hpp"
+#include "onix360/state/shader_state_codec.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -7,6 +8,55 @@
 namespace { int failures=0; void check(bool ok,const char*m){if(!ok){std::cerr<<"FAIL: "<<m<<'\n';++failures;}} }
 int main(){
  using namespace onix360;
+ {
+  gpu::XenosShaderProgram::Instruction instruction{};
+  instruction.opcode=gpu::XenosShaderProgram::Opcode::Mad;
+  instruction.destination=12U;instruction.source_a=3U;instruction.source_b=4U;
+  instruction.source_c=5U;instruction.constant_index=0x1234U;
+  instruction.texture_slot=7U;instruction.swizzle={3U,2U,1U,0U};
+  instruction.swizzle_b={1U,1U,2U,2U};instruction.swizzle_c={0U,3U,0U,3U};
+  instruction.negate_a=true;instruction.saturate=true;instruction.write_mask=0x0BU;
+  instruction.export_color=true;instruction.has_scalar_alu=true;
+  instruction.scalar_opcode=gpu::XenosScalarAluOpcode::AddsPrev;
+  instruction.scalar_destination=9U;instruction.scalar_source_a=8U;
+  instruction.scalar_source_b=7U;instruction.scalar_component_a=2U;
+  instruction.scalar_component_b=1U;instruction.scalar_negate_a=true;
+  instruction.scalar_write_mask=0x05U;instruction.scalar_predicate=false;
+  std::vector<std::uint8_t> wire;
+  state::ShaderStateCodec::encode_instruction(wire,instruction);
+  gpu::XenosShaderProgram::Instruction decoded{};
+  std::size_t offset=0U;
+  check(state::ShaderStateCodec::decode_instruction(wire,offset,decoded)&&
+        offset==wire.size()&&decoded.opcode==instruction.opcode&&
+        decoded.constant_index==instruction.constant_index&&
+        decoded.swizzle==instruction.swizzle&&decoded.swizzle_b==instruction.swizzle_b&&
+        decoded.swizzle_c==instruction.swizzle_c&&
+        decoded.scalar_opcode==instruction.scalar_opcode&&
+        decoded.scalar_write_mask==instruction.scalar_write_mask&&
+        decoded.scalar_predicate==instruction.scalar_predicate,
+        "round-trips every explicit vector/scalar shader instruction field");
+  auto malformed=wire;malformed[0]=0xFFU;offset=0U;
+  check(!state::ShaderStateCodec::decode_instruction(malformed,offset,decoded)&&offset==0U,
+        "rejects unknown shader instruction opcode without advancing reader");
+  malformed=wire;malformed[20]=2U;offset=0U;
+  check(!state::ShaderStateCodec::decode_instruction(malformed,offset,decoded)&&offset==0U,
+        "rejects non-canonical shader instruction boolean fields");
+  gpu::XenosShaderProgram::FlowInstruction flow{};
+  flow.opcode=gpu::XenosShaderProgram::FlowOpcode::LoopBegin;
+  flow.target=0x10203040U;flow.alu_index=0x50607080U;
+  flow.predicate_register=11U;flow.predicate_component=3U;
+  flow.loop_count=0x1234U;flow.predicate_bool_index=200U;
+  wire.clear();state::ShaderStateCodec::encode_flow_instruction(wire,flow);
+  gpu::XenosShaderProgram::FlowInstruction decoded_flow{};offset=0U;
+  check(state::ShaderStateCodec::decode_flow_instruction(wire,offset,decoded_flow)&&
+        offset==wire.size()&&decoded_flow.opcode==flow.opcode&&
+        decoded_flow.target==flow.target&&decoded_flow.alu_index==flow.alu_index&&
+        decoded_flow.predicate_bool_index==flow.predicate_bool_index,
+        "round-trips explicit shader control-flow instruction fields");
+  wire[0]=0xFFU;offset=0U;
+  check(!state::ShaderStateCodec::decode_flow_instruction(wire,offset,decoded_flow)&&offset==0U,
+        "rejects unknown shader control-flow opcode");
+ }
  state::Snapshot source; source.cpu.pc=0x123456789ABCDEF0ULL;source.cpu.gpr[3]=0xDEADBEEF12345678ULL;
  source.cpu.lr=0x1000;source.cpu.ctr=77;source.cpu.xer=0x20000000;source.cpu.cr=0xA1234567;
  source.cpu.msr=0x8000000000000000ULL;source.cpu.fpscr=0xCAFEBABE;source.cpu.vscr=0x00010001U;
