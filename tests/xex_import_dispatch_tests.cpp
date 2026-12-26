@@ -441,7 +441,7 @@ int main() {
         second_slot_after_failure != slot_guard ||
         runtime.dispatch_import_thunk(0x82000200U, unpublished_state) ||
         unpublished_state.gpr[3] != 0x1234U ||
-        !runtime.dispatch_import_thunk(0x82000120U, previously_published_state) ||
+        !runtime.dispatch_import_thunk(0x82000100U, previously_published_state) ||
         previously_published_state.gpr[3] != 0xC0DEU) {
         std::cerr << "Duplicate-thunk failure partially published guest or dispatch state\\n";
         return EXIT_FAILURE;
