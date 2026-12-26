@@ -471,6 +471,62 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    // Allocation exhaustion during the transform stage must be converted
+    // into a diagnostic error without publishing guest RAM or MMU changes.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory guest_ram(0x8000);
+        memory::AddressSpace guest_address_space;
+        const std::array<std::uint8_t, 4> guard{{0x91, 0x82, 0x73, 0x64}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        if (guest_ram.write(0x1000, guard) != memory::MemoryResult::Ok ||
+            guest_ram.set_page_permissions(0x1000, memory::PhysicalMemory::page_size, read) !=
+                memory::MemoryResult::Ok ||
+            guest_address_space.map_page(0x81000000, 0x2000, read) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+
+        xex::FullXexImage image{};
+        image.bytes = {0x7F};
+        image.header.pe_data_offset = 0;
+        image.header.entry_point = 0x82000000;
+        image.security.image_size = 1;
+        image.format.image_size = 1;
+        image.format.encryption = xex::XexEncryption::None;
+        image.format.compression = xex::XexCompression::Basic;
+
+        const auto write_before = guest_ram.write_generation();
+        const auto mapping_before = guest_ram.mapping_generation();
+        const auto permissions_before = guest_ram.page_permissions(0x1000);
+        xex::LoadDiagnostics allocation_diagnostics{};
+        allocation_failure_countdown.store(0, std::memory_order_relaxed);
+        const auto allocation_result = xex::XexImageLoader::load_validated(
+            image, guest_ram, 0x3000, 0x82000000,
+            crypto::XexKeySet::Retail, nullptr, &guest_address_space,
+            &allocation_diagnostics);
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+
+        std::array<std::uint8_t, 4> after{};
+        const auto existing_mapping = guest_address_space.translate(
+            0x81000000, memory::Access::Read, guest_ram);
+        const auto unpublished_mapping = guest_address_space.translate(
+            0x82000000, memory::Access::Read, guest_ram);
+        if (allocation_result ||
+            allocation_diagnostics.stage != xex::LoadStage::Transform ||
+            allocation_diagnostics.error != xex::LoadError::TransformIncomplete ||
+            guest_ram.read(0x1000, after) != memory::MemoryResult::Ok ||
+            after != guard ||
+            guest_ram.page_permissions(0x1000) != permissions_before ||
+            guest_ram.write_generation() != write_before ||
+            guest_ram.mapping_generation() != mapping_before ||
+            existing_mapping.result != memory::MemoryResult::Ok ||
+            existing_mapping.physical_address != 0x2000 ||
+            unpublished_mapping.result != memory::MemoryResult::Unmapped) {
+            std::cerr << "XEX transform allocation failure changed guest RAM or MMU state\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Staged image publication must reject an undersized destination before
     // changing either its bytes or page permissions.
     {
