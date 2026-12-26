@@ -779,6 +779,7 @@ public:
     // Inspects XEX2 metadata and prepares a launch plan. It deliberately does
     // not claim to decrypt, decompress, map PE sections or resolve imports.
     [[nodiscard]] static LoadResult inspect(const std::filesystem::path& path) {
+        try {
         std::ifstream file(path, std::ios::binary);
         if (!file) return {LoadError::CannotOpen, {}};
         file.seekg(0, std::ios::end);
@@ -804,6 +805,11 @@ public:
         plan.file_size = size;
         plan.entry_point = header.entry_point;
         return {LoadError::None, std::move(plan)};
+        } catch (const std::bad_alloc&) {
+            return {LoadError::ResourceExhausted, {}};
+        } catch (const std::length_error&) {
+            return {LoadError::ResourceExhausted, {}};
+        }
     }
 };
 
