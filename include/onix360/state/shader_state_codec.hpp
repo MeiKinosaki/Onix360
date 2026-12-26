@@ -20,8 +20,38 @@ class ShaderStateCodec {
 public:
     using Program = gpu::XenosShaderProgram;
 
+    static bool valid_instruction(const Program::Instruction& value) noexcept {
+        const auto valid_register = [](std::uint8_t index) {
+            return index < 128U;
+        };
+        if (static_cast<std::uint8_t>(value.opcode) >
+                static_cast<std::uint8_t>(Program::Opcode::ExportDepth) ||
+            !valid_register(value.destination) ||
+            !valid_register(value.source_a) ||
+            !valid_register(value.source_b) ||
+            !valid_register(value.source_c) ||
+            value.constant_index >= 256U || value.texture_slot >= 16U ||
+            (value.write_mask & 0xF0U) != 0U)
+            return false;
+        for (auto lane : value.swizzle) if (lane >= 4U) return false;
+        for (auto lane : value.swizzle_b) if (lane >= 4U) return false;
+        for (auto lane : value.swizzle_c) if (lane >= 4U) return false;
+        if (value.has_scalar_alu &&
+            (!gpu::XenosScalarAlu::is_supported_opcode(value.scalar_opcode) ||
+             !valid_register(value.scalar_destination) ||
+             !valid_register(value.scalar_source_a) ||
+             !valid_register(value.scalar_source_b) ||
+             value.scalar_component_a >= 4U ||
+             value.scalar_component_b >= 4U ||
+             (value.scalar_write_mask & 0xF0U) != 0U))
+            return false;
+        return true;
+    }
+
     static void encode_instruction(std::vector<std::uint8_t>& out,
                                    const Program::Instruction& value) {
+        if (!valid_instruction(value))
+            throw std::invalid_argument("invalid shader instruction fields");
         put8(out, static_cast<std::uint8_t>(value.opcode));
         put8(out, value.destination); put8(out, value.source_a);
         put8(out, value.source_b); put8(out, value.source_c);
@@ -83,6 +113,7 @@ public:
             !get_bool(bytes,p,value.scalar_predicate) ||
             !get_bool(bytes,p,value.scalar_clamp))
             return false;
+        if (!valid_instruction(value)) return false;
         destination = value;
         offset = p;
         return true;
@@ -217,8 +248,18 @@ public:
         return true;
     }
 
+    static bool valid_flow_instruction(
+        const Program::FlowInstruction& value) noexcept {
+        return static_cast<std::uint8_t>(value.opcode) <=
+                   static_cast<std::uint8_t>(Program::FlowOpcode::End) &&
+               value.predicate_register < 128U &&
+               value.predicate_component < 4U;
+    }
+
     static void encode_flow_instruction(std::vector<std::uint8_t>& out,
                                         const Program::FlowInstruction& value) {
+        if (!valid_flow_instruction(value))
+            throw std::invalid_argument("invalid shader control-flow fields");
         put8(out, static_cast<std::uint8_t>(value.opcode));
         put32(out, value.target); put32(out, value.alu_index);
         put8(out, value.predicate_register); put8(out, value.predicate_component);
@@ -244,6 +285,7 @@ public:
             !get8(bytes,p,value.predicate_bool_index))
             return false;
         value.opcode = static_cast<Program::FlowOpcode>(opcode);
+        if (!valid_flow_instruction(value)) return false;
         destination = value;
         offset = p;
         return true;
