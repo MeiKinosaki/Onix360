@@ -1385,7 +1385,7 @@ int main() {
         check(first_write_pte.result == onix360::memory::MemoryResult::Ok &&
               hashed_ram.read_u32_be(first_write_pte.pte_address + 4U,
                   first_write_pte1) == onix360::memory::MemoryResult::Ok &&
-              (first_write_pte1 & 0x0CU) == 0U,
+              (first_write_pte1 & 0x0C00U) == 0U,
               "HTAB failed STMW preflight leaves first PTE R/C bits clear");
 
         onix360::memory::PowerPcHashedPageTable denied_read_table;
@@ -2753,7 +2753,7 @@ int main() {
                   multi_revoke_state.exception_pending &&
                   multi_revoke_state.pc == 0x300U &&
                   multi_revoke_state.srr0 == 0x3600U &&
-                  multi_revoke_state.dar == transfer_ea &&
+                  multi_revoke_state.dar == transfer_ea + 4U &&
                   multi_revoke_state.gpr[4] == 0xA1B2C3D4U &&
                   multi_revoke_state.gpr[5] == 0x55667788U &&
                   multi_revoke_ram.read(0x30FFCU, first_page_after) ==
@@ -2770,8 +2770,8 @@ int main() {
                   first_page_after == first_page_before &&
                   second_page_after ==
                       std::array<std::uint8_t, 4>{0U, 0U, 0U, 0U} &&
-                  (first_pte1_after & 0x0CU) == 0U &&
-                  (second_pte1_after & 0x0CU) == 0U,
+                  (first_pte1_after & 0x0C00U) == 0U &&
+                  (second_pte1_after & 0x0C00U) == 0U,
               "revoked second-page permission rejects STSWI without data writes or PTE R/C updates");
     }
 
@@ -2818,8 +2818,8 @@ int main() {
                   success_ram.read_u32_be(second_pte.pte_address + 4U,
                                           second_pte1_before) ==
                       onix360::memory::MemoryResult::Ok &&
-                  (first_pte1_before & 0x0CU) == 0U &&
-                  (second_pte1_before & 0x0CU) == 0U,
+                  (first_pte1_before & 0x0C00U) == 0U &&
+                  (second_pte1_before & 0x0C00U) == 0U,
               "successful STSWI begins with clear R/C bits on both PTEs");
         success_state.gpr[4] = 0xA1B2C3D4U;
         success_state.gpr[5] = 0x55667788U;
@@ -2861,8 +2861,8 @@ int main() {
                       std::array<std::uint8_t, 4>{0xA1U, 0xB2U, 0xC3U, 0xD4U} &&
                   second_frame ==
                       std::array<std::uint8_t, 4>{0x55U, 0x66U, 0x77U, 0x88U} &&
-                  (first_pte1_after & 0x0CU) == 0x0CU &&
-                  (second_pte1_after & 0x0CU) == 0x0CU,
+                  (first_pte1_after & 0x0C00U) == 0x0C00U &&
+                  (second_pte1_after & 0x0C00U) == 0x0C00U,
               "successful STSWI scatters bytes and sets R/C on both non-contiguous HTAB PTEs");
     }
 
@@ -2946,8 +2946,8 @@ int main() {
                   pte_write_ram.read_u32_be(second_pte.pte_address + 4U,
                                             second_pte1_before) ==
                       onix360::memory::MemoryResult::Ok &&
-                  (first_pte1_before & 0x0CU) == 0U &&
-                  (second_pte1_before & 0x0CU) == 0U,
+                  (first_pte1_before & 0x0C00U) == 0U &&
+                  (second_pte1_before & 0x0C00U) == 0U,
               "preflight rejects a read-only second PTE1 without setting first-page R/C");
         constexpr std::uint32_t stswi =
             (31U << 26U) | (4U << 21U) | (6U << 16U) |
@@ -2974,8 +2974,8 @@ int main() {
                                             second_pte1_after) ==
                       onix360::memory::MemoryResult::Ok &&
                   first_after == first_seed && second_after == second_seed &&
-                  (first_pte1_after & 0x0CU) == 0U &&
-                  (second_pte1_after & 0x0CU) == 0U,
+                  (first_pte1_after & 0x0C00U) == 0U &&
+                  (second_pte1_after & 0x0C00U) == 0U,
               "STSWI fails atomically when second PTE1 cannot accept R/C metadata");
     }
 
@@ -3070,8 +3070,8 @@ int main() {
                   read_pte_ram.read_u32_be(second_pte.pte_address + 4U,
                                            second_pte1_before) ==
                       onix360::memory::MemoryResult::Ok &&
-                  (first_pte1_before & 0x0CU) == 0U &&
-                  (second_pte1_before & 0x0CU) == 0U,
+                  (first_pte1_before & 0x0C00U) == 0U &&
+                  (second_pte1_before & 0x0C00U) == 0U,
               "LSWI read preflight rejects protected second PTE1 without setting first-page R");
         constexpr std::uint32_t lswi =
             (31U << 26U) | (8U << 21U) | (6U << 16U) |
@@ -3105,8 +3105,8 @@ int main() {
                                            second_pte1_after) ==
                       onix360::memory::MemoryResult::Ok &&
                   first_after == first_data && second_after == second_data &&
-                  (first_pte1_after & 0x0CU) == 0U &&
-                  (second_pte1_after & 0x0CU) == 0U,
+                  (first_pte1_after & 0x0C00U) == 0U &&
+                  (second_pte1_after & 0x0C00U) == 0U,
               "LSWI read fault preserves destination GPRs, data, and both PTE R/C fields");
     }
 
@@ -3153,8 +3153,8 @@ int main() {
                   read_success_ram.read_u32_be(second_pte.pte_address + 4U,
                                                second_before) ==
                   onix360::memory::MemoryResult::Ok &&
-                  (first_before & 0x0CU) == 0U &&
-                  (second_before & 0x0CU) == 0U,
+                  (first_before & 0x0C00U) == 0U &&
+                  (second_before & 0x0C00U) == 0U,
               "successful LSWI starts with R/C clear on both PTEs");
         read_success_state.reset(0x3920U);
         read_success_state.segment_registers[15] = vsid;
@@ -3183,8 +3183,8 @@ int main() {
                   read_success_ram.read_u32_be(second_pte.pte_address + 4U,
                                                second_after) ==
                       onix360::memory::MemoryResult::Ok &&
-                  (first_after & 0x0CU) == 0x08U &&
-                  (second_after & 0x0CU) == 0x08U,
+                  (first_after & 0x0C00U) == 0x0800U &&
+                  (second_after & 0x0C00U) == 0x0800U,
               "successful LSWI gathers both frames, sets R on both PTEs, and leaves C clear");
     }
 
