@@ -115,10 +115,10 @@ public:
     static bool decode_state(std::span<const std::uint8_t> bytes,
                              std::size_t& offset, Program::State& destination,
                              std::array<bool,16>& texture_bound) noexcept {
-        constexpr std::size_t float_count = (128U+256U)*4U+16U*3U+1U+4U+1U;
-        constexpr std::size_t bool_count = 256U+16U+3U;
+        constexpr std::size_t shader_float_bytes = ((128U+256U)*4U+6U)*4U;
+        constexpr std::size_t bool_bytes = 256U+16U+3U;
         constexpr std::size_t sampler_bytes = 16U*16U;
-        constexpr std::size_t fixed_bytes = float_count*4U+bool_count+sampler_bytes+8U;
+        constexpr std::size_t fixed_bytes = shader_float_bytes+bool_bytes+sampler_bytes+8U;
         if(offset>bytes.size()||fixed_bytes>bytes.size()-offset)return false;
         std::size_t p=offset;
         Program::State value{};
