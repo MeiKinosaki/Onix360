@@ -83,6 +83,54 @@ int main() {
     };
     using namespace onix360::cpu;
 
+    // Exercise segment Ks/Kp, N and T controls through the complete
+    // hashed-page-table translation path, rather than testing only helpers.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory segment_ram(1U << 20U);
+        memory::PowerPcHashedPageTable segment_htab;
+        cpu::XenonThreadState segment_state;
+        constexpr std::uint32_t vsid = 0x123456U;
+        constexpr std::uint64_t ea = 0x20000120ULL;
+        constexpr std::uint32_t frame = 0x30000U;
+        check(segment_htab.configure(0x10000U, 1024U, segment_ram) ==
+                  memory::MemoryResult::Ok &&
+              segment_htab.insert(vsid, ea, frame, 1U, segment_ram) ==
+                  memory::MemoryResult::Ok,
+              "prepares hashed mapping for segment-register access controls");
+        segment_state.reset();
+        segment_state.segment_registers[2] =
+            vsid | cpu::segment_key_problem_mask;
+        segment_state.msr = std::uint64_t{1} << 14U; // problem state
+        cpu::AddressSpaceMemoryBus segment_bus{
+            nullptr, &segment_ram, &segment_state, &segment_htab};
+        const auto read_result = segment_bus.translate(
+            ea, 4U, memory::Access::Read);
+        const auto denied_write = segment_bus.translate(
+            ea, 4U, memory::Access::Write);
+        check(read_result.result == memory::MemoryResult::Ok &&
+              read_result.physical_address == frame + 0x120U &&
+              denied_write.result == memory::MemoryResult::PermissionDenied,
+              "Kp selects problem-state PTE protection and denies PP=01 writes");
+        segment_state.segment_registers[2] = vsid;
+        const auto supervisor_key_write = segment_bus.translate(
+            ea, 4U, memory::Access::Write);
+        check(supervisor_key_write.result == memory::MemoryResult::Ok,
+              "Kp clear selects Ks and permits PP=01 writes");
+        segment_state.segment_registers[2] =
+            vsid | cpu::segment_no_execute_mask;
+        const auto no_execute = segment_bus.translate(
+            ea, 4U, memory::Access::Execute);
+        check(no_execute.result == memory::MemoryResult::PermissionDenied,
+              "segment N bit blocks instruction fetch despite executable PTE");
+        segment_state.segment_registers[2] =
+            vsid | cpu::segment_direct_store_mask;
+        const auto direct_store = segment_bus.translate(
+            ea, 4U, memory::Access::Read);
+        check(direct_store.result == memory::MemoryResult::Unmapped,
+              "segment T bit rejects hashed translation for direct-store segment");
+    }
+
     // Exhaustively cover the PTE PP permission helper for both segment keys.
     // Execute follows the read permission in this adapter; segment N is
     // checked separately by AddressSpaceMemoryBus::translate().
