@@ -1137,3 +1137,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Acrescenta regressão em problem state: MTSRIN deve entregar ProgramException no vetor `0x700` e não alterar o registrador de segmento selecionado.
 - Complementa os testes de seleção de VSID via MTSRIN em supervisor state e confirma a proteção de acesso privilegiado no caminho de instrução.
 - Teste-fonte adicionado; ainda sem compilação ou execução confirmada.
+
+
+## MMU — permissões físicas dinâmicas através de BAT (26/12/2026)
+
+- Adicionada regressão que aquece uma tradução BAT com permissões virtuais RWX e altera, em seguida, as permissões da página física de destino.
+- O teste exige que leitura continue permitida quando a página física passa a somente leitura, enquanto escrita e execução são negadas.
+- Ao alterar a página física para PAGE_NOACCESS, até a leitura deve ser negada, sem precisar reprogramar a BAT.
+- O cenário valida a checagem de permissões do backing físico em cada acesso pela rota BAT. Teste-fonte publicado; compilação, execução, CI e boot de jogos não confirmados.
