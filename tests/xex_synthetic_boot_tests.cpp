@@ -34,13 +34,13 @@ void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
 std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false) {
     constexpr std::size_t pe = 0x80, coff = pe + 4, optional = coff + 20;
     constexpr std::size_t section = optional + 224, raw = 0x200;
-    std::vector<std::uint8_t> image(0x400, 0);
+    std::vector<std::uint8_t> image(0x600, 0);
     put16(image, 0, 0x5A4D); put32(image, 0x3C, static_cast<std::uint32_t>(pe));
     put32(image, pe, 0x00004550); put16(image, coff, 0x01F2);
-    put16(image, coff + 2, 1); put16(image, coff + 16, 224);
+    put16(image, coff + 2, 2); put16(image, coff + 16, 224);
     put16(image, optional, 0x010B); put32(image, optional + 16, 0x1000);
     put32(image, optional + 28, 0x82000000); put32(image, optional + 32, 0x1000);
-    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x2000); put32(image, optional + 72, 0x10000);
+    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x3000); put32(image, optional + 72, 0x10000);
     put32(image, optional + 76, 0x1000);
     put32(image, optional + 60, 0x200); put16(image, optional + 68, 14);
     put32(image, optional + 92, 16);
@@ -48,19 +48,29 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false
     image[section + 3] = 'x'; image[section + 4] = 't';
     put32(image, section + 8, 0x200); put32(image, section + 12, 0x1000);
     put32(image, section + 16, 0x200); put32(image, section + 20, static_cast<std::uint32_t>(raw));
-    put32(image, section + 36, 0xE0000020); // writable executable synthetic test page
-    // XEX import records used by the loader-to-kernel integration test.
-    // They are included before page hashing so the synthetic image remains
-    // integrity-valid when loaded through the production path.
-    put_be32(image, raw + 0x40, call_kernel_import ? 0x00000066U : 0x00000123U); // type 0: registered ordinal for integrated call
-    put_be32(image, raw + 0x44, call_kernel_import ? 0x01000066U : 0x01000123U); // type 1: callable thunk
+    put32(image, section + 36, 0x60000020); // read/execute code page
+    constexpr std::size_t data_section = section + 40, data_raw = 0x400;
+    image[data_section] = '.'; image[data_section + 1U] = 'd';
+    image[data_section + 2U] = 'a'; image[data_section + 3U] = 't';
+    image[data_section + 4U] = 'a';
+    put32(image, data_section + 8U, 0x200);
+    put32(image, data_section + 12U, 0x2000);
+    put32(image, data_section + 16U, 0x200);
+    put32(image, data_section + 20U, static_cast<std::uint32_t>(data_raw));
+    put32(image, data_section + 36U, 0xC0000040); // read/write data page
+    // Import metadata lives in the writable data section; the callable thunk
+    // remains in the executable code section.
+    put_be32(image, data_raw + 0x40U,
+        call_kernel_import ? 0x00000066U : 0x00000123U);
+    put_be32(image, raw + 0x44U,
+        call_kernel_import ? 0x01000066U : 0x01000123U);
     // Synthetic PPC payload: LIS r6,0x8200; initialize r3/r4; STW/LWZ through
     // the mapped guest image page; then invoke the development test service.
     put_be32(image, raw, 0x3CC08200U);       // lis r6, 0x8200
     put_be32(image, raw + 4U, 0x3860002AU);  // li r3, 42
     put_be32(image, raw + 8U, 0x38800007U);  // li r4, 7
-    put_be32(image, raw + 12U, 0x90661100U); // stw r3, 0x1100(r6)
-    put_be32(image, raw + 16U, 0x80A61100U); // lwz r5, 0x1100(r6)
+    put_be32(image, raw + 12U, 0x90662100U); // stw r3, 0x2100(r6)
+    put_be32(image, raw + 16U, 0x80A62100U); // lwz r5, 0x2100(r6)
     put_be32(image, raw + 20U, 0x38000042U); // li r0, 0x42
     put_be32(image, raw + 24U, call_kernel_import ? 0x4800002DU : 0x44000002U); // bl import thunk, or development sc
     return image;
@@ -111,7 +121,7 @@ std::vector<std::uint8_t> make_synthetic_xex2_with_kernel_import(
     put_be32(xex, library, 0x30U);    // library record plus two VAs
     put_be16(xex, library + 0x24U, 0U);
     put_be16(xex, library + 0x26U, 2U);
-    put_be32(xex, library + 0x28U, 0x82001040U);
+    put_be32(xex, library + 0x28U, 0x82002040U);
     put_be32(xex, library + 0x2CU, 0x82001044U);
 
     // The optional-header directory changes the authenticated XEX metadata.
