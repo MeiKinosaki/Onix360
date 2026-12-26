@@ -450,27 +450,54 @@ public:
             // import resolution. The destination range was preflighted by
             // XexPeMapper before any guest-visible mutation.
             const auto source_bytes = std::as_const(load_memory).raw_bytes();
-            if (physical_base > source_bytes.size() ||
+            const auto destination_bytes = std::as_const(guest_memory).raw_bytes();
+            if (mapped.image_size == 0 ||
+                physical_base > source_bytes.size() ||
                 mapped.image_size > source_bytes.size() -
+                    static_cast<std::size_t>(physical_base) ||
+                physical_base > destination_bytes.size() ||
+                mapped.image_size > destination_bytes.size() -
                     static_cast<std::size_t>(physical_base))
                 return fail();
+
+            // Preflight every destination page and collect its final
+            // permissions before publishing any bytes. This also avoids the
+            // old size-minus-page underflow when a destination page lies
+            // beyond the caller's physical RAM.
+            const auto first_page = physical_base / memory::PhysicalMemory::page_size;
+            const auto last_page = (physical_base + mapped.image_size - 1U) /
+                                   memory::PhysicalMemory::page_size;
+            std::vector<std::pair<std::uint64_t, std::uint8_t>> commit_pages;
+            try {
+                commit_pages.reserve(static_cast<std::size_t>(last_page - first_page + 1U));
+                for (auto page = first_page; page <= last_page; ++page) {
+                    const auto pa = page * memory::PhysicalMemory::page_size;
+                    if (pa >= destination_bytes.size()) return fail();
+                    const auto permissions = load_memory.page_permissions(pa);
+                    if (!permissions) return fail();
+                    const auto length = std::min<std::size_t>(
+                        memory::PhysicalMemory::page_size,
+                        destination_bytes.size() - static_cast<std::size_t>(pa));
+                    if (length == 0 || length > destination_bytes.size() -
+                            static_cast<std::size_t>(pa))
+                        return fail();
+                    commit_pages.emplace_back(pa, *permissions);
+                }
+            } catch (...) {
+                return fail();
+            }
+
             const auto image_bytes = source_bytes.subspan(
                 static_cast<std::size_t>(physical_base), mapped.image_size);
             if (guest_memory.write_backing(physical_base, image_bytes) !=
                 memory::MemoryResult::Ok)
                 return fail();
-            const auto destination_bytes = std::as_const(guest_memory).raw_bytes();
-            const auto first_page = physical_base / memory::PhysicalMemory::page_size;
-            const auto last_page = (physical_base + mapped.image_size - 1U) /
-                                   memory::PhysicalMemory::page_size;
-            for (auto page = first_page; page <= last_page; ++page) {
-                const auto pa = page * memory::PhysicalMemory::page_size;
-                const auto permissions = load_memory.page_permissions(pa);
+            for (const auto& [pa, permissions] : commit_pages) {
                 const auto length = std::min<std::size_t>(
                     memory::PhysicalMemory::page_size,
                     destination_bytes.size() - static_cast<std::size_t>(pa));
-                if (!permissions || guest_memory.set_page_permissions(
-                        pa, length, *permissions) != memory::MemoryResult::Ok)
+                if (guest_memory.set_page_permissions(pa, length, permissions) !=
+                    memory::MemoryResult::Ok)
                     return fail();
             }
             *guest_address_space = std::move(staged_address_space);
