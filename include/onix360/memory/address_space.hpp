@@ -279,6 +279,17 @@ public:
             return MemoryResult::OutOfRange;
         if ((permissions & ~7U) != 0)
             return MemoryResult::PermissionDenied;
+        // Multiple valid BATs matching one effective address are an
+        // architectural programming error. Reject overlap before replacing
+        // the selected slot so a failed reprogram leaves the old BAT intact.
+        const auto end = va + size;
+        for (std::size_t i = 0; i < bats_.size(); ++i) {
+            if (i == index || !bats_[i].valid) continue;
+            const auto& existing = bats_[i];
+            const auto existing_end = existing.virtual_base + existing.size;
+            if (va < existing_end && existing.virtual_base < end)
+                return MemoryResult::PermissionDenied;
+        }
         bats_[index] = {va, pa, size, permissions, true};
         invalidate_translation_cache();
         return MemoryResult::Ok;
