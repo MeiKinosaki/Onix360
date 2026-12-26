@@ -9,6 +9,56 @@ namespace { int failures=0; void check(bool ok,const char*m){if(!ok){std::cerr<<
 int main(){
  using namespace onix360;
  {
+  gpu::XenosShaderProgram::State shader_state{};
+  std::array<bool,16> texture_bound{};
+  shader_state.registers[127]={-0.0F,1.25F,-3.5F,42.0F};
+  shader_state.constants[255]={0.5F,0.25F,0.125F,0.0625F};
+  shader_state.bool_constants[255]=true;
+  texture_bound[3]=true;
+  shader_state.samplers[3].min_filter=gpu::XenosTexture::Filter::Linear;
+  shader_state.samplers[3].u=gpu::XenosTexture::Address::Mirror;
+  shader_state.samplers[3].min_lod=1.5F;
+  shader_state.samplers[3].max_lod=7.5F;
+  shader_state.samplers[3].lod_bias=-0.25F;
+  shader_state.instruction_pointer=123U;shader_state.instruction_budget=900U;
+  shader_state.previous_scalar=-2.75F;
+  shader_state.exported_color={0.1F,0.2F,0.3F,0.4F};
+  shader_state.exported_depth=0.625F;
+  shader_state.has_color_export=true;shader_state.fragment_killed=true;
+  std::vector<std::uint8_t> state_wire;
+  state::ShaderStateCodec::encode_state(state_wire,shader_state,texture_bound);
+  gpu::XenosShaderProgram::State decoded_state{};
+  std::array<bool,16> decoded_bindings{};
+  std::size_t state_offset=0U;
+  check(state::ShaderStateCodec::decode_state(state_wire,state_offset,decoded_state,decoded_bindings)&&
+        state_offset==state_wire.size()&&
+        std::bit_cast<std::uint32_t>(decoded_state.registers[127][0])==
+          std::bit_cast<std::uint32_t>(shader_state.registers[127][0])&&
+        decoded_state.constants[255]==shader_state.constants[255]&&
+        decoded_state.bool_constants[255]&&decoded_bindings==texture_bound&&
+        decoded_state.samplers[3].u==gpu::XenosTexture::Address::Mirror&&
+        decoded_state.samplers[3].lod_bias==shader_state.samplers[3].lod_bias&&
+        decoded_state.instruction_pointer==123U&&decoded_state.instruction_budget==900U&&
+        decoded_state.previous_scalar==shader_state.previous_scalar&&
+        decoded_state.exported_color==shader_state.exported_color&&
+        decoded_state.exported_depth==shader_state.exported_depth&&
+        decoded_state.has_color_export&&decoded_state.fragment_killed,
+        "round-trips complete shader registers, constants, bindings, samplers and execution state");
+  auto bad_state_wire=state_wire;
+  bad_state_wire[ (128U+256U)*4U+256U+16U ]=0xFFU;
+  state_offset=0U;
+  check(!state::ShaderStateCodec::decode_state(bad_state_wire,state_offset,decoded_state,decoded_bindings)&&
+        state_offset==0U,"rejects invalid sampler filter without committing decoded state");
+  bad_state_wire=state_wire;
+  // The first sampler LOD starts after registers/constants, bools, binding bits and four enum bytes.
+  constexpr std::size_t first_sampler_lod=(128U+256U)*16U+256U+16U+4U;
+  bad_state_wire[first_sampler_lod+4U]=0U;
+  bad_state_wire[first_sampler_lod+5U]=0U;
+  bad_state_wire[first_sampler_lod+6U]=0x80U;
+  bad_state_wire[first_sampler_lod+7U]=0x3FU;
+  state_offset=0U;
+  check(!state::ShaderStateCodec::decode_state(bad_state_wire,state_offset,decoded_state,decoded_bindings)&&
+        state_offset==0U,"rejects inverted sampler LOD range without advancing reader");
   gpu::XenosShaderProgram::Instruction instruction{};
   instruction.opcode=gpu::XenosShaderProgram::Opcode::Mad;
   instruction.destination=12U;instruction.source_a=3U;instruction.source_b=4U;
