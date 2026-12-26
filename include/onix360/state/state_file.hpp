@@ -123,6 +123,10 @@ public:
    put32(payload,0U);
   }
   const auto& draw=snapshot.gpu_last_draw;
+  if(draw.index_count>65535U||(draw.indices_available&&draw.indices.size()!=draw.index_count)||(draw.triangles_available&&draw.triangle_indices.size()%3U!=0U)||
+     draw.indices.size()>65535U||draw.triangle_indices.size()>196605U||draw.line_indices.size()>131070U||draw.point_indices.size()>65535U||draw.adjacency_indices.size()>65535U)
+   return fail(error,"invalid GPU draw submission snapshot");
+  if(snapshot.gpu_vertex_layout_valid&&!gpu::XenosVertexPipeline::valid(snapshot.gpu_vertex_layout))return fail(error,"invalid GPU vertex layout snapshot");
   put32(payload,draw.primitive_type);put32(payload,draw.source_select);put32(payload,draw.major_mode);put32(payload,draw.index_format);
   put32(payload,draw.index_count);put32(payload,draw.index_address);put32(payload,draw.index_byte_length);put32(payload,draw.endian_mode);
   put8(payload,draw.indexed);put8(payload,draw.indices_available);put8(payload,draw.triangles_available);put8(payload,draw.lines_available);put8(payload,draw.points_available);put8(payload,draw.adjacency_available);
@@ -163,7 +167,7 @@ public:
   const std::uint64_t max_v8_size=max_v7_size+4ULL+65536ULL*12ULL+16ULL;
   const std::uint64_t max_v9_size=max_v8_size+65536ULL*4ULL+25ULL+3ULL*2073600ULL*4ULL+12ULL;
   const std::uint64_t max_v10_size=max_v9_size+128ULL*1024ULL*1024ULL;
-  if((version>=10U&&payload_size>max_v10_size)||(version==9U&&payload_size>max_v9_size)||(version==8U&&payload_size>max_v8_size)||(version==8U&&payload_size>max_v8_size)||(version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size))||(version==6U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v6_size))||(version==7U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v7_size)))return fail(error,"invalid save-state payload size");
+  if((version>=10U&&payload_size>max_v10_size)||(version==9U&&payload_size>max_v9_size)||(version==8U&&payload_size>max_v8_size)||(version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size))||(version==6U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v6_size))||(version==7U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v7_size)))return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
   if(in.gcount()!=static_cast<std::streamsize>(payload.size()))return fail(error,"truncated save-state payload");
@@ -272,12 +276,12 @@ public:
    if(!get_indices(draw.indices,65535U)||!get_indices(draw.triangle_indices,196605U)||!get_indices(draw.line_indices,131070U)||!get_indices(draw.point_indices,65535U)||!get_indices(draw.adjacency_indices,65535U))return fail(error,"invalid GPU draw index vectors");
    auto& layout=candidate.gpu_vertex_layout;
    for(auto& stream:layout.streams){if(p+16U>payload.size())return fail(error,"truncated GPU vertex streams");stream.guest_address=get32(payload,p);stream.stride=get32(payload,p);stream.vertex_count=get32(payload,p);stream.endian=get32(payload,p);}
-   for(auto& element:layout.elements){if(p+9U>payload.size())return fail(error,"truncated GPU vertex elements");element.stream=static_cast<std::uint16_t>(get32(payload,p));element.offset=static_cast<std::uint16_t>(get32(payload,p));const auto format=get8(payload,p);if(format>static_cast<std::uint8_t>(gpu::VertexElementFormat::SNorm10_10_10_2))return fail(error,"invalid GPU vertex element format");element.format=static_cast<gpu::VertexElementFormat>(format);}
+   for(auto& element:layout.elements){if(p+9U>payload.size())return fail(error,"truncated GPU vertex elements");const auto stream=get32(payload,p);const auto offset=get32(payload,p);if(stream>65535U||offset>65535U)return fail(error,"GPU vertex element index exceeds limit");element.stream=static_cast<std::uint16_t>(stream);element.offset=static_cast<std::uint16_t>(offset);const auto format=get8(payload,p);if(format>static_cast<std::uint8_t>(gpu::VertexElementFormat::SNorm10_10_10_2))return fail(error,"invalid GPU vertex element format");element.format=static_cast<gpu::VertexElementFormat>(format);}
    if(p+4U>payload.size())return fail(error,"truncated GPU vertex layout header");layout.element_count=get8(payload,p);layout.position_element=get8(payload,p);layout.color_element=get8(payload,p);layout.texcoord_element=get8(payload,p);
    const auto get_float=[&](float& value)->bool{if(p+4U>payload.size())return false;const auto bits=get32(payload,p);std::memcpy(&value,&bits,sizeof(value));return std::isfinite(value);};
    for(auto& value:layout.position_matrix)if(!get_float(value))return fail(error,"invalid GPU position matrix");
    layout.viewport_x=get32(payload,p);layout.viewport_y=get32(payload,p);layout.viewport_width=get32(payload,p);layout.viewport_height=get32(payload,p);if(!get_float(layout.depth_min)||!get_float(layout.depth_max))return fail(error,"invalid GPU vertex depth range");
-   if(p+21U+1024U+8U>payload.size())return fail(error,"truncated GPU execution metadata");candidate.gpu_vertex_layout_valid=get8(payload,p)!=0U;candidate.gpu_draw_count=get64(payload,p);candidate.gpu_event_write_completion_count=get64(payload,p);candidate.gpu_blend_state_supported=get8(payload,p)!=0U;
+   if(p+18U+1024U+8U>payload.size())return fail(error,"truncated GPU execution metadata");candidate.gpu_vertex_layout_valid=get8(payload,p)!=0U;candidate.gpu_draw_count=get64(payload,p);candidate.gpu_event_write_completion_count=get64(payload,p);candidate.gpu_blend_state_supported=get8(payload,p)!=0U;
    for(auto& value:candidate.gpu_alu_constant_written)value=get8(payload,p)!=0U;for(auto& value:candidate.gpu_bool_constant_written)value=get8(payload,p)!=0U;
    candidate.gpu_interrupt_enabled=get8(payload,p)!=0U;candidate.gpu_interrupt_pending=get8(payload,p)!=0U;
    if(candidate.gpu_vertex_layout_valid&&!gpu::XenosVertexPipeline::valid(layout))return fail(error,"invalid GPU vertex layout snapshot");
