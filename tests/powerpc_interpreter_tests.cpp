@@ -3403,7 +3403,7 @@ int main() {
               permission_read_output == permission_read_before,
               "HTAB cross-page read permission fault preserves caller output");
 
-        constexpr std::uint64_t user_rw_ea = 0x1234U;
+        constexpr std::uint64_t user_rw_ea = 0x11000U;
         check(htab.insert(vsid, user_rw_ea, 0x9000, 2, ram) ==
                   onix360::memory::MemoryResult::Ok,
               "inserts user read-write PTE");
