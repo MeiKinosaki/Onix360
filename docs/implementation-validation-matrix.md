@@ -1184,3 +1184,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Adiciona um fluxo com AddressSpaceMemoryBus/HTAB em que o handler instala temporariamente um VSID alternativo por MTSR, confirma que o mesmo endereço efetivo resolve para o frame alternativo, restaura o VSID interrompido e executa RFI.
 - Após RFI, o teste verifica PC/MSR, limpeza do marcador de exceção e leitura do frame original do guest, evitando reutilização incorreta do mapeamento usado pelo handler.
 - A cobertura é executada por instruções individuais com callbacks de memória; não equivale a um boot completo nem a execução de código comercial. Teste-fonte ainda sem compilação/execução/CI confirmadas.
+
+
+### Exceção Ks/PP em VSID alternativo e retry após RFI
+
+- O teste HTAB cria um mapeamento alternativo com PP=01, instala-o no SR1 com a chave de supervisor Ks ativa e executa STW no mesmo endereço efetivo.
+- A escrita deve falhar com exceção de armazenamento de dados, DAR igual ao endereço efetivo e SRR0 igual ao PC da instrução que falhou; o frame alternativo permanece inalterado.
+- O handler restaura o VSID original por MTSR, executa RFI e repete a instrução guest. A repetição deve escrever no frame original, sem modificar o frame alternativo.
+- É um teste de instruções guest + AddressSpaceMemoryBus/HTAB; não representa boot de jogo. Código-fonte ainda sem compilação, execução ou CI confirmadas.
