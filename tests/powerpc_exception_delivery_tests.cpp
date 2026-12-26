@@ -3396,6 +3396,7 @@ int main() {
         const std::array<std::uint8_t, 4> independent_data{
             0xA1U, 0xB2U, 0xC3U, 0xD4U};
         bool found_primary_independent = false;
+        std::uint64_t independent_pte_address = 0U;
         for (std::uint64_t page = 2U; page < 2048U; ++page) {
             const auto candidate = target_ea + page * 0x1000ULL;
             if (secondary_guest_htab.insert(vsid, candidate, independent_frame,
@@ -3404,13 +3405,18 @@ int main() {
             const auto candidate_pte = secondary_guest_htab.lookup(
                 vsid, candidate, secondary_guest_ram);
             if (candidate_pte.result == onix360::memory::MemoryResult::Ok &&
-                !candidate_pte.secondary) {
+                !candidate_pte.secondary &&
+                (candidate_pte.pte_address & ~std::uint64_t{0xFFFU}) !=
+                    (target_pte.pte_address & ~std::uint64_t{0xFFFU})) {
                 independent_data_ea = candidate;
+                independent_pte_address = candidate_pte.pte_address;
                 found_primary_independent = true;
                 break;
             }
         }
         check(found_primary_independent &&
+              (independent_pte_address & ~std::uint64_t{0xFFFU}) !=
+                  (target_pte.pte_address & ~std::uint64_t{0xFFFU}) &&
               secondary_guest_ram.write(independent_frame, independent_data) ==
                   onix360::memory::MemoryResult::Ok,
               "adds an independent primary-hash mapping beside secondary target");
@@ -3458,9 +3464,9 @@ int main() {
         check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
                     independent_data_ea, independent_before) &&
               independent_before == independent_data &&
-              secondary_guest_htab.lookup_counters().lookups >
+              secondary_guest_htab.lookup_counters().lookups ==
                     lookups_before_independent_recheck,
-              "secondary PTE guest write does not corrupt independent primary mapping");
+              "secondary PTE guest write preserves independent primary cache entry");
         secondary_guest_state.gpr[3] = new_frame | 1U;
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U, pte_offset), {}, nullptr,
