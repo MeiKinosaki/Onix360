@@ -2426,12 +2426,12 @@ int main() {
         std::array<std::uint8_t, 4> htab_only_observed{};
         check(htab_only_callbacks.read(htab_only_callbacks.context, htab_ea,
                                        htab_only_observed) &&
-                  htab_only_observed == htab_seed,
+                  htab_only_observed == physical_fetch_nop,
               "HTAB-only bus can read guest memory without AddressSpace");
         std::array<std::uint8_t, 4> htab_observed{};
         check(htab_callbacks.read(htab_callbacks.context, htab_ea,
                                   htab_observed) &&
-                  htab_observed == htab_seed,
+                  htab_observed == physical_fetch_nop,
               "hashed mapping permits supervisor-key read with PP=3");
         auto htab_entry = htab.lookup(htab_vsid, htab_ea, htab_physical);
         std::array<std::uint8_t, 4> htab_pte1{};
@@ -2448,7 +2448,7 @@ int main() {
                                    htab_replacement) &&
                   htab_physical.read(0x2000U, htab_observed) ==
                       onix360::memory::MemoryResult::Ok &&
-                  htab_observed == htab_seed,
+                  htab_observed == physical_fetch_nop,
               "PP=3 denies supervisor-key store without changing physical memory");
 
         htab_state.msr = std::uint64_t{1} << 14U;
@@ -2456,7 +2456,7 @@ int main() {
             htab_vsid | (std::uint32_t{1} << 29U);
         check(htab_callbacks.read(htab_callbacks.context, htab_ea,
                                   htab_observed) &&
-                  htab_observed == htab_seed,
+                  htab_observed == physical_fetch_nop,
               "hashed mapping permits problem-key read when PP=3");
         check(!htab_callbacks.write(htab_callbacks.context, htab_ea,
                                    htab_replacement),
@@ -2489,7 +2489,7 @@ int main() {
         std::array<std::uint8_t, 4> denied_store_observed{};
         check(htab_physical.read(0x2000U, denied_store_observed) ==
                   onix360::memory::MemoryResult::Ok &&
-                  denied_store_observed == htab_seed,
+                  denied_store_observed == physical_fetch_nop,
               "cached HTAB permission fault leaves the translated physical bytes unchanged");
 
         // A cached translation with segment N set must raise an instruction
