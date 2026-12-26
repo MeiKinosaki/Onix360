@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <new>
+#include <stdexcept>
 #include <span>
 #include <string>
 #include <string_view>
