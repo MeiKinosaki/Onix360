@@ -3251,5 +3251,106 @@ int main() {
               "next guest access performs a fresh HTAB walk after storage write");
     }
 
+
+    // Use a second guest alias of the HTAB backing page to mutate a live PTE.
+    // This proves that guest-visible RPN, PP and Valid changes are observed
+    // after cache invalidation, not merely that arbitrary HTAB writes flush.
+    {
+        onix360::memory::PhysicalMemory pte_mutation_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable pte_mutation_table;
+        onix360::cpu::XenonThreadState pte_mutation_state;
+        constexpr std::uint32_t mutation_vsid = 0x567800U;
+        constexpr std::uint64_t mapped_ea = 0x41000000ULL;
+        constexpr std::uint64_t alias_ea = mapped_ea + 0x1000ULL;
+        constexpr std::uint32_t htab_physical = 0x10000U;
+        constexpr std::uint32_t replacement_frame = 0x30000U;
+        constexpr std::uint32_t replacement_pp2 = replacement_frame | 2U;
+        constexpr std::uint32_t replacement_pp1 = replacement_frame | 1U;
+        const std::array<std::uint8_t, 4> replacement_data{
+            0xDEU, 0xADU, 0xBEU, 0xEFU};
+        check(pte_mutation_table.configure(htab_physical, 1024U,
+                                           pte_mutation_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              pte_mutation_table.insert(mutation_vsid, mapped_ea,
+                                        htab_physical, 2U,
+                                        pte_mutation_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              pte_mutation_table.insert(mutation_vsid, alias_ea,
+                                        htab_physical, 2U,
+                                        pte_mutation_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              pte_mutation_ram.write(replacement_frame, replacement_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures original and alias guest mappings of HTAB storage");
+        const auto original_pte = pte_mutation_table.lookup(
+            mutation_vsid, mapped_ea, pte_mutation_ram);
+        const auto alias_pte = pte_mutation_table.lookup(
+            mutation_vsid, alias_ea, pte_mutation_ram);
+        check(original_pte.result == onix360::memory::MemoryResult::Ok &&
+              alias_pte.result == onix360::memory::MemoryResult::Ok &&
+              original_pte.pte_address == htab_physical &&
+              alias_pte.pte_address == htab_physical + 0x40U,
+              "places both live PTEs in the first HTAB backing page");
+        pte_mutation_state.reset(0x3B00U);
+        pte_mutation_state.segment_registers[4] = mutation_vsid;
+        pte_mutation_state.gpr[6] = alias_ea;
+        onix360::cpu::AddressSpaceMemoryBus pte_mutation_bus{
+            nullptr, &pte_mutation_ram, &pte_mutation_state,
+            &pte_mutation_table};
+        const auto pte_mutation_callbacks = pte_mutation_bus.callbacks();
+        const auto old_mapping = pte_mutation_bus.translate(
+            mapped_ea, 4U, onix360::memory::Access::Read);
+        check(old_mapping.result == onix360::memory::MemoryResult::Ok &&
+              old_mapping.physical_address == htab_physical,
+              "warms original guest translation before PTE mutation");
+        pte_mutation_state.gpr[3] = replacement_pp2;
+        check(execute_with_exception_delivery(
+                  pte_mutation_state, d_form(36U, 3U, 6U, 4),
+                  {}, nullptr, &pte_mutation_callbacks) == StepResult::Executed &&
+              !pte_mutation_state.exception_pending,
+              "guest STW changes live PTE1 RPN through the alias mapping");
+        const auto remapped_pte = pte_mutation_table.lookup(
+            mutation_vsid, mapped_ea, pte_mutation_ram);
+        check(remapped_pte.result == onix360::memory::MemoryResult::Ok &&
+              remapped_pte.physical_address == replacement_frame &&
+              remapped_pte.pp == 2U &&
+              std::none_of(pte_mutation_bus.hashed_translation_cache.begin(),
+                           pte_mutation_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "RPN rewrite is visible and flushes cached translation");
+        std::array<std::uint8_t, 4> remapped_data{};
+        check(pte_mutation_callbacks.read(pte_mutation_callbacks.context,
+                                          mapped_ea, remapped_data) &&
+              remapped_data == replacement_data,
+              "guest read after RPN rewrite reaches replacement physical frame");
+        pte_mutation_state.gpr[3] = replacement_pp1;
+        check(execute_with_exception_delivery(
+                  pte_mutation_state, d_form(36U, 3U, 6U, 4),
+                  {}, nullptr, &pte_mutation_callbacks) == StepResult::Executed,
+              "guest STW changes live PTE1 PP permission field");
+        pte_mutation_state.segment_registers[4] =
+            mutation_vsid | onix360::cpu::segment_key_supervisor_mask;
+        const auto restricted_write = pte_mutation_bus.translate(
+            mapped_ea, 4U, onix360::memory::Access::Write);
+        check(restricted_write.result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              restricted_write.physical_address == replacement_frame,
+              "next write translation enforces guest-updated PP permissions");
+        pte_mutation_state.segment_registers[4] = mutation_vsid;
+        pte_mutation_state.gpr[3] = 0U;
+        check(execute_with_exception_delivery(
+                  pte_mutation_state, d_form(36U, 3U, 6U, 0),
+                  {}, nullptr, &pte_mutation_callbacks) == StepResult::Executed,
+              "guest STW clears Valid in the live PTE0 through alias mapping");
+        const auto invalidated_mapping = pte_mutation_bus.translate(
+            mapped_ea, 4U, onix360::memory::Access::Read);
+        check(invalidated_mapping.result ==
+                  onix360::memory::MemoryResult::Unmapped &&
+              std::none_of(pte_mutation_bus.hashed_translation_cache.begin(),
+                           pte_mutation_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "clearing PTE0.Valid prevents stale cached mapping reuse");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
