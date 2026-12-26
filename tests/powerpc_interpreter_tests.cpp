@@ -3407,10 +3407,11 @@ int main() {
     s.reset(0x6290);
     s.msr = 0x4000U;
     s.gpr[23] = 0xA0000000U;
+    s.gpr[24] = 0xCAFEBABEU;
     check(execute_with_exception_delivery(s, x_form(24, 0, 23, 659)) ==
-              StepResult::ProgramException && s.pc == 0x700U &&
-          s.gpr[24] == 0,
-          "MFSRIN is privileged and traps in problem state");
+              StepResult::ProgramException && s.exception_pending &&
+          s.exception_vector == 0x700U && s.gpr[24] == 0xCAFEBABEU,
+          "MFSRIN privilege fault preserves destination GPR and delivers program exception");
     s.reset(0x62A0);
     s.msr = 0x4000U;
     s.gpr[25] = 0xFFFFFFFFU;
