@@ -1060,7 +1060,9 @@ public:
                 ins.texture_slot >= 16U || ins.write_mask > 0x0FU ||
                 ins.scalar_destination >= 128U || ins.scalar_source_a >= 128U ||
                 ins.scalar_source_b >= 128U || ins.scalar_component_a >= 4U ||
-                ins.scalar_component_b >= 4U || ins.scalar_write_mask > 0x0FU)
+                ins.scalar_component_b >= 4U || ins.scalar_write_mask > 0x0FU ||
+                (ins.has_scalar_alu &&
+                 !XenosScalarAlu::is_supported_opcode(ins.scalar_opcode)))
                 return false;
             for (const auto component : ins.swizzle) if (component >= 4U) return false;
             for (const auto component : ins.swizzle_b) if (component >= 4U) return false;
