@@ -839,9 +839,10 @@ int main() {
     // span would cover the directory after zero-fill.
     {
         auto truncated_memory_directory_pe = reloc_pe;
-        put32(truncated_memory_directory_pe, sh + 8, 0x200);
-        put32(truncated_memory_directory_pe, sh + 16, 0x100);
-        truncated_memory_directory_pe.resize(0x1100);
+        put32(truncated_memory_directory_pe, opt + 96 + 5 * 8, 0x1200);
+        put32(truncated_memory_directory_pe, sh + 8, 0x300);
+        put32(truncated_memory_directory_pe, sh + 16, 0x200);
+        truncated_memory_directory_pe.resize(0x1200);
         onix360::memory::PhysicalMemory truncated_memory_directory_ram(0x10000);
         const std::array<std::uint8_t, 4> truncated_memory_directory_sentinel{{
             0xD9, 0x9D, 0xE1, 0x1E}};
@@ -866,11 +867,11 @@ int main() {
     {
         auto zero_fill_target_pe = reloc_pe;
         put32(zero_fill_target_pe, opt + 96 + 5 * 8, 0x1080);
-        put32(zero_fill_target_pe, sh + 8, 0x200);
-        put32(zero_fill_target_pe, sh + 16, 0x100);
+        put32(zero_fill_target_pe, sh + 8, 0x300);
+        put32(zero_fill_target_pe, sh + 16, 0x200);
         put32(zero_fill_target_pe, 0x280, 0x1000);
         put32(zero_fill_target_pe, 0x284, 12);
-        put16(zero_fill_target_pe, 0x288, 0x3150); // HIGHLOW at RVA 0x1150
+        put16(zero_fill_target_pe, 0x288, 0x3250); // HIGHLOW at RVA 0x1250
         put16(zero_fill_target_pe, 0x28A, 0x0000); // ABSOLUTE padding
         onix360::memory::PhysicalMemory zero_fill_target_ram(0x10000);
         const std::array<std::uint8_t, 4> zero_fill_target_sentinel{{
