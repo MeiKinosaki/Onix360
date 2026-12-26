@@ -643,6 +643,14 @@ struct XenonCore {
     // Physical aliases are separate windows over the same 512 MiB backing
     // store. A transfer crossing a window boundary must wrap to offset zero
     // rather than incorrectly continuing past the end of physical RAM.
+    [[nodiscard]] static constexpr std::size_t physical_alias_chunk_size(
+        std::uint32_t guest_address, std::size_t remaining) noexcept {
+        const auto alias = memory::xenon_physical_alias_address(guest_address);
+        if (!alias || remaining == 0U) return 0U;
+        return (std::min)(remaining,
+            static_cast<std::size_t>(0x20000000ULL - *alias));
+    }
+
     [[nodiscard]] static memory::MemoryResult read_physical_alias(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<std::uint8_t> output, memory::Access access) noexcept {
@@ -653,9 +661,8 @@ struct XenonCore {
             const auto alias = memory::xenon_physical_alias_address(
                 static_cast<std::uint32_t>(guest_address));
             if (!alias) return memory::MemoryResult::Unmapped;
-            const auto available = 0x20000000ULL - *alias;
-            const auto chunk = (std::min)(output.size() - offset,
-                static_cast<std::size_t>(available));
+            const auto chunk = physical_alias_chunk_size(
+                static_cast<std::uint32_t>(guest_address), output.size() - offset);
             const auto result = ram.read(*alias, output.subspan(offset, chunk), access);
             if (result != memory::MemoryResult::Ok) return result;
             offset += chunk;
@@ -674,9 +681,8 @@ struct XenonCore {
             const auto alias = memory::xenon_physical_alias_address(
                 static_cast<std::uint32_t>(guest_address));
             if (!alias) return memory::MemoryResult::Unmapped;
-            const auto available = 0x20000000ULL - *alias;
-            const auto chunk = (std::min)(input.size() - offset,
-                static_cast<std::size_t>(available));
+            const auto chunk = physical_alias_chunk_size(
+                static_cast<std::uint32_t>(guest_address), input.size() - offset);
             const auto result = ram.write(*alias, input.subspan(offset, chunk));
             if (result != memory::MemoryResult::Ok) return result;
             offset += chunk;
