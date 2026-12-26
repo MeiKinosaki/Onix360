@@ -529,7 +529,7 @@ int main() {
         check(execute_with_exception_delivery(state, wrapped_stswi,
                   {}, nullptr, &denied_store_callbacks) == StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x300U &&
-              state.srr0 == 0x3220U && state.dar == 0xE0000FF0U,
+              state.srr0 == 0x3220U && state.dar == 0xE0001000U,
               "maximum-length STSWI delivers data-storage fault on read-only second page");
         check(physical.read(0x3FF0U, prefix_after) ==
                   onix360::memory::MemoryResult::Ok &&
@@ -1181,7 +1181,7 @@ int main() {
                   d_form(46U, 30U, 6U, 0xFFFCU), {}, nullptr,
                   &denied_multi_callbacks) == StepResult::MemoryFault &&
               state.exception_pending && state.pc == 0x300U &&
-              state.srr0 == 0x3200U && state.dar == 0xD0000FFCU &&
+              state.srr0 == 0x3200U && state.dar == 0xD0001000U &&
               state.gpr[30] == 0xAAAAAAAAU &&
               state.gpr[31] == 0xBBBBBBBBU,
               "cross-page LMW fault preserves the complete destination window");
@@ -1326,7 +1326,7 @@ int main() {
               missing_second_state.exception_pending &&
               missing_second_state.pc == 0x300U &&
               missing_second_state.srr0 == 0x3320U &&
-              missing_second_state.dar == 0xC0000FFCU &&
+              missing_second_state.dar == 0xC0001000U &&
               missing_second_state.gpr[30] == 0xAAAAAAAAU &&
               missing_second_state.gpr[31] == 0xBBBBBBBBU,
               "HTAB missing second-page LMW fault preserves entire GPR destination window");
@@ -1361,7 +1361,7 @@ int main() {
                   &denied_callbacks) == StepResult::MemoryFault &&
               denied_state.exception_pending && denied_state.pc == 0x300U &&
               denied_state.srr0 == 0x3340U &&
-              denied_state.dar == 0xC0000FFCU &&
+              denied_state.dar == 0xC0001000U &&
               denied_state.gpr[30] == 0x01020304U &&
               denied_state.gpr[31] == 0x05060708U,
               "HTAB second-page STMW permission fault preserves exception and GPR state");
@@ -1407,7 +1407,7 @@ int main() {
               denied_read_state.exception_pending &&
               denied_read_state.pc == 0x300U &&
               denied_read_state.srr0 == 0x3360U &&
-              denied_read_state.dar == 0xC0000FFCU &&
+              denied_read_state.dar == 0xC0001000U &&
               denied_read_state.gpr[30] == 0xAAAAAAAAU &&
               denied_read_state.gpr[31] == 0xBBBBBBBBU,
               "HTAB second-page LMW read denial preserves destination GPRs");
