@@ -46,6 +46,12 @@ public:
         friend bool operator==(const ReservationGeneration&, const ReservationGeneration&) = default;
     };
 
+    struct PagePermissionRange {
+        std::uint64_t address{};
+        std::size_t length{};
+        std::uint8_t permissions{};
+    };
+
     // Captures guest-visible physical bytes and per-page access permissions.
     // Host pointers and allocator internals are deliberately excluded.
     struct Snapshot {
@@ -176,6 +182,26 @@ public:
         const std::size_t last = (static_cast<std::size_t>(address) + length - 1U) / page_size;
         for (std::size_t page = first; page <= last; ++page)
             page_permissions_[page] = permissions & 0x7U;
+        return MemoryResult::Ok;
+    }
+
+    // Validate every range before publishing any permission change.
+    // This prevents a malformed later range from leaving earlier pages updated.
+    [[nodiscard]] MemoryResult set_page_permissions_batch(
+        std::span<const PagePermissionRange> ranges) noexcept {
+        for (const auto& range : ranges) {
+            if (range.length == 0 || range.address >= bytes_.size() ||
+                range.length > bytes_.size() -
+                    static_cast<std::size_t>(range.address))
+                return MemoryResult::OutOfRange;
+        }
+        for (const auto& range : ranges) {
+            const auto first = static_cast<std::size_t>(range.address) / page_size;
+            const auto last = (static_cast<std::size_t>(range.address) +
+                range.length - 1U) / page_size;
+            for (std::size_t page = first; page <= last; ++page)
+                page_permissions_[page] = range.permissions & 0x7U;
+        }
         return MemoryResult::Ok;
     }
 
