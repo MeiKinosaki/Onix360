@@ -855,8 +855,13 @@ int main() {
         (3U << 30U) | (1U << 16U) |
             (XenosCommandProcessor::native_pm4_indirect_buffer_opcode << 8U),
         0x4000U, 3U};
-    check(eight_level_processor.execute_stream(depth_submission) &&
-          eight_level_memory.reads == 22U,
+    const bool eight_level_result =
+        eight_level_processor.execute_stream(depth_submission);
+    if (!eight_level_result || eight_level_memory.reads != 22U) {
+        std::cerr << "eight-level IB diagnostic: result=" << eight_level_result
+                  << ", reads=" << eight_level_memory.reads << '\\n';
+    }
+    check(eight_level_result && eight_level_memory.reads == 22U,
           "accepts the maximum eight nested indirect-buffer levels");
     auto nine_level_memory = make_indirect_depth_memory(9U);
     auto nine_level_processor_storage = std::make_unique<XenosCommandProcessor>();
