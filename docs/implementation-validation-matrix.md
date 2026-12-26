@@ -956,3 +956,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Confirma que a nova caminhada identifica o PTE como secundário e que a leitura seguinte alcança o frame físico substituto.
 - O cenário complementa os testes anteriores de mutação guest em PTE primário, verificando também o caminho de coerência após escrita em entrada secundária.
 - Teste-fonte adicionado; compilação, execução e CI ainda não foram confirmadas. Não há alegação de boot ou compatibilidade de jogos.
+
+
+## Xenon — revogação guest de permissões e validade em PTE secundário (26/12/2026)
+
+- Expande o teste de escrita guest no grupo hash secundário: após remapear o RPN, o guest altera PP no PTE1 por `STW`.
+- Com Ks ativo no segmento-alvo, uma tradução de escrita subsequente deve retornar `PermissionDenied`.
+- O guest então limpa PTE0.Valid via alias; a tradução de leitura subsequente deve retornar `Unmapped`, sem reutilizar o mapeamento anterior.
+- Cobertura adicionada como teste-fonte. Compilação, execução e CI não foram confirmadas.
