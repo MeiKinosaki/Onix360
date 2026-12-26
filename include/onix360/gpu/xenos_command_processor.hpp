@@ -883,6 +883,13 @@ public:
     }
     [[nodiscard]] const XenosFramebuffer& framebuffer() const noexcept { return framebuffer_; }
     [[nodiscard]] bool wait_pending() const noexcept { return wait_pending_; }
+    // Disk save states do not yet serialize shader IR or shader constants.
+    // Expose this state so persistence can fail closed instead of silently
+    // dropping an installed vertex or fragment program.
+    [[nodiscard]] bool has_active_shader_program() const noexcept {
+        return vertex_program_enabled_ || vertex_control_flow_enabled_ ||
+               fragment_program_enabled_ || fragment_control_flow_enabled_;
+    }
     // Monotonic diagnostic sequence for successfully committed EVENT_WRITE_SHD
     // completion DWORDs. This is not a hardware fence or an interrupt count.
     [[nodiscard]] std::uint64_t event_write_completion_count() const noexcept {
