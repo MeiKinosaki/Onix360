@@ -1177,3 +1177,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Expande o handler integrado de exceção: MTSRIN corrige SR8 para permitir a retomada, altera SR9 temporariamente usando o seletor RB e restaura SR9 a partir de um GPR salvo antes de RFI.
 - Verifica cada etapa do handler, o valor restaurado de SR9, a manutenção da correção de SR8, a restauração de PC/MSR e a retomada do guest.
 - O teste evita restaurar o bit N do segmento que contém o endereço de retorno, o que causaria uma nova falha de busca. É cobertura de fonte; compilação, execução e CI não foram confirmadas.
+
+
+### Troca temporária de VSID no handler e restauração antes de RFI
+
+- Adiciona um fluxo com AddressSpaceMemoryBus/HTAB em que o handler instala temporariamente um VSID alternativo por MTSR, confirma que o mesmo endereço efetivo resolve para o frame alternativo, restaura o VSID interrompido e executa RFI.
+- Após RFI, o teste verifica PC/MSR, limpeza do marcador de exceção e leitura do frame original do guest, evitando reutilização incorreta do mapeamento usado pelo handler.
+- A cobertura é executada por instruções individuais com callbacks de memória; não equivale a um boot completo nem a execução de código comercial. Teste-fonte ainda sem compilação/execução/CI confirmadas.
