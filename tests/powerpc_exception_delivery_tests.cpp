@@ -147,10 +147,10 @@ int main() {
         const auto memory_before = ram;
         state.reset(0x3100U);
         state.gpr[3] = 0xA1B2C3D4U;
-        check(execute_with_exception_delivery(state, d_form(36, 3, 0, 6), ram) ==
+        check(execute_with_exception_delivery(state, d_form(36, 3, 0, 8), ram) ==
                   StepResult::MemoryFault && state.exception_pending &&
               state.pc == 0x300U && state.srr0 == 0x3100U &&
-              state.dar == 6U && state.gpr[3] == 0xA1B2C3D4U &&
+              state.dar == 8U && state.gpr[3] == 0xA1B2C3D4U &&
               state.dsisr == 0x02000000U && ram == memory_before,
               "out-of-range STW delivers data-storage exception without partial write");
     }
@@ -168,10 +168,10 @@ int main() {
         state.reset(0x3140U);
         state.gpr[5] = 4U;
         state.gpr[6] = 0x55667788U;
-        check(execute_with_exception_delivery(state, d_form(37, 6, 5, 6), ram) ==
+        check(execute_with_exception_delivery(state, d_form(37, 6, 5, 4), ram) ==
                   StepResult::MemoryFault && state.exception_pending &&
               state.pc == 0x300U && state.srr0 == 0x3140U &&
-              state.dar == 10U && state.gpr[5] == 4U &&
+              state.dar == 8U && state.gpr[5] == 4U &&
               state.dsisr == 0x02000000U && ram == memory_before,
               "faulting STWU preserves RA and memory without a partial write");
     }
