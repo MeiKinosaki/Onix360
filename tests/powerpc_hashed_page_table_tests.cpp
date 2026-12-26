@@ -228,7 +228,7 @@ int main() {
         check(retained_hit.result == MemoryResult::Ok &&
               retained_hit.pte_address == boundary_hit.pte_address,
               "preserves final-region HTAB mapping after oversized SDR1 rejection");
-        check(boundary_table.configure_from_sdr1(0xE0000001U, boundary_ram) ==
+        check(boundary_table.configure_from_sdr1(0x000E0001U, boundary_ram) ==
                   MemoryResult::Ok &&
               boundary_table.group_count() == 2048U,
               "accepts larger 2048-group SDR1 HTAB ending exactly at RAM boundary");
