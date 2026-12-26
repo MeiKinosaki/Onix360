@@ -503,7 +503,19 @@ int main() {
         session.core().state.gpr[5] != 42U ||
         session.core().state.pc != 0x82001014U ||
         session.status() != machine::GameSession::Status::Running) {
-        std::cerr << "GameSession did not execute arithmetic and guest memory instructions\\n";
+        std::cerr << "GameSession did not execute arithmetic and guest memory instructions"
+                  << " executed=" << session_batch.instructions_executed
+                  << " limit=" << session_batch.instruction_limit_reached
+                  << " stop=" << static_cast<unsigned>(session_batch.stop_reason)
+                  << " instruction_pc=0x" << std::hex << session_batch.instruction_pc
+                  << " instruction=0x" << session_batch.instruction_word
+                  << " guest_pc=0x" << session_batch.guest_pc
+                  << " state_pc=0x" << session.core().state.pc
+                  << " r3=0x" << session.core().state.gpr[3]
+                  << " r4=0x" << session.core().state.gpr[4]
+                  << " r5=0x" << session.core().state.gpr[5]
+                  << " fault=0x" << session.core().last_fault_address
+                  << std::dec << '\\n';
         return EXIT_FAILURE;
     }
     // An unhandled development syscall is delivered as a guest program
