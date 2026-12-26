@@ -3596,6 +3596,50 @@ int main() {
                   onix360::memory::MemoryResult::PermissionDenied,
               "secondary PTE permission revocation blocks subsequent guest write");
         secondary_guest_state.segment_registers[1] = vsid;
+        // PP=00: Ks denies supervisor access; without Ks, read/write are allowed.
+        secondary_guest_state.gpr[3] = independent_frame;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, same_page_pte1_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW sets peer primary PTE PP=00");
+        secondary_guest_state.segment_registers[1] =
+            vsid | onix360::cpu::segment_key_supervisor_mask;
+        check(secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "PP=00 with Ks denies both peer primary read and write");
+        secondary_guest_state.segment_registers[1] = vsid;
+        check(secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_bus.translate(same_page_data_ea, 4U,
+                    onix360::memory::Access::Write).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "PP=00 without Ks allows peer primary read and write");
+        // PP=11: read remains allowed, write is denied regardless of key.
+        secondary_guest_state.gpr[3] = independent_frame | 3U;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    d_form(36U, 3U, 6U, same_page_pte1_offset), {}, nullptr,
+                    &secondary_guest_callbacks) == StepResult::Executed &&
+              !secondary_guest_state.exception_pending,
+              "guest STW sets peer primary PTE PP=11");
+        for (const auto key_mask : {
+                std::uint32_t{0U},
+                onix360::cpu::segment_key_supervisor_mask}) {
+            secondary_guest_state.segment_registers[1] = vsid | key_mask;
+            check(secondary_guest_bus.translate(same_page_data_ea, 4U,
+                        onix360::memory::Access::Read).result ==
+                      onix360::memory::MemoryResult::Ok &&
+                  secondary_guest_bus.translate(same_page_data_ea, 4U,
+                        onix360::memory::Access::Write).result ==
+                      onix360::memory::MemoryResult::PermissionDenied,
+                  "PP=11 allows peer primary read and denies write for either key");
+        }
+        secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = 0U;
         check(execute_with_exception_delivery(secondary_guest_state,
                     d_form(36U, 3U, 6U,
