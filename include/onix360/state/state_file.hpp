@@ -39,6 +39,20 @@ struct Snapshot {
  std::array<bool,1024> gpu_alu_constant_written{};
  std::array<bool,8> gpu_bool_constant_written{};
  bool gpu_interrupt_enabled{false},gpu_interrupt_pending{false};
+ // Shader persistence staging DTO. Texture pointers are host bindings and
+ // are represented only by presence bits; disk serialization is introduced
+ // separately after the v11 wire schema is complete.
+ std::vector<gpu::XenosShaderProgram::Instruction> gpu_fragment_program,gpu_fragment_alu_program;
+ std::vector<gpu::XenosShaderProgram::FlowInstruction> gpu_fragment_flow_program;
+ gpu::XenosShaderProgram::State gpu_fragment_state{};
+ std::array<bool,16> gpu_fragment_texture_bound{};
+ bool gpu_fragment_program_enabled{false},gpu_fragment_control_flow_enabled{false};
+ std::vector<gpu::XenosShaderProgram::Instruction> gpu_vertex_program,gpu_vertex_alu_program;
+ std::vector<gpu::XenosShaderProgram::FlowInstruction> gpu_vertex_flow_program;
+ gpu::XenosShaderProgram::State gpu_vertex_state{};
+ std::array<bool,16> gpu_vertex_texture_bound{};
+ std::array<std::uint8_t,6> gpu_vertex_register_mapping{};
+ bool gpu_vertex_program_enabled{false},gpu_vertex_control_flow_enabled{false};
 };
 class StateFile {
 public:
@@ -328,6 +342,21 @@ public:
   file_snapshot.gpu_bool_constant_written=machine_snapshot.gpu.bool_constant_written;
   file_snapshot.gpu_interrupt_enabled=machine_snapshot.gpu.interrupt_enabled;
   file_snapshot.gpu_interrupt_pending=machine_snapshot.gpu.interrupt_pending;
+  file_snapshot.gpu_fragment_program=machine_snapshot.gpu.fragment_program;
+  file_snapshot.gpu_fragment_flow_program=machine_snapshot.gpu.fragment_flow_program;
+  file_snapshot.gpu_fragment_alu_program=machine_snapshot.gpu.fragment_alu_program;
+  file_snapshot.gpu_fragment_state=machine_snapshot.gpu.fragment_state;
+  file_snapshot.gpu_fragment_texture_bound=machine_snapshot.gpu.fragment_texture_bound;
+  file_snapshot.gpu_fragment_program_enabled=machine_snapshot.gpu.fragment_program_enabled;
+  file_snapshot.gpu_fragment_control_flow_enabled=machine_snapshot.gpu.fragment_control_flow_enabled;
+  file_snapshot.gpu_vertex_program=machine_snapshot.gpu.vertex_program;
+  file_snapshot.gpu_vertex_flow_program=machine_snapshot.gpu.vertex_flow_program;
+  file_snapshot.gpu_vertex_alu_program=machine_snapshot.gpu.vertex_alu_program;
+  file_snapshot.gpu_vertex_state=machine_snapshot.gpu.vertex_state;
+  file_snapshot.gpu_vertex_texture_bound=machine_snapshot.gpu.vertex_texture_bound;
+  file_snapshot.gpu_vertex_register_mapping=machine_snapshot.gpu.vertex_register_mapping;
+  file_snapshot.gpu_vertex_program_enabled=machine_snapshot.gpu.vertex_program_enabled;
+  file_snapshot.gpu_vertex_control_flow_enabled=machine_snapshot.gpu.vertex_control_flow_enabled;
   return save(path,file_snapshot,error);
  }
 
@@ -368,6 +397,21 @@ public:
    machine_snapshot.gpu.bool_constant_written=file_snapshot.gpu_bool_constant_written;
    machine_snapshot.gpu.interrupt_enabled=file_snapshot.gpu_interrupt_enabled;
    machine_snapshot.gpu.interrupt_pending=file_snapshot.gpu_interrupt_pending;
+   machine_snapshot.gpu.fragment_program=std::move(file_snapshot.gpu_fragment_program);
+   machine_snapshot.gpu.fragment_flow_program=std::move(file_snapshot.gpu_fragment_flow_program);
+   machine_snapshot.gpu.fragment_alu_program=std::move(file_snapshot.gpu_fragment_alu_program);
+   machine_snapshot.gpu.fragment_state=file_snapshot.gpu_fragment_state;
+   machine_snapshot.gpu.fragment_texture_bound=file_snapshot.gpu_fragment_texture_bound;
+   machine_snapshot.gpu.fragment_program_enabled=file_snapshot.gpu_fragment_program_enabled;
+   machine_snapshot.gpu.fragment_control_flow_enabled=file_snapshot.gpu_fragment_control_flow_enabled;
+   machine_snapshot.gpu.vertex_program=std::move(file_snapshot.gpu_vertex_program);
+   machine_snapshot.gpu.vertex_flow_program=std::move(file_snapshot.gpu_vertex_flow_program);
+   machine_snapshot.gpu.vertex_alu_program=std::move(file_snapshot.gpu_vertex_alu_program);
+   machine_snapshot.gpu.vertex_state=file_snapshot.gpu_vertex_state;
+   machine_snapshot.gpu.vertex_texture_bound=file_snapshot.gpu_vertex_texture_bound;
+   machine_snapshot.gpu.vertex_register_mapping=file_snapshot.gpu_vertex_register_mapping;
+   machine_snapshot.gpu.vertex_program_enabled=file_snapshot.gpu_vertex_program_enabled;
+   machine_snapshot.gpu.vertex_control_flow_enabled=file_snapshot.gpu_vertex_control_flow_enabled;
   }
   if(!core.restore_snapshot(machine_snapshot,ram))
    return fail(error,"machine rejected save-state snapshot");
