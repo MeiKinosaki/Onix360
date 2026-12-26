@@ -422,9 +422,12 @@ public:
   return true;
  }
 private:
+ static bool is_positive_zero(float value) noexcept {
+  return value==0.0F&&!std::signbit(value);
+ }
  static bool shader_state_is_default(const gpu::XenosShaderProgram::State& state) noexcept {
-  for(const auto& reg:state.registers)for(const auto lane:reg)if(lane!=0.0F)return false;
-  for(const auto& constant:state.constants)for(const auto lane:constant)if(lane!=0.0F)return false;
+  for(const auto& reg:state.registers)for(const auto lane:reg)if(!is_positive_zero(lane))return false;
+  for(const auto& constant:state.constants)for(const auto lane:constant)if(!is_positive_zero(lane))return false;
   for(const auto value:state.bool_constants)if(value)return false;
   for(const auto* texture:state.textures)if(texture!=nullptr)return false;
   for(const auto& sampler:state.samplers){
@@ -437,7 +440,7 @@ private:
   }
   return state.instruction_pointer==0U&&state.instruction_budget==4096U&&
          state.previous_scalar==-std::numeric_limits<float>::max()&&
-         state.exported_color==gpu::XenosShaderProgram::Vec4{}&&
+         std::all_of(state.exported_color.begin(),state.exported_color.end(),is_positive_zero)&&
          state.exported_depth==1.0F&&!state.has_color_export&&
          !state.has_depth_export&&!state.fragment_killed;
  }
