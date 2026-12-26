@@ -1123,3 +1123,10 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Uma BAT só é aceita se não se sobrepuser a nenhuma BAT ativa anterior; janelas adjacentes continuam válidas.
 - A validação ocorre antes da troca do estado vivo. Regressão cria um snapshot com duas BATs sobrepostas, tenta restaurá-lo sobre outro AddressSpace já mapeado e verifica que a restauração falha sem perder a tradução anterior.
 - Código e teste-fonte publicados; compilação, execução dos testes, CI e boot de jogos ainda não foram confirmados.
+
+
+### Complemento — MTSRIN guest e seleção de segmento por RB
+
+- Adiciona regressão com instrução MTSRIN real: RB contém `0x10000000`, selecionando SR1, e RT fornece o VSID alternativo.
+- Confirma que o mesmo endereço efetivo passa a ler o frame do VSID alternativo e que a contagem HTAB aumenta; em seguida, MTSRIN restaura o VSID original e a leitura retorna ao frame original após nova caminhada.
+- É cobertura de código-fonte; não representa compilação, execução validada, CI ou compatibilidade de jogos.
