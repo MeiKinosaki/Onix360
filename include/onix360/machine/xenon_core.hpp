@@ -891,22 +891,18 @@ struct XenonCore {
             guest_address, mmu_enabled || hashed_mmu_enabled);
         if (route == GuestAddressRoute::PhysicalAlias)
             return read_physical_alias(ram, guest_address, output, memory::Access::Read);
-        if (hashed_mmu_enabled) {
+        if (mmu_enabled || hashed_mmu_enabled) {
+            // Use the bus's staged, page-by-page transfer path. A Xenon guest
+            // range may cross virtual pages backed by unrelated physical
+            // frames; translating the whole range to one contiguous host span
+            // incorrectly rejected such valid reads.
             auto& self = *const_cast<XenonCore*>(this);
             cpu::AddressSpaceMemoryBus bus{&self.address_space, &ram, &self.state,
-                                            &self.hashed_page_table};
-            const auto translated = bus.translate(
-                guest_address, output.size(), memory::Access::Read);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            return ram.read(translated.physical_address, output, memory::Access::Read);
+                hashed_mmu_enabled ? &self.hashed_page_table : nullptr};
+            if (bus.read_guest(guest_address, output)) return memory::MemoryResult::Ok;
+            return bus.last_access().result;
         }
-        std::uint64_t physical_address = resolve_untranslated_guest_address(guest_address);
-        if (mmu_enabled) {
-            const auto translated = address_space.translate_range(
-                guest_address, output.size(), memory::Access::Read, ram);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            physical_address = translated.physical_address;
-        }
+        const auto physical_address = resolve_untranslated_guest_address(guest_address);
         return ram.read(physical_address, output, memory::Access::Read);
     }
 
@@ -917,22 +913,17 @@ struct XenonCore {
             guest_address, mmu_enabled || hashed_mmu_enabled);
         if (route == GuestAddressRoute::PhysicalAlias)
             return write_physical_alias(ram, guest_address, input);
-        if (hashed_mmu_enabled) {
+        if (mmu_enabled || hashed_mmu_enabled) {
+            // Route stores through the same page-splitting bus used by the
+            // interpreter so non-contiguous mappings are valid and HTAB
+            // writes trigger the translation-cache invalidation policy.
             auto& self = *const_cast<XenonCore*>(this);
             cpu::AddressSpaceMemoryBus bus{&self.address_space, &ram, &self.state,
-                                            &self.hashed_page_table};
-            const auto translated = bus.translate(
-                guest_address, input.size(), memory::Access::Write);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            return ram.write(translated.physical_address, input);
+                hashed_mmu_enabled ? &self.hashed_page_table : nullptr};
+            if (bus.write_guest(guest_address, input)) return memory::MemoryResult::Ok;
+            return bus.last_access().result;
         }
-        std::uint64_t physical_address = resolve_untranslated_guest_address(guest_address);
-        if (mmu_enabled) {
-            const auto translated = address_space.translate_range(
-                guest_address, input.size(), memory::Access::Write, ram);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            physical_address = translated.physical_address;
-        }
+        const auto physical_address = resolve_untranslated_guest_address(guest_address);
         return ram.write(physical_address, input);
     }
 
