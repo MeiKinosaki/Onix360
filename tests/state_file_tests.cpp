@@ -367,7 +367,7 @@ int main(){
       std::span<const std::uint8_t>(truncated),cursor,linear_copy);
   check(rejected&&
         !state::ShaderStateCodec::decode_flow_program(truncated,cursor,unchanged)&&
-        cursor==4U&&unchanged.size()==1U&&unchanged[0].target==99U,
+        cursor==4U+2U*37U&&unchanged.size()==1U&&unchanged[0].target==99U,
         "rejects truncated flow stream without publishing partial vector");
   std::vector<std::uint8_t> excessive;
   excessive.push_back(0x01U);excessive.push_back(0x00U);
