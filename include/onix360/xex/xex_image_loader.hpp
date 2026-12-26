@@ -355,15 +355,14 @@ public:
         mark_stage(LoadStage::PeMapping);
         if (transformed.size() != image.format.image_size)
             return fail();
-        // Imports require a transactional image load. The staging address
-        // space only needs the physical prefix through this image: XexPeMapper
-        // writes inside [physical_base, physical_base + image_size), and the
-        // import resolver patches only mapped image pages. Copying the entire
-        // 512 MiB guest RAM here doubled peak memory for every import-bearing
-        // title. A compact zeroed staging RAM preserves rollback while keeping
-        // temporary host memory proportional to the executable size.
+        // When a caller supplies an AddressSpace, publish physical bytes
+        // and virtual mappings as one staged image transaction, including
+        // images without imports. Import-bearing images always require both
+        // the kernel runtime and AddressSpace (checked above). The staging
+        // RAM is limited to the physical prefix through this image rather than
+        // copying the complete guest RAM.
         std::optional<memory::PhysicalMemory> staged_guest_memory;
-        if (image.header.has_import_libraries) {
+        if (guest_address_space != nullptr) {
             const auto mapped_image_size = XexPeMapper::image_size(transformed);
             if (!mapped_image_size ||
                 physical_base > std::numeric_limits<std::size_t>::max() ||
@@ -508,6 +507,28 @@ public:
             // AddressSpace move assignment is explicitly noexcept, and this
             // assertion prevents a future member/allocator change from
             // silently breaking the cross-object commit ordering.
+            static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
+            *guest_address_space = std::move(staged_address_space);
+        } else if (guest_address_space != nullptr) {
+            // Non-import images still need their PE virtual mappings published
+            // when the caller requested an AddressSpace-backed launch. Keep
+            // the caller's page table untouched until both the mapping batch
+            // and physical image commit have succeeded.
+            memory::AddressSpace staged_address_space;
+            try {
+                const auto snapshot = guest_address_space->capture_snapshot();
+                if (!staged_address_space.restore_snapshot(snapshot))
+                    return fail();
+            } catch (...) {
+                return fail();
+            }
+            if (staged_address_space.map_pages(mapped.page_mappings) !=
+                memory::MemoryResult::Ok)
+                return fail();
+            mark_stage(LoadStage::Commit);
+            const auto committed = commit_staged_image(
+                load_memory, guest_memory, physical_base, mapped.image_size);
+            if (committed != memory::MemoryResult::Ok) return fail();
             static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
             *guest_address_space = std::move(staged_address_space);
         }
