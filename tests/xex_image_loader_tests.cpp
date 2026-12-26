@@ -682,6 +682,50 @@ int main() {
         }
     }
 
+    // Fail later in read_complete_bytes(): SecurityInfo's page vector is
+    // allowed to allocate, then Basic FileFormatInfo's block table fails.
+    // The caller's previously published image must still remain untouched.
+    {
+        std::vector<std::uint8_t> input(0x240, 0);
+        input[0] = 'X'; input[1] = 'E'; input[2] = 'X'; input[3] = '2';
+        put_be32(input, 8, 0x230);
+        put_be32(input, 16, 0x40);
+        put_be32(input, 20, 2);
+        put_be32(input, 24, 0x00010100);
+        put_be32(input, 28, 0x82000000);
+        put_be32(input, 32, 0x000003FF);
+        put_be32(input, 36, 0x220);
+
+        put_be32(input, 0x40, 0x19C);
+        put_be32(input, 0x44, 0x1000);
+        put_be32(input, 0x40 + 0x180, 1);
+        put_be32(input, 0x40 + 0x184, 0x11);
+
+        put_be32(input, 0x220, 16);
+        input[0x224] = 0; input[0x225] = 0;
+        input[0x226] = 0; input[0x227] = 1;
+        put_be32(input, 0x228, 1);
+        put_be32(input, 0x22C, 0);
+
+        onix360::xex::FullXexImage prior_output{};
+        prior_output.bytes = {0xC3, 0x3C};
+        prior_output.header.entry_point = 0x813579BD;
+        onix360::xex::LoadDiagnostics bytes_diagnostics{};
+        allocation_failure_countdown.store(1, std::memory_order_relaxed);
+        const auto bytes_error =
+            onix360::xex::XexImageLoader::read_complete_bytes(
+                std::move(input), prior_output, &bytes_diagnostics);
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+
+        if (bytes_error != onix360::xex::LoadError::ResourceExhausted ||
+            bytes_diagnostics.error != onix360::xex::LoadError::ResourceExhausted ||
+            prior_output.bytes != std::vector<std::uint8_t>{0xC3, 0x3C} ||
+            prior_output.header.entry_point != 0x813579BD) {
+            std::cerr << "Late XEX byte-parser allocation failure changed caller output\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // Owned container/XEX buffers can be transferred into the parser.
     // This avoids keeping the ISO/GOD staging vector alive beside a second
     // full copy while metadata is parsed.
