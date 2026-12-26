@@ -3087,17 +3087,7 @@ public:
                 blend_state_supported_ = false;
             }
         }
-        if (index < 0x0578U || index > 0x057FU) return true;
-        const auto scratch_number = static_cast<std::uint32_t>(index - 0x0578U);
-        const auto mask = registers_[0x01DCU];
-        if ((mask & (1U << scratch_number)) == 0U) return true;
-        if (!physical_writeback_) return true;
-        const auto base = registers_[0x01DDU];
-        const auto address64 = static_cast<std::uint64_t>(base) +
-                               static_cast<std::uint64_t>(scratch_number) * 4U;
-        if (address64 > UINT32_MAX || (address64 & 3U) != 0U) return false;
-        return physical_writeback_(physical_writeback_context_,
-                                   static_cast<std::uint32_t>(address64), value);
+        return true;
     }
 
     [[nodiscard]] std::uint32_t register_value(std::uint16_t index) const noexcept {
