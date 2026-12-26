@@ -300,6 +300,8 @@ public:
                           const memory::PhysicalMemory& ram,
                           std::string* error=nullptr) {
   const auto machine_snapshot=core.capture_snapshot(ram);
+  if(core.gpu.has_active_shader_program())
+   return fail(error,"GPU shader program is active; disk save format does not yet serialize shader programs");
   if(machine_snapshot.gpu.wait_pending &&
      !machine_snapshot.gpu.pending_stream.empty())
    return fail(error,"GPU command continuation is pending; disk save format does not yet serialize command continuations");
