@@ -3865,6 +3865,42 @@ int main() {
                   lookups_before_original_vsid,
               "restored VSID resolves original PTE instead of alternate cached page");
 
+        // MTSRIN chooses the segment register from the top nibble of RB.
+        // Exercise the same VSID switch through that guest instruction path.
+        const auto mtsrin_sr1_r20_r6 =
+            (31U << 26U) | (20U << 21U) | (6U << 11U) | (242U << 1U);
+        secondary_guest_state.gpr[6] = 0x10000000U;
+        secondary_guest_state.gpr[20] = alternate_vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsrin_sr1_r20_r6, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == alternate_vsid,
+              "guest MTSRIN selects SR1 from RB and installs alternate VSID");
+        const auto lookups_before_mtsrin_alternate =
+            secondary_guest_htab.lookup_counters().lookups;
+        vsid_observed.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, vsid_observed) &&
+              vsid_observed == alternate_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                  lookups_before_mtsrin_alternate,
+              "MTSRIN alternate VSID selects its own HTAB mapping");
+        secondary_guest_state.gpr[20] = vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsrin_sr1_r20_r6, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == vsid,
+              "guest MTSRIN restores original VSID in selected SR");
+        const auto lookups_before_mtsrin_original =
+            secondary_guest_htab.lookup_counters().lookups;
+        vsid_observed.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, vsid_observed) &&
+              vsid_observed == new_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                  lookups_before_mtsrin_original,
+              "MTSRIN restored VSID resolves original mapping without stale reuse");
+
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = 0U;
         check(execute_with_exception_delivery(secondary_guest_state,
