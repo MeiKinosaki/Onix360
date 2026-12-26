@@ -3148,9 +3148,11 @@ private:
             stream.clear();
             return false;
         }
+        if (reuse_cached_tree && already_staged.size() != count)
+            return fail_staging();
         if (!already_staged.empty()) {
-            // Execute the exact child words inspected by the tree preflight;
-            // do not refetch mutable guest command memory.
+            // Execute the exact child/root words inspected by the tree
+            // preflight; do not refetch mutable guest command memory.
             if (already_staged.size() != count) return fail_staging();
             std::copy(already_staged.begin(), already_staged.end(),
                       stream.begin());
