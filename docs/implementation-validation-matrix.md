@@ -1067,3 +1067,5 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Adicionado teste de intervalo de 16 bytes que começa no fim de uma página virtual e termina na página adjacente, com mapeamentos físicos contíguos.
 - A segunda página física alterna entre somente leitura, leitura/execução e PAGE_NOACCESS; o teste verifica que leitura, escrita e execução respeitam essas permissões mesmo com as duas traduções previamente aquecidas no TLB.
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
+
+- Complemento da matriz de permissões `PP=01` (26/12/2026): para o PTE primário peer e para o PTE secundário, após a escrita guest alterar PP com `Ks` supervisor ativo, o teste exige leitura permitida dos dados corretos e escrita negada. Isso distingue a política arquitetural de leitura/escrita de um simples bloqueio geral e verifica que a tradução em cache não contorna a mudança. Teste-fonte publicado; compilação/execução ainda não comprovadas.
