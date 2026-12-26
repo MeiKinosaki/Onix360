@@ -515,7 +515,7 @@ int main() {
                   << " r4=0x" << session.core().state.gpr[4]
                   << " r5=0x" << session.core().state.gpr[5]
                   << " fault=0x" << session.core().last_fault_address
-                  << std::dec << '\\n';
+                  << std::dec << '\n';
         return EXIT_FAILURE;
     }
     // An unhandled development syscall is delivered as a guest program
