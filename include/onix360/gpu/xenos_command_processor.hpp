@@ -162,6 +162,7 @@ public:
         // A suspended primary command stream owns a full copy until it is
         // resumed or cancelled; include that retained guest-command storage.
         add(pending_stream_);
+        add(pending_indirect_root_);
         for (const auto& buffer : pending_indirect_descendants_) add(buffer);
         for (const auto& buffer : indirect_buffer_scratch_) add(buffer);
         add(shader_load_scratch_);
@@ -1692,6 +1693,7 @@ public:
             // large retained command copy instead of keeping idle capacity.
             std::vector<std::uint32_t>{}.swap(pending_stream_);
             pending_stream_cursor_ = 0U;
+            std::vector<std::uint32_t>{}.swap(pending_indirect_root_);
             std::vector<std::vector<std::uint32_t>>{}.swap(
                 pending_indirect_descendants_);
             pending_indirect_child_index_ = 0U;
@@ -1720,19 +1722,29 @@ public:
                  packet.opcode == native_pm4_indirect_buffer_pfd_opcode)) {
                 const bool reuse_cached_tree = resuming_indirect_tree;
                 resuming_indirect_tree = false;
-                if (!execute_indirect_buffer(packet, read_dword, 0U,
-                                             total_indirect_dwords,
-                                             total_indirect_nodes, false,
-                                             reuse_cached_tree, {},
-                                             staged_descendants,
-                                             staged_child_index)) {
+                const auto cached_root = reuse_cached_tree
+                    ? std::span<const std::uint32_t>(pending_indirect_root_)
+                    : std::span<const std::uint32_t>{};
+                const bool indirect_completed = execute_indirect_buffer(
+                    packet, read_dword, 0U, total_indirect_dwords,
+                    total_indirect_nodes, false, reuse_cached_tree,
+                    cached_root, staged_descendants, staged_child_index);
+                if (!indirect_completed) {
                     if (wait_pending_) {
+                        // Preserve the root command words as well as the
+                        // descendants. The guest may mutate its indirect
+                        // buffer while the scheduler is waiting; resumption
+                        // must execute the exact tree that was preflighted.
+                        pending_indirect_root_ =
+                            std::move(indirect_buffer_scratch_[0]);
                         pending_indirect_descendants_ =
                             std::move(staged_descendants);
                         pending_indirect_child_index_ = staged_child_index;
                         pending_indirect_resume_ = true;
                         const auto suspended = suspend_at(packet_cursor);
                         if (suspended != StreamResult::Pending) {
+                            std::vector<std::uint32_t>{}.swap(
+                                pending_indirect_root_);
                             std::vector<std::vector<std::uint32_t>>{}.swap(
                                 pending_indirect_descendants_);
                             pending_indirect_child_index_ = 0U;
@@ -1742,6 +1754,7 @@ public:
                     }
                     return abort_submission();
                 }
+                std::vector<std::uint32_t>{}.swap(pending_indirect_root_);
             } else if (packet.type == Pm4PacketType::Type3 &&
                        packet.opcode == native_pm4_wait_reg_mem_opcode) {
                 bool matched = false;
@@ -1760,6 +1773,7 @@ public:
         // Completion ends the continuation lifetime. Do not retain a
         // command-buffer-sized allocation after the scheduler has finished.
         std::vector<std::uint32_t>{}.swap(pending_stream_);
+        std::vector<std::uint32_t>{}.swap(pending_indirect_root_);
         std::vector<std::vector<std::uint32_t>>{}.swap(
             pending_indirect_descendants_);
         pending_indirect_child_index_ = 0U;
@@ -1778,6 +1792,7 @@ public:
         // discard those per-level allocations too rather than pinning memory
         // after the scheduler abandons the submission.
         std::vector<std::uint32_t>{}.swap(pending_stream_);
+        std::vector<std::uint32_t>{}.swap(pending_indirect_root_);
         std::vector<std::vector<std::uint32_t>>{}.swap(
             pending_indirect_descendants_);
         pending_indirect_child_index_ = 0U;
@@ -3239,6 +3254,9 @@ private:
                 // Expose a genuine unsatisfied nested WAIT to the scheduler.
                 // Read failures and malformed packets remain errors, not waits.
                 wait_pending_ = nested_wait_pending;
+                // Keep the root level intact for the scheduler to move into
+                // persistent continuation state. Other failures discard it.
+                if (nested_wait_pending) return false;
                 return fail_staging();
             }
             wait_pending_ = false;
@@ -3314,6 +3332,10 @@ private:
     bool interrupt_pending_{false};
     bool wait_pending_{false};
     std::vector<std::uint32_t> pending_stream_{};
+    // Root IB words are retained too: guest command RAM can change while
+    // WAIT_REG_MEM is pending, but the resumed submission must use its
+    // originally preflighted command tree.
+    std::vector<std::uint32_t> pending_indirect_root_{};
     std::vector<std::vector<std::uint32_t>> pending_indirect_descendants_{};
     std::size_t pending_indirect_child_index_{0U};
     bool pending_indirect_resume_{false};
