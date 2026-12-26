@@ -151,6 +151,32 @@ int main(){
        shader_snapshot_roundtrip.vertex_state.constants[4][2]==3.0F,
        "in-memory snapshot restores vertex shader IR and constants");
 
+ // The machine-level transaction must carry the same shader snapshot through
+ // XenonCore staging and GPU state publication, not only the device API.
+ machine::XenonCore shader_core;
+ memory::PhysicalMemory shader_core_ram(0x4000U);
+ std::array<gpu::XenosShaderProgram::Instruction,1> machine_vertex_program{};
+ machine_vertex_program[0].opcode=gpu::XenosShaderProgram::Opcode::Mov;
+ machine_vertex_program[0].destination=11U;
+ machine_vertex_program[0].source_a=5U;
+ gpu::XenosShaderProgram::State machine_vertex_state{};
+ machine_vertex_state.constants[6]={5.0F,6.0F,7.0F,8.0F};
+ check(shader_core.gpu.set_vertex_program(machine_vertex_program,machine_vertex_state),
+       "install vertex shader before XenonCore snapshot");
+ machine::XenonCore::Snapshot machine_shader_snapshot;
+ check(shader_core.capture_snapshot(machine_shader_snapshot,shader_core_ram),
+       "capture XenonCore snapshot with active vertex shader");
+ shader_core.gpu.clear_vertex_program();
+ check(shader_core.restore_snapshot(machine_shader_snapshot,shader_core_ram),
+       "restore XenonCore snapshot with active vertex shader");
+ gpu::XenosCommandProcessor::Snapshot machine_shader_roundtrip;
+ check(shader_core.gpu.capture_snapshot(machine_shader_roundtrip)&&
+       machine_shader_roundtrip.vertex_program_enabled&&
+       machine_shader_roundtrip.vertex_program.size()==1U&&
+       machine_shader_roundtrip.vertex_program[0].destination==11U&&
+       machine_shader_roundtrip.vertex_state.constants[6][2]==7.0F,
+       "XenonCore snapshot restores vertex shader IR and guest constants");
+
  // Disk persistence must fail closed while shader IR/state is not serialized.
  machine::XenonCore shader_machine;
  memory::PhysicalMemory shader_machine_ram(0x4000U);
