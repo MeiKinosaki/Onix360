@@ -130,7 +130,18 @@ int main(){
 
 
 
- // Version 9 disk round-trip persists CPU/RAM plus Xenos registers/framebuffer.
+ // Disk persistence must fail closed while shader IR/state is not serialized.
+ machine::XenonCore shader_machine;
+ memory::PhysicalMemory shader_machine_ram(0x4000U);
+ std::array<gpu::XenosShaderProgram::Instruction,1> active_vertex_shader{};
+ gpu::XenosShaderProgram::State active_shader_state{};
+ check(shader_machine.gpu.set_vertex_program(active_vertex_shader,active_shader_state),
+       "install active vertex shader before disk save guard test");
+ check(!state::StateFile::save_machine(path,shader_machine,shader_machine_ram,&error)&&
+       error=="GPU shader program is active; disk save format does not yet serialize shader programs",
+       "refuses disk save that would silently discard active shader program");
+
+ // Version 10 disk round-trip persists CPU/RAM plus Xenos registers/framebuffer.
  // Other GPU execution metadata and host audio/device state remain excluded.
  machine::XenonCore disk_machine;
  memory::PhysicalMemory disk_machine_ram(0x4000U);
