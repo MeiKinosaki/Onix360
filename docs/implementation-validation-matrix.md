@@ -1098,3 +1098,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Janelas adjacentes continuam permitidas. Teste-fonte cobre BAT duplicada, janela adjacente válida e tentativa de reprogramar um slot existente para sobrepor outro, verificando que as duas traduções originais permanecem corretas.
 - A regra evita múltiplos BAT hits, tratados como erro de programação nos manuais PowerPC/Gekko. Referências: IBM PowerPC Architecture, seção 12.7; IBM Gekko User's Manual, seção 5.3.
 - Código e teste-fonte publicados; compilação, execução dos testes, CI e boot de jogos não confirmados.
+
+
+## Xenon — alteração guest de Ks/Kp via MTSR com HTAB aquecida (26/12/2026)
+
+- A regressão executa a instrução guest MTSR para alterar Ks no registrador de segmento ativo, sem editar diretamente o campo pelo host.
+- Com PTEs primário e secundário em PP=01, ativar Ks permite leitura e bloqueia escrita nos dois mapeamentos; limpar Ks restaura a escrita.
+- O guest também programa Kp via MTSR enquanto supervisor; ao entrar em problem state, Kp=1 permite leitura e bloqueia escrita nos dois mapeamentos, enquanto Kp=0 restaura escrita.
+- As traduções são aquecidas antes das mudanças; o teste valida a reavaliação de permissões usando as entradas existentes no cache HTAB.
+- Teste-fonte publicado. Compilação, execução, CI e boot de jogos não foram confirmados.
