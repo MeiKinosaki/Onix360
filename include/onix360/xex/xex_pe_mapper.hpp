@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <new>
+#include <stdexcept>
 #include <span>
 #include <vector>
 #include <utility>
@@ -16,7 +18,8 @@ namespace onix360::xex {
 enum class PeMapError : std::uint8_t {
     None, TooSmall, BadDosSignature, BadPeSignature, WrongMachine,
     InvalidOptionalHeader, InvalidSectionTable, InvalidImageRange, InvalidEntryPoint,
-    InvalidRelocations, UnsupportedRelocation, MemoryFailure, MissingRelocations
+    InvalidRelocations, UnsupportedRelocation, MemoryFailure, MissingRelocations,
+    ResourceExhausted
 };
 
 // RawSections reads each section from PointerToRawData, as in a conventional PE file.
@@ -71,6 +74,7 @@ public:
         std::uint32_t xex_entry_point = 0,
         PeImageLayout layout = PeImageLayout::RawSections) {
         PeMapResult result;
+        try {
         if (image.size() < 0x40) return fail(PeMapError::TooSmall);
         if (le16(image, 0) != 0x5A4D) return fail(PeMapError::BadDosSignature);
         const auto pe_offset = le32(image, 0x3C);
@@ -481,6 +485,16 @@ public:
                 memory::MemoryResult::Ok)
             return fail(PeMapError::MemoryFailure);
         return result;
+        } catch (const std::bad_alloc&) {
+            // All dynamic storage is staged before publish_backing_with_permissions.
+            // Resource exhaustion therefore returns an error without publishing
+            // partial image bytes or page permissions.
+            return fail(PeMapError::ResourceExhausted);
+        } catch (const std::length_error&) {
+            // A container rejected an unrepresentable staging size. Treat this
+            // as an input/resource limit rather than leaking a C++ exception.
+            return fail(PeMapError::ResourceExhausted);
+        }
     }
 
 private:
