@@ -189,6 +189,22 @@ struct AddressSpaceMemoryBus {
         }
     }
 
+    void invalidate_hashed_translation_cache_range(
+        std::uint64_t physical_address, std::size_t length) const noexcept {
+        if (length == 0U ||
+            length > std::numeric_limits<std::uint64_t>::max() - physical_address)
+            return;
+        const auto end = physical_address + length;
+        for (auto& entry : hashed_translation_cache) {
+            if (!entry.valid) continue;
+            const auto pte_begin = entry.pte.pte_address;
+            const auto pte_end = pte_begin +
+                memory::PowerPcHashedPageTable::pte_size;
+            if (pte_begin < end && physical_address < pte_end)
+                entry.valid = false;
+        }
+    }
+
     void flush_hashed_translation_cache() const noexcept {
         for (auto& entry : hashed_translation_cache) entry.valid = false;
         hashed_translation_cache_next = 0U;
@@ -579,8 +595,17 @@ struct AddressSpaceMemoryBus {
             }
         }
         // Guest stores into the HTAB can change RPN/PP/valid/hash fields.
-        // Discard cached translations after the complete, prevalidated store.
-        if (modified_htab_storage) flush_hashed_translation_cache();
+        // PhysicalMemory advances generations for the affected metadata pages;
+        // cache entries on those pages will re-walk, while entries backed by
+        // unrelated PTE pages remain eligible for a hit.
+        if (modified_htab_storage) {
+            for (const auto& chunk : chunks) {
+                if (!hashed_page_table->overlaps_storage(chunk.physical, chunk.size))
+                    continue;
+                invalidate_hashed_translation_cache_range(
+                    chunk.physical, chunk.size);
+            }
+        }
         return true;
     }
 
