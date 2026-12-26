@@ -111,7 +111,6 @@ struct AddressSpaceMemoryBus {
         std::uint32_t vsid{};
         std::uint64_t effective_page{};
         std::uint64_t configuration_generation{};
-        std::uint64_t physical_pte_page_generation{};
         memory::PowerPcHashedPageTable::Lookup pte{};
     };
     mutable std::array<HashedTranslationEntry, 64> hashed_translation_cache{};
@@ -219,11 +218,8 @@ struct AddressSpaceMemoryBus {
                 entry.effective_page == page &&
                 entry.configuration_generation ==
                     hashed_page_table->configuration_generation() &&
-                physical_memory->mapping_page_generation(
-                    entry.pte.pte_address).has_value() &&
-                entry.physical_pte_page_generation ==
-                    *physical_memory->mapping_page_generation(
-                        entry.pte.pte_address)) {
+                hashed_page_table->validate_cached_lookup(
+                    entry.pte, vsid, effective_address, *physical_memory)) {
                 auto result = entry.pte;
                 result.physical_address += effective_address & 0xFFFU;
                 return result;
@@ -236,16 +232,12 @@ struct AddressSpaceMemoryBus {
                 hashed_translation_cache_next % hashed_translation_cache.size()];
             auto cached_pte = result;
             cached_pte.physical_address &= ~std::uint64_t{0xFFFU};
-            const auto pte_page_generation =
-                physical_memory->mapping_page_generation(cached_pte.pte_address);
-            if (pte_page_generation) {
-                slot = {true, vsid, page,
-                        hashed_page_table->configuration_generation(),
-                        *pte_page_generation, cached_pte};
-                hashed_translation_cache_next =
-                    (hashed_translation_cache_next + 1U) %
-                    hashed_translation_cache.size();
-            }
+            slot = {true, vsid, page,
+                    hashed_page_table->configuration_generation(),
+                    cached_pte};
+            hashed_translation_cache_next =
+                (hashed_translation_cache_next + 1U) %
+                hashed_translation_cache.size();
         }
         return result;
     }
@@ -595,13 +587,19 @@ struct AddressSpaceMemoryBus {
                 return false;
             }
         }
-        // Any guest-visible write into the HTAB can alter a PTEG search,
-        // including insertion into a previously invalid slot or a secondary
-        // PTE that competes with a cached primary hit. Invalidate the complete
-        // software cache rather than only entries whose PTE bytes overlap the
-        // write; the next access must observe the current table contents.
-        if (modified_htab_storage)
-            flush_hashed_translation_cache();
+        // Invalidate translations whose actual PTE words were modified.
+        // Cached entries validate their PTE and earlier PTEG search slots on
+        // every hit, so unrelated PTEs in the same 4 KiB metadata page remain
+        // cached without allowing a new primary/secondary match to shadow them.
+        if (modified_htab_storage) {
+            for (const auto& chunk : chunks) {
+                if (!hashed_page_table->overlaps_storage(
+                        chunk.physical, chunk.size))
+                    continue;
+                invalidate_hashed_translation_cache_range(
+                    chunk.physical, chunk.size);
+            }
+        }
         return true;
     }
 
