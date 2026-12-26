@@ -936,3 +936,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Espera `OutOfRange` e verifica que os bytes sentinela e as permissões físicas continuam iguais, que o novo VA permanece `Unmapped` e que um mapeamento virtual preexistente continua válido.
 - O cenário cobre a falha de pré-validação física após a preparação do AddressSpace privado; não testa falha real de alocação nem mutações concorrentes.
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
+
+
+## XEX — permissões virtuais e físicas como barreiras independentes (26/12/2026)
+
+- Nova regressão publica duas páginas por `commit_staged_image_with_mappings` com permissões deliberadamente diferentes entre AddressSpace e RAM física.
+- Página A: AddressSpace permite Read, mas a RAM permite Read+Execute; Execute deve ser negado pela camada virtual, enquanto Read e fetch físico permitido continuam funcionando.
+- Página B: AddressSpace permite Read+Execute, mas a RAM permite somente Read; a tradução/fetch de Execute deve ser negada pela camada física.
+- Também verifica que a escrita física comum continua negada em uma página somente leitura.
+- O teste descreve a aplicação conjunta das duas camadas, não uma regra de igualdade obrigatória entre suas máscaras: a permissão efetiva é limitada pela camada mais restritiva.
+- Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
