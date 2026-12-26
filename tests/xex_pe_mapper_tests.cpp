@@ -629,15 +629,23 @@ int main() {
     const std::array<std::uint8_t, 1> data_write{{0x44}};
     std::array<std::uint8_t, 1> data_read{};
     std::uint32_t data_instruction = 0;
+    const auto data_write_result = section_ram.write(0x4000, data_write);
+    const auto data_read_result = section_ram.read(0x4000, data_read);
+    const auto data_execute_result = section_ram.fetch_u32(0x4000, data_instruction);
+    const auto text_write_result = section_ram.write(0x3000, data_write);
     if (!section_result ||
-        section_ram.write(0x4000, data_write) != onix360::memory::MemoryResult::Ok ||
-        section_ram.read(0x4000, data_read) != onix360::memory::MemoryResult::Ok ||
+        data_write_result != onix360::memory::MemoryResult::Ok ||
+        data_read_result != onix360::memory::MemoryResult::Ok ||
         data_read[0] != 0x44 ||
-        section_ram.fetch_u32(0x4000, data_instruction) !=
-            onix360::memory::MemoryResult::PermissionDenied ||
-        section_ram.write(0x3000, data_write) !=
-            onix360::memory::MemoryResult::PermissionDenied) {
-        std::cerr << "PE section-specific page permissions were not enforced\n";
+        data_execute_result != onix360::memory::MemoryResult::PermissionDenied ||
+        text_write_result != onix360::memory::MemoryResult::PermissionDenied) {
+        std::cerr << "PE section-specific page permissions were not enforced"
+                  << " (map=" << static_cast<unsigned>(section_result.error)
+                  << ", data_write=" << static_cast<unsigned>(data_write_result)
+                  << ", data_read=" << static_cast<unsigned>(data_read_result)
+                  << ", data_execute=" << static_cast<unsigned>(data_execute_result)
+                  << ", text_write=" << static_cast<unsigned>(text_write_result)
+                  << ")\\n";
         return EXIT_FAILURE;
     }
 
