@@ -150,6 +150,8 @@ int main(){
        "mutate machine RAM after disk save");
  check(disk_machine.gpu.write_register(gpu::XenosCommandProcessor::cp_rb_wptr_index,0x99U),
        "mutate GPU register after disk save");
+ check(disk_machine.gpu.configure_framebuffer(1U,1U),
+       "mutate GPU framebuffer after disk save");
  check(state::StateFile::load_machine(path,disk_machine,disk_machine_ram,&error),
        "loads disk machine checkpoint through XenonCore restore");
  std::array<std::uint32_t,1> disk_ram_word{};
