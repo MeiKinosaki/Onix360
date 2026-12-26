@@ -2687,6 +2687,22 @@ public:
             vertex_layout_ = auto_vertex_layout;
             vertex_layout_valid_ = true;
         }
+        // Keep both sides of the transactional draw double-buffer sized
+        // for the next submission. Without this reserve, the first draw leaves
+        // an empty scratch buffer and the second draw doubles retained memory.
+        try {
+            last_draw_.indices.reserve(draw_submission_scratch_.indices.capacity());
+            last_draw_.triangle_indices.reserve(
+                draw_submission_scratch_.triangle_indices.capacity());
+            last_draw_.line_indices.reserve(
+                draw_submission_scratch_.line_indices.capacity());
+            last_draw_.point_indices.reserve(
+                draw_submission_scratch_.point_indices.capacity());
+            last_draw_.adjacency_indices.reserve(
+                draw_submission_scratch_.adjacency_indices.capacity());
+        } catch (...) {
+            return false;
+        }
         using std::swap;
         swap(last_draw_, draw_submission_scratch_);
         ++draw_count_;
