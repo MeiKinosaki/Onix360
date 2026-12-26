@@ -151,6 +151,16 @@ int main(){
        shader_snapshot_roundtrip.vertex_state.constants[4][2]==3.0F,
        "in-memory snapshot restores vertex shader IR and constants");
 
+ auto invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_program[0].swizzle[0]=4U;
+ check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "rejects shader snapshot with out-of-range source swizzle");
+ invalid_shader_snapshot=shader_snapshot;
+ invalid_shader_snapshot.vertex_program[0].opcode=
+     static_cast<gpu::XenosShaderProgram::Opcode>(0xFFU);
+ check(!shader_snapshot_source.restore_snapshot(invalid_shader_snapshot),
+       "rejects shader snapshot with unknown instruction opcode");
+
  // The machine-level transaction must carry the same shader snapshot through
  // XenonCore staging and GPU state publication, not only the device API.
  machine::XenonCore shader_core;
