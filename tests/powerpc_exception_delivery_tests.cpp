@@ -2729,6 +2729,22 @@ int main() {
             (8U << 11U) | (725U << 1U);
         const auto result = execute_with_exception_delivery(
             multi_revoke_state, stswi, {}, nullptr, &callbacks);
+        const auto revoke_access = multi_revoke_bus.last_access();
+        if (result != StepResult::MemoryFault ||
+            multi_revoke_state.dar != transfer_ea + 4U) {
+            const auto current_second = multi_revoke_htab.lookup(
+                vsid, second_ea, multi_revoke_ram);
+            std::cerr << "STSWI revoke diagnostic: step="
+                      << static_cast<unsigned>(result)
+                      << ", DAR=0x" << std::hex << multi_revoke_state.dar
+                      << ", expected=0x" << transfer_ea + 4U << std::dec
+                      << ", pending=" << multi_revoke_state.exception_pending
+                      << ", secondPP=" << static_cast<unsigned>(current_second.pp)
+                      << ", access=" << static_cast<unsigned>(revoke_access.result)
+                      << ", accessEA=0x" << std::hex << revoke_access.effective_address
+                      << ", accessPA=0x" << revoke_access.physical_address
+                      << std::dec << '\n';
+        }
         std::array<std::uint8_t, 4> first_page_after{};
         std::array<std::uint8_t, 4> second_page_after{};
         std::uint32_t first_pte1_after = 0U;
@@ -2813,6 +2829,17 @@ int main() {
             (8U << 11U) | (725U << 1U);
         const auto result = execute_with_exception_delivery(
             success_state, stswi, {}, nullptr, &callbacks);
+        if (result != StepResult::Executed || success_state.exception_pending) {
+            const auto access = success_bus.last_access();
+            std::cerr << "STSWI success diagnostic: step="
+                      << static_cast<unsigned>(result)
+                      << ", pending=" << success_state.exception_pending
+                      << ", DAR=0x" << std::hex << success_state.dar
+                      << ", accessEA=0x" << access.effective_address
+                      << ", accessPA=0x" << access.physical_address
+                      << ", accessResult=" << std::dec
+                      << static_cast<unsigned>(access.result) << '\n';
+        }
         std::array<std::uint8_t, 4> first_frame{};
         std::array<std::uint8_t, 4> second_frame{};
         std::uint32_t first_pte1_after = 0U;
