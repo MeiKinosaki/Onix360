@@ -468,10 +468,15 @@ int main(){
  machine::XenonCore shader_machine;
  memory::PhysicalMemory shader_machine_ram(0x4000U);
  std::array<gpu::XenosShaderProgram::Instruction,1> active_vertex_shader{};
+ std::array<gpu::XenosShaderProgram::Instruction,1> active_fragment_shader{};
  gpu::XenosShaderProgram::State active_shader_state{};
+ gpu::XenosShaderProgram::State active_fragment_state{};
  active_shader_state.constants[2]={9.0F,8.0F,7.0F,6.0F};
+ active_fragment_state.constants[1]={1.0F,3.0F,5.0F,7.0F};
  check(shader_machine.gpu.set_vertex_program(active_vertex_shader,active_shader_state),
        "install active vertex shader before v11 disk save");
+ check(shader_machine.gpu.set_fragment_program(active_fragment_shader,active_fragment_state),
+       "install active fragment shader before v11 disk save");
  check(state::StateFile::save_machine(path,shader_machine,shader_machine_ram,&error),
        "saves active shader IR and state in v11 disk snapshot");
  shader_machine.gpu.clear_vertex_program();
@@ -481,8 +486,11 @@ int main(){
  check(shader_machine.gpu.capture_snapshot(restored_disk_shader)&&
        restored_disk_shader.vertex_program_enabled&&
        restored_disk_shader.vertex_program.size()==1U&&
-       restored_disk_shader.vertex_state.constants[2][2]==7.0F,
-       "v11 disk round-trip restores vertex shader program and constants");
+       restored_disk_shader.vertex_state.constants[2][2]==7.0F&&
+       restored_disk_shader.fragment_program_enabled&&
+       restored_disk_shader.fragment_program.size()==1U&&
+       restored_disk_shader.fragment_state.constants[1][2]==5.0F,
+       "v11 disk round-trip restores vertex and fragment shader programs and constants");
 
  // Version 11 disk round-trip persists CPU/RAM, Xenos state and shader IR.
  // Host texture pointers and audio/device backend state remain excluded.
