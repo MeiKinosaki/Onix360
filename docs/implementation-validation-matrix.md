@@ -1107,3 +1107,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O guest também programa Kp via MTSR enquanto supervisor; ao entrar em problem state, Kp=1 permite leitura e bloqueia escrita nos dois mapeamentos, enquanto Kp=0 restaura escrita.
 - As traduções são aquecidas antes das mudanças; o teste valida a reavaliação de permissões usando as entradas existentes no cache HTAB.
 - Teste-fonte publicado. Compilação, execução, CI e boot de jogos não foram confirmados.
+
+
+## Xenon — troca guest de VSID via MTSR e seleção de PTE (26/12/2026)
+
+- Adiciona um segundo mapeamento HTAB para o mesmo endereço efetivo, associado a um VSID diferente e a outro frame físico.
+- Executa MTSR guest para trocar o VSID do segmento; a leitura do mesmo endereço efetivo deve retornar os bytes do frame alternativo e incrementar a contagem de caminhadas HTAB.
+- Executa MTSR novamente para restaurar o VSID original; a leitura deve retornar os dados do mapeamento original, também exigindo nova caminhada em vez de reutilizar uma entrada de cache de outro VSID.
+- Teste-fonte publicado; compilação, execução, CI e boot de jogos ainda não foram confirmados.
