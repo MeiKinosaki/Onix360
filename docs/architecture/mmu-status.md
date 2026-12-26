@@ -11,6 +11,7 @@ The repository contains an opt-in 32-bit PowerPC OEA hashed-page-table model:
 - Segment T (direct-store), Ks/Kp and N handling in the memory-bus adapter.
 - Cross-page accesses when the translated physical pages are contiguous.
 - Synthetic tests and an explicit XenonCore opt-in configuration path.
+- End-to-end synthetic coverage now executes guest `mtspr SDR1` through the interpreter's real `AddressSpaceMemoryBus` callback, checks translation-cache invalidation, and verifies malformed guest values preserve the previous mapping.
 
 This is a generic PowerPC OEA compatibility model. The SDR1 instruction path is deliberately opt-in and must not be treated as an Xbox 360 Xenon hardware implementation; public Xenon research describes a console-specific hypervisor MMU instead.
 
