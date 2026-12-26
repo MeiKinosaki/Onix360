@@ -381,13 +381,13 @@ public:
                 va - bat.virtual_base >= bat.size) continue;
             const std::uint64_t offset = va - bat.virtual_base;
             if (length > bat.size - offset) return {MemoryResult::Unmapped, 0};
-            if ((bat.permissions & static_cast<std::uint8_t>(access)) == 0)
-                return {MemoryResult::PermissionDenied, 0};
             if (offset > std::numeric_limits<std::uint64_t>::max() - bat.physical_base)
                 return {MemoryResult::OutOfRange, 0};
             const auto pa = bat.physical_base + offset;
+            if ((bat.permissions & static_cast<std::uint8_t>(access)) == 0)
+                return {MemoryResult::PermissionDenied, pa};
             const auto check = physical.check_access(pa, length, access);
-            if (check != MemoryResult::Ok) return {check, 0};
+            if (check != MemoryResult::Ok) return {check, pa};
             return {MemoryResult::Ok, pa};
         }
         std::uint64_t current_va = va;
@@ -411,12 +411,12 @@ public:
                 const auto bat_offset = current_va - bat.virtual_base;
                 if (remaining > bat.size - bat_offset)
                     return {MemoryResult::Unmapped, 0};
-                if ((bat.permissions & static_cast<std::uint8_t>(access)) == 0)
-                    return {MemoryResult::PermissionDenied, 0};
                 if (bat_offset > std::numeric_limits<std::uint64_t>::max() -
                                      bat.physical_base)
                     return {MemoryResult::OutOfRange, 0};
                 page_physical = bat.physical_base + bat_offset;
+                if ((bat.permissions & static_cast<std::uint8_t>(access)) == 0)
+                    return {MemoryResult::PermissionDenied, page_physical};
                 page_permissions = bat.permissions;
                 translated_by_bat = true;
                 break;
@@ -431,7 +431,7 @@ public:
                 page_physical = physical_page * page_size + offset;
             }
             if ((page_permissions & static_cast<std::uint8_t>(access)) == 0)
-                return {MemoryResult::PermissionDenied, 0};
+                return {MemoryResult::PermissionDenied, page_physical};
             if (first_page) {
                 first_physical = page_physical;
                 first_page = false;
@@ -445,7 +445,7 @@ public:
             remaining -= chunk;
         }
         const auto check = physical.check_access(first_physical, length, access);
-        if (check != MemoryResult::Ok) return {check, 0};
+        if (check != MemoryResult::Ok) return {check, first_physical};
         return {MemoryResult::Ok, first_physical};
     }
 private:
