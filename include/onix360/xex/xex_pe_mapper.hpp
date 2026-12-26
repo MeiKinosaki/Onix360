@@ -163,6 +163,11 @@ public:
         // accidentally widen executable or writable access after mapping.
         std::vector<std::pair<std::uint32_t, std::uint32_t>> section_ranges;
         section_ranges.reserve(section_count);
+        // In conventional PE layout, raw file ranges must also be disjoint.
+        // Otherwise two sections can alias the same source bytes even though
+        // their destination RVAs do not overlap.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> raw_section_ranges;
+        raw_section_ranges.reserve(section_count);
         for (std::uint16_t i = 0; i < section_count; ++i) {
             const auto sh = section_table + static_cast<std::size_t>(i) * 40u;
             const auto virtual_size = le32(image, sh + 8);
@@ -180,6 +185,22 @@ public:
                     return fail(PeMapError::InvalidSectionTable);
             }
             section_ranges.emplace_back(virtual_address, section_end);
+
+            if (layout == PeImageLayout::RawSections) {
+                const auto raw_size = le32(image, sh + 16);
+                const auto raw_offset = le32(image, sh + 20);
+                if (raw_size != 0) {
+                    if (raw_offset < size_of_headers ||
+                        !range(image.size(), raw_offset, raw_size))
+                        return fail(PeMapError::InvalidSectionTable);
+                    const auto raw_end = raw_offset + raw_size;
+                    for (const auto& [other_begin, other_end] : raw_section_ranges) {
+                        if (raw_offset < other_end && other_begin < raw_end)
+                            return fail(PeMapError::InvalidSectionTable);
+                    }
+                    raw_section_ranges.emplace_back(raw_offset, raw_end);
+                }
+            }
         }
 
         // PowerPC instructions are four-byte aligned. Reject a malformed
