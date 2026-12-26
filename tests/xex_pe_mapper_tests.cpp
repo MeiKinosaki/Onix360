@@ -445,8 +445,10 @@ int main() {
     // virtual zero-fill tail.
     {
         auto virtual_tail_directory_pe = reloc_pe;
-        put32(virtual_tail_directory_pe, sh + 8, 0x200);
-        put32(virtual_tail_directory_pe, sh + 16, 0x100);
+        put32(virtual_tail_directory_pe, opt + 96 + 5 * 8, 0x1200);
+        put32(virtual_tail_directory_pe, sh + 8, 0x400);
+        // Keep the raw size file-aligned while placing the directory wholly
+        // in the virtual zero-fill tail (RVA 0x1200 starts at raw end).
         onix360::memory::PhysicalMemory virtual_tail_directory_ram(0x10000);
         const std::array<std::uint8_t, 4> virtual_tail_directory_sentinel{{
             0xC7, 0x7C, 0xE8, 0x8E}};
