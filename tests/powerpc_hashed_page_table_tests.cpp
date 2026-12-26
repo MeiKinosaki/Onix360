@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 using namespace onix360::memory;
 int main() {
     PhysicalMemory ram(1U << 20U);
