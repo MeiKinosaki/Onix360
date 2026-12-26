@@ -173,6 +173,35 @@ int main() {
        MemoryResult::PermissionDenied,
        "preserves no-access BAT permissions after snapshot restore");
 
+ // Snapshot restoration must enforce the same non-overlapping BAT
+ // invariant as map_bat(), and reject invalid state transactionally.
+ {
+   AddressSpace snapshot_source;
+   const auto snapshot_bat_size=AddressSpace::minimum_bat_size;
+   check(snapshot_source.map_bat(0U,0x40000000ULL,0x20000ULL,
+         snapshot_bat_size,3U)==MemoryResult::Ok,
+         "creates a valid BAT snapshot source");
+   auto conflicting_bat_snapshot=snapshot_source.capture_snapshot();
+   conflicting_bat_snapshot.bats[1U]={0x40000000ULL,0x40000ULL,
+         snapshot_bat_size,1U,true};
+   AddressSpace snapshot_target;
+   check(snapshot_target.map_bat(0U,0x50000000ULL,0x50000ULL,
+         snapshot_bat_size,3U)==MemoryResult::Ok,
+         "installs an independent live BAT before invalid restore");
+   const auto live_before_restore=snapshot_target.translate(
+         0x50001234ULL,Access::Read,ram);
+   check(live_before_restore.result==MemoryResult::Ok &&
+         live_before_restore.physical_address==0x51234ULL,
+         "warms target translation before conflicting snapshot restore");
+   check(!snapshot_target.restore_snapshot(conflicting_bat_snapshot),
+         "rejects snapshot containing overlapping active BAT windows");
+   const auto live_after_restore=snapshot_target.translate(
+         0x50001234ULL,Access::Read,ram);
+   check(live_after_restore.result==MemoryResult::Ok &&
+         live_after_restore.physical_address==0x51234ULL,
+         "failed BAT snapshot restore preserves prior live mapping");
+ }
+
  // Fixed-size software translation cache: warm hits avoid rescanning the
  // page-map vector, while every guest mapping mutation invalidates stale slots.
  AddressSpace cached;
