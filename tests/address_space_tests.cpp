@@ -233,6 +233,37 @@ int main() {
  cached.unmap_bat(0U);
  check(cached.translate(0x1234U,Access::Read,ram).physical_address==0x9234U,
        "removing BAT mapping restores the current software page translation");
+ // Active BAT windows must never overlap in effective-address space.
+ {
+   PhysicalMemory overlap_ram(0x80000U);
+   AddressSpace overlap_mmu;
+   const auto bat_size=AddressSpace::minimum_bat_size;
+   check(overlap_mmu.map_bat(0U,0x40000000ULL,0x20000ULL,bat_size,3U)==
+         MemoryResult::Ok,
+         "installs first BAT before overlap validation");
+   check(overlap_mmu.map_bat(1U,0x40000000ULL,0x40000ULL,bat_size,1U)==
+         MemoryResult::PermissionDenied,
+         "rejects a second active BAT covering the same effective range");
+   check(overlap_mmu.translate(0x40001234ULL,Access::Read,overlap_ram).result==
+         MemoryResult::Ok &&
+         overlap_mmu.translate(0x40001234ULL,Access::Read,overlap_ram).physical_address==
+         0x21234ULL,
+         "rejected BAT overlap preserves the original active mapping");
+   check(overlap_mmu.map_bat(1U,0x40020000ULL,0x40000ULL,bat_size,3U)==
+         MemoryResult::Ok,
+         "allows adjacent non-overlapping BAT windows");
+   check(overlap_mmu.map_bat(0U,0x40020000ULL,0x60000ULL,bat_size,1U)==
+         MemoryResult::PermissionDenied,
+         "rejects overlapping BAT slot replacement without destroying old slot");
+   const auto first_bat=overlap_mmu.translate(0x40001234ULL,Access::Read,overlap_ram);
+   const auto adjacent_bat=overlap_mmu.translate(0x40021234ULL,Access::Read,overlap_ram);
+   check(first_bat.result==MemoryResult::Ok &&
+         first_bat.physical_address==0x21234ULL &&
+         adjacent_bat.result==MemoryResult::Ok &&
+         adjacent_bat.physical_address==0x41234ULL,
+         "failed replacement preserves both original adjacent BAT mappings");
+ }
+
  // Reprogramming an already-valid BAT slot must immediately replace
  // both its physical base and access mask; no previous translation may leak.
  {
