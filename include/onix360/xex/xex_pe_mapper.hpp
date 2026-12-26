@@ -108,10 +108,11 @@ public:
         // end on their declared alignment boundaries.
         if (!is_power_of_two(section_alignment) ||
             !is_power_of_two(file_alignment) ||
-            file_alignment < 0x200u || file_alignment > 0x10000u ||
+            file_alignment > 0x10000u ||
             section_alignment < file_alignment ||
-            (section_alignment < memory::PhysicalMemory::page_size &&
-             section_alignment != file_alignment) ||
+            (section_alignment < memory::PhysicalMemory::page_size
+                ? section_alignment != file_alignment
+                : file_alignment < 0x200u) ||
             (size_of_image % section_alignment) != 0u ||
             (size_of_headers % file_alignment) != 0u)
             return fail(PeMapError::InvalidOptionalHeader);
