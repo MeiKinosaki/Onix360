@@ -12,6 +12,7 @@
 #include "onix360/input/keyboard_mouse_backend.hpp"
 #include "onix360/gpu/xenos_command_processor.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
