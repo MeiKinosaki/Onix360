@@ -255,6 +255,32 @@ int main() {
     put32(reloc_pe, 0x304, 12);        // aligned block: HIGHLOW plus ABSOLUTE padding
     put16(reloc_pe, 0x308, 0x3020);    // HIGHLOW at RVA 0x1020
     put16(reloc_pe, 0x30A, 0x0000);    // ABSOLUTE alignment padding
+    // Fail relocated_targets growth after the image and section metadata
+    // have been staged. The relocation patch must remain private and guest
+    // RAM/permissions must still match their pre-map state.
+    {
+        onix360::memory::PhysicalMemory relocation_failure_ram(0x10000);
+        const std::array<std::uint8_t, 4> relocation_sentinel{{
+            0x91, 0x82, 0x73, 0x64}};
+        if (relocation_failure_ram.write(0x2000, relocation_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto permissions_before = relocation_failure_ram.page_permissions(0x2000);
+        allocation_failure_countdown.store(4, std::memory_order_relaxed);
+        const auto relocation_failure = onix360::xex::XexPeMapper::map(
+            reloc_pe, relocation_failure_ram, 0x2000, 0x83000000);
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+        std::array<std::uint8_t, 4> bytes_after{};
+        if (relocation_failure ||
+            relocation_failure.error != onix360::xex::PeMapError::ResourceExhausted ||
+            relocation_failure_ram.read(0x2000, bytes_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            bytes_after != relocation_sentinel ||
+            relocation_failure_ram.page_permissions(0x2000) != permissions_before) {
+            std::cerr << "Relocation staging allocation failure modified guest memory\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     onix360::memory::PhysicalMemory relocated_ram(0x10000);
     const auto relocated = onix360::xex::XexPeMapper::map(
         reloc_pe, relocated_ram, 0x2000, 0x83000000);
