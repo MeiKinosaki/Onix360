@@ -989,3 +989,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Espera `OutOfRange` e confirma que os bytes sentinela, a máscara de permissões da primeira página, `write_generation` e `mapping_generation` permanecem inalterados.
 - O cenário verifica a pré-validação de todas as faixas antes da primeira mutação; não equivale a teste de concorrência.
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
+
+
+## XEX — limites finais e descritores de permissão sobrepostos (26/12/2026)
+
+- Novo teste verifica que faixas de permissão que cobrem a mesma página são aplicadas em ordem: o último descritor prevalece para aquela página física.
+- Novo teste publica um byte exatamente no último endereço válido da RAM e confirma conteúdo e permissão da página final.
+- Esses casos documentam o comportamento atual de `publish_backing_with_permissions`; a faixa de permissão é aplicada por página, não por subintervalo de bytes.
+- Testes adicionados ao código-fonte; ainda sem compilação, execução ou CI confirmadas.
