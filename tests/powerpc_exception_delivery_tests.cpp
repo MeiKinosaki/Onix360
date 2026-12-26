@@ -3820,6 +3820,51 @@ int main() {
               "problem-state Kp cleared by guest MTSR restores write access");
         secondary_guest_state.msr = 0U;
 
+        // A guest MTSR VSID switch must select a distinct HTAB mapping
+        // for the same effective page; switching back must recover the
+        // original mapping rather than reuse the other VSID's cache entry.
+        constexpr std::uint32_t alternate_vsid = vsid ^ 0x0013579BU;
+        constexpr std::uint32_t alternate_frame = 0x70000U;
+        const std::array<std::uint8_t, 4> alternate_data{
+            0xC1U, 0xD2U, 0xE3U, 0xF4U};
+        check(secondary_guest_ram.write(alternate_frame, alternate_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              secondary_guest_htab.insert(alternate_vsid, target_ea,
+                  alternate_frame, 2U, secondary_guest_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "installs alternate VSID mapping for same effective page");
+        secondary_guest_state.msr = 0U;
+        secondary_guest_state.gpr[20] = alternate_vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == alternate_vsid,
+              "guest MTSR switches active segment VSID");
+        const auto lookups_before_alternate_vsid =
+            secondary_guest_htab.lookup_counters().lookups;
+        std::array<std::uint8_t, 4> vsid_observed{};
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, vsid_observed) &&
+              vsid_observed == alternate_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                  lookups_before_alternate_vsid,
+              "same effective address resolves through alternate VSID PTE");
+        secondary_guest_state.gpr[20] = vsid;
+        check(execute_with_exception_delivery(secondary_guest_state,
+                    mtsr_sr1_r20, {}, nullptr, &secondary_guest_callbacks) ==
+                  StepResult::Executed &&
+              secondary_guest_state.segment_registers[1] == vsid,
+              "guest MTSR switches segment VSID back to original");
+        const auto lookups_before_original_vsid =
+            secondary_guest_htab.lookup_counters().lookups;
+        vsid_observed.fill(0U);
+        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
+                    target_ea, vsid_observed) &&
+              vsid_observed == new_data &&
+              secondary_guest_htab.lookup_counters().lookups >
+                  lookups_before_original_vsid,
+              "restored VSID resolves original PTE instead of alternate cached page");
+
         secondary_guest_state.segment_registers[1] = vsid;
         secondary_guest_state.gpr[3] = 0U;
         check(execute_with_exception_delivery(secondary_guest_state,
