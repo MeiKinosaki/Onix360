@@ -3206,8 +3206,7 @@ int main() {
         htab_store_state.reset(0x3A00U);
         htab_store_state.segment_registers[4] = htab_store_vsid;
         htab_store_state.gpr[3] = guest_store_value;
-        htab_store_state.gpr[6] = htab_store_ea +
-            (target_pte1 - htab_store_page);
+        htab_store_state.gpr[6] = htab_store_ea;
         onix360::cpu::AddressSpaceMemoryBus htab_store_bus{
             nullptr, &htab_store_ram, &htab_store_state, &htab_store_table};
         const auto htab_store_callbacks = htab_store_bus.callbacks();
