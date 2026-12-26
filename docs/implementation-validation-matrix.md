@@ -918,3 +918,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Isso documenta a política atual: a região HTAB não é globalmente somente-leitura para o guest; escritas são permitidas se a tradução/permissões autorizarem, com invalidação do cache para manter coerência.
 - Teste-fonte adicionado; compilação, execução e CI não foram confirmados.
 
+
+## Xenon — mutações guest de PTE0.Valid, PTE1.RPN e PP (26/12/2026)
+
+- Cria dois mapeamentos guest para a página física que contém a HTAB: um mapeamento-alvo e um alias de escrita.
+- Executa `STW` pelo alias para alterar o PTE1 ativo do mapeamento-alvo, trocando seu RPN para outro frame físico.
+- Confirma que a tradução seguinte alcança os dados do novo frame e que a entrada em cache não é reutilizada.
+- Altera PP de 2 para 1 e verifica que uma tradução de escrita com chave de supervisor ativa é negada.
+- Limpa PTE0.Valid por meio do alias e confirma que o mapeamento passa a ser `Unmapped`, sem reaproveitamento de tradução antiga.
+- Teste de integração guest-instruction adicionado; compilação, execução e CI não foram confirmados.
+
