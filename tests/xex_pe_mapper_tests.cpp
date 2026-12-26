@@ -31,6 +31,8 @@ int main() {
     put16(pe, opt, 0x010B);
     put32(pe, opt + 16, 0x1000);
     put32(pe, opt + 28, 0x82000000);
+    put32(pe, opt + 32, 0x1000); // SectionAlignment
+    put32(pe, opt + 36, 0x200);  // FileAlignment
     put32(pe, opt + 56, 0x2000);
     put32(pe, opt + 60, 0x200);
     put16(pe, opt + 68, 14);
@@ -871,6 +873,36 @@ int main() {
             overlapping_raw_after != overlapping_raw_sentinel) {
             std::cerr << "Overlapping PE raw section ranges were not rejected atomically\\n";
             return EXIT_FAILURE;
+        }
+    }
+
+    // PE alignment metadata must be structurally valid before mapping.
+    {
+        const std::array<std::pair<std::size_t, std::uint32_t>, 3> invalid_alignments{{
+            {opt + 32, 0x1800}, // SectionAlignment is not a power of two.
+            {opt + 36, 0x300},  // FileAlignment is not a power of two.
+            {opt + 56, 0x2100}  // SizeOfImage is not SectionAlignment-aligned.
+        }};
+        for (const auto& [field, value] : invalid_alignments) {
+            auto malformed_alignment_pe = pe;
+            put32(malformed_alignment_pe, field, value);
+            onix360::memory::PhysicalMemory malformed_alignment_ram(0x10000);
+            const std::array<std::uint8_t, 4> alignment_sentinel{{
+                0xD1, 0xC2, 0xB3, 0xA4}};
+            if (malformed_alignment_ram.write(0x2000, alignment_sentinel) !=
+                onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+            const auto malformed_alignment_result = onix360::xex::XexPeMapper::map(
+                malformed_alignment_pe, malformed_alignment_ram, 0x2000, 0x82000000);
+            std::array<std::uint8_t, 4> alignment_after{};
+            if (malformed_alignment_result ||
+                malformed_alignment_result.error !=
+                    onix360::xex::PeMapError::InvalidOptionalHeader ||
+                malformed_alignment_ram.read(0x2000, alignment_after) !=
+                    onix360::memory::MemoryResult::Ok ||
+                alignment_after != alignment_sentinel) {
+                std::cerr << "Invalid PE alignment metadata was not rejected atomically\\n";
+                return EXIT_FAILURE;
+            }
         }
     }
 
