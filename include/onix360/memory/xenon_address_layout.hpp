@@ -4,6 +4,17 @@
 
 namespace onix360::memory {
 
+struct XenonAddressLayout {
+    static constexpr std::uint32_t virtual_4k_end = 0x40000000U;
+    static constexpr std::uint32_t virtual_64k_end = 0x80000000U;
+    static constexpr std::uint32_t xex_image_64k_end = 0x8C000000U;
+    static constexpr std::uint32_t xex_encrypted_image_64k_end = 0x90000000U;
+    static constexpr std::uint32_t xex_image_4k_end = 0xA0000000U;
+    static constexpr std::uint32_t physical_64k_end = 0xC0000000U;
+    static constexpr std::uint32_t physical_16m_end = 0xE0000000U;
+    static constexpr std::uint32_t physical_alias_window_size = 0x20000000U;
+};
+
 enum class XenonAddressRegion : std::uint8_t {
     Virtual4K,
     Virtual64K,
