@@ -100,6 +100,48 @@ int main() {
             return EXIT_FAILURE;
         }
     }
+    // The combined XEX commit must also roll back its private virtual map
+    // when physical publication fails its destination-range preflight.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory staged(0x8000);
+        memory::PhysicalMemory undersized_guest(0x4000);
+        memory::AddressSpace address_space;
+        const std::array<std::uint8_t, 4> staged_code{{0x38, 0x60, 0x00, 0x2A}};
+        const std::array<std::uint8_t, 4> guest_guard{{0x91, 0x82, 0x73, 0x64}};
+        const auto read = static_cast<std::uint8_t>(memory::Access::Read);
+        const auto rx = read | static_cast<std::uint8_t>(memory::Access::Execute);
+        const memory::AddressSpace::PageMapping requested{
+            0x83000000, 0x2000, rx};
+        if (staged.write(0x2000, staged_code) != memory::MemoryResult::Ok ||
+            staged.set_page_permissions(0x2000, memory::PhysicalMemory::page_size, rx) !=
+                memory::MemoryResult::Ok ||
+            undersized_guest.write(0x2000, guest_guard) != memory::MemoryResult::Ok ||
+            address_space.map_page(0x81000000, 0x1000, read) !=
+                memory::MemoryResult::Ok)
+            return EXIT_FAILURE;
+        const auto prior_permissions = undersized_guest.page_permissions(0x2000);
+        const auto failed_commit = xex::XexImageLoader::commit_staged_image_with_mappings(
+            staged, undersized_guest, 0x2000, 0x3000,
+            std::span<const memory::AddressSpace::PageMapping>(&requested, 1),
+            address_space);
+        std::array<std::uint8_t, 4> guest_after{};
+        const auto requested_translation = address_space.translate(
+            0x83000000, memory::Access::Read, undersized_guest);
+        const auto prior_translation = address_space.translate(
+            0x81000000, memory::Access::Read, undersized_guest);
+        if (failed_commit != memory::MemoryResult::OutOfRange ||
+            undersized_guest.read(0x2000, guest_after) != memory::MemoryResult::Ok ||
+            guest_after != guest_guard ||
+            undersized_guest.page_permissions(0x2000) != prior_permissions ||
+            requested_translation.result != memory::MemoryResult::Unmapped ||
+            prior_translation.result != memory::MemoryResult::Ok ||
+            prior_translation.physical_address != 0x1000) {
+            std::cerr << "Failed combined XEX commit published physical or virtual state\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     std::vector<std::uint8_t> bytes(0x20000, 0);
     bytes[0] = 'X'; bytes[1] = 'E'; bytes[2] = 'X'; bytes[3] = '2';
     put_be32(bytes, 8, 0x10000); // PE data offset beyond bounded header window
