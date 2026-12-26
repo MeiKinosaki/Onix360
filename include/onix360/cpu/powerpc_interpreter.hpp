@@ -606,22 +606,15 @@ struct AddressSpaceMemoryBus {
                 return false;
             }
         }
-        // Invalidate translations whose actual PTE words were modified.
-        // Cached entries validate their PTE and earlier PTEG search slots on
-        // every hit, so unrelated PTEs in the same 4 KiB metadata page remain
-        // cached without allowing a new primary/secondary match to shadow them.
-        if (modified_htab_storage) {
-            for (const auto& chunk : chunks) {
-                if (!hashed_page_table->overlaps_storage(
-                        chunk.physical, chunk.size))
-                    continue;
-                const auto metadata_page =
-                    chunk.physical &
-                    ~std::uint64_t{memory::PhysicalMemory::page_size - 1U};
-                invalidate_hashed_translation_cache_range(
-                    metadata_page, memory::PhysicalMemory::page_size);
-            }
-        }
+        // A guest may rewrite either PTE word through an alias mapping.
+        // Such a write can change the hash-chain search result for entries
+        // outside the modified metadata page (notably when a primary PTE is
+        // inserted or a secondary PTE is revoked). Flush the software TLB
+        // after any write into HTAB storage; precise page-local invalidation
+        // is insufficient because cached peers may depend on earlier PTEG
+        // slots in another group.
+        if (modified_htab_storage)
+            flush_hashed_translation_cache();
         return true;
     }
 
