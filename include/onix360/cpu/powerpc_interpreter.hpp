@@ -319,6 +319,26 @@ struct AddressSpaceMemoryBus {
                     return {memory::MemoryResult::Unmapped, 0};
                 if (access == memory::Access::Execute && current_fields.no_execute)
                     return {memory::MemoryResult::PermissionDenied, 0};
+                const auto page_remaining = memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current_ea & 0xFFFU);
+                const auto chunk = (std::min)(length - completed, page_remaining);
+
+                // Kernel allocations are explicit AddressSpace mappings. Use
+                // them for committed guest pages while retaining hashed-HTAB
+                // translation for ordinary Xenon virtual mappings.
+                if (address_space && address_space->has_page_mapping(current_ea)) {
+                    const auto mapped = address_space->translate_range(
+                        current_ea, chunk, access, *physical_memory);
+                    if (mapped.result != memory::MemoryResult::Ok)
+                        return mapped;
+                    if (completed == 0U) first_physical = mapped.physical_address;
+                    else if (mapped.physical_address != first_physical + completed)
+                        return {memory::MemoryResult::Unmapped,
+                                mapped.physical_address};
+                    completed += chunk;
+                    continue;
+                }
+
                 const bool key = problem_state
                     ? current_fields.key_problem : current_fields.key_supervisor;
                 const auto pte = lookup_hashed_translation(
@@ -328,9 +348,6 @@ struct AddressSpaceMemoryBus {
                 if (!pte_allows_access(pte.pp, key, access))
                     return {memory::MemoryResult::PermissionDenied,
                             pte.physical_address};
-                const auto page_remaining = memory::PhysicalMemory::page_size -
-                    static_cast<std::size_t>(current_ea & 0xFFFU);
-                const auto chunk = (std::min)(length - completed, page_remaining);
                 if (completed == 0) first_physical = pte.physical_address;
                 else if (pte.physical_address != first_physical + completed)
                     return {memory::MemoryResult::Unmapped,
