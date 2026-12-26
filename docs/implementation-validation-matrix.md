@@ -888,3 +888,14 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Isso corrige o caminho em que uma imagem sem imports podia ter seus bytes mapeados, mas não deixava suas traduções virtuais disponíveis no `AddressSpace` fornecido.
 - Chamadas sem `AddressSpace` mantêm o caminho legado direto. O caminho com imports mantém a resolução e o commit transacional existentes.
 - Alteração de código publicada; ainda não há teste específico executado, compilação, CI ou boot de jogo confirmado. Atomicidade contra mutações concorrentes continua dependendo de sincronização externa.
+
+
+## Xenon — limites físicos e sobreposição da HTAB (26/12/2026)
+
+- Testa uma HTAB mínima de 64 KiB posicionada em `0xF0000`, terminando exatamente no limite de 1 MiB de RAM física.
+- Insere e percorre um PTE nessa região final.
+- Verifica intervalos que atravessam o início da HTAB, intervalos adjacentes ao fim, comprimento zero e overflow de endereço; overflow é tratado conservadoramente como sobreposição.
+- Rejeita SDR1 com máscara contígua que solicita 32.768 grupos (2 MiB) em RAM de 1 MiB, sem alterar a geração nem a tabela ativa.
+- Aceita HTAB de 2.048 grupos (128 KiB) em `0xE0000`, também terminando exatamente no limite físico.
+- Teste-fonte adicionado; compilação, execução e CI não foram confirmados.
+
