@@ -1058,3 +1058,5 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - O teste cobre transições para somente leitura, leitura/execução e PAGE_NOACCESS, verificando leitura, escrita e execução em cada estado.
 - Também verifica que as consultas continuam atingindo o cache de tradução enquanto a validação de permissões físicas reflete imediatamente as mudanças.
 - Teste adicionado ao código, ainda sem compilação ou execução confirmada nesta etapa.
+
+- Nova regressão de permissão HTAB (26/12/2026): o teste aquece uma tradução primária cujo PTE está na mesma página física do PTE secundário e executa `STW` guest para alterar o campo PP do PTE primário vizinho. Com a chave de supervisor configurada, a próxima tradução de escrita deve refazer a caminhada e retornar `PermissionDenied`; isso impede que a entrada de cache anterior contorne a revogação. Teste-fonte publicado; compilação, execução e CI não confirmadas.
