@@ -3639,8 +3639,29 @@ int main() {
             &secondary_guest_htab};
         const auto secondary_guest_callbacks = secondary_guest_bus.callbacks();
         std::array<std::uint8_t, 4> before{};
-        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
-                    target_ea, before) && before == old_data,
+        const bool warmed_secondary = secondary_guest_callbacks.read(
+            secondary_guest_callbacks.context, target_ea, before);
+        if (!warmed_secondary || before != old_data) {
+            const auto translated = secondary_guest_bus.translate(
+                target_ea, 4U, onix360::memory::Access::Read);
+            const auto access = secondary_guest_bus.last_access();
+            std::cerr << "secondary HTAB warm diagnostic: read="
+                      << warmed_secondary << ", bytes="
+                      << static_cast<unsigned>(before[0]) << ','
+                      << static_cast<unsigned>(before[1]) << ','
+                      << static_cast<unsigned>(before[2]) << ','
+                      << static_cast<unsigned>(before[3])
+                      << ", translate="
+                      << static_cast<unsigned>(translated.result)
+                      << ", physical=" << translated.physical_address
+                      << ", PTE physical=" << target_pte.physical_address
+                      << ", PP=" << static_cast<unsigned>(target_pte.pp)
+                      << ", secondary=" << target_pte.secondary
+                      << ", last=" << static_cast<unsigned>(access.result)
+                      << ", EA=" << access.effective_address
+                      << ", PA=" << access.physical_address << '\\n';
+        }
+        check(warmed_secondary && before == old_data,
               "warms guest-accessible secondary translation before mutation");
         std::array<std::uint8_t, 4> same_page_before{};
         check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
