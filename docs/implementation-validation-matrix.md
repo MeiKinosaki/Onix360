@@ -946,3 +946,13 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Também verifica que a escrita física comum continua negada em uma página somente leitura.
 - O teste descreve a aplicação conjunta das duas camadas, não uma regra de igualdade obrigatória entre suas máscaras: a permissão efetiva é limitada pela camada mais restritiva.
 - Teste-fonte publicado; compilação, execução e CI ainda não confirmadas.
+
+
+## Xenon — escrita guest em PTE secundário da HTAB (26/12/2026)
+
+- Força uma tradução-alvo para o grupo hash secundário ao preencher os oito slots do grupo primário.
+- Mapeia por alias guest a página física que contém o PTE secundário ativo.
+- Executa `STW` guest para alterar o RPN do PTE1 secundário, sem editar a HTAB pelo host.
+- Confirma que a nova caminhada identifica o PTE como secundário e que a leitura seguinte alcança o frame físico substituto.
+- O cenário complementa os testes anteriores de mutação guest em PTE primário, verificando também o caminho de coerência após escrita em entrada secundária.
+- Teste-fonte adicionado; compilação, execução e CI ainda não foram confirmadas. Não há alegação de boot ou compatibilidade de jogos.
