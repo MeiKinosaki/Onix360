@@ -1932,6 +1932,31 @@ int main() {
     check(!bounded_shader_gpu.load_native_fetch_program(oversized_shader),
           "rejects oversized native fetch stream at the GPU boundary");
 
+    // A rejected native vertex replacement must not disturb the installed
+    // control-flow/ALU pair. Compare the full public snapshot around failure.
+    XenosCommandProcessor transactional_shader_gpu;
+    check(transactional_shader_gpu.set_vertex_control_flow_program(
+              one_flow, placeholder_alu, empty_shader_state),
+          "installs baseline vertex control-flow shader for replacement rollback");
+    XenosCommandProcessor::Snapshot shader_before_failed_load{};
+    XenosCommandProcessor::Snapshot shader_after_failed_load{};
+    check(transactional_shader_gpu.capture_snapshot(shader_before_failed_load),
+          "captures baseline vertex shader before rejected native replacement");
+    check(!transactional_shader_gpu.load_native_vertex_shader(
+              std::span<const std::uint32_t>{},
+              std::span<const std::uint32_t>{}, empty_shader_state),
+          "rejects empty native vertex control-flow and ALU streams");
+    check(transactional_shader_gpu.capture_snapshot(shader_after_failed_load) &&
+          shader_after_failed_load.vertex_control_flow_enabled ==
+              shader_before_failed_load.vertex_control_flow_enabled &&
+          shader_after_failed_load.vertex_program_enabled ==
+              shader_before_failed_load.vertex_program_enabled &&
+          shader_after_failed_load.vertex_flow_program ==
+              shader_before_failed_load.vertex_flow_program &&
+          shader_after_failed_load.vertex_alu_program ==
+              shader_before_failed_load.vertex_alu_program,
+          "failed native vertex replacement preserves installed flow and ALU snapshot");
+
     // Ring staging is reused across packets, but a failed guest-memory
     // fetch must discard partial logical contents without releasing capacity.
     XenosCommandProcessor ring_gpu;
