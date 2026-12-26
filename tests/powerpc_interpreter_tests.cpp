@@ -2784,6 +2784,17 @@ int main() {
           "MTSR is privileged and does not modify SR in problem state");
 
     s.segment_registers[4] = 0xFFFFFFFFU;
+    s.reset(0x6258);
+    s.msr = 0x4000U;
+    s.gpr[22] = 0xFFFFFFFFU;
+    s.gpr[23] = 0x70000000U; // RB[0:3] selects SR7.
+    const auto mtsrin_r7 = x_form(22, 0, 23, 242);
+    check(execute_with_exception_delivery(s, mtsrin_r7) ==
+              StepResult::ProgramException &&
+          s.exception_pending && s.exception_vector == 0x700U &&
+          s.segment_registers[7] == 0,
+          "MTSRIN is privileged and leaves selected SR unchanged in problem state");
+
     s.reset(0x6260);
     check(s.segment_registers[4] == 0,
           "thread reset clears all segment registers");
