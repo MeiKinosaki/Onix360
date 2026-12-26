@@ -10,12 +10,21 @@
 #include <cstddef>
 
 namespace {
-std::atomic<bool> fail_next_allocation{false};
+// -1 disables injection; 0 fails the next allocation; positive values
+// allow that many allocations before failing exactly once.
+std::atomic<int> allocation_failure_countdown{-1};
 }
 
 void* operator new(std::size_t size) {
-    if (fail_next_allocation.exchange(false, std::memory_order_relaxed))
-        throw std::bad_alloc{};
+    int remaining = allocation_failure_countdown.load(std::memory_order_relaxed);
+    while (remaining >= 0) {
+        const int next = remaining == 0 ? -1 : remaining - 1;
+        if (allocation_failure_countdown.compare_exchange_weak(
+                remaining, next, std::memory_order_relaxed)) {
+            if (remaining == 0) throw std::bad_alloc{};
+            break;
+        }
+    }
     if (void* memory = std::malloc(size == 0 ? 1 : size)) return memory;
     throw std::bad_alloc{};
 }
@@ -97,27 +106,32 @@ int main() {
         std::cerr << "Mapped code section should not be writable\n";
         return EXIT_FAILURE;
     }
-    // Force the first staging allocation to fail. The mapper must convert
-    // std::bad_alloc to ResourceExhausted and leave guest bytes/permissions
-    // untouched because publication happens only after all staging succeeds.
+    // Inject failures at the first image buffer, the result page-map
+    // reservation, and the permission transaction reservation. Every case
+    // must return ResourceExhausted without changing guest bytes or rights.
     {
-        onix360::memory::PhysicalMemory allocation_ram(0x10000);
-        const std::array<std::uint8_t, 4> allocation_sentinel{{0xD1, 0xD2, 0xD3, 0xD4}};
-        if (allocation_ram.write(0x2000, allocation_sentinel) !=
-            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
-        const auto permissions_before = allocation_ram.page_permissions(0x2000);
-        fail_next_allocation.store(true, std::memory_order_relaxed);
-        const auto allocation_result = onix360::xex::XexPeMapper::map(
-            pe, allocation_ram, 0x2000, 0x82000000);
-        std::array<std::uint8_t, 4> allocation_after{};
-        if (allocation_result ||
-            allocation_result.error != onix360::xex::PeMapError::ResourceExhausted ||
-            allocation_ram.read(0x2000, allocation_after) !=
-                onix360::memory::MemoryResult::Ok ||
-            allocation_after != allocation_sentinel ||
-            allocation_ram.page_permissions(0x2000) != permissions_before) {
-            std::cerr << "PE staging allocation failure escaped or modified guest memory\\n";
-            return EXIT_FAILURE;
+        for (const int fail_after : std::array<int, 3>{{0, 4, 5}}) {
+            onix360::memory::PhysicalMemory allocation_ram(0x10000);
+            const std::array<std::uint8_t, 4> allocation_sentinel{{
+                0xD1, 0xD2, 0xD3, 0xD4}};
+            if (allocation_ram.write(0x2000, allocation_sentinel) !=
+                onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+            const auto permissions_before = allocation_ram.page_permissions(0x2000);
+            allocation_failure_countdown.store(fail_after, std::memory_order_relaxed);
+            const auto allocation_result = onix360::xex::XexPeMapper::map(
+                pe, allocation_ram, 0x2000, 0x82000000);
+            allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+            std::array<std::uint8_t, 4> allocation_after{};
+            if (allocation_result ||
+                allocation_result.error != onix360::xex::PeMapError::ResourceExhausted ||
+                allocation_ram.read(0x2000, allocation_after) !=
+                    onix360::memory::MemoryResult::Ok ||
+                allocation_after != allocation_sentinel ||
+                allocation_ram.page_permissions(0x2000) != permissions_before) {
+                std::cerr << "PE allocation failure point " << fail_after
+                          << " escaped or modified guest memory\\n";
+                return EXIT_FAILURE;
+            }
         }
     }
 
