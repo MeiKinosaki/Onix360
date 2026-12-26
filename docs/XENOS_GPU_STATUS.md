@@ -31,6 +31,16 @@ but does not decode its inline vertex payload. Adjacency primitives are retained
 as index groups but are not part of the ordinary triangle/line/point raster
 path. Other primitive modes are not claimed as implemented.
 
+## Vertex shader installation safety
+
+The native vertex control-flow installation path now stages copies of the
+translated flow schedule and ALU image before replacing the live vertex stage.
+If either allocation fails, the previous flow program, ALU program, and shader
+state are retained. This is an allocation-failure safety property; it does not
+change the currently supported native control-flow subset or establish
+hardware compatibility. The change is source-level and has not yet been
+confirmed by a successful build or test run.
+
 ## Remaining GPU work
 
 The current software renderer is not a complete Xenos implementation. Work
