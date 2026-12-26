@@ -465,6 +465,9 @@ public:
             } catch (...) {
                 return fail();
             }
+            // From this point, allocation failures belong to import decoding
+            // and must be reflected in the stage-specific diagnostics.
+            mark_stage(LoadStage::ImportDecode);
             // Import descriptors and callable thunks live in PE image pages,
             // which are commonly mapped read/execute. Temporarily grant write
             // permission in the private staged page table as well as physical
@@ -478,7 +481,6 @@ public:
                 return fail();
 
             std::vector<kernel::XexImport> decoded_imports;
-            mark_stage(LoadStage::ImportDecode);
             const auto decode_result = decode_import_records_virtual(
                 image.imports, staged_address_space, load_memory, decoded_imports);
             if (decode_result != ImportTableError::Ok) {
@@ -594,14 +596,24 @@ public:
                                  image.header.default_stack_size, image.header.has_default_stack_size,
                                  physical_base, mapped.image_size, mapped.page_mappings);
         } catch (const std::bad_alloc&) {
-            // Resource exhaustion is distinct from malformed input or a
-            // failed transform, regardless of the stage that needed memory.
-            if (load_diagnostics)
+            // Preserve the specific import-stage diagnostic as well as the
+            // top-level resource exhaustion result.
+            if (load_diagnostics) {
                 load_diagnostics->error = LoadError::ResourceExhausted;
+                if (load_diagnostics->stage == LoadStage::ImportDecode)
+                    load_diagnostics->import_result = ImportTableError::ResourceExhausted;
+                else if (load_diagnostics->stage == LoadStage::ImportResolve)
+                    load_diagnostics->import_error = kernel::ImportResolveError::ResourceExhausted;
+            }
             return std::nullopt;
         } catch (const std::length_error&) {
-            if (load_diagnostics)
+            if (load_diagnostics) {
                 load_diagnostics->error = LoadError::ResourceExhausted;
+                if (load_diagnostics->stage == LoadStage::ImportDecode)
+                    load_diagnostics->import_result = ImportTableError::ResourceExhausted;
+                else if (load_diagnostics->stage == LoadStage::ImportResolve)
+                    load_diagnostics->import_error = kernel::ImportResolveError::ResourceExhausted;
+            }
             return std::nullopt;
         }
     }
