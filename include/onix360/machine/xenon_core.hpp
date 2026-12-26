@@ -655,6 +655,9 @@ struct XenonCore {
     [[nodiscard]] static memory::MemoryResult read_physical_alias(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<std::uint8_t> output, memory::Access access) noexcept {
+        if (guest_address > 0xFFFFFFFFULL ||
+            output.size() > 0x100000000ULL - guest_address)
+            return memory::MemoryResult::OutOfRange;
         std::size_t offset = 0U;
         while (offset < output.size()) {
             if (guest_address > 0xFFFFFFFFULL)
@@ -675,6 +678,9 @@ struct XenonCore {
     [[nodiscard]] static memory::MemoryResult write_physical_alias(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<const std::uint8_t> input) noexcept {
+        if (guest_address > 0xFFFFFFFFULL ||
+            input.size() > 0x100000000ULL - guest_address)
+            return memory::MemoryResult::OutOfRange;
         std::size_t offset = 0U;
         while (offset < input.size()) {
             if (guest_address > 0xFFFFFFFFULL)
