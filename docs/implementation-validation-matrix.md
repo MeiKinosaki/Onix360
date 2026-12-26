@@ -973,3 +973,11 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - Regressão de teste-fonte cobre uma imagem que começa no meio de uma página e termina em uma terceira página, verificando conteúdo, permissões distintas em cada página e incremento único dos contadores `write_generation` e `mapping_generation`.
 - Isso é atomicidade contra falhas de validação de intervalo, não sincronização contra threads concorrentes; `PhysicalMemory` mantém seu contrato de proprietário único.
 - Teste-fonte adicionado; compilação, execução e CI ainda não confirmadas.
+
+
+## Xenon — interação entre PTE primário e secundário em escrita guest (26/12/2026)
+
+- O teste de mutação guest de PTE secundário agora aquece também uma tradução independente do grupo primário.
+- Após o guest executar `STW` sobre o PTE1 secundário, o teste volta a acessar a página primária e verifica que seus dados permanecem íntegros e que ocorre uma nova caminhada.
+- Isso documenta a política atual conservadora: escrita guest em qualquer região da HTAB invalida o cache de traduções; não há invalidação seletiva por entrada nesta implementação.
+- Teste-fonte adicionado; não compilado nem executado. CI não confirmado.
