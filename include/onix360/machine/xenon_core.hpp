@@ -641,6 +641,22 @@ struct XenonCore {
         return guest_address;
     }
 
+    // Shared dispatch policy for CPU callbacks and host-facing guest-memory
+    // helpers. Physical aliases precede the experimental OEA MMU paths.
+    enum class GuestAddressRoute : std::uint8_t {
+        DirectRam, PhysicalAlias, VirtualMmu
+    };
+
+    [[nodiscard]] static constexpr GuestAddressRoute classify_guest_address_route(
+        std::uint64_t guest_address, bool software_mmu_enabled) noexcept {
+        if (guest_address <= 0xFFFFFFFFULL &&
+            memory::xenon_physical_alias_address(
+                static_cast<std::uint32_t>(guest_address)).has_value())
+            return GuestAddressRoute::PhysicalAlias;
+        return software_mmu_enabled ? GuestAddressRoute::VirtualMmu
+                                    : GuestAddressRoute::DirectRam;
+    }
+
     // Physical aliases are separate windows over the same 512 MiB backing
     // store. A transfer crossing a window boundary must wrap to offset zero
     // rather than incorrectly continuing past the end of physical RAM.
@@ -758,10 +774,12 @@ struct XenonCore {
         auto& ram = *context.ram;
         ++core.performance_counters.guest_data_reads;
         if (xenos_mmio_access(core, guest_address, output)) return true;
-        if (resolve_untranslated_guest_address(guest_address) != guest_address)
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
             return read_physical_alias(ram, guest_address, output, memory::Access::Read) ==
                 memory::MemoryResult::Ok;
-        if (!core.mmu_enabled && !core.hashed_mmu_enabled)
+        if (route == GuestAddressRoute::DirectRam)
             return ram.read(guest_address, output, memory::Access::Read) ==
                 memory::MemoryResult::Ok;
         ++core.performance_counters.mmu_translation_requests;
@@ -787,9 +805,11 @@ struct XenonCore {
                 return core.process_gpu_ring_buffer(ram);
             return true;
         }
-        if (resolve_untranslated_guest_address(guest_address) != guest_address)
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
             return write_physical_alias(ram, guest_address, input) == memory::MemoryResult::Ok;
-        if (!core.mmu_enabled && !core.hashed_mmu_enabled)
+        if (route == GuestAddressRoute::DirectRam)
             return ram.write(guest_address, input) == memory::MemoryResult::Ok;
         ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
@@ -806,10 +826,11 @@ struct XenonCore {
         auto& ram = *context.ram;
         if (xenos_mmio_range_contains(guest_address, 1U))
             return false;
-        const auto alias_address = resolve_untranslated_guest_address(guest_address);
-        if (alias_address != guest_address) {
-            physical = alias_address;
-        } else if (!core.mmu_enabled && !core.hashed_mmu_enabled) {
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias) {
+            physical = resolve_untranslated_guest_address(guest_address);
+        } else if (route == GuestAddressRoute::DirectRam) {
             physical = guest_address;
         } else {
             ++core.performance_counters.mmu_translation_requests;
@@ -835,10 +856,12 @@ struct XenonCore {
         auto& ram = *context.ram;
         ++core.performance_counters.guest_instruction_fetches;
         if (xenos_mmio_access(core, guest_address, output)) return true;
-        if (resolve_untranslated_guest_address(guest_address) != guest_address)
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
             return read_physical_alias(ram, guest_address, output, memory::Access::Execute) ==
                 memory::MemoryResult::Ok;
-        if (!core.mmu_enabled && !core.hashed_mmu_enabled)
+        if (route == GuestAddressRoute::DirectRam)
             return ram.read(guest_address, output, memory::Access::Execute) ==
                 memory::MemoryResult::Ok;
         ++core.performance_counters.mmu_translation_requests;
@@ -864,7 +887,9 @@ struct XenonCore {
     [[nodiscard]] memory::MemoryResult read_guest(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<std::uint8_t> output) const noexcept {
-        if (resolve_untranslated_guest_address(guest_address) != guest_address)
+        const auto route = classify_guest_address_route(
+            guest_address, mmu_enabled || hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
             return read_physical_alias(ram, guest_address, output, memory::Access::Read);
         if (hashed_mmu_enabled) {
             auto& self = *const_cast<XenonCore*>(this);
@@ -888,7 +913,9 @@ struct XenonCore {
     [[nodiscard]] memory::MemoryResult write_guest(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<const std::uint8_t> input) const noexcept {
-        if (resolve_untranslated_guest_address(guest_address) != guest_address)
+        const auto route = classify_guest_address_route(
+            guest_address, mmu_enabled || hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
             return write_physical_alias(ram, guest_address, input);
         if (hashed_mmu_enabled) {
             auto& self = *const_cast<XenonCore*>(this);
