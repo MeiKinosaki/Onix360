@@ -160,6 +160,8 @@ public:
   if(!encode_shader_set(payload,snapshot.gpu_fragment_program,snapshot.gpu_fragment_flow_program,snapshot.gpu_fragment_alu_program,snapshot.gpu_fragment_state,snapshot.gpu_fragment_texture_bound,snapshot.gpu_fragment_program_enabled,snapshot.gpu_fragment_control_flow_enabled)||
      !encode_shader_set(payload,snapshot.gpu_vertex_program,snapshot.gpu_vertex_flow_program,snapshot.gpu_vertex_alu_program,snapshot.gpu_vertex_state,snapshot.gpu_vertex_texture_bound,snapshot.gpu_vertex_program_enabled,snapshot.gpu_vertex_control_flow_enabled))
    return fail(error,"shader program exceeds save-state safety limits");
+  if(!valid_vertex_register_mapping(snapshot.gpu_vertex_register_mapping))
+   return fail(error,"invalid GPU vertex shader register mapping");
   for(auto value:snapshot.gpu_vertex_register_mapping)put8(payload,value);
   std::ofstream out(path,std::ios::binary|std::ios::trunc);
   if(!out)return fail(error,"cannot create save-state file");
@@ -314,6 +316,8 @@ public:
     return fail(error,"invalid or truncated GPU shader program state");
    if(p+candidate.gpu_vertex_register_mapping.size()>payload.size())return fail(error,"truncated GPU vertex register mapping");
    for(auto& value:candidate.gpu_vertex_register_mapping)value=get8(payload,p);
+   if(!valid_vertex_register_mapping(candidate.gpu_vertex_register_mapping))
+    return fail(error,"invalid GPU vertex shader register mapping");
   }
   if(p!=payload.size())return fail(error,"unexpected save-state payload fields");
   destination=std::move(candidate);if(error)error->clear();return true;
@@ -452,9 +456,21 @@ private:
          state.exported_depth==1.0F&&!state.has_color_export&&
          !state.has_depth_export&&!state.fragment_killed;
  }
+ static bool valid_shader_set_shape(const std::vector<gpu::XenosShaderProgram::Instruction>& program,
+                                     const std::vector<gpu::XenosShaderProgram::FlowInstruction>& flow,
+                                     const std::vector<gpu::XenosShaderProgram::Instruction>& alu,
+                                     bool enabled,bool control_flow) noexcept {
+  return !(enabled&&control_flow)&&
+         (!enabled||(!program.empty()&&flow.empty()&&alu.empty()&&program.size()<=4096U))&&
+         (!control_flow||(program.empty()&&!flow.empty()&&!alu.empty()&&
+                          flow.size()<=32768U&&alu.size()<=65536U))&&
+         program.size()<=4096U&&flow.size()<=32768U&&alu.size()<=65536U;
+ }
+ static bool valid_vertex_register_mapping(const std::array<std::uint8_t,6>& mapping) noexcept {
+  return std::all_of(mapping.begin(),mapping.end(),[](std::uint8_t value){return value<128U;});
+ }
  static bool encode_shader_set(std::vector<std::uint8_t>& payload, const std::vector<gpu::XenosShaderProgram::Instruction>& program, const std::vector<gpu::XenosShaderProgram::FlowInstruction>& flow, const std::vector<gpu::XenosShaderProgram::Instruction>& alu, const gpu::XenosShaderProgram::State& state, const std::array<bool,16>& texture_bound, bool enabled, bool control_flow) {
-  constexpr auto limit=ShaderStateCodec::kMaxProgramInstructions;
-  if(program.size()>limit||flow.size()>limit||alu.size()>limit)return false;
+  if(!valid_shader_set_shape(program,flow,alu,enabled,control_flow))return false;
   put8(payload,enabled?1U:0U);put8(payload,control_flow?1U:0U);
   ShaderStateCodec::encode_instruction_program(payload,program);ShaderStateCodec::encode_flow_program(payload,flow);ShaderStateCodec::encode_instruction_program(payload,alu);ShaderStateCodec::encode_state(payload,state,texture_bound);
   return true;
@@ -462,9 +478,11 @@ private:
  static bool decode_shader_set(const std::vector<std::uint8_t>& payload,std::size_t& p, std::vector<gpu::XenosShaderProgram::Instruction>& program, std::vector<gpu::XenosShaderProgram::FlowInstruction>& flow, std::vector<gpu::XenosShaderProgram::Instruction>& alu, gpu::XenosShaderProgram::State& state, std::array<bool,16>& texture_bound, bool& enabled, bool& control_flow) {
   if(p>payload.size()||2U>payload.size()-p)return false;
   const auto enabled_raw=payload[p++],flow_raw=payload[p++];if(enabled_raw>1U||flow_raw>1U)return false;
+  const bool decoded_enabled=enabled_raw!=0U,decoded_control_flow=flow_raw!=0U;
   std::vector<gpu::XenosShaderProgram::Instruction> decoded_program,decoded_alu;std::vector<gpu::XenosShaderProgram::FlowInstruction> decoded_flow;gpu::XenosShaderProgram::State decoded_state{};std::array<bool,16> decoded_bindings{};
-  if(!ShaderStateCodec::decode_instruction_program(payload,p,decoded_program)||!ShaderStateCodec::decode_flow_program(payload,p,decoded_flow)||!ShaderStateCodec::decode_instruction_program(payload,p,decoded_alu)||!ShaderStateCodec::decode_state(payload,p,decoded_state,decoded_bindings))return false;
-  program=std::move(decoded_program);flow=std::move(decoded_flow);alu=std::move(decoded_alu);state=decoded_state;texture_bound=decoded_bindings;enabled=enabled_raw!=0U;control_flow=flow_raw!=0U;return true;
+  if(!ShaderStateCodec::decode_instruction_program(payload,p,decoded_program)||!ShaderStateCodec::decode_flow_program(payload,p,decoded_flow)||!ShaderStateCodec::decode_instruction_program(payload,p,decoded_alu)||!ShaderStateCodec::decode_state(payload,p,decoded_state,decoded_bindings)||
+     !valid_shader_set_shape(decoded_program,decoded_flow,decoded_alu,decoded_enabled,decoded_control_flow))return false;
+  program=std::move(decoded_program);flow=std::move(decoded_flow);alu=std::move(decoded_alu);state=decoded_state;texture_bound=decoded_bindings;enabled=decoded_enabled;control_flow=decoded_control_flow;return true;
  }
  static bool has_unserialized_shader_data(const Snapshot& snapshot) noexcept {
   const auto any_bound=[](const auto& mask){return std::any_of(mask.begin(),mask.end(),[](bool value){return value;});};
