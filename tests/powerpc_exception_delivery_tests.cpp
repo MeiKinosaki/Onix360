@@ -2001,6 +2001,8 @@ int main() {
                       onix360::memory::MemoryResult::PermissionDenied &&
                   !detailed_problem_write.succeeded(),
               "structured guest access result preserves address, size, access type, and HTAB protection cause");
+        const auto lookups_before_no_execute_switch =
+            htab.lookup_counters().lookups;
         htab_state.segment_registers[12] =
             htab_vsid | (std::uint32_t{1} << 28U);
         const auto no_execute_cached = htab_only_bus.translate(
@@ -2012,13 +2014,13 @@ int main() {
                 onix360::memory::MemoryResult::PermissionDenied ||
             execute_after_clear.result != onix360::memory::MemoryResult::Ok ||
             execute_after_clear.physical_address != 0x2000U ||
-            htab.lookup_counters().lookups != lookups_before_permission_switch) {
+            htab.lookup_counters().lookups != lookups_before_no_execute_switch) {
             std::cerr << "cached HTAB execute diagnostic: noexec="
                       << static_cast<unsigned>(no_execute_cached.result)
                       << ", clear=" << static_cast<unsigned>(execute_after_clear.result)
                       << ", physical=" << execute_after_clear.physical_address
                       << ", lookups=" << htab.lookup_counters().lookups
-                      << ", before=" << lookups_before_permission_switch
+                      << ", before=" << lookups_before_no_execute_switch
                       << ", SR=" << htab_state.segment_registers[12]
                       << ", MSR=" << htab_state.msr << '\n';
         }
@@ -2027,7 +2029,7 @@ int main() {
                   execute_after_clear.result == onix360::memory::MemoryResult::Ok &&
                   execute_after_clear.physical_address == 0x2000U &&
                   htab.lookup_counters().lookups ==
-                      lookups_before_permission_switch,
+                      lookups_before_no_execute_switch,
               "cached HTAB translation rechecks segment no-execute on every fetch");
         htab_state.segment_registers[12] =
             htab_vsid | onix360::cpu::segment_no_execute_mask;
@@ -2085,6 +2087,8 @@ int main() {
         const auto physical_read_write =
             static_cast<std::uint8_t>(onix360::memory::Access::Read) |
             static_cast<std::uint8_t>(onix360::memory::Access::Write);
+        const auto lookups_after_physical_execute_fault =
+            htab.lookup_counters().lookups;
         check(htab_physical.set_page_permissions(
                   0x2000U, onix360::memory::PhysicalMemory::page_size,
                   physical_read_write) ==
@@ -2126,6 +2130,8 @@ int main() {
                       lookups_before_execute_revoke,
               "physical Execute restoration resumes cached instruction fetch without another HTAB walk");
 
+        htab_state.segment_registers[12] =
+            htab_vsid | onix360::cpu::segment_no_execute_mask;
         const auto detailed_fetch = htab_only_bus.translate_detailed(
             htab_ea, 4U, onix360::memory::Access::Execute);
         check(detailed_fetch.effective_address == htab_ea &&
