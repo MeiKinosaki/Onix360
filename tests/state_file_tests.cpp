@@ -45,6 +45,16 @@ int main(){
  check(!state::StateFile::save(path,shader_disk_guard,&error),
        "refuses to discard signed-zero shader export state");
  shader_disk_guard=source;
+ shader_disk_guard.gpu_fragment_state.samplers[4].min_lod=-0.0F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard negative-zero sampler minimum LOD");
+ shader_disk_guard=source;
+ shader_disk_guard.gpu_vertex_state.samplers[7].lod_bias=-0.0F;
+ error.clear();
+ check(!state::StateFile::save(path,shader_disk_guard,&error),
+       "refuses to discard negative-zero sampler LOD bias");
+ shader_disk_guard=source;
  shader_disk_guard.gpu_fragment_state.bool_constants[12]=true;
  error.clear();
  check(!state::StateFile::save(path,shader_disk_guard,&error),
