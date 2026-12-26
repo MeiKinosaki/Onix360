@@ -163,6 +163,27 @@ int main() {
           alias_readback == alias_bytes,
           "XenonCore resolves 64 KiB and 16 MiB physical aliases to shared RAM");
 
+    // A transfer straddling an alias-window boundary wraps to physical offset
+    // zero instead of continuing beyond the 512 MiB backing store.
+    const std::array<std::uint8_t, 1> alias_last_byte{0xA5U};
+    const std::array<std::uint8_t, 1> alias_first_byte{0x5AU};
+    check(ram.write(0x1FFFFFFFU, alias_last_byte) == memory::MemoryResult::Ok &&
+          ram.write(0U, alias_first_byte) == memory::MemoryResult::Ok &&
+          core.read_guest(ram, 0xBFFFFFFFU,
+              std::span<std::uint8_t>(alias_readback.data(), 2U)) ==
+              memory::MemoryResult::Ok &&
+          alias_readback[0] == 0xA5U && alias_readback[1] == 0x5AU,
+          "physical alias read wraps at the 64 KiB-to-16 MiB window boundary");
+    const std::array<std::uint8_t, 2> alias_boundary_write{0xC3U, 0x3CU};
+    check(core.write_guest(ram, 0xDFFFFFFFU, alias_boundary_write) ==
+              memory::MemoryResult::Ok &&
+          ram.read(0x1FFFFFFFU, std::span<std::uint8_t>(alias_readback.data(), 1U)) ==
+              memory::MemoryResult::Ok &&
+          ram.read(0U, std::span<std::uint8_t>(alias_readback.data() + 1U, 1U)) ==
+              memory::MemoryResult::Ok &&
+          alias_readback[0] == 0xC3U && alias_readback[1] == 0x3CU,
+          "physical alias write wraps at the 16 MiB-to-4 KiB window boundary");
+
     // LWARX through the Xenon 0xA0000000 alias must retain the same
     // physical reservation identity as a later write through the RAM address.
     const auto indexed_instruction = [](unsigned rt, unsigned ra,
