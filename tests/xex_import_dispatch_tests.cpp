@@ -11,6 +11,18 @@
 
 namespace {
 std::atomic<int> allocation_failure_countdown{-1};
+
+class AllocationFailureScope {
+public:
+    explicit AllocationFailureScope(int countdown) noexcept {
+        allocation_failure_countdown.store(countdown, std::memory_order_relaxed);
+    }
+    ~AllocationFailureScope() {
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+    }
+    AllocationFailureScope(const AllocationFailureScope&) = delete;
+    AllocationFailureScope& operator=(const AllocationFailureScope&) = delete;
+};
 }
 
 void* operator new(std::size_t size) {
@@ -456,10 +468,12 @@ int main() {
         kernel::XexImport{"xboxkrnl.exe", allocation_failure_ordinal,
             0x82000300U, kernel::ImportKind::Function, 0x82000320U}
     };
-    allocation_failure_countdown.store(0, std::memory_order_relaxed);
-    const auto allocation_failure_result = runtime.resolve_imports_virtual(
-        allocation_failure_imports, core.address_space, ram);
-    allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+    kernel::ImportResolveError allocation_failure_result{};
+    {
+        AllocationFailureScope fail_allocations_after_copy(0);
+        allocation_failure_result = runtime.resolve_imports_virtual(
+            allocation_failure_imports, core.address_space, ram);
+    }
     std::array<std::uint8_t, 16> allocation_guard_after{};
     cpu::XenonThreadState allocation_failure_state{};
     allocation_failure_state.gpr[3] = 0x5678U;
@@ -499,10 +513,12 @@ int main() {
     };
     // One existing thunk is copied successfully; the next allocation is
     // the newly staged map node (std::map implementation on this test target).
-    allocation_failure_countdown.store(1, std::memory_order_relaxed);
-    const auto late_allocation_result = runtime.resolve_imports_virtual(
-        late_allocation_imports, core.address_space, ram);
-    allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+    kernel::ImportResolveError late_allocation_result{};
+    {
+        AllocationFailureScope fail_late_staging_allocation(1);
+        late_allocation_result = runtime.resolve_imports_virtual(
+            late_allocation_imports, core.address_space, ram);
+    }
     std::array<std::uint8_t, 16> late_allocation_after{};
     cpu::XenonThreadState late_unpublished_state{};
     late_unpublished_state.gpr[3] = 0x789AU;
