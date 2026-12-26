@@ -30,7 +30,7 @@ public:
             !valid_register(value.source_a) ||
             !valid_register(value.source_b) ||
             !valid_register(value.source_c) ||
-            value.constant_index >= 256U || value.texture_slot >= 16U ||
+            value.texture_slot >= 16U ||
             (value.write_mask & 0xF0U) != 0U)
             return false;
         for (auto lane : value.swizzle) if (lane >= 4U) return false;
