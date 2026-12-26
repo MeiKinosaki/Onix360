@@ -171,10 +171,18 @@ int main() {
     memory::PhysicalMemory ram(0x10000);
     constexpr std::uint64_t physical_base = 0x2000;
     constexpr std::uint32_t guest_base = 0x82000000;
+    xex::LoadDiagnostics synthetic_diagnostics{};
     const auto validated = xex::XexImageLoader::load_validated(
-        complete_image, ram, physical_base, guest_base);
+        complete_image, ram, physical_base, guest_base,
+        crypto::XexKeySet::Retail, nullptr, nullptr, &synthetic_diagnostics);
     if (!validated) {
-        std::cerr << "Synthetic XEX2 integrity validation or PE mapping failed\n";
+        std::cerr << "Synthetic XEX2 integrity validation or PE mapping failed"
+                  << " (stage=" << static_cast<unsigned>(synthetic_diagnostics.stage)
+                  << ", error=" << static_cast<unsigned>(synthetic_diagnostics.error)
+                  << ", transform=" << static_cast<unsigned>(synthetic_diagnostics.transform_error_code)
+                  << ", page_hash=" << static_cast<unsigned>(synthetic_diagnostics.page_hash_error_code)
+                  << ", pe_map=" << static_cast<unsigned>(synthetic_diagnostics.pe_map_error_code)
+                  << ")\\n";
         return EXIT_FAILURE;
     }
     if (validated->stack_reserve_size() != 0x10000U ||
