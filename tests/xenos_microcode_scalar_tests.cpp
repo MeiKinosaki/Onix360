@@ -202,6 +202,30 @@ int main() {
               reusable_vertex_flow.data()==retained_vertex_flow,
           "repeated vertex control-flow translation retains both vector buffers");
 
+    // The vertex control-flow translator must enforce its generated-IR
+    // limit against the temporary output, not the caller's previous output.
+    // Each packed pair below schedules two eight-slot EXEC ranges; the final
+    // record terminates the stream after exceeding the 65536-instruction cap.
+    std::vector<std::uint32_t> oversized_vertex_control(4096U * 3U);
+    for (std::size_t record = 0U; record < 4096U; ++record) {
+        const auto base = record * 3U;
+        const auto second_opcode = record == 4095U
+            ? static_cast<std::uint32_t>(XenosControlFlowOpcode::ExecEnd)
+            : static_cast<std::uint32_t>(XenosControlFlowOpcode::Exec);
+        oversized_vertex_control[base] = 7U << 12U;
+        oversized_vertex_control[base + 1U] =
+            (1U << 12U) | (7U << 28U);
+        oversized_vertex_control[base + 2U] = second_opcode << 28U;
+    }
+    std::vector<XenosShaderProgram::FlowInstruction> bounded_vertex_flow(1U);
+    bounded_vertex_flow[0].opcode = XenosShaderProgram::FlowOpcode::End;
+    bounded_vertex_flow[0].alu_index = 123U;
+    check(!XenosMicrocodeFetchDecoder::translate_control_flow_stream(
+              oversized_vertex_control, 8U, bounded_vertex_flow) &&
+          bounded_vertex_flow.size() == 1U &&
+          bounded_vertex_flow[0].alu_index == 123U,
+          "vertex control-flow translation rejects generated IR beyond 65536 and preserves caller output");
+
     auto unsupported_slot=coissued_slot;
     unsupported_slot[0]=(unsupported_slot[0]&~(0x3FU<<26U))|
         (static_cast<std::uint32_t>(XenosScalarAluOpcode::Adds)<<26U);
