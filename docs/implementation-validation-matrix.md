@@ -814,3 +814,12 @@ HTAB exception-frame preflight permission negatives: the guest exception-frame p
 - This closes an exception-safety gap where allocation of the returned mapping vector could previously fail after guest RAM had already been modified.
 - The successful fixture now verifies the exact header and executable-page virtual/physical pairs and permissions, and confirms that zero-permission image gaps are omitted.
 - This is a source-level ordering and regression-coverage improvement. Tests have not been compiled or executed; no build or CI success is claimed.
+
+
+## Xenon — invalidação de tradução HTAB quando PTE0.Valid é limpo (25/12/2026)
+
+- Expande o teste de invalidação seletiva: após remapear PTE1, limpa PTE0.Valid da primeira página.
+- O acesso seguinte precisa provocar nova caminhada HTAB e retornar `Unmapped`, em vez de reutilizar a tradução antiga.
+- A tradução independente, armazenada em outra página física de metadados PTE, continua acessível sem nova caminhada.
+- O teste cobre invalidação do cache por mudança na página física do PTE e a rejeição de uma entrada agora inválida. É teste-fonte; compilação, execução e CI não foram confirmados.
+
