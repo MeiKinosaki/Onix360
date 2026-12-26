@@ -2082,8 +2082,6 @@ int main() {
                                         physical_fetch_bytes) &&
                   physical_fetch_bytes == physical_fetch_nop,
               "fetches instruction through cached HTAB mapping before permission revocation");
-        const auto lookups_after_physical_execute_fault =
-            htab.lookup_counters().lookups;
         const auto physical_read_write =
             static_cast<std::uint8_t>(onix360::memory::Access::Read) |
             static_cast<std::uint8_t>(onix360::memory::Access::Write);
