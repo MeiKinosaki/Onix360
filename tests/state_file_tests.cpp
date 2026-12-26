@@ -142,6 +142,25 @@ int main(){
        "set GPU register before disk save");
  check(disk_machine.gpu.configure_framebuffer(2U,2U),
        "configure GPU framebuffer before disk save");
+ auto gpu_before_disk_save=disk_machine.gpu.capture_snapshot();
+ gpu_before_disk_save.last_draw.primitive_type=4U;
+ gpu_before_disk_save.last_draw.indexed=true;
+ gpu_before_disk_save.last_draw.indices_available=true;
+ gpu_before_disk_save.last_draw.index_count=3U;
+ gpu_before_disk_save.last_draw.indices={2U,1U,0U};
+ gpu_before_disk_save.vertex_layout.streams[0]={0x200U,12U,3U,0U};
+ gpu_before_disk_save.vertex_layout.elements[0]={0U,0U,gpu::VertexElementFormat::Float32x3};
+ gpu_before_disk_save.vertex_layout.element_count=1U;
+ gpu_before_disk_save.vertex_layout.position_element=0U;
+ gpu_before_disk_save.vertex_layout_valid=true;
+ gpu_before_disk_save.draw_count=17U;
+ gpu_before_disk_save.event_write_completion_count=9U;
+ gpu_before_disk_save.alu_constant_written[7]=true;
+ gpu_before_disk_save.bool_constant_written[3]=true;
+ gpu_before_disk_save.interrupt_enabled=true;
+ gpu_before_disk_save.interrupt_pending=true;
+ check(disk_machine.gpu.restore_snapshot(gpu_before_disk_save),
+       "prepare draw and vertex metadata before disk save");
  check(state::StateFile::save_machine(path,disk_machine,disk_machine_ram,&error),
        "saves unified CPU and RAM machine checkpoint to disk");
  disk_machine.state.reset(0x999900U);
@@ -152,6 +171,15 @@ int main(){
        "mutate GPU register after disk save");
  check(disk_machine.gpu.configure_framebuffer(1U,1U),
        "mutate GPU framebuffer after disk save");
+ auto gpu_after_mutation=disk_machine.gpu.capture_snapshot();
+ gpu_after_mutation.last_draw.indices={99U};
+ gpu_after_mutation.vertex_layout.streams[0].guest_address=0x900U;
+ gpu_after_mutation.draw_count=99U;
+ gpu_after_mutation.alu_constant_written[7]=false;
+ gpu_after_mutation.bool_constant_written[3]=false;
+ gpu_after_mutation.interrupt_pending=false;
+ check(disk_machine.gpu.restore_snapshot(gpu_after_mutation),
+       "mutate GPU draw and vertex metadata after disk save");
  check(state::StateFile::load_machine(path,disk_machine,disk_machine_ram,&error),
        "loads disk machine checkpoint through XenonCore restore");
  std::array<std::uint32_t,1> disk_ram_word{};
@@ -166,6 +194,19 @@ int main(){
        restored_gpu_snapshot.framebuffer.height==2U&&
        restored_gpu_snapshot.framebuffer.pixels.size()==4U,
        "disk load restores persisted Xenos register image and framebuffer dimensions");
+ check(restored_gpu_snapshot.last_draw.indices==std::vector<std::uint32_t>({2U,1U,0U})&&
+       restored_gpu_snapshot.last_draw.primitive_type==4U&&
+       restored_gpu_snapshot.vertex_layout_valid&&
+       restored_gpu_snapshot.vertex_layout.streams[0].guest_address==0x200U&&
+       restored_gpu_snapshot.vertex_layout.elements[0].format==gpu::VertexElementFormat::Float32x3,
+       "disk load restores Xenos draw submission and vertex layout");
+ check(restored_gpu_snapshot.draw_count==17U&&
+       restored_gpu_snapshot.event_write_completion_count==9U&&
+       restored_gpu_snapshot.alu_constant_written[7]&&
+       restored_gpu_snapshot.bool_constant_written[3]&&
+       restored_gpu_snapshot.interrupt_enabled&&
+       restored_gpu_snapshot.interrupt_pending,
+       "disk load restores Xenos execution counters, constants and interrupt latches");
 
  // The v9 disk format persists the GPU register/framebuffer subset, but not
  // a suspended command-stream continuation. Saving must reject this case.
