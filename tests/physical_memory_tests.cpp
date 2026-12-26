@@ -18,6 +18,37 @@ void check(bool value, const char* message) {
 int main() {
     using namespace onix360::memory;
     PhysicalMemory ram(PhysicalMemory::page_size * 2U);
+    // Batch permission publication validates all ranges before changing any page.
+    {
+        PhysicalMemory permission_ram(PhysicalMemory::page_size * 2U);
+        const auto read_only = static_cast<std::uint8_t>(Access::Read);
+        const std::array<PhysicalMemory::PagePermissionRange, 2> invalid_batch{{
+            {0U, PhysicalMemory::page_size, read_only},
+            {PhysicalMemory::page_size * 2U, 1U, read_only}
+        }};
+        check(permission_ram.set_page_permissions_batch(invalid_batch) ==
+                  MemoryResult::OutOfRange,
+              "permission batch rejects an invalid later range");
+        check(permission_ram.page_permissions(0U).value_or(0U) ==
+                  (static_cast<std::uint8_t>(Access::Read) |
+                   static_cast<std::uint8_t>(Access::Write) |
+                   static_cast<std::uint8_t>(Access::Execute)),
+              "failed permission batch leaves earlier pages unchanged");
+        const std::array<PhysicalMemory::PagePermissionRange, 2> valid_batch{{
+            {0U, PhysicalMemory::page_size, read_only},
+            {PhysicalMemory::page_size, PhysicalMemory::page_size,
+             static_cast<std::uint8_t>(Access::Read) |
+             static_cast<std::uint8_t>(Access::Execute)}
+        }};
+        check(permission_ram.set_page_permissions_batch(valid_batch) ==
+                  MemoryResult::Ok,
+              "valid permission batch publishes all page ranges");
+        check(permission_ram.page_permissions(0U).value_or(0U) == read_only &&
+              permission_ram.page_permissions(PhysicalMemory::page_size).value_or(0U) ==
+                  (static_cast<std::uint8_t>(Access::Read) |
+                   static_cast<std::uint8_t>(Access::Execute)),
+              "valid permission batch applies each page's requested flags");
+    }
     const std::array<std::uint8_t, 4> instruction{0x38, 0x60, 0x00, 0x01};
     check(ram.write_generation() == 0U,
           "new physical memory starts with zero tracked write generation");
