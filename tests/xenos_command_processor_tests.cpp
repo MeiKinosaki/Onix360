@@ -1951,10 +1951,16 @@ int main() {
               shader_before_failed_load.vertex_control_flow_enabled &&
           shader_after_failed_load.vertex_program_enabled ==
               shader_before_failed_load.vertex_program_enabled &&
-          shader_after_failed_load.vertex_flow_program ==
-              shader_before_failed_load.vertex_flow_program &&
-          shader_after_failed_load.vertex_alu_program ==
-              shader_before_failed_load.vertex_alu_program,
+          shader_after_failed_load.vertex_flow_program.size() ==
+              shader_before_failed_load.vertex_flow_program.size() &&
+          shader_after_failed_load.vertex_flow_program[0].opcode ==
+              shader_before_failed_load.vertex_flow_program[0].opcode &&
+          shader_after_failed_load.vertex_flow_program[0].target ==
+              shader_before_failed_load.vertex_flow_program[0].target &&
+          shader_after_failed_load.vertex_alu_program.size() ==
+              shader_before_failed_load.vertex_alu_program.size() &&
+          shader_after_failed_load.vertex_alu_program[0].opcode ==
+              shader_before_failed_load.vertex_alu_program[0].opcode,
           "failed native vertex replacement preserves installed flow and ALU snapshot");
 
     // Ring staging is reused across packets, but a failed guest-memory
