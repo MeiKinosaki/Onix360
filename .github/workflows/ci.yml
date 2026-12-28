@@ -179,11 +179,23 @@ jobs:
           /usr/local/ps3dev/ppu/bin/ppu-gcc --version
       - name: Build diagnostic PPU ELF
         run: make -f platform/ps3/Makefile verify-toolchain all
-      - name: Verify PPU ELF architecture
+      - name: Verify diagnostic PPU ELF architecture
         run: ppu-objdump -f build/Onix360-PS3.elf
-      - name: Upload PS3 PPU ELF
+      - name: Build PSL1GHT SELF homebrew executable
+        run: make -C platform/ps3/homebrew
+      - name: Verify PSL1GHT ELF and SELF outputs
+        run: |
+          test -s platform/ps3/homebrew/Onix360-PS3.elf
+          test -s platform/ps3/homebrew/Onix360-PS3.self
+          ppu-objdump -f platform/ps3/homebrew/Onix360-PS3.elf
+          file platform/ps3/homebrew/Onix360-PS3.self
+          sha256sum platform/ps3/homebrew/Onix360-PS3.elf platform/ps3/homebrew/Onix360-PS3.self
+      - name: Upload PS3 PPU diagnostic and PSL1GHT SELF
         uses: actions/upload-artifact@v4
         with:
-          name: Onix360-PS3-PPU-ELF
-          path: build/Onix360-PS3.elf
+          name: Onix360-PS3-PPU-SELF
+          path: |
+            build/Onix360-PS3.elf
+            platform/ps3/homebrew/Onix360-PS3.elf
+            platform/ps3/homebrew/Onix360-PS3.self
           if-no-files-found: error
