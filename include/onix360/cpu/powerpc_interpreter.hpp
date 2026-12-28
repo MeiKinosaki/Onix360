@@ -632,9 +632,13 @@ struct AddressSpaceMemoryBus {
         // A PTE edit can affect peer entries in that same page, but unrelated
         // PTE metadata pages remain valid and retain their cached translations.
         for (const auto& chunk : chunks) {
-            if (hashed_page_table->overlaps_storage(chunk.physical, chunk.size))
-                invalidate_hashed_translation_cache_range(
-                    chunk.physical, chunk.size);
+            // The range helper filters by cached PTE backing page. Calling it
+            // for every guest write is safe: ordinary data pages cannot match
+            // an HTAB PTE address unless they physically alias HTAB storage.
+            // Avoid a separate overlap gate so aliases and boundary writes
+            // cannot skip invalidation after the physical store succeeds.
+            invalidate_hashed_translation_cache_range(
+                chunk.physical, chunk.size);
         }
         return true;
     }
