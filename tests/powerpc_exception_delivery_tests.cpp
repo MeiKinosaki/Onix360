@@ -4321,27 +4321,33 @@ int main() {
         check(denied_secondary_read.result ==
                   onix360::memory::MemoryResult::Unmapped,
               "secondary PTE Valid revocation prevents stale mapping reuse");
-        const auto lookups_before_peer_after_valid_clear =
-            secondary_guest_htab.lookup_counters().lookups;
         const auto peer_pte_before_diagnostic = secondary_guest_htab.lookup(
             vsid, same_page_data_ea, secondary_guest_ram);
         const auto alias_pte0_translation = secondary_guest_bus.translate(
             alias_ea + static_cast<std::uint64_t>(pte_offset - 4U), 4U,
             onix360::memory::Access::Read);
+        // Take the baseline after diagnostic lookups so only the peer read
+        // can satisfy the cache-invalidation assertion.
+        const auto lookups_before_peer_read =
+            secondary_guest_htab.lookup_counters().lookups;
         same_page_before.fill(0U);
         const bool peer_read_ok = secondary_guest_callbacks.read(
             secondary_guest_callbacks.context, same_page_data_ea, same_page_before);
         const auto lookups_after_peer_read =
             secondary_guest_htab.lookup_counters().lookups;
         if (!peer_read_ok || same_page_before != independent_data ||
-            lookups_after_peer_read <= lookups_before_peer_after_valid_clear) {
+            lookups_after_peer_read <= lookups_before_peer_read) {
             std::cerr << "HTAB peer invalidation diagnostic: aliasPA=0x" << std::hex
                       << alias_pte0_translation.physical_address
                       << ", targetPTE=0x" << target_pte.pte_address
                       << ", peerPTE=0x" << peer_pte_before_diagnostic.pte_address
                       << ", targetPage=0x" << (target_pte.pte_address & ~0xFFFULL)
                       << ", peerPage=0x" << (peer_pte_before_diagnostic.pte_address & ~0xFFFULL)
-                      << std::dec << ", lookupsBefore=" << lookups_before_peer_after_valid_clear
+                      << ", peerBytes=" << static_cast<unsigned>(same_page_before[0])
+                      << ',' << static_cast<unsigned>(same_page_before[1])
+                      << ',' << static_cast<unsigned>(same_page_before[2])
+                      << ',' << static_cast<unsigned>(same_page_before[3])
+                      << std::dec << ", lookupsBefore=" << lookups_before_peer_read
                       << ", lookupsAfter=" << lookups_after_peer_read
                       << ", peerRead=" << peer_read_ok << '\\n';
         }
