@@ -4323,12 +4323,30 @@ int main() {
               "secondary PTE Valid revocation prevents stale mapping reuse");
         const auto lookups_before_peer_after_valid_clear =
             secondary_guest_htab.lookup_counters().lookups;
+        const auto peer_pte_before_diagnostic = secondary_guest_htab.lookup(
+            vsid, same_page_data_ea, secondary_guest_ram);
+        const auto alias_pte0_translation = secondary_guest_bus.translate(
+            alias_ea + static_cast<std::uint64_t>(pte_offset - 4U), 4U,
+            onix360::memory::Access::Read);
         same_page_before.fill(0U);
-        check(secondary_guest_callbacks.read(secondary_guest_callbacks.context,
-                    same_page_data_ea, same_page_before) &&
-              same_page_before == independent_data &&
-              secondary_guest_htab.lookup_counters().lookups >
-                    lookups_before_peer_after_valid_clear,
+        const bool peer_read_ok = secondary_guest_callbacks.read(
+            secondary_guest_callbacks.context, same_page_data_ea, same_page_before);
+        const auto lookups_after_peer_read =
+            secondary_guest_htab.lookup_counters().lookups;
+        if (!peer_read_ok || same_page_before != independent_data ||
+            lookups_after_peer_read <= lookups_before_peer_after_valid_clear) {
+            std::cerr << "HTAB peer invalidation diagnostic: aliasPA=0x" << std::hex
+                      << alias_pte0_translation.physical_address
+                      << ", targetPTE=0x" << target_pte.pte_address
+                      << ", peerPTE=0x" << peer_pte_before_diagnostic.pte_address
+                      << ", targetPage=0x" << (target_pte.pte_address & ~0xFFFULL)
+                      << ", peerPage=0x" << (peer_pte_before_diagnostic.pte_address & ~0xFFFULL)
+                      << std::dec << ", lookupsBefore=" << lookups_before_peer_after_valid_clear
+                      << ", lookupsAfter=" << lookups_after_peer_read
+                      << ", peerRead=" << peer_read_ok << '\\n';
+        }
+        check(peer_read_ok && same_page_before == independent_data &&
+              lookups_after_peer_read > lookups_before_peer_after_valid_clear,
               "PTE0 Valid-bit guest store invalidates cached peer on same metadata page");
     }
 
