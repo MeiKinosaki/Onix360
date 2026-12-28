@@ -28,8 +28,8 @@ A successful compile is not evidence of game compatibility.
 |---|---|---|
 | Windows desktop | x86-64, Intel and AMD; SSE2 baseline | Existing primary host target; current implementation remains incomplete |
 | Linux desktop | x86-64 | Build/diagnostic path exists; native desktop UI and full host integration are not established |
-| Windows ARM64 | ARM64 | Planned; requires an ARM64 toolchain and host backends |
-| Linux ARM64 | AArch64 | Planned; requires an AArch64 toolchain and host backends |
+| Windows ARM64 | ARM64 | CI cross-build job added with MSVC ARM64 target; pending workflow validation and runtime testing |
+| Linux ARM64 | AArch64 | CI cross-build job added with GNU AArch64 cross-toolchain; pending workflow validation and runtime testing |
 | Android | ARM64 / NDK | Planned; requires Android lifecycle, input, audio, storage and graphics integration |
 | iOS / iPadOS | ARM64 / Apple toolchain | Planned; requires Apple platform integration and signing/distribution workflow |
 | PlayStation 3 | Cell / PPU, RSX, PS3 homebrew SDK | Experimental research target only; no port claimed |
@@ -80,6 +80,17 @@ binary would not imply that commercial Xbox 360 games run.
 5. Bring up ARM64 desktop targets before mobile and console targets.
 6. Treat Android/iOS and the PS3 as separate platform ports with their own
    tests, artifacts and release status.
+
+
+## ARM64 CI work in progress
+
+The development branch now contains separate GitHub Actions jobs for Linux AArch64 cross-compilation and Windows ARM64 compilation with the MSVC ARM64 target. These jobs package their outputs independently and do not replace the existing Windows/Linux x64 jobs. The workflow additions are not yet verified: until GitHub Actions completes successfully, neither ARM64 package is considered built. Cross-compilation also does not replace native-device runtime testing.
+
+The current Windows desktop UI uses Win32, GDI+, and XInput. These APIs are available in Windows ARM64 SDK builds, but successful compilation and actual device/input/audio operation still need CI and hardware evidence. Linux ARM64 currently follows the portable diagnostic path; a native Linux desktop UI, audio device backend, and controller backend remain separate integration work.
+
+## PS3 port blockers
+
+No PS3 job is added yet. The current application has no PSL1GHT/PS3 SDK integration, no PPU build target, no RSX presentation implementation, and no PS3 controller/audio/storage/lifecycle adapters. The existing Windows UI is guarded by _WIN32; it cannot be reused as a PS3 frontend. The first PS3 milestone must establish a reproducible Cell/PPU toolchain and a minimal homebrew target, then add platform adapters and target-specific tests. A generic CMake cross-compile job would be misleading before those changes.
 
 ## Current verified scope
 
