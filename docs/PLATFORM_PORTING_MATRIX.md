@@ -28,11 +28,11 @@ A successful compile is not evidence of game compatibility.
 |---|---|---|
 | Windows desktop | x86-64, Intel and AMD; SSE2 baseline | Existing primary host target; current implementation remains incomplete |
 | Linux desktop | x86-64 | Build/diagnostic path exists; native desktop UI and full host integration are not established |
-| Windows ARM64 | ARM64 | CI cross-build job added with MSVC ARM64 target; pending workflow validation and runtime testing |
-| Linux ARM64 | AArch64 | CI cross-build job added with GNU AArch64 cross-toolchain; pending workflow validation and runtime testing |
+| Windows ARM64 | ARM64 | CI compilation and portable ZIP packaging passed (run 52397047965); native ARM64 runtime testing remains pending |
+| Linux ARM64 | AArch64 | CI cross-compilation and portable ZIP packaging passed (run 52397047965); native AArch64 runtime testing remains pending |
 | Android | ARM64 / NDK | Planned; requires Android lifecycle, input, audio, storage and graphics integration |
 | iOS / iPadOS | ARM64 / Apple toolchain | Planned; requires Apple platform integration and signing/distribution workflow |
-| PlayStation 3 | Cell / PPU, RSX, PSL1GHT | Initial PPU diagnostic ELF target added; core and RSX frontend not integrated; CI build pending |
+| PlayStation 3 | Cell / PPU, RSX, PSL1GHT | PPU diagnostic ELF cross-build and architecture check passed in CI (run 52397047965); no SELF/PKG, RSX frontend, core integration, or console boot validation |
 | PlayStation 4 | x86-64 AMD Jaguar, Orbis OS, PS4 homebrew toolchain | Experimental research target only; no port claimed |
 | PlayStation 5 | x86-64 AMD Zen 2, PS5 system software, PS5 homebrew environment | Experimental research target only; no port claimed |
 
@@ -123,20 +123,17 @@ homebrew boot would not imply that Xbox 360 XEX files or commercial games run.
 
 ## ARM64 CI work in progress
 
-The development branch now contains separate GitHub Actions jobs for Linux AArch64 cross-compilation and Windows ARM64 compilation with the MSVC ARM64 target. These jobs package their outputs independently and do not replace the existing Windows/Linux x64 jobs. The workflow additions are not yet verified: until GitHub Actions completes successfully, neither ARM64 package is considered built. Cross-compilation also does not replace native-device runtime testing.
+The development branch has separate GitHub Actions jobs for Linux AArch64 cross-compilation and Windows ARM64 compilation with the MSVC ARM64 target. In workflow run `52397047965` (commit `00a14b041835385bbac74eeea5449d4e93194676`), both jobs completed successfully and uploaded portable ZIP artifacts. These results establish successful compilation and packaging only; neither target has been validated by execution on native ARM64 hardware. The Windows x64 and Linux x64 build-and-test jobs also completed successfully in the same run.
 
 The current Windows desktop UI uses Win32, GDI+, and XInput. These APIs are available in Windows ARM64 SDK builds, but successful compilation and actual device/input/audio operation still need CI and hardware evidence. Linux ARM64 currently follows the portable diagnostic path; a native Linux desktop UI, audio device backend, and controller backend remain separate integration work.
 
 ## PS3 port blockers
 
-An isolated PS3 PPU bootstrap now exists under `platform/ps3/`. It compiles `platform/ps3/src/main.c` with the open-source PS3 PPU toolchain and checks that the output is a 64-bit PowerPC ELF. A GitHub Actions job uses the `ghcr.io/02900/ps3-toolchain` container to build and upload this diagnostic ELF. This is a toolchain/entry-point milestone only: the PPU bootstrap does not yet link the Onix360 C++ emulator core, produce a SELF/PKG, or provide RSX presentation, controller, audio, storage, or lifecycle adapters. CI success must be observed before calling the artifact built; no physical-console boot is claimed. The next stages are a proper PSL1GHT application target and SELF packaging, then PS3 host adapters, followed by a carefully scoped shared-core port.
+An isolated PS3 PPU bootstrap exists under `platform/ps3/`. In workflow run `52397047965` (commit `00a14b041835385bbac74eeea5449d4e93194676`), the `ghcr.io/02900/ps3-toolchain` job successfully compiled `platform/ps3/src/main.c`, checked the output as a 64-bit PowerPC ELF, and uploaded the diagnostic artifact `Onix360-PS3-PPU-ELF`. This confirms a reproducible PPU cross-build in CI, not a runnable PS3 application. The bootstrap does not link the Onix360 C++ emulator core, produce a SELF/PKG, or provide RSX presentation, controller, audio, storage, or lifecycle adapters. No physical-console boot is claimed. The next stages are to inspect the actual toolchain utilities and examples, establish a proper PSL1GHT application target and valid SELF packaging path, then implement PS3 host adapters before attempting a scoped shared-core port.
 
 ## Current verified scope
 
-This document records intended targets and engineering boundaries only. It does
-not certify that any of the planned ports compile, boot, render, load XEX files,
-or execute Xbox 360 games. Those claims require target-specific CI or hardware
-test evidence.
+Workflow run `52397047965` on commit `00a14b041835385bbac74eeea5449d4e93194676` completed successfully for Windows x64, Linux x64, Windows ARM64, Linux ARM64, and the PS3 PPU diagnostic bootstrap. The x64 jobs completed their build-and-test steps; the ARM64 jobs completed cross-compilation and packaging; the PS3 job produced and architecture-checked a diagnostic ELF. These results do not certify native ARM64 execution, PS3 console boot, RSX rendering, XEX loading, or execution of Xbox 360 games. Those claims require target-specific runtime and hardware evidence.
 
 ## PS4 port blockers
 
