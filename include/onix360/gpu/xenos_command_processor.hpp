@@ -2446,6 +2446,10 @@ public:
         draw.primitive_type = initiator & 0x3FU;
         draw.source_select = (initiator >> 6U) & 0x3U;
         draw.major_mode = (initiator >> 8U) & 0x3U;
+        // Only the linear major mode is currently assembled below. Reject
+        // other encodings until their Xenos semantics are implemented; do not
+        // silently interpret them as the linear primitive path.
+        if (draw.major_mode != 0U) return false;
         draw.index_format = (initiator >> 11U) & 0x1U;
         draw.index_count = (initiator >> 16U) & 0xFFFFU;
         const auto remaining = packet.payload.size() - first - 1U;
