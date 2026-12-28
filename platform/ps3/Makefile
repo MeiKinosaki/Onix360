@@ -2,10 +2,10 @@
 # This intentionally builds a diagnostic ELF only; it is not yet a packaged SELF.
 PS3DEV ?= /usr/local/ps3dev
 PPU_CC := $(PS3DEV)/ppu/bin/ppu-gcc
-PPU_OBJDUMP := $(PS3DEV)/ppu/bin/ppu-objdump
+PPU_OBJDUMP ?= ppu-objdump
 BUILD_DIR ?= build
 TARGET := $(BUILD_DIR)/Onix360-PS3.elf
-SOURCE := src/main.c
+SOURCE := platform/ps3/src/main.c
 
 .PHONY: all clean verify-toolchain
 all: $(TARGET)
