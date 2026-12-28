@@ -1453,6 +1453,25 @@ int main() {
               retained_indices_before_unsupported_major_mode,
           "rejects unsupported DRAW_INDX major mode without replacing last draw");
 
+    // A valid index DMA paired with an unimplemented primitive topology must
+    // fail closed and preserve the last fully assembled submission.
+    const auto draw_count_before_unsupported_primitive =
+        indexed_gpu.draw_count();
+    const auto retained_indices_before_unsupported_primitive =
+        indexed_gpu.last_draw().indices;
+    const std::uint32_t unsupported_primitive_initiator =
+        (indexed_initiator & ~0x3FU) | 0x07U;
+    const std::array<std::uint32_t, 4> unsupported_primitive_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        unsupported_primitive_initiator, 0U, 3U};
+    check(!indexed_gpu.execute_stream(
+              unsupported_primitive_draw, read_index_memory) &&
+          indexed_gpu.draw_count() == draw_count_before_unsupported_primitive &&
+          indexed_gpu.last_draw().indices ==
+              retained_indices_before_unsupported_primitive,
+          "rejects unsupported primitive topology without replacing last draw");
+
     // A 32-bit index stream still reports the complete DWORD range, not
     // merely the number of index elements multiplied by a guessed stride.
     const std::uint32_t indexed_32_initiator =
