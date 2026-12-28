@@ -13,6 +13,7 @@
 #include "rsxutil.h"
 
 static volatile int running = 1;
+static int pad_initialized = 0;
 
 extern "C" {
 static void on_sysutil_event(u64 status, u64 param, void *userdata)
@@ -40,28 +41,46 @@ int main(void)
         return 1;
     }
 
+    /*
+     * Register cleanup before RSX setup: init_screen can terminate the
+     * process if framebuffer allocation fails after rsxInit succeeds.
+     * Keep host_addr alive until this callback has finished.
+     */
+    if (atexit(on_program_exit) != 0) {
+        fprintf(stderr, "Onix360: unable to register RSX shutdown callback.\n");
+        free(host_addr);
+        return 1;
+    }
+
     init_screen(host_addr, HOSTBUFFER_SIZE);
-    ioPadInit(7);
-    atexit(on_program_exit);
+
+    pad_initialized = (ioPadInit(7) == 0);
+    if (!pad_initialized)
+        fprintf(stderr, "Onix360: controller input unavailable; use the PS3 exit event to quit.\n");
+
     sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, on_sysutil_event, NULL);
     setRenderTarget(curr_fb);
 
     while (running) {
-        padInfo info;
-        padData data;
-        memset(&info, 0, sizeof(info));
-        memset(&data, 0, sizeof(data));
         sysUtilCheckCallback();
 
-        if (ioPadGetInfo(&info) == 0) {
-            for (u32 i = 0; i < MAX_PADS; ++i) {
-                if (info.status[i] && ioPadGetData(i, &data) == 0 &&
-                    (data.BTN_CROSS || data.BTN_START)) {
-                    running = 0;
-                    break;
+        if (pad_initialized) {
+            padInfo info;
+            padData data;
+            memset(&info, 0, sizeof(info));
+            memset(&data, 0, sizeof(data));
+
+            if (ioPadGetInfo(&info) == 0) {
+                for (u32 i = 0; i < MAX_PADS; ++i) {
+                    if (info.status[i] && ioPadGetData(i, &data) == 0 &&
+                        (data.BTN_CROSS || data.BTN_START)) {
+                        running = 0;
+                        break;
+                    }
                 }
             }
         }
+
         if (!running)
             break;
 
@@ -73,7 +92,9 @@ int main(void)
         flip();
     }
 
-    ioPadEnd();
+    if (pad_initialized)
+        ioPadEnd();
+
     /* host_addr remains valid until the atexit RSX shutdown callback. */
     return 0;
 }
