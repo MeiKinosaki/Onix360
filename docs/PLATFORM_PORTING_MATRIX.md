@@ -32,7 +32,7 @@ A successful compile is not evidence of game compatibility.
 | Linux ARM64 | AArch64 | CI cross-build job added with GNU AArch64 cross-toolchain; pending workflow validation and runtime testing |
 | Android | ARM64 / NDK | Planned; requires Android lifecycle, input, audio, storage and graphics integration |
 | iOS / iPadOS | ARM64 / Apple toolchain | Planned; requires Apple platform integration and signing/distribution workflow |
-| PlayStation 3 | Cell / PPU, RSX, PS3 homebrew SDK | Experimental research target only; no port claimed |
+| PlayStation 3 | Cell / PPU, RSX, PSL1GHT | Initial PPU diagnostic ELF target added; core and RSX frontend not integrated; CI build pending |
 | PlayStation 4 | x86-64 AMD Jaguar, Orbis OS, PS4 homebrew toolchain | Experimental research target only; no port claimed |
 | PlayStation 5 | x86-64 AMD Zen 2, PS5 system software, PS5 homebrew environment | Experimental research target only; no port claimed |
 
@@ -129,7 +129,7 @@ The current Windows desktop UI uses Win32, GDI+, and XInput. These APIs are avai
 
 ## PS3 port blockers
 
-No PS3 job is added yet. The current application has no PSL1GHT/PS3 SDK integration, no PPU build target, no RSX presentation implementation, and no PS3 controller/audio/storage/lifecycle adapters. The existing Windows UI is guarded by _WIN32; it cannot be reused as a PS3 frontend. The first PS3 milestone must establish a reproducible Cell/PPU toolchain and a minimal homebrew target, then add platform adapters and target-specific tests. A generic CMake cross-compile job would be misleading before those changes.
+An isolated PS3 PPU bootstrap now exists under `platform/ps3/`. It compiles `platform/ps3/src/main.c` with the open-source PS3 PPU toolchain and checks that the output is a 64-bit PowerPC ELF. A GitHub Actions job uses the `ghcr.io/02900/ps3-toolchain` container to build and upload this diagnostic ELF. This is a toolchain/entry-point milestone only: the PPU bootstrap does not yet link the Onix360 C++ emulator core, produce a SELF/PKG, or provide RSX presentation, controller, audio, storage, or lifecycle adapters. CI success must be observed before calling the artifact built; no physical-console boot is claimed. The next stages are a proper PSL1GHT application target and SELF packaging, then PS3 host adapters, followed by a carefully scoped shared-core port.
 
 ## Current verified scope
 
