@@ -33,6 +33,7 @@ A successful compile is not evidence of game compatibility.
 | Android | ARM64 / NDK | Planned; requires Android lifecycle, input, audio, storage and graphics integration |
 | iOS / iPadOS | ARM64 / Apple toolchain | Planned; requires Apple platform integration and signing/distribution workflow |
 | PlayStation 3 | Cell / PPU, RSX, PS3 homebrew SDK | Experimental research target only; no port claimed |
+| PlayStation 4 | x86-64 AMD Jaguar, Orbis OS, PS4 homebrew toolchain | Experimental research target only; no port claimed |
 
 ## Shared-core boundaries
 
@@ -69,6 +70,25 @@ to the Xbox 360 Xenon and Xenos. Translating guest CPU and GPU workloads on the
 PS3 is a major performance and compatibility challenge. A booting homebrew
 binary would not imply that commercial Xbox 360 games run.
 
+### PlayStation 4
+
+The PS4 target is a separate homebrew port, not a native Xbox 360 compatibility
+layer. It would require a reproducible PS4 homebrew toolchain (for example, an
+OpenOrbis-based build where legally and technically appropriate), an Orbis
+application entry point, graphics presentation for the PS4 GPU, controller
+input, audio, filesystem/storage, threading, and application lifecycle
+adapters. The shared emulator core must be audited for the PS4 toolchain's
+compiler, C++ runtime, available system interfaces, memory limits, and GPU
+capabilities. The PS4's AMD Jaguar CPU and GPU are not equivalent to the Xbox
+360 Xenon and Xenos; hardware similarity does not imply compatibility or
+adequate performance.
+
+No PS4 build job or runnable package is claimed at this stage. The first
+milestone is to validate the toolchain independently with a minimal homebrew
+hello-world application, then introduce a dedicated CMake toolchain and
+platform entry point before attempting to compile Onix360. A successful
+homebrew boot would not imply that Xbox 360 XEX files or commercial games run.
+
 ## Immediate engineering sequence
 
 1. Audit and remove direct host-API dependencies from shared emulator code.
@@ -78,7 +98,7 @@ binary would not imply that commercial Xbox 360 games run.
 4. Add independent CI cross-compilation jobs only when the required toolchains
    and dependencies are available.
 5. Bring up ARM64 desktop targets before mobile and console targets.
-6. Treat Android/iOS and the PS3 as separate platform ports with their own
+6. Treat Android/iOS, PS3 and PS4 as separate platform ports with their own
    tests, artifacts and release status.
 
 
@@ -98,3 +118,13 @@ This document records intended targets and engineering boundaries only. It does
 not certify that any of the planned ports compile, boot, render, load XEX files,
 or execute Xbox 360 games. Those claims require target-specific CI or hardware
 test evidence.
+
+## PS4 port blockers
+
+The current repository has no PS4/Orbis SDK integration, no validated OpenOrbis
+toolchain configuration, no PS4 application entry point, and no PS4 graphics,
+controller, audio, storage, or lifecycle adapters. No PS4 CI job is added:
+first establish and document a reproducible homebrew toolchain and compile a
+minimal PS4 application, then add Onix360-specific platform integration and
+target tests. A generic x86-64 build is not a PS4 port, even though the PS4 CPU
+uses the x86-64 instruction-set family.
