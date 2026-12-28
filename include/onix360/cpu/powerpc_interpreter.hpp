@@ -197,12 +197,20 @@ struct AddressSpaceMemoryBus {
             length > std::numeric_limits<std::uint64_t>::max() - physical_address)
             return;
         const auto end = physical_address + length;
+        const auto first_metadata_page =
+            physical_address & ~std::uint64_t{0xFFFU};
+        const auto last_metadata_page =
+            (end - 1U) & ~std::uint64_t{0xFFFU};
         for (auto& entry : hashed_translation_cache) {
             if (!entry.valid) continue;
-            const auto pte_begin = entry.pte.pte_address;
-            const auto pte_end = pte_begin +
-                memory::PowerPcHashedPageTable::pte_size;
-            if (pte_begin < end && physical_address < pte_end)
+            // A PTEG search depends on the preceding entries in its 4 KiB
+            // metadata page. Mutating any PTE in that page can therefore
+            // change the result for cached peers on the same page, while
+            // entries backed by other metadata pages remain independent.
+            const auto pte_metadata_page =
+                entry.pte.pte_address & ~std::uint64_t{0xFFFU};
+            if (pte_metadata_page >= first_metadata_page &&
+                pte_metadata_page <= last_metadata_page)
                 entry.valid = false;
         }
     }
@@ -326,7 +334,8 @@ struct AddressSpaceMemoryBus {
                 // Kernel allocations are explicit AddressSpace mappings. Use
                 // them for committed guest pages while retaining hashed-HTAB
                 // translation for ordinary Xenon virtual mappings.
-                if (address_space && address_space->has_page_mapping(current_ea)) {
+                if (address_space && address_space->has_page_mapping(
+                        current_ea & ~std::uint64_t{0xFFFU})) {
                     const auto mapped = address_space->translate_range(
                         current_ea, chunk, access, *physical_memory);
                     if (mapped.result != memory::MemoryResult::Ok)
@@ -594,7 +603,6 @@ struct AddressSpaceMemoryBus {
         // guest data. A later PTE metadata-write failure must not leave an
         // earlier physical page partially modified.
         std::size_t completed = 0;
-        bool modified_htab_storage = false;
         while (completed < input.size()) {
             const auto current = effective_address + completed;
             const auto chunk = (std::min)(input.size() - completed,
@@ -608,9 +616,6 @@ struct AddressSpaceMemoryBus {
                 return false;
             }
             chunks.push_back({translated.physical_address, completed, chunk});
-            if (hashed_page_table->overlaps_storage(
-                    translated.physical_address, chunk))
-                modified_htab_storage = true;
             completed += chunk;
         }
 
@@ -623,15 +628,14 @@ struct AddressSpaceMemoryBus {
                 return false;
             }
         }
-        // A guest may rewrite either PTE word through an alias mapping.
-        // Such a write can change the hash-chain search result for entries
-        // outside the modified metadata page (notably when a primary PTE is
-        // inserted or a secondary PTE is revoked). Flush the software TLB
-        // after any write into HTAB storage; precise page-local invalidation
-        // is insufficient because cached peers may depend on earlier PTEG
-        // slots in another group.
-        if (modified_htab_storage)
-            flush_hashed_translation_cache();
+        // Invalidate translations whose PTEG metadata page was modified.
+        // A PTE edit can affect peer entries in that same page, but unrelated
+        // PTE metadata pages remain valid and retain their cached translations.
+        for (const auto& chunk : chunks) {
+            if (hashed_page_table->overlaps_storage(chunk.physical, chunk.size))
+                invalidate_hashed_translation_cache_range(
+                    chunk.physical, chunk.size);
+        }
         return true;
     }
 
