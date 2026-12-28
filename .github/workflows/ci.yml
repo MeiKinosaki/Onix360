@@ -164,3 +164,26 @@ jobs:
           name: Onix360-Windows-ARM64-Portable
           path: dist/Onix360-Windows-ARM64-Portable.zip
           if-no-files-found: error
+
+  build-ps3-ppu-bootstrap:
+    name: Build PS3 PPU bootstrap (cross-compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/02900/ps3-toolchain:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify PS3 PPU toolchain
+        run: |
+          test -x /usr/local/ps3dev/ppu/bin/ppu-gcc
+          /usr/local/ps3dev/ppu/bin/ppu-gcc --version
+      - name: Build diagnostic PPU ELF
+        run: make -f platform/ps3/Makefile verify-toolchain all
+      - name: Verify PPU ELF architecture
+        run: /usr/local/ps3dev/ppu/bin/ppu-objdump -f build/Onix360-PS3.elf
+      - name: Upload PS3 PPU ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onix360-PS3-PPU-ELF
+          path: build/Onix360-PS3.elf
+          if-no-files-found: error
