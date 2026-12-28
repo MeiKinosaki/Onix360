@@ -20,10 +20,11 @@ Implemented and covered by synthetic tests:
 - auto-index generation for source-select mode 2;
 - primitive assembly for triangle lists, fans and strips, point lists, line
   lists, line strips and line loops;
-- preservation of adjacency indices as complete six-index groups for later
-  geometry processing (not yet rasterized);
-- rejection of unsupported major modes and unsupported primitive topologies;
-- rejection of truncated adjacency groups without replacing the last valid draw;
+- rejection of Xenos RECTANGLE_LIST (primitive type 0x08) until its
+  three-vertex encoding and dedicated vertex-shader expansion are implemented;
+- rejection of unused/reserved primitive type 0x09;
+- rejection of unsupported major modes and unsupported primitive topologies
+  without replacing the last valid draw;
 - derivation of a vertex layout from decoded native VFETCH instructions and
   fetch-constant registers when a compatible vertex program is installed;
 - index/vertex-range preflight before committing a draw;
@@ -31,9 +32,11 @@ Implemented and covered by synthetic tests:
   raster path when the required layout and memory reader are available.
 
 Immediate-mode source-select mode 1 preserves submission metadata but does not
-decode its inline vertex payload. Adjacency primitives are retained for later
-geometry stages but are not part of the ordinary raster path. Major modes
-other than linear remain explicitly unsupported and fail closed.
+decode its inline vertex payload. Xenos primitive type 0x08 is RECTANGLE_LIST;
+its three-vertex encoding requires a dedicated vertex-shader expansion path and
+is explicitly rejected until that path is implemented. Primitive type 0x09 is
+unused/reserved and is rejected. No triangle-adjacency topology is claimed.
+Major modes other than linear remain explicitly unsupported and fail closed.
 
 ## Vertex shader installation safety
 
@@ -59,7 +62,8 @@ includes, at minimum:
 
 1. complete DRAW_INDX initiator/major-mode semantics and all source modes;
 2. full vertex-fetch format, endian, swizzle, offset and bounds coverage;
-3. geometry-stage execution and adjacency handling;
+3. RECTANGLE_LIST vertex-shader expansion and remaining geometry/tessellation
+   primitive handling;
 4. full native shader control-flow, fetch, export and predicate semantics;
 5. Xenos texture tiling/swizzling, formats, mip layouts and filtering coverage;
 6. render-target, depth/stencil, blend and multisample register semantics;
