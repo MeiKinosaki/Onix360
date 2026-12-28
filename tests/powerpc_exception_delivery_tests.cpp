@@ -4273,9 +4273,9 @@ int main() {
               "permission-recovery retry does not alter alternate read-only frame");
 
         secondary_guest_state.segment_registers[1] = vsid;
-        // Earlier VSID/RFI exercises repurpose r6 for target_ea. Restore the
-        // guest alias of the HTAB metadata page before clearing the PTE0.Valid
-        // bit; otherwise this STW writes into the mapped data frame instead.
+        // reset() above cleared the alias segment as well as the GPRs. Restore
+        // both pieces of guest context before clearing the PTE0.Valid bit.
+        secondary_guest_state.segment_registers[2] = alias_vsid;
         secondary_guest_state.gpr[6] = static_cast<std::uint32_t>(alias_ea);
         secondary_guest_state.gpr[3] = 0U;
         const auto clear_valid_step = execute_with_exception_delivery(
