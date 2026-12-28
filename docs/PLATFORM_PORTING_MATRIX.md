@@ -34,6 +34,7 @@ A successful compile is not evidence of game compatibility.
 | iOS / iPadOS | ARM64 / Apple toolchain | Planned; requires Apple platform integration and signing/distribution workflow |
 | PlayStation 3 | Cell / PPU, RSX, PS3 homebrew SDK | Experimental research target only; no port claimed |
 | PlayStation 4 | x86-64 AMD Jaguar, Orbis OS, PS4 homebrew toolchain | Experimental research target only; no port claimed |
+| PlayStation 5 | x86-64 AMD Zen 2, PS5 system software, PS5 homebrew environment | Experimental research target only; no port claimed |
 
 ## Shared-core boundaries
 
@@ -70,6 +71,24 @@ to the Xbox 360 Xenon and Xenos. Translating guest CPU and GPU workloads on the
 PS3 is a major performance and compatibility challenge. A booting homebrew
 binary would not imply that commercial Xbox 360 games run.
 
+### PlayStation 5
+
+The PS5 target is a separate and substantially more constrained homebrew port.
+It requires a legally and technically available PS5 development environment,
+a PS5-compatible application entry point, graphics presentation, controller
+input, audio, storage, threading, and lifecycle adapters. The shared emulator
+core must be audited against the target compiler/runtime, system interfaces,
+memory model, and GPU APIs. The PS5's AMD Zen 2 CPU and RDNA 2-class GPU are
+not equivalent to the Xbox 360 Xenon and Xenos; x86-64 compatibility alone
+does not make a desktop build executable on PS5.
+
+No PS5 build job, SDK integration, runnable package, or console execution is
+claimed. The first milestone is to establish a reproducible, authorized PS5
+homebrew toolchain and validate it with a minimal application. Only after that
+should a dedicated CMake toolchain, platform entry point, host adapters, and
+target-specific tests be introduced. A booting homebrew application would not
+prove XEX loading or commercial Xbox 360 game compatibility.
+
 ### PlayStation 4
 
 The PS4 target is a separate homebrew port, not a native Xbox 360 compatibility
@@ -98,7 +117,7 @@ homebrew boot would not imply that Xbox 360 XEX files or commercial games run.
 4. Add independent CI cross-compilation jobs only when the required toolchains
    and dependencies are available.
 5. Bring up ARM64 desktop targets before mobile and console targets.
-6. Treat Android/iOS, PS3 and PS4 as separate platform ports with their own
+6. Treat Android/iOS, PS3, PS4 and PS5 as separate platform ports with their own
    tests, artifacts and release status.
 
 
@@ -128,3 +147,12 @@ first establish and document a reproducible homebrew toolchain and compile a
 minimal PS4 application, then add Onix360-specific platform integration and
 target tests. A generic x86-64 build is not a PS4 port, even though the PS4 CPU
 uses the x86-64 instruction-set family.
+
+## PS5 port blockers
+
+The repository has no validated PS5 SDK/homebrew toolchain, PS5 application
+entry point, or PS5-specific graphics, controller, audio, storage, and
+lifecycle adapters. No PS5 CI job is added because a generic x86-64 build
+cannot validate PS5 compatibility. The first milestone is a reproducible,
+authorized toolchain and a minimal PS5 homebrew application; Onix360 integration
+and target-specific tests come afterward.
