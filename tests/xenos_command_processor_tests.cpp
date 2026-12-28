@@ -1472,6 +1472,24 @@ int main() {
               retained_indices_before_unsupported_primitive,
           "rejects unsupported primitive topology without replacing last draw");
 
+    // Adjacency is retained for later geometry stages only as complete
+    // six-index groups. Reject a truncated group without committing it.
+    const auto draw_count_before_truncated_adjacency = indexed_gpu.draw_count();
+    const auto retained_indices_before_truncated_adjacency =
+        indexed_gpu.last_draw().indices;
+    const std::uint32_t truncated_adjacency_initiator =
+        (indexed_initiator & ~0x3FU) | 0x08U;
+    const std::array<std::uint32_t, 4> truncated_adjacency_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        truncated_adjacency_initiator, 0U, 3U};
+    check(!indexed_gpu.execute_stream(
+              truncated_adjacency_draw, read_index_memory) &&
+          indexed_gpu.draw_count() == draw_count_before_truncated_adjacency &&
+          indexed_gpu.last_draw().indices ==
+              retained_indices_before_truncated_adjacency,
+          "rejects truncated adjacency group without replacing last draw");
+
     // A 32-bit index stream still reports the complete DWORD range, not
     // merely the number of index elements multiplied by a guessed stride.
     const std::uint32_t indexed_32_initiator =
