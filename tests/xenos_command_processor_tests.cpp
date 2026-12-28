@@ -1472,23 +1472,42 @@ int main() {
               retained_indices_before_unsupported_primitive,
           "rejects unsupported primitive topology without replacing last draw");
 
-    // Adjacency is retained for later geometry stages only as complete
-    // six-index groups. Reject a truncated group without committing it.
-    const auto draw_count_before_truncated_adjacency = indexed_gpu.draw_count();
-    const auto retained_indices_before_truncated_adjacency =
+    // Xenos primitive type 0x08 is RECTANGLE_LIST (three guest indices
+    // per rectangle), not adjacency. Until the dedicated vertex-shader
+    // expansion path exists, reject it and preserve the previous draw.
+    const auto draw_count_before_rectangle_list = indexed_gpu.draw_count();
+    const auto retained_indices_before_rectangle_list =
         indexed_gpu.last_draw().indices;
-    const std::uint32_t truncated_adjacency_initiator =
+    const std::uint32_t rectangle_list_initiator =
         (indexed_initiator & ~0x3FU) | 0x08U;
-    const std::array<std::uint32_t, 4> truncated_adjacency_draw{
+    const std::array<std::uint32_t, 4> rectangle_list_draw{
         (3U << 30U) | (2U << 16U) |
             (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
-        truncated_adjacency_initiator, 0U, 3U};
+        rectangle_list_initiator, 0U, 3U};
     check(!indexed_gpu.execute_stream(
-              truncated_adjacency_draw, read_index_memory) &&
-          indexed_gpu.draw_count() == draw_count_before_truncated_adjacency &&
+              rectangle_list_draw, read_index_memory) &&
+          indexed_gpu.draw_count() == draw_count_before_rectangle_list &&
           indexed_gpu.last_draw().indices ==
-              retained_indices_before_truncated_adjacency,
-          "rejects truncated adjacency group without replacing last draw");
+              retained_indices_before_rectangle_list,
+          "rejects unimplemented Xenos rectangle-list expansion transactionally");
+
+    // Primitive type 0x09 is unused/reserved and must not be accepted as
+    // adjacency or as any other drawable topology.
+    const auto draw_count_before_reserved_primitive = indexed_gpu.draw_count();
+    const auto retained_indices_before_reserved_primitive =
+        indexed_gpu.last_draw().indices;
+    const std::uint32_t reserved_primitive_initiator =
+        (indexed_initiator & ~0x3FU) | 0x09U;
+    const std::array<std::uint32_t, 4> reserved_primitive_draw{
+        (3U << 30U) | (2U << 16U) |
+            (XenosCommandProcessor::native_pm4_draw_indx_2_opcode << 8U),
+        reserved_primitive_initiator, 0U, 3U};
+    check(!indexed_gpu.execute_stream(
+              reserved_primitive_draw, read_index_memory) &&
+          indexed_gpu.draw_count() == draw_count_before_reserved_primitive &&
+          indexed_gpu.last_draw().indices ==
+              retained_indices_before_reserved_primitive,
+          "rejects reserved Xenos primitive type 0x09 transactionally");
 
     // A 32-bit index stream still reports the complete DWORD range, not
     // merely the number of index elements multiplied by a guessed stride.
