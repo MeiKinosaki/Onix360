@@ -13,7 +13,7 @@
 
 namespace {
 constexpr std::string_view kVersion = onix360::version::string;
-bool has_sse2() noexcept {
+bool host_cpu_supported() noexcept {
 #if defined(_M_X64) || defined(__x86_64__)
     return true;
 #elif defined(_M_IX86) && defined(_MSC_VER)
