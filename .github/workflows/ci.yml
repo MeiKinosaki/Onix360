@@ -180,7 +180,7 @@ jobs:
       - name: Build diagnostic PPU ELF
         run: make -f platform/ps3/Makefile verify-toolchain all
       - name: Verify PPU ELF architecture
-        run: /usr/local/ps3dev/ppu/bin/ppu-objdump -f build/Onix360-PS3.elf
+        run: ppu-objdump -f build/Onix360-PS3.elf
       - name: Upload PS3 PPU ELF
         uses: actions/upload-artifact@v4
         with:
