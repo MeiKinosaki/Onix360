@@ -4349,10 +4349,10 @@ int main() {
                       << ',' << static_cast<unsigned>(same_page_before[3])
                       << std::dec << ", lookupsBefore=" << lookups_before_peer_read
                       << ", lookupsAfter=" << lookups_after_peer_read
-                      << ", peerRead=" << peer_read_ok << '\\n';
+                      << ", peerRead=" << peer_read_ok << '\n';
         }
         check(peer_read_ok && same_page_before == independent_data &&
-              lookups_after_peer_read > lookups_before_peer_after_valid_clear,
+              lookups_after_peer_read > lookups_before_peer_read,
               "PTE0 Valid-bit guest store invalidates cached peer on same metadata page");
     }
 
