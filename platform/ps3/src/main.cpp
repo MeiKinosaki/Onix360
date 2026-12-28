@@ -74,6 +74,6 @@ int main(void)
     }
 
     ioPadEnd();
-    free(host_addr);
+    /* host_addr remains valid until the atexit RSX shutdown callback. */
     return 0;
 }
