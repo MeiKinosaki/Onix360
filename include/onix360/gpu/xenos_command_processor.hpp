@@ -2606,14 +2606,16 @@ public:
                         }
                     }
                     draw.lines_available = true;
-                } else if (draw.primitive_type == 0x08U ||
-                           draw.primitive_type == 0x09U) {
-                    // Triangle-list adjacency: retain the six-index groups
-                    // intact so later geometry stages can consume neighbour
-                    // vertices without losing their association.
-                    if ((indices.size() % 6U) != 0U) return false;
-                    draw.adjacency_indices = indices;
-                    draw.adjacency_available = true;
+                } else if (draw.primitive_type == 0x08U) {
+                    // Xenos primitive type 0x08 is RECTANGLE_LIST, not
+                    // triangle adjacency. Its three-vertex rectangle encoding
+                    // requires the dedicated vertex-shader expansion path,
+                    // which is not implemented yet. Reject it rather than
+                    // misassemble its indices as unrelated geometry.
+                    return false;
+                } else if (draw.primitive_type == 0x09U) {
+                    // Primitive type 0x09 is unused/reserved on Xenos.
+                    return false;
                 } else {
                     // Do not publish draws whose primitive topology has no
                     // implemented assembler. Metadata-only acceptance would
