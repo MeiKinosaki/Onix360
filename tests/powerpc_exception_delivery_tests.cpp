@@ -4106,7 +4106,7 @@ int main() {
         // for the same effective page; switching back must recover the
         // original mapping rather than reuse the other VSID's cache entry.
         constexpr std::uint32_t alternate_vsid = vsid ^ 0x0013579BU;
-        constexpr std::uint32_t alternate_frame = 0x70000U;
+        constexpr std::uint32_t alternate_frame = 0x71000U;
         const std::array<std::uint8_t, 4> alternate_data{
             0xC1U, 0xD2U, 0xE3U, 0xF4U};
         check(secondary_guest_ram.write(alternate_frame, alternate_data) ==
