@@ -2614,6 +2614,12 @@ public:
                     if ((indices.size() % 6U) != 0U) return false;
                     draw.adjacency_indices = indices;
                     draw.adjacency_available = true;
+                } else {
+                    // Do not publish draws whose primitive topology has no
+                    // implemented assembler. Metadata-only acceptance would
+                    // make unsupported guest commands appear successfully
+                    // processed while producing no geometry.
+                    return false;
                 }
             } catch (...) {
                 return false;
