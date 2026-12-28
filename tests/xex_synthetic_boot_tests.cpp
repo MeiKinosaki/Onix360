@@ -613,7 +613,7 @@ int main() {
         0x39000004U, // li   r8, PAGE_READWRITE
         0x48000025U, // bl   0x82001044 (resolved import thunk)
         0x3D208200U, // lis  r9, 0x8200
-        0x81292100U, // lwz  r8, 0x2100(r9)
+        0x81092100U, // lwz  r8, 0x2100(r9)
         0x81492104U, // lwz  r10, 0x2104(r9)
         0x81680000U  // lwz  r11, 0(r8): verify zero-filled committed page
     };
