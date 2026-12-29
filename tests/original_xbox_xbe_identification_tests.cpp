@@ -34,7 +34,7 @@ int main() {
     put_le32(bytes, 0x118, base + static_cast<std::uint32_t>(certificate));
     put_le32(bytes, 0x11C, 1);
     put_le32(bytes, 0x120, base + static_cast<std::uint32_t>(section_table));
-    put_le32(bytes, 0x128, base + 0x400);
+    put_le32(bytes, 0x128, (base + 0x400) ^ kEntryPointKeyRetail);
     put_le32(bytes, certificate, 0xD0);
     put_le32(bytes, certificate + 4, 0x12345678);
     put_le32(bytes, certificate + 8, 0x4D530001);
@@ -70,7 +70,7 @@ int main() {
     if (!check(parse_header(bad_magic, header) == ParseResult::BadIdentification,
                "reject wrong signature")) return EXIT_FAILURE;
     auto bad_entry = bytes;
-    put_le32(bad_entry, 0x128, base + 0x2000);
+    put_le32(bad_entry, 0x128, 0xFFFFFFFFU);
     if (!check(parse_header(bad_entry, header) == ParseResult::InvalidEntryPoint,
                "reject entry point outside image")) return EXIT_FAILURE;
     auto bad_count = bytes;
