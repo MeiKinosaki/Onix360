@@ -13,6 +13,9 @@ namespace onix360::original_xbox::xbe {
 inline constexpr std::size_t kMinimumHeaderSize = 0x178U;
 inline constexpr std::size_t kSectionHeaderSize = 56U;
 inline constexpr std::uint32_t kMinimumCertificateSize = 0xD0U;
+inline constexpr std::uint32_t kEntryPointKeyBeta = 0xE682F45BU;
+inline constexpr std::uint32_t kEntryPointKeyDebug = 0x94859D4BU;
+inline constexpr std::uint32_t kEntryPointKeyRetail = 0xA8FC57ABU;
 inline constexpr std::uint32_t kMaximumSectionCount = 4096U;
 
 enum class IdentifyResult : std::uint8_t { Xbe, TooSmall, BadMagic };
@@ -55,6 +58,8 @@ struct Certificate {
     std::uint32_t version{};
 };
 
+enum class EntryPointEncoding : std::uint8_t { Debug, Retail, Beta };
+
 struct Header {
     std::uint32_t base_address{};
     std::uint32_t header_size{};
@@ -63,7 +68,9 @@ struct Header {
     std::uint32_t certificate_address{};
     std::uint32_t section_count{};
     std::uint32_t section_table_address{};
-    std::uint32_t entry_point{};
+    std::uint32_t encoded_entry_point{};
+    std::uint32_t entry_point{}; // Decoded guest virtual address.
+    EntryPointEncoding entry_point_encoding{EntryPointEncoding::Debug};
     Certificate certificate{};
     std::vector<Section> sections;
 };
@@ -113,10 +120,28 @@ struct Header {
         return ParseResult::InvalidBaseAddress;
     if (parsed.section_count == 0 || parsed.section_count > kMaximumSectionCount)
         return ParseResult::InvalidSectionCount;
-    if (parsed.entry_point < parsed.base_address ||
-        static_cast<std::uint64_t>(parsed.entry_point) >=
-            static_cast<std::uint64_t>(parsed.base_address) + parsed.image_size)
-        return ParseResult::InvalidEntryPoint;
+    // The XBE entry point is XOR-encoded. Try the documented Debug and
+    // Retail keys, plus the known Beta key, and accept only an address inside
+    // the declared image. Keep the encoded word for diagnostics.
+    parsed.encoded_entry_point = read_le32(bytes, 0x128);
+    const std::uint64_t image_end =
+        static_cast<std::uint64_t>(parsed.base_address) + parsed.image_size;
+    constexpr std::array<std::pair<std::uint32_t, EntryPointEncoding>, 3> entry_keys{{
+        {kEntryPointKeyDebug, EntryPointEncoding::Debug},
+        {kEntryPointKeyRetail, EntryPointEncoding::Retail},
+        {kEntryPointKeyBeta, EntryPointEncoding::Beta},
+    }};
+    bool decoded_entry_point = false;
+    for (const auto& [key, encoding] : entry_keys) {
+        const auto candidate = parsed.encoded_entry_point ^ key;
+        if (candidate >= parsed.base_address && candidate < image_end) {
+            parsed.entry_point = candidate;
+            parsed.entry_point_encoding = encoding;
+            decoded_entry_point = true;
+            break;
+        }
+    }
+    if (!decoded_entry_point) return ParseResult::InvalidEntryPoint;
 
     // XBE layout: image headers, certificate at BaseAddress + HeaderSize,
     // then the section-header array immediately after the certificate.
