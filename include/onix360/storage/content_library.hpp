@@ -38,6 +38,16 @@ public:
         const std::vector<std::filesystem::path>& roots) {
         std::vector<ContentEntry> entries;
         std::vector<std::filesystem::path> visited_roots;
+        std::vector<std::filesystem::path> visited_entries;
+        const auto already_added = [&](const std::filesystem::path& path) {
+            std::error_code path_error;
+            auto identity = std::filesystem::weakly_canonical(path, path_error);
+            if (path_error) { path_error.clear(); identity = path.lexically_normal(); }
+            if (std::find(visited_entries.begin(), visited_entries.end(), identity) != visited_entries.end())
+                return true;
+            visited_entries.push_back(std::move(identity));
+            return false;
+        };
         for (const auto& rom_root : roots) {
         std::error_code ec;
         if (!std::filesystem::is_directory(rom_root, ec) || ec) continue;
@@ -48,7 +58,7 @@ public:
 
         const auto add_directory = [&](const std::filesystem::path& directory,
                                        ContentKind kind, const char* format) {
-            entries.push_back({directory, kind, format});
+            if (!already_added(directory)) entries.push_back({directory, kind, format});
         };
 
         std::filesystem::recursive_directory_iterator it(
@@ -120,7 +130,7 @@ public:
                                 }
                             }
                         }
-                        entries.push_back(std::move(entry));
+                        if (!already_added(path)) entries.push_back(std::move(entry));
                     }
                 }
             }
