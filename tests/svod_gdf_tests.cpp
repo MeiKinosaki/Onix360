@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -123,6 +124,51 @@ int main() {
         parsed.entries[1].relative_path.generic_string() != "game/default.xex" ||
         parsed.entries[1].size != payload.size()) {
         std::cerr << "SVOD GDF directory parsing failed\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+
+    const auto& executable_entry = parsed.entries[1];
+    auto random_reader = onix360::storage::SvodGdfReader::make_read_at(
+        parsed.inspection, executable_entry);
+    std::array<std::uint8_t, 5> random_payload{};
+    if (!random_reader || !random_reader(0, random_payload) ||
+        !std::equal(random_payload.begin(), random_payload.end(),
+                    payload.begin(), payload.end())) {
+        std::cerr << "SVOD random-access reader returned incorrect bytes\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+    std::array<std::uint8_t, 1> out_of_range{};
+    if (random_reader(executable_entry.size, out_of_range)) {
+        std::cerr << "SVOD random-access reader accepted an out-of-range read\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+
+    onix360::storage::GuestFileSystem guest_files;
+    onix360::storage::StfsParseError mount_error{};
+    if (!onix360::storage::SvodGdfReader::mount_read_only(
+            package, guest_files, mount_error)) {
+        std::cerr << "SVOD guest filesystem mount failed: "
+                  << static_cast<int>(mount_error) << "\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+    const auto guest_handle = guest_files.open("game/default.xex");
+    std::array<std::uint8_t, 5> guest_payload{};
+    const auto guest_read = guest_handle
+        ? guest_files.read(*guest_handle, guest_payload)
+        : std::optional<std::uint64_t>{};
+    if (!guest_read || *guest_read != payload.size() ||
+        !std::equal(guest_payload.begin(), guest_payload.end(),
+                    payload.begin(), payload.end())) {
+        std::cerr << "Mounted SVOD guest file did not return expected bytes\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+    if (!guest_files.close(*guest_handle)) {
+        std::cerr << "Mounted SVOD guest file handle did not close\\n";
         std::filesystem::remove_all(root, ec);
         return EXIT_FAILURE;
     }

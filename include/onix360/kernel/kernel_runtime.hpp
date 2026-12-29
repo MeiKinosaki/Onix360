@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <new>
+#include <stdexcept>
 #include <limits>
 #include <optional>
 #include <set>
@@ -256,12 +258,16 @@ public:
         std::map<std::uint32_t, std::uint32_t> guest_semaphore_objects;
         std::map<std::uint32_t, std::vector<std::uint32_t>> critical_section_waiters;
         std::set<std::uint32_t> critical_sections;
+        std::set<std::uint32_t> alertable_apc_waiters;
+        std::map<std::uint32_t, std::deque<GuestApc>> pending_apcs;
+        std::map<std::uint32_t, cpu::XenonThreadState> active_apcs;
     };
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         return Snapshot{threads_.capture_snapshot(),
                         synchronization_.capture_snapshot(), guest_event_objects_,
-                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_};
+                        guest_semaphore_objects_, critical_section_waiters_, critical_sections_,
+                        alertable_apc_waiters_, pending_apcs_, active_apcs_};
     }
 
     // Restore scheduler and synchronization as one transaction. Every waiter
@@ -314,13 +320,76 @@ public:
             for (const auto waiter : waiters)
                 if (!validate_waiter(waiter, false)) return false;
         }
+
+        // APC state is part of the guest thread continuation. Reject dangling
+        // thread IDs, malformed routine addresses and active continuations
+        // that do not belong to the scheduler's currently running thread.
+        for (const auto id : snapshot.alertable_apc_waiters) {
+            if (!is_blocked_thread(id)) return false;
+        }
+        for (const auto& [id, queue] : snapshot.pending_apcs) {
+            const auto* thread = restored_threads.find(id);
+            if (!thread || thread->status == ThreadStatus::Terminated || queue.empty())
+                return false;
+            for (const auto& apc : queue)
+                if (apc.routine == 0U || (apc.routine & 3U) != 0U) return false;
+        }
+        for (const auto& [id, continuation] : snapshot.active_apcs) {
+            const auto* thread = restored_threads.find(id);
+            if (!thread || thread->status != ThreadStatus::Running ||
+                !snapshot.threads.current || *snapshot.threads.current != id ||
+                continuation.pc > 0xFFFFFFFFULL) return false;
+        }
+
+        // Stage every allocating container before touching live scheduler or
+        // synchronization state. The final swaps are non-allocating with the
+        // standard allocators, so allocation failure cannot leave a half
+        // restored kernel runtime.
+        decltype(guest_event_objects_) restored_guest_event_objects;
+        decltype(guest_semaphore_objects_) restored_guest_semaphore_objects;
+        decltype(critical_section_waiters_) restored_critical_section_waiters;
+        decltype(critical_sections_) restored_critical_sections;
+        decltype(alertable_apc_waiters_) restored_alertable_apc_waiters;
+        decltype(pending_apcs_) restored_pending_apcs;
+        decltype(active_apcs_) restored_active_apcs;
+        try {
+            restored_guest_event_objects = snapshot.guest_event_objects;
+            restored_guest_semaphore_objects = snapshot.guest_semaphore_objects;
+            restored_critical_section_waiters = snapshot.critical_section_waiters;
+            restored_critical_sections = snapshot.critical_sections;
+            restored_alertable_apc_waiters = snapshot.alertable_apc_waiters;
+            restored_pending_apcs = snapshot.pending_apcs;
+            restored_active_apcs = snapshot.active_apcs;
+        } catch (...) {
+            return false;
+        }
+
         threads_ = std::move(restored_threads);
         synchronization_ = std::move(restored_synchronization);
-        guest_event_objects_ = snapshot.guest_event_objects;
-        guest_semaphore_objects_ = snapshot.guest_semaphore_objects;
-        critical_section_waiters_ = snapshot.critical_section_waiters;
-        critical_sections_ = snapshot.critical_sections;
+        guest_event_objects_.swap(restored_guest_event_objects);
+        guest_semaphore_objects_.swap(restored_guest_semaphore_objects);
+        critical_section_waiters_.swap(restored_critical_section_waiters);
+        critical_sections_.swap(restored_critical_sections);
+        alertable_apc_waiters_.swap(restored_alertable_apc_waiters);
+        pending_apcs_.swap(restored_pending_apcs);
+        active_apcs_.swap(restored_active_apcs);
         return true;
+    }
+
+    // Publish an already validated snapshot without rebuilding containers.
+    // Service registries, host callbacks, heap bindings and guest memory
+    // bindings stay attached to the live runtime; only snapshotted state moves.
+    void swap_snapshot_state(KernelRuntime& other) noexcept {
+        using std::swap;
+        swap(threads_, other.threads_);
+        swap(synchronization_, other.synchronization_);
+        guest_event_objects_.swap(other.guest_event_objects_);
+        guest_semaphore_objects_.swap(other.guest_semaphore_objects_);
+        critical_section_waiters_.swap(other.critical_section_waiters_);
+        critical_sections_.swap(other.critical_sections_);
+        alertable_apc_waiters_.swap(other.alertable_apc_waiters_);
+        pending_apcs_.swap(other.pending_apcs_);
+        active_apcs_.swap(other.active_apcs_);
     }
 
     [[nodiscard]] std::optional<std::uint32_t> create_guest_event(
@@ -651,6 +720,10 @@ public:
     }
     [[nodiscard]] bool dispatch_import_thunk(
         std::uint64_t guest_pc, cpu::XenonThreadState& state) const noexcept {
+        // Xenon XEX virtual addresses are 32-bit. Do not truncate a corrupt
+        // 64-bit PC into a valid thunk address and accidentally invoke a
+        // kernel service belonging to an unrelated guest location.
+        if (guest_pc > UINT32_MAX) return false;
         const auto thunk = thunk_services_.find(static_cast<std::uint32_t>(guest_pc));
         if (thunk == thunk_services_.end()) return false;
         return dispatch_service(thunk->second, state);
@@ -1033,6 +1106,7 @@ public:
         std::uint32_t* failed_ordinal = nullptr,
         std::uint64_t* failed_translation_address = nullptr,
         memory::MemoryResult* failed_translation_result = nullptr) {
+        try {
         auto staged_thunks = thunk_services_;
         for (const auto& item : imports) {
             if (item.kind != ImportKind::Function) continue;
@@ -1064,6 +1138,11 @@ public:
         if (result != ImportResolveError::None) return result;
         thunk_services_.swap(staged_thunks);
         return ImportResolveError::None;
+        } catch (const std::bad_alloc&) {
+            return ImportResolveError::ResourceExhausted;
+        } catch (const std::length_error&) {
+            return ImportResolveError::ResourceExhausted;
+        }
     }
 
     [[nodiscard]] ImportResolveError resolve_imports(
@@ -1347,25 +1426,32 @@ private:
             state.gpr[3] = 0xC0000008U;
             return;
         }
-        std::uint32_t previous = 0;
-        if (state.gpr[5] != 0U &&
-            !self.read_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous)) {
+        const auto previous_count = self.synchronization_.semaphore_count(found->second);
+        if (!previous_count) {
+            state.gpr[3] = 0xC0000008U;
+            return;
+        }
+        const auto previous_count_output = static_cast<std::uint32_t>(state.gpr[5]);
+        if (previous_count_output != 0U &&
+            (!self.thread_ram_ || !self.thread_address_space_ ||
+             !can_write_guest_bytes(previous_count_output, 4U,
+                 *self.thread_address_space_, *self.thread_ram_))) {
             state.gpr[3] = 0xC0000005U;
             return;
         }
-        if (state.gpr[5] != 0U &&
-            !self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]),
-                previous + adjustment)) {
-            state.gpr[3] = 0xC0000005U;
-            return;
-        }
+        // KeReleaseSemaphore returns the count before the release. Do not
+        // derive it from the caller's output buffer or publish it before the
+        // semaphore operation succeeds.
         if (!self.release_guest_semaphore(found->second, adjustment)) {
-            if (state.gpr[5] != 0U)
-                (void)self.write_guest_u32(static_cast<std::uint32_t>(state.gpr[5]), previous);
             state.gpr[3] = 0xC000000DU;
             return;
         }
-        state.gpr[3] = previous;
+        if (previous_count_output != 0U &&
+            !self.write_guest_u32(previous_count_output, *previous_count)) {
+            state.gpr[3] = 0xC0000005U;
+            return;
+        }
+        state.gpr[3] = *previous_count;
     }
 
     [[nodiscard]] static std::optional<std::uint32_t>

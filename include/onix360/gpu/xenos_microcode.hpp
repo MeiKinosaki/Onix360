@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +50,35 @@ struct XenosNativeControlFlow {
     bool direction{}, repeat{};
     std::uint8_t addressing_mode{}, alloc_type{}, alloc_size{};
 };
+
+// Return the smallest slot-indexed ALU/fetch table that can address every
+// instruction executed by the supported pixel control-flow records. The
+// guest slot index is preserved; unused trailing image slots need no storage.
+[[nodiscard]] inline bool required_pixel_instruction_slots(
+    std::span<const XenosNativeControlFlow> control,
+    std::size_t slot_count, std::size_t& required) noexcept {
+    required = 0U;
+    if (slot_count == 0U || slot_count > 65536U) return false;
+    for (const auto& operation : control) {
+        const bool executes =
+            operation.opcode == XenosControlFlowOpcode::Exec ||
+            operation.opcode == XenosControlFlowOpcode::ExecEnd ||
+            operation.opcode == XenosControlFlowOpcode::CondExec ||
+            operation.opcode == XenosControlFlowOpcode::CondExecEnd ||
+            operation.opcode == XenosControlFlowOpcode::CondExecPred ||
+            operation.opcode == XenosControlFlowOpcode::CondExecPredEnd;
+        if (!executes) continue;
+        const auto count = static_cast<std::size_t>(operation.count) + 1U;
+        if (count > 6U || operation.address > slot_count ||
+            count > slot_count - operation.address) {
+            required = 0U;
+            return false;
+        }
+        required = (std::max)(required,
+            static_cast<std::size_t>(operation.address) + count);
+    }
+    return required != 0U;
+}
 struct XenosNativeAlu {
     std::uint8_t vector_opcode{}, scalar_opcode{};
     std::uint8_t vector_destination{}, scalar_destination{};
@@ -101,13 +131,17 @@ public:
 
     // Control-flow instructions are packed as two 64-bit records in three
     // DWORDs. This unpacks the hardware stream in execution order.
-    [[nodiscard]] static bool decode_control_flow_stream(
+    // Reuse caller-owned storage while decoding control-flow records.
+    // On failure the scratch vector may contain a partial decode; callers must
+    // clear/reuse it only as temporary storage. The compatibility wrapper
+    // below preserves its output on failure.
+    [[nodiscard]] static bool decode_control_flow_stream_reusing(
         std::span<const std::uint32_t> dwords,
         std::vector<XenosNativeControlFlow>& output) {
+        output.clear();
         if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>32768U)
             return false;
-        std::vector<XenosNativeControlFlow> decoded;
-        decoded.reserve((dwords.size()/3U)*2U);
+        output.reserve((dwords.size()/3U)*2U);
         for(std::size_t i=0;i<dwords.size();i+=3U){
             const std::array<std::array<std::uint32_t,2>,2> pair{{
                 {{dwords[i],dwords[i+1U]&0xFFFFU}},
@@ -162,10 +196,19 @@ public:
                     d.alloc_type=static_cast<std::uint8_t>((words[1]>>8U)&3U);break;
                 default:break;
                 }
-                decoded.push_back(d);
+                output.push_back(d);
             }
         }
-        output=std::move(decoded);return true;
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_control_flow_stream(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosNativeControlFlow>& output) {
+        std::vector<XenosNativeControlFlow> decoded;
+        if(!decode_control_flow_stream_reusing(dwords,decoded))return false;
+        output=std::move(decoded);
+        return true;
     }
 
     // Translate the native control-flow records only when their execution
@@ -183,7 +226,7 @@ public:
             return false;
         using Flow=XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size()*2U+1U);
+        translated.reserve(native.size() > 32767U ? 65536U : native.size()*2U+1U);
         bool terminated=false;
         for(const auto& instruction:native){
             if(terminated){
@@ -236,17 +279,99 @@ public:
     // subset into one IR stream. Conditional blocks branch over their own ALU
     // range when the BOOL predicate is false. Native address/count fields are
     // treated as ALU slot ranges; unsupported loop/call/jump records fail closed.
-    [[nodiscard]] static bool translate_control_flow_with_predicates(
+    // Pixel EXEC sequencing contains one two-bit entry per 96-bit slot:
+    // bit 0 selects fetch (1) versus ALU (0); bit 1 requests serialization.
+    // Preserve slot order in the generated IR so fetch results are visible to
+    // subsequent ALU instructions exactly where the guest scheduled them.
+    [[nodiscard]] static bool translate_pixel_control_flow_reusing(
         std::span<const std::uint32_t> control_dwords,
-        std::size_t alu_slot_count,
+        std::size_t slot_count,
+        std::vector<XenosNativeControlFlow>& native,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        if(!decode_control_flow_stream_reusing(control_dwords,native)||native.empty()||
+           slot_count==0U||slot_count>65536U)return false;
+        using Flow=XenosShaderProgram::FlowOpcode;
+        output.clear();
+        output.reserve(native.size() > 8191U ? 65536U : native.size()*8U+1U);
+        bool terminated=false;
+        for(const auto& instruction:native){
+            if(terminated){
+                if(instruction.opcode==XenosControlFlowOpcode::Nop||
+                   instruction.opcode==XenosControlFlowOpcode::Alloc)continue;
+                return false;
+            }
+            const bool conditional=
+                instruction.opcode==XenosControlFlowOpcode::CondExec||
+                instruction.opcode==XenosControlFlowOpcode::CondExecEnd||
+                instruction.opcode==XenosControlFlowOpcode::CondExecPred||
+                instruction.opcode==XenosControlFlowOpcode::CondExecPredEnd;
+            const bool exec=instruction.opcode==XenosControlFlowOpcode::Exec||
+                instruction.opcode==XenosControlFlowOpcode::ExecEnd;
+            if(instruction.opcode==XenosControlFlowOpcode::Nop||
+               instruction.opcode==XenosControlFlowOpcode::Alloc)continue;
+            if(!conditional&&!exec)return false;
+            const std::uint64_t first=instruction.address;
+            const std::uint64_t count=
+                static_cast<std::uint64_t>(instruction.count)+1U;
+            if(first>slot_count||count>slot_count-first||count>6U)return false;
+            std::size_t branch_index=0U;
+            if(conditional){
+                if(instruction.bool_address>=256U||instruction.predicate_clean)
+                    return false;
+                XenosShaderProgram::FlowInstruction branch{};
+                branch.opcode=instruction.condition
+                    ? Flow::BranchBoolFalse:Flow::BranchBoolTrue;
+                branch.predicate_bool_index=
+                    static_cast<std::uint8_t>(instruction.bool_address);
+                branch_index=output.size();
+                output.push_back(branch);
+            }
+            for(std::uint64_t offset=0;offset<count;++offset){
+                XenosShaderProgram::FlowInstruction op{};
+                op.opcode=Flow::Alu;
+                op.alu_index=static_cast<std::uint32_t>(first+offset);
+                output.push_back(op);
+            }
+            if(conditional)output[branch_index].target=
+                static_cast<std::uint32_t>(output.size());
+            if(instruction.opcode==XenosControlFlowOpcode::ExecEnd||
+               instruction.opcode==XenosControlFlowOpcode::CondExecEnd||
+               instruction.opcode==XenosControlFlowOpcode::CondExecPredEnd){
+                XenosShaderProgram::FlowInstruction end{};
+                end.opcode=Flow::End;
+                output.push_back(end);
+                terminated=true;
+            }
+            if(output.size()>65536U)return false;
+        }
+        if(!terminated||output.empty())return false;
+        return true;
+    }
+
+
+    [[nodiscard]] static bool translate_pixel_control_flow(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t slot_count,
         std::vector<XenosShaderProgram::FlowInstruction>& output) {
         std::vector<XenosNativeControlFlow> native;
-        if (!decode_control_flow_stream(control_dwords, native) ||
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        if(!translate_pixel_control_flow_reusing(
+            control_dwords,slot_count,native,translated))return false;
+        output=std::move(translated);
+        return true;
+    }
+
+    [[nodiscard]] static bool translate_control_flow_with_predicates_reusing(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::vector<XenosNativeControlFlow>& native,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        if (!decode_control_flow_stream_reusing(control_dwords, native) ||
             native.empty() || alu_slot_count == 0U || alu_slot_count > 65536U)
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
-        std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        output.clear();
+        output.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (const auto& instruction : native) {
             if (terminated) {
@@ -282,31 +407,43 @@ public:
                     ? Flow::BranchBoolFalse : Flow::BranchBoolTrue;
                 branch.predicate_bool_index =
                     static_cast<std::uint8_t>(instruction.bool_address);
-                branch_index = translated.size();
-                translated.push_back(branch);
+                branch_index = output.size();
+                output.push_back(branch);
             }
             for (std::uint64_t slot = first; slot < first + count; ++slot) {
                 XenosShaderProgram::FlowInstruction op{};
                 op.opcode = Flow::Alu;
                 op.alu_index = static_cast<std::uint32_t>(slot);
-                translated.push_back(op);
+                output.push_back(op);
             }
             if (conditional) {
-                translated[branch_index].target =
-                    static_cast<std::uint32_t>(translated.size());
+                output[branch_index].target =
+                    static_cast<std::uint32_t>(output.size());
             }
             if (instruction.opcode == XenosControlFlowOpcode::ExecEnd ||
                 instruction.opcode == XenosControlFlowOpcode::CondExecEnd ||
                 instruction.opcode == XenosControlFlowOpcode::CondExecPredEnd) {
                 XenosShaderProgram::FlowInstruction end{};
                 end.opcode = Flow::End;
-                translated.push_back(end);
+                output.push_back(end);
                 terminated = true;
             }
-            if (translated.size() > 65536U) return false;
+            if (output.size() > 65536U) return false;
         }
-        if (!terminated || translated.empty()) return false;
-        output = std::move(translated);
+        if (!terminated || output.empty()) return false;
+        return true;
+    }
+
+
+    [[nodiscard]] static bool translate_control_flow_with_predicates(
+        std::span<const std::uint32_t> control_dwords,
+        std::size_t alu_slot_count,
+        std::vector<XenosShaderProgram::FlowInstruction>& output) {
+        std::vector<XenosNativeControlFlow> native;
+        std::vector<XenosShaderProgram::FlowInstruction> translated;
+        if(!translate_control_flow_with_predicates_reusing(
+            control_dwords,alu_slot_count,native,translated))return false;
+        output=std::move(translated);
         return true;
     }
 
@@ -325,7 +462,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (std::size_t i = 0; i < native.size(); ++i) {
             const auto& instruction = native[i];
@@ -413,7 +550,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (std::size_t i = 0; i < native.size(); ++i) {
             const auto& instruction = native[i];
@@ -490,7 +627,7 @@ public:
             return false;
         using Flow = XenosShaderProgram::FlowOpcode;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (std::size_t i = 0; i < native.size(); ++i) {
             const auto& instruction = native[i];
@@ -566,7 +703,7 @@ public:
         struct OpenLoop { std::size_t begin_index; std::uint32_t id; };
         std::vector<OpenLoop> loops;
         std::vector<XenosShaderProgram::FlowInstruction> translated;
-        translated.reserve(native.size() * 8U + 1U);
+        translated.reserve(native.size() > 8191U ? 65536U : native.size() * 8U + 1U);
         bool terminated = false;
         for (const auto& instruction : native) {
             if (terminated) {
@@ -690,10 +827,19 @@ public:
     [[nodiscard]] static bool translate_alu_stream(
         std::span<const std::uint32_t> dwords,
         std::vector<XenosShaderProgram::Instruction>& output) {
+        std::vector<XenosShaderProgram::Instruction> translated;
+        if(!translate_alu_stream_reusing(dwords,translated))return false;
+        output=std::move(translated);
+        return true;
+    }
+
+    [[nodiscard]] static bool translate_alu_stream_reusing(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosShaderProgram::Instruction>& output) {
         if(dwords.empty()||dwords.size()%3U!=0U||dwords.size()/3U>65536U)
             return false;
-        std::vector<XenosShaderProgram::Instruction> translated;
-        translated.reserve(dwords.size()/3U);
+        output.clear();
+        output.reserve(dwords.size()/3U);
         for(std::size_t i=0;i<dwords.size();i+=3U){
             XenosNativeAlu native{};
             if(!decode_alu({dwords[i],dwords[i+1U],dwords[i+2U]},native))
@@ -729,9 +875,8 @@ public:
                     instruction=scalar;
                 }
             }
-            translated.push_back(instruction);
+            output.push_back(instruction);
         }
-        output=std::move(translated);
         return true;
     }
 
@@ -920,18 +1065,26 @@ public:
     [[nodiscard]] static bool decode_fetch_stream(
         std::span<const std::uint32_t> dwords,
         std::vector<XenosDecodedFetch>& output) {
+        std::vector<XenosDecodedFetch> decoded;
+        if(!decode_fetch_stream_reusing(dwords,decoded))return false;
+        output=std::move(decoded);
+        return true;
+    }
+
+    [[nodiscard]] static bool decode_fetch_stream_reusing(
+        std::span<const std::uint32_t> dwords,
+        std::vector<XenosDecodedFetch>& output) {
         if(dwords.empty() || dwords.size()%3U!=0U || dwords.size()/3U>65536U)
             return false;
-        std::vector<XenosDecodedFetch> decoded;
-        decoded.reserve(dwords.size()/3U);
+        output.clear();
+        output.reserve(dwords.size()/3U);
         for(std::size_t i=0;i<dwords.size();i+=3U){
             const std::array<std::uint32_t,3> words{
                 dwords[i],dwords[i+1U],dwords[i+2U]};
             XenosDecodedFetch instruction{};
             if(!decode_fetch(words,instruction))return false;
-            decoded.push_back(instruction);
+            output.push_back(instruction);
         }
-        output=std::move(decoded);
         return true;
     }
 private:

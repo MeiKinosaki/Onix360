@@ -1,7 +1,10 @@
 #include "onix360/memory/powerpc_hashed_page_table.hpp"
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 using namespace onix360::memory;
 int main() {
     PhysicalMemory ram(1U << 20U);
@@ -22,6 +25,15 @@ int main() {
           "walks primary PTE and preserves page offset and PP");
     check(table.lookup(vsid + 1U, ea, ram).result == MemoryResult::Unmapped,
           "rejects PTE with mismatched VSID");
+    const auto walk_cost = table.lookup_counters();
+    check(walk_cost.lookups == 2U && walk_cost.groups_scanned == 3U &&
+          walk_cost.pte_slots_examined == 17U &&
+          walk_cost.pte_words_read == 34U,
+          "counts primary hit and full primary/secondary miss work");
+    table.reset_lookup_counters();
+    check(table.lookup_counters().lookups == 0U &&
+          table.lookup_counters().pte_words_read == 0U,
+          "resets HTAB lookup counters");
     check(table.mark_access(hit, Access::Read, ram) == MemoryResult::Ok,
           "marks a read reference in PTE1");
     std::array<std::uint8_t,4> pte1_bytes{};
@@ -121,5 +133,109 @@ int main() {
     check(fresh_hit.result == MemoryResult::Ok &&
           table.mark_access(fresh_hit, Access::Read, ram) == MemoryResult::Ok,
           "accepts aligned PTE slot inside configured HTAB");
+    // Simulate a privileged guest page-table update through the tracked
+    // backing-store API; a fresh walk must observe the new PTE1 RPN.
+    const std::array<std::uint8_t,4> rewritten_pte1{
+        0x00U, 0x00U, 0xC0U, 0x02U};
+    check(ram.write_backing(fresh_hit.pte_address + 4U, rewritten_pte1) ==
+              MemoryResult::Ok,
+          "rewrite guest PTE1 through tracked backing-store API");
+    const auto rewritten_hit = table.lookup(fresh_vsid, fresh_ea, ram);
+    check(rewritten_hit.result == MemoryResult::Ok &&
+          rewritten_hit.physical_address == 0xC000U &&
+          rewritten_hit.pp == 2U,
+          "fresh HTAB walk observes direct guest PTE1 RPN and preserves PP");
+
+    PhysicalMemory fault_ram(1U << 20U);
+    PowerPcHashedPageTable fault_table;
+    check(fault_table.configure(0x10000U, 1024U, fault_ram) == MemoryResult::Ok,
+          "configures HTAB for failed-read telemetry");
+    check(fault_ram.set_page_permissions(0x10000U, 65536U, 0U) == MemoryResult::Ok,
+          "protects HTAB page to force first PTE read failure");
+    check(fault_table.lookup(vsid, ea, fault_ram).result == MemoryResult::OutOfRange,
+          "reports failed PTE read");
+    const auto failed_walk_cost = fault_table.lookup_counters();
+    check(failed_walk_cost.lookups == 1U &&
+          failed_walk_cost.groups_scanned == 1U &&
+          failed_walk_cost.pte_slots_examined == 1U &&
+          failed_walk_cost.pte_words_read == 1U,
+          "counts only the first PTE word when its read fails");
+
+    // mark_access must not partially set R/C when the PTE can be read but
+    // the guest HTAB backing page rejects the subsequent PTE1 write.
+    PhysicalMemory rc_fault_ram(1U << 20U);
+    PowerPcHashedPageTable rc_fault_table;
+    check(rc_fault_table.configure(0x10000U, 1024U, rc_fault_ram) ==
+              MemoryResult::Ok &&
+          rc_fault_table.insert(vsid, ea, 0xD000U, 2U, rc_fault_ram) ==
+              MemoryResult::Ok,
+          "creates writable PTE before forcing R/C update failure");
+    const auto rc_fault_hit = rc_fault_table.lookup(vsid, ea, rc_fault_ram);
+    std::array<std::uint8_t, 4> rc_before{}, rc_after{};
+    check(rc_fault_hit.result == MemoryResult::Ok &&
+          rc_fault_ram.read(rc_fault_hit.pte_address + 4U, rc_before) ==
+              MemoryResult::Ok,
+          "captures PTE1 before R/C update failure");
+    check(rc_fault_ram.set_page_permissions(0x10000U, 0x10000U, 1U) ==
+              MemoryResult::Ok,
+          "makes HTAB backing storage readable but not writable");
+    check(rc_fault_table.mark_access(rc_fault_hit, Access::Write, rc_fault_ram) ==
+              MemoryResult::PermissionDenied,
+          "reports PTE1 write denial while updating R/C bits");
+    check(rc_fault_ram.read(rc_fault_hit.pte_address + 4U, rc_after) ==
+              MemoryResult::Ok && rc_after == rc_before &&
+          (rc_after[2] & 0x0CU) == 0U,
+          "failed R/C update leaves PTE1 and both R/C bits unchanged");
+
+
+    // Exercise exact-end HTAB placement, SDR1 size growth, and overlap
+    // arithmetic at the physical-memory boundary.
+    {
+        PhysicalMemory boundary_ram(1U << 20U);
+        PowerPcHashedPageTable boundary_table;
+        constexpr std::uint32_t boundary_vsid = 0x234567U;
+        constexpr std::uint64_t boundary_ea = 0x1234U;
+        constexpr std::uint32_t boundary_frame = 0x30000U;
+        check(boundary_table.configure(0xF0000U, 1024U, boundary_ram) ==
+                  MemoryResult::Ok,
+              "accepts minimum HTAB ending exactly at physical RAM boundary");
+        check(boundary_table.insert(boundary_vsid, boundary_ea, boundary_frame,
+                                    2U, boundary_ram) == MemoryResult::Ok,
+              "inserts mapping into HTAB at final aligned physical region");
+        const auto boundary_hit =
+            boundary_table.lookup(boundary_vsid, boundary_ea, boundary_ram);
+        check(boundary_hit.result == MemoryResult::Ok &&
+              boundary_hit.pte_address >= 0xF0000U &&
+              boundary_hit.pte_address < 0x100000U,
+              "walks PTE stored entirely inside final physical RAM region");
+        check(boundary_table.overlaps_storage(0xEFFFFU, 2U) &&
+              boundary_table.overlaps_storage(0xF0000U, 8U) &&
+              !boundary_table.overlaps_storage(0x100000U, 4U) &&
+              !boundary_table.overlaps_storage(0xF0000U, 0U),
+              "detects HTAB overlap while allowing adjacent and empty ranges");
+        check(boundary_table.overlaps_storage(
+                  std::numeric_limits<std::uint64_t>::max() - 3U, 8U),
+              "treats overflowing physical ranges as overlapping conservatively");
+        const auto boundary_generation =
+            boundary_table.configuration_generation();
+        check(boundary_table.configure_from_sdr1(0x0000001FU, boundary_ram) ==
+                  MemoryResult::OutOfRange &&
+              boundary_table.configuration_generation() ==
+                  boundary_generation,
+              "rejects SDR1 HTAB larger than RAM without replacing active configuration");
+        const auto retained_hit =
+            boundary_table.lookup(boundary_vsid, boundary_ea, boundary_ram);
+        check(retained_hit.result == MemoryResult::Ok &&
+              retained_hit.pte_address == boundary_hit.pte_address,
+              "preserves final-region HTAB mapping after oversized SDR1 rejection");
+        check(boundary_table.configure_from_sdr1(0x000E0001U, boundary_ram) ==
+                  MemoryResult::Ok &&
+              boundary_table.group_count() == 2048U,
+              "accepts larger 2048-group SDR1 HTAB ending exactly at RAM boundary");
+        check(boundary_table.configure(0xE1000U, 1024U, boundary_ram) ==
+                  MemoryResult::AlignmentFault,
+              "rejects HTAB base misaligned to the full table byte size");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

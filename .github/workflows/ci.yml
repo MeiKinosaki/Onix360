@@ -8,6 +8,7 @@ on:
 
 jobs:
   build-and-test:
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -47,12 +48,150 @@ jobs:
           Copy-Item build/Release/Onix360.exe dist/Onix360/Onix360.exe
           Copy-Item build/Release/Onix360-Test.exe dist/Onix360/Onix360-Test.exe
           Copy-Item build/Release/Onix360-XEX-Probe.exe dist/Onix360/Onix360-XEX-Probe.exe
+          Copy-Item build/Release/Onix360-Game-Probe.exe dist/Onix360/Onix360-Game-Probe.exe
           Copy-Item README.md dist/Onix360/README.txt
           Compress-Archive -Path dist/Onix360 -DestinationPath dist/Onix360-Windows-x64-Portable.zip -Force
+      - name: Package portable Linux ZIP
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/Onix360/Onix360-data/{roms,covers,saves,configs}
+          install -m 0755 build/Onix360 dist/Onix360/Onix360
+          install -m 0755 build/Onix360-Test dist/Onix360/Onix360-Test
+          install -m 0755 build/Onix360-XEX-Probe dist/Onix360/Onix360-XEX-Probe
+          install -m 0755 build/Onix360-Game-Probe dist/Onix360/Onix360-Game-Probe
+          install -m 0644 README.md dist/Onix360/README.txt
+          chmod +x dist/Onix360/Onix360
+          cd dist && zip -r Onix360-Linux-x64-Portable.zip Onix360
       - name: Upload portable Windows package
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: Onix360-Windows-x64-Portable
           path: dist/Onix360-Windows-x64-Portable.zip
+          if-no-files-found: error
+      - name: Upload portable Linux package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onix360-Linux-x64-Portable
+          path: dist/Onix360-Linux-x64-Portable.zip
+          if-no-files-found: error
+
+  build-linux-arm64:
+    name: Build Linux ARM64 (cross-compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go for independent LZX reference encoder
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Resolve independent LZX encoder modules
+        run: go mod tidy
+        working-directory: tools/lzx-reference
+      - name: Generate independent LZX positive reference vector
+        run: go run .
+        working-directory: tools/lzx-reference
+      - name: Install AArch64 cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-aarch64-linux-gnu gcc-aarch64-linux-gnu zip
+      - name: Configure Linux ARM64
+        run: >
+          cmake -S . -B build-arm64 -DBUILD_TESTING=ON
+          -DCMAKE_SYSTEM_NAME=Linux
+          -DCMAKE_SYSTEM_PROCESSOR=aarch64
+          -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc
+          -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
+          -DCMAKE_DISABLE_FIND_PACKAGE_Vulkan=TRUE
+          -DCMAKE_DISABLE_FIND_PACKAGE_OpenGL=TRUE
+      - name: Cross-compile Linux ARM64
+        run: cmake --build build-arm64 --config Release --parallel 2
+      - name: Package portable Linux ARM64 ZIP
+        run: |
+          mkdir -p dist/Onix360/Onix360-data/{roms,covers,saves,configs}
+          install -m 0755 build-arm64/Onix360 dist/Onix360/Onix360
+          install -m 0755 build-arm64/Onix360-Test dist/Onix360/Onix360-Test
+          install -m 0755 build-arm64/Onix360-XEX-Probe dist/Onix360/Onix360-XEX-Probe
+          install -m 0755 build-arm64/Onix360-Game-Probe dist/Onix360/Onix360-Game-Probe
+          install -m 0644 README.md dist/Onix360/README.txt
+          cd dist && zip -r Onix360-Linux-ARM64-Portable.zip Onix360
+      - name: Upload portable Linux ARM64 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onix360-Linux-ARM64-Portable
+          path: dist/Onix360-Linux-ARM64-Portable.zip
+          if-no-files-found: error
+
+  build-windows-arm64:
+    name: Build Windows ARM64 (MSVC cross-compile)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go for independent LZX reference encoder
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Resolve independent LZX encoder modules
+        run: go mod tidy
+        working-directory: tools/lzx-reference
+      - name: Generate independent LZX positive reference vector
+        run: go run .
+        working-directory: tools/lzx-reference
+      - name: Configure Windows ARM64
+        run: cmake -S . -B build-arm64 -A ARM64 -DBUILD_TESTING=ON
+      - name: Build Windows ARM64
+        run: cmake --build build-arm64 --config Release --parallel 2
+      - name: Package portable Windows ARM64 ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/Onix360/Onix360-data/roms, dist/Onix360/Onix360-data/covers, dist/Onix360/Onix360-data/saves, dist/Onix360/Onix360-data/configs | Out-Null
+          Copy-Item build-arm64/Release/Onix360.exe dist/Onix360/Onix360.exe
+          Copy-Item build-arm64/Release/Onix360-Test.exe dist/Onix360/Onix360-Test.exe
+          Copy-Item build-arm64/Release/Onix360-XEX-Probe.exe dist/Onix360/Onix360-XEX-Probe.exe
+          Copy-Item build-arm64/Release/Onix360-Game-Probe.exe dist/Onix360/Onix360-Game-Probe.exe
+          Copy-Item README.md dist/Onix360/README.txt
+          Compress-Archive -Path dist/Onix360 -DestinationPath dist/Onix360-Windows-ARM64-Portable.zip -Force
+      - name: Upload portable Windows ARM64 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onix360-Windows-ARM64-Portable
+          path: dist/Onix360-Windows-ARM64-Portable.zip
+          if-no-files-found: error
+
+  build-ps3-ppu-bootstrap:
+    name: Build PS3 PPU bootstrap (cross-compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/02900/ps3-toolchain:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify PS3 PPU toolchain
+        run: |
+          test -x /usr/local/ps3dev/ppu/bin/ppu-gcc
+          /usr/local/ps3dev/ppu/bin/ppu-gcc --version
+      - name: Build diagnostic PPU ELF
+        run: make -f platform/ps3/Makefile verify-toolchain all
+      - name: Verify diagnostic PPU ELF architecture
+        run: ppu-objdump -f build/Onix360-PS3.elf
+      - name: Build PSL1GHT SELF homebrew executable
+        run: make -C platform/ps3/homebrew
+      - name: Verify PSL1GHT ELF and SELF outputs
+        run: |
+          test -s platform/ps3/homebrew/Onix360-PS3.elf
+          test -s platform/ps3/homebrew/Onix360-PS3.self
+          ppu-objdump -f platform/ps3/homebrew/Onix360-PS3.elf
+          file platform/ps3/homebrew/Onix360-PS3.self
+          sha256sum platform/ps3/homebrew/Onix360-PS3.elf platform/ps3/homebrew/Onix360-PS3.self
+      - name: Upload PS3 PPU diagnostic and PSL1GHT SELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onix360-PS3-PPU-SELF
+          path: |
+            build/Onix360-PS3.elf
+            platform/ps3/homebrew/Onix360-PS3.elf
+            platform/ps3/homebrew/Onix360-PS3.self
           if-no-files-found: error

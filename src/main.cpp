@@ -8,13 +8,16 @@
 
 #include <filesystem>
 #include <iomanip>
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#include <intrin.h>
+#endif
 #include <iostream>
 #include <string_view>
 
 namespace {
 constexpr std::string_view kVersion = onix360::version::string;
-bool has_sse2() noexcept {
-#if defined(_M_X64) || defined(__x86_64__)
+bool host_cpu_supported() noexcept {
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || defined(__aarch64__)
     return true;
 #elif defined(_M_IX86) && defined(_MSC_VER)
     int cpu_info[4]{};
@@ -44,8 +47,13 @@ int run_application(std::filesystem::path executable) {
     }
     std::cout << "Onix360 - Windows Xbox 360 Emulator\n"
               << "Version: " << kVersion << "\n"
-              << "CPU baseline: x86-64 / SSE2; AVX2 is not required.\n";
-    if (!has_sse2()) {
+              << "Host CPU: "
+#if defined(_M_ARM64) || defined(__aarch64__)
+              << "ARM64\\n";
+#else
+              << "x86; SSE2 required where applicable; AVX2 is not required.\\n";
+#endif
+    if (!host_cpu_supported()) {
         std::cerr << "This build requires an SSE2-capable CPU.\n";
         return 1;
     }

@@ -36,6 +36,21 @@ int main() {
           close(state.registers[4][3],15.0F),
           "scalar ALU writes replicated result and persistent ps");
 
+    XenosShaderProgram::State disposable_state{};
+    disposable_state.registers[1] = {2.0F,3.0F,4.0F,5.0F};
+    disposable_state.registers[2] = {7.0F,8.0F,9.0F,10.0F};
+    auto transactional_state=disposable_state;
+    check(XenosShaderProgram::execute_discard_on_failure(
+              program,disposable_state,0U,1U) &&
+          XenosShaderProgram::execute(program,transactional_state,0U,1U),
+          "disposable-state and transactional shader execution both succeed");
+    check(disposable_state.registers[4]==transactional_state.registers[4] &&
+          close(disposable_state.previous_scalar,
+                transactional_state.previous_scalar) &&
+          disposable_state.instruction_budget==
+                transactional_state.instruction_budget,
+          "discard-on-failure execution preserves normal ALU results and budget");
+
     scalar.scalar_opcode = XenosScalarAluOpcode::AddsPrev;
     scalar.scalar_source_a = 1U;
     scalar.scalar_component_a = 0U;
@@ -101,6 +116,25 @@ int main() {
           flow_pc.pc == 0U && flow_pc.budget == 65536U,
           "invalid control flow rolls back ALU registers, shader budget and flow PC");
 
+    // A valid ALU flow instruction commits its result and consumes one
+    // shader instruction, while the flow terminator consumes one flow step.
+    XenosShaderProgram::State successful_flow_state{};
+    successful_flow_state.registers[1] = {2.0F,3.0F,4.0F,5.0F};
+    successful_flow_state.registers[2] = {7.0F,8.0F,9.0F,10.0F};
+    const std::array<XenosShaderProgram::FlowInstruction,2> successful_flow{{
+        {XenosShaderProgram::FlowOpcode::Alu,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U}
+    }};
+    XenosShaderProgram::FlowState successful_pc{};
+    check(XenosShaderProgram::execute_control_flow(
+              successful_flow,flow_alu,successful_flow_state,successful_pc,2U) &&
+          successful_flow_state.registers[12] ==
+              XenosShaderProgram::Vec4{9.0F,11.0F,13.0F,15.0F} &&
+          successful_flow_state.instruction_budget == 4095U &&
+          successful_pc.ended && successful_pc.pc == 1U &&
+          successful_pc.budget == 65534U,
+          "control-flow ALU executes successfully without changing ALU results or budget semantics");
+
     // A step-budget yield is intentionally committed so the caller can resume.
     const std::array<XenosShaderProgram::FlowInstruction,3> yielding_flow{{
         {XenosShaderProgram::FlowOpcode::Jump,1U,0U,0U,0U,0U,0U},
@@ -112,6 +146,39 @@ int main() {
               yielding_flow,flow_alu,flow_state_data,yielding_pc,1U) &&
           yielding_pc.pc == 1U && yielding_pc.budget == 65535U,
           "control-flow budget exhaustion preserves resumable progress");
+
+    // Nested translated loops inside a subroutine exercise the shared
+    // call/loop stacks and verify that each lexical loop resumes correctly.
+    XenosShaderProgram::State nested_state{};
+    nested_state.registers[1] = {1.0F,1.0F,1.0F,1.0F};
+    XenosShaderProgram::Instruction increment{};
+    increment.opcode = XenosShaderProgram::Opcode::Add;
+    increment.destination = 5U;
+    increment.source_a = 5U;
+    increment.source_b = 1U;
+    const std::array<XenosShaderProgram::Instruction,1> nested_alu{increment};
+    const std::array<XenosShaderProgram::FlowInstruction,10> nested_flow{{
+        {XenosShaderProgram::FlowOpcode::Call,3U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopBegin,8U,0U,0U,0U,2U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopBegin,7U,0U,0U,0U,3U,0U},
+        {XenosShaderProgram::FlowOpcode::Alu,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopEnd,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::LoopEnd,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::Return,0U,0U,0U,0U,0U,0U},
+        {XenosShaderProgram::FlowOpcode::End,0U,0U,0U,0U,0U,0U}
+    }};
+    XenosShaderProgram::FlowState nested_pc{};
+    check(XenosShaderProgram::execute_control_flow(
+              nested_flow,nested_alu,nested_state,nested_pc,32U) &&
+          close(nested_state.registers[5][0],6.0F) &&
+          nested_pc.ended && nested_pc.call_depth==0U &&
+          nested_pc.loop_depth==0U && nested_pc.pc==1U,
+          "nested loops in a called shader block execute the expected six ALU iterations");
+    check(nested_state.instruction_budget==4090U &&
+          nested_pc.budget==65516U,
+          "nested loop and subroutine execution consume exact shader and flow budgets");
 
     scalar.scalar_component_a = 4U;
     const std::array<XenosShaderProgram::Instruction,1> invalid{scalar};

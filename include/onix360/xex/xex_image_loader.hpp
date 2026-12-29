@@ -16,7 +16,12 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <new>
+#include <limits>
+#include <stdexcept>
+#include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -35,6 +40,7 @@ enum class LoadError : std::uint8_t {
     FileFormatInfoInvalid,
     ImportTableInvalid,
     ImportResolutionFailed,
+    ResourceExhausted,
 };
 
 struct LaunchPlan {
@@ -42,6 +48,13 @@ struct LaunchPlan {
     std::filesystem::path source;
     std::uint64_t file_size{};
     std::uint32_t entry_point{}; // XEX virtual entry point; inspection only
+};
+
+// Per-load resource policy. The default preserves the historical 2 GiB
+// ceiling; callers with a larger, explicitly budgeted host-memory allowance
+// may raise it. Representability checks remain mandatory on every platform.
+struct LoadLimits {
+    std::uint64_t max_file_size_bytes{2ull * 1024ull * 1024ull * 1024ull};
 };
 
 struct FullXexImage {
@@ -138,8 +151,220 @@ enum class NormalTransformError : std::uint8_t {
 
 class XexImageLoader {
 public:
+    // Publish a previously staged PE image. All bounds, source permissions,
+    // and destination page ranges are checked before the first destination
+    // byte is changed. The final permission updates are then non-allocating.
+    [[nodiscard]] static memory::MemoryResult commit_staged_image(
+        const memory::PhysicalMemory& staged_memory,
+        memory::PhysicalMemory& guest_memory,
+        std::uint64_t physical_base,
+        std::uint32_t image_size) {
+        const auto source = staged_memory.raw_bytes();
+        const auto destination = std::as_const(guest_memory).raw_bytes();
+        if (image_size == 0 || physical_base > source.size() ||
+            image_size > source.size() - static_cast<std::size_t>(physical_base) ||
+            physical_base > destination.size() ||
+            image_size > destination.size() - static_cast<std::size_t>(physical_base))
+            return memory::MemoryResult::OutOfRange;
+
+        const auto first_page = physical_base / memory::PhysicalMemory::page_size;
+        const auto last_page = (physical_base + image_size - 1U) /
+                               memory::PhysicalMemory::page_size;
+        std::vector<memory::PhysicalMemory::PagePermissionRange> pages;
+        try {
+            pages.reserve(static_cast<std::size_t>(last_page - first_page + 1U));
+            for (auto page = first_page; page <= last_page; ++page) {
+                const auto address = page * memory::PhysicalMemory::page_size;
+                if (address >= destination.size())
+                    return memory::MemoryResult::OutOfRange;
+                const auto permissions = staged_memory.page_permissions(address);
+                if (!permissions) return memory::MemoryResult::OutOfRange;
+                const auto length = std::min<std::size_t>(
+                    memory::PhysicalMemory::page_size,
+                    destination.size() - static_cast<std::size_t>(address));
+                pages.push_back({address, length, *permissions});
+            }
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::length_error&) {
+            throw;
+        } catch (...) {
+            return memory::MemoryResult::OutOfRange;
+        }
+
+        const auto bytes = source.subspan(
+            static_cast<std::size_t>(physical_base), image_size);
+        // Validate and publish the image bytes and every affected page's
+        // permissions through one PhysicalMemory operation. Once its
+        // preflight succeeds, no later per-page permission update can fail
+        // after the guest bytes have already changed.
+        return guest_memory.publish_backing_with_permissions(
+            physical_base, bytes, pages);
+    }
+
+    // Commit a non-import XEX image together with its virtual page map.
+    // The candidate AddressSpace is fully prepared before physical publication;
+    // its final move assignment cannot throw after the bytes are committed.
+    [[nodiscard]] static memory::MemoryResult commit_staged_image_with_mappings(
+        const memory::PhysicalMemory& staged_memory,
+        memory::PhysicalMemory& guest_memory,
+        std::uint64_t physical_base,
+        std::uint32_t image_size,
+        std::span<const memory::AddressSpace::PageMapping> mappings,
+        memory::AddressSpace& guest_address_space) {
+        // XEX mappings must resolve to complete physical RAM pages. The
+        // generic AddressSpace can describe wider architectural address
+        // spaces, but this concrete image commit must not publish a page
+        // outside the backing PhysicalMemory supplied by the caller.
+        const auto physical_size = guest_memory.raw_bytes().size();
+        for (const auto& mapping : mappings) {
+            if (mapping.physical_address > physical_size ||
+                memory::AddressSpace::page_size >
+                    physical_size - static_cast<std::size_t>(mapping.physical_address))
+                return memory::MemoryResult::OutOfRange;
+        }
+        memory::AddressSpace staged_address_space;
+        try {
+            const auto snapshot = guest_address_space.capture_snapshot();
+            // BAT windows take precedence over 4 KiB page-table entries in
+            // AddressSpace::translate_range. Reject an XEX page hidden by an
+            // existing BAT instead of reporting a successful but unreachable
+            // virtual mapping.
+            for (const auto& mapping : mappings) {
+                for (const auto& bat : snapshot.bats) {
+                    if (!bat.valid) continue;
+                    const bool overlaps =
+                        (mapping.virtual_address >= bat.virtual_base &&
+                         mapping.virtual_address - bat.virtual_base < bat.size) ||
+                        (bat.virtual_base >= mapping.virtual_address &&
+                         bat.virtual_base - mapping.virtual_address <
+                             memory::AddressSpace::page_size);
+                    if (overlaps) return memory::MemoryResult::PermissionDenied;
+                }
+            }
+            if (!staged_address_space.restore_snapshot_checked(snapshot))
+                return memory::MemoryResult::OutOfRange;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::length_error&) {
+            throw;
+        } catch (...) {
+            return memory::MemoryResult::OutOfRange;
+        }
+        const auto mapped = staged_address_space.map_pages_checked(mappings);
+        if (mapped != memory::MemoryResult::Ok) return mapped;
+        const auto committed = commit_staged_image(
+            staged_memory, guest_memory, physical_base, image_size);
+        if (committed != memory::MemoryResult::Ok) return committed;
+        static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
+        guest_address_space = std::move(staged_address_space);
+        return memory::MemoryResult::Ok;
+    }
+
     static constexpr std::size_t kHeaderWindow = 0x10000;
     static constexpr std::uint64_t kMaximumImageSize = 2ull * 1024ull * 1024ull * 1024ull;
+
+    // Read one bounded interval from an XEX/media-backed host file. Offsets
+    // remain 64-bit; the requested span is the only allocation owned by the
+    // caller. This primitive is the basis for the later streaming transform
+    // path and deliberately does not impose the whole-image 2 GiB budget.
+    [[nodiscard]] static bool read_range(
+        const std::filesystem::path& path, std::uint64_t offset,
+        std::span<std::uint8_t> output) {
+        if (offset > static_cast<std::uint64_t>(
+                (std::numeric_limits<std::streamoff>::max)()) ||
+            output.size() > static_cast<std::uint64_t>(
+                (std::numeric_limits<std::streamsize>::max)()))
+            return false;
+        try {
+            std::ifstream file(path, std::ios::binary);
+            if (!file) return false;
+            file.seekg(0, std::ios::end);
+            const auto end = file.tellg();
+            if (end < 0) return false;
+            const auto file_size = static_cast<std::uint64_t>(end);
+            if (offset > file_size || output.size() > file_size - offset)
+                return false;
+            if (output.empty()) return true;
+            file.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+            if (!file) return false;
+            constexpr std::size_t kChunkSize = 1024u * 1024u;
+            std::size_t completed = 0;
+            while (completed < output.size()) {
+                const auto amount = std::min(kChunkSize, output.size() - completed);
+                file.read(reinterpret_cast<char*>(output.data() + completed),
+                          static_cast<std::streamsize>(amount));
+                if (static_cast<std::size_t>(file.gcount()) != amount) return false;
+                completed += amount;
+            }
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    // Inspect the fixed header and optional-header directory without
+    // buffering the executable payload. This is suitable for library scans
+    // and launch planning; it does not authenticate SecurityInfo, transform
+    // the image, map PE sections, or authorize execution.
+    [[nodiscard]] static LoadResult inspect_launch_plan(
+        const std::filesystem::path& path, LoadLimits limits = {}) {
+        LoadResult result{};
+        std::error_code size_error;
+        const auto file_size = std::filesystem::file_size(path, size_error);
+        if (size_error) {
+            result.error = LoadError::CannotOpen;
+            return result;
+        }
+        if (file_size < 24u || file_size > limits.max_file_size_bytes) {
+            result.error = LoadError::InvalidFileSize;
+            return result;
+        }
+
+        std::array<std::uint8_t, 24> fixed_header{};
+        if (!read_range(path, 0, fixed_header)) {
+            result.error = LoadError::HeaderReadFailure;
+            return result;
+        }
+        const auto optional_count = read_be32(fixed_header, 20u);
+        constexpr std::uint64_t fixed_size = 24u;
+        constexpr std::uint64_t entry_size = 8u;
+        const auto directory_size = static_cast<std::uint64_t>(optional_count) * entry_size;
+        if (directory_size > kHeaderWindow - fixed_size ||
+            fixed_size + directory_size > file_size) {
+            result.error = LoadError::InvalidHeader;
+            return result;
+        }
+
+        try {
+            std::vector<std::uint8_t> header_bytes(
+                static_cast<std::size_t>(fixed_size + directory_size));
+            if (!read_range(path, 0, header_bytes)) {
+                result.error = LoadError::HeaderReadFailure;
+                return result;
+            }
+            Header parsed{};
+            if (parse_header(header_bytes, parsed, file_size) != ParseResult::Ok) {
+                result.error = LoadError::InvalidHeader;
+                return result;
+            }
+            result.plan.header = parsed;
+            result.plan.source = path;
+            result.plan.file_size = file_size;
+            result.plan.entry_point = parsed.entry_point;
+            result.error = LoadError::None;
+            return result;
+        } catch (const std::bad_alloc&) {
+            result.error = LoadError::ResourceExhausted;
+            return result;
+        } catch (const std::length_error&) {
+            result.error = LoadError::ResourceExhausted;
+            return result;
+        } catch (...) {
+            result.error = LoadError::HeaderReadFailure;
+            return result;
+        }
+    }
 
     // Input must already be decrypted. XEX Normal consists of linked
     // SHA-1-authenticated blocks; each block contains u16-length-prefixed
@@ -225,6 +450,7 @@ public:
             }
             return std::nullopt;
         };
+        try {
         mark_stage(LoadStage::Metadata);
         if ((image.header.has_import_libraries &&
              (!kernel_runtime || !guest_address_space)) ||
@@ -305,15 +531,14 @@ public:
         mark_stage(LoadStage::PeMapping);
         if (transformed.size() != image.format.image_size)
             return fail();
-        // Imports require a transactional image load. The staging address
-        // space only needs the physical prefix through this image: XexPeMapper
-        // writes inside [physical_base, physical_base + image_size), and the
-        // import resolver patches only mapped image pages. Copying the entire
-        // 512 MiB guest RAM here doubled peak memory for every import-bearing
-        // title. A compact zeroed staging RAM preserves rollback while keeping
-        // temporary host memory proportional to the executable size.
+        // When a caller supplies an AddressSpace, publish physical bytes
+        // and virtual mappings as one staged image transaction, including
+        // images without imports. Import-bearing images always require both
+        // the kernel runtime and AddressSpace (checked above). The staging
+        // RAM is limited to the physical prefix through this image rather than
+        // copying the complete guest RAM.
         std::optional<memory::PhysicalMemory> staged_guest_memory;
-        if (image.header.has_import_libraries) {
+        if (guest_address_space != nullptr) {
             const auto mapped_image_size = XexPeMapper::image_size(transformed);
             if (!mapped_image_size ||
                 physical_base > std::numeric_limits<std::size_t>::max() ||
@@ -322,11 +547,9 @@ public:
                 return fail();
             const auto staging_size =
                 static_cast<std::size_t>(physical_base) + *mapped_image_size;
-            try {
-                staged_guest_memory.emplace(staging_size);
-            } catch (...) {
-                return fail();
-            }
+            // Let allocation failures reach the outer handler so callers
+            // receive ResourceExhausted instead of a misleading PE-stage error.
+            staged_guest_memory.emplace(staging_size);
         }
         auto& load_memory = staged_guest_memory ? *staged_guest_memory : guest_memory;
         const auto mapped = XexPeMapper::map(
@@ -342,10 +565,20 @@ public:
         if (image.header.has_import_libraries) {
             memory::AddressSpace staged_address_space;
             try {
-                staged_address_space = *guest_address_space;
+                const auto address_space_snapshot =
+                    guest_address_space->capture_snapshot();
+                if (!staged_address_space.restore_snapshot_checked(address_space_snapshot))
+                    return fail();
+            } catch (const std::bad_alloc&) {
+                throw;
+            } catch (const std::length_error&) {
+                throw;
             } catch (...) {
                 return fail();
             }
+            // From this point, allocation failures belong to import decoding
+            // and must be reflected in the stage-specific diagnostics.
+            mark_stage(LoadStage::ImportDecode);
             // Import descriptors and callable thunks live in PE image pages,
             // which are commonly mapped read/execute. Temporarily grant write
             // permission in the private staged page table as well as physical
@@ -354,12 +587,11 @@ public:
             auto writable_mappings = mapped.page_mappings;
             for (auto& mapping : writable_mappings)
                 mapping.permissions |= static_cast<std::uint8_t>(memory::Access::Write);
-            if (staged_address_space.map_pages(writable_mappings) !=
+            if (staged_address_space.map_pages_checked(writable_mappings) !=
                 memory::MemoryResult::Ok)
                 return fail();
 
             std::vector<kernel::XexImport> decoded_imports;
-            mark_stage(LoadStage::ImportDecode);
             const auto decode_result = decode_import_records_virtual(
                 image.imports, staged_address_space, load_memory, decoded_imports);
             if (decode_result != ImportTableError::Ok) {
@@ -446,29 +678,27 @@ public:
             // Commit physical image bytes and permissions only after
             // import resolution. The destination range was preflighted by
             // XexPeMapper before any guest-visible mutation.
-            const auto source_bytes = load_memory.raw_bytes();
-            auto destination_bytes = guest_memory.raw_bytes();
-            if (physical_base > destination_bytes.size() ||
-                mapped.image_size > destination_bytes.size() -
-                    static_cast<std::size_t>(physical_base))
-                return fail();
-            std::copy_n(source_bytes.begin() + static_cast<std::size_t>(physical_base),
-                        mapped.image_size,
-                        destination_bytes.begin() + static_cast<std::size_t>(physical_base));
-            const auto first_page = physical_base / memory::PhysicalMemory::page_size;
-            const auto last_page = (physical_base + mapped.image_size - 1U) /
-                                   memory::PhysicalMemory::page_size;
-            for (auto page = first_page; page <= last_page; ++page) {
-                const auto pa = page * memory::PhysicalMemory::page_size;
-                const auto permissions = load_memory.page_permissions(pa);
-                const auto length = std::min<std::size_t>(
-                    memory::PhysicalMemory::page_size,
-                    destination_bytes.size() - static_cast<std::size_t>(pa));
-                if (!permissions || guest_memory.set_page_permissions(
-                        pa, length, *permissions) != memory::MemoryResult::Ok)
-                    return fail();
-            }
+            const auto committed = commit_staged_image(
+                load_memory, guest_memory, physical_base, mapped.image_size);
+            if (committed != memory::MemoryResult::Ok) return fail();
+
+            // The physical image is now published. Keep the final software
+            // page-table publication allocation-free and non-throwing: the
+            // AddressSpace move assignment is explicitly noexcept, and this
+            // assertion prevents a future member/allocator change from
+            // silently breaking the cross-object commit ordering.
+            static_assert(std::is_nothrow_move_assignable_v<memory::AddressSpace>);
             *guest_address_space = std::move(staged_address_space);
+        } else if (guest_address_space != nullptr) {
+            // Non-import images still need their PE virtual mappings published
+            // when the caller requested an AddressSpace-backed launch. Keep
+            // the caller's page table untouched until both the mapping batch
+            // and physical image commit have succeeded.
+            mark_stage(LoadStage::Commit);
+            const auto committed = commit_staged_image_with_mappings(
+                load_memory, guest_memory, physical_base, mapped.image_size,
+                mapped.page_mappings, *guest_address_space);
+            if (committed != memory::MemoryResult::Ok) return fail();
         }
         mark_stage(LoadStage::Complete);
         return ValidatedXexImage(mapped.mapped_entry,
@@ -476,6 +706,27 @@ public:
                                  mapped.stack_reserve_size, mapped.stack_commit_size,
                                  image.header.default_stack_size, image.header.has_default_stack_size,
                                  physical_base, mapped.image_size, mapped.page_mappings);
+        } catch (const std::bad_alloc&) {
+            // Preserve the specific import-stage diagnostic as well as the
+            // top-level resource exhaustion result.
+            if (load_diagnostics) {
+                load_diagnostics->error = LoadError::ResourceExhausted;
+                if (load_diagnostics->stage == LoadStage::ImportDecode)
+                    load_diagnostics->import_result = ImportTableError::ResourceExhausted;
+                else if (load_diagnostics->stage == LoadStage::ImportResolve)
+                    load_diagnostics->import_error = kernel::ImportResolveError::ResourceExhausted;
+            }
+            return std::nullopt;
+        } catch (const std::length_error&) {
+            if (load_diagnostics) {
+                load_diagnostics->error = LoadError::ResourceExhausted;
+                if (load_diagnostics->stage == LoadStage::ImportDecode)
+                    load_diagnostics->import_result = ImportTableError::ResourceExhausted;
+                else if (load_diagnostics->stage == LoadStage::ImportResolve)
+                    load_diagnostics->import_error = kernel::ImportResolveError::ResourceExhausted;
+            }
+            return std::nullopt;
+        }
     }
 
     [[nodiscard]] static crypto::AesResult decrypt_normal_payload(
@@ -516,23 +767,29 @@ public:
         if (security.image_size != 0 && security.image_size != format.image_size)
             return NormalTransformError::InvalidImageSize;
 
-        std::vector<std::uint8_t> decrypted;
+        std::vector<std::uint8_t> decoded;
         if (format.encryption == XexEncryption::Normal) {
+            // Encrypted images need an owned plaintext buffer, but unencrypted
+            // payloads can be passed directly to the authenticated block/LZX
+            // decoder. Avoid duplicating the complete payload in that case.
+            std::vector<std::uint8_t> decrypted;
             const auto decrypt_result = decrypt_xex_normal_payload(
                 security, key_set, payload, decrypted);
             if (decrypt_result == crypto::AesResult::KeyUnavailable)
                 return NormalTransformError::KeyUnavailable;
             if (decrypt_result != crypto::AesResult::Ok)
                 return NormalTransformError::DecryptionFailed;
+            if (decompress_normal_lzx(decrypted, format, decoded) !=
+                NormalDecompressError::Ok)
+                return NormalTransformError::DecompressionFailed;
         } else if (format.encryption == XexEncryption::None) {
-            decrypted.assign(payload.begin(), payload.end());
+            if (decompress_normal_lzx(payload, format, decoded) !=
+                NormalDecompressError::Ok)
+                return NormalTransformError::DecompressionFailed;
         } else {
             return NormalTransformError::DecryptionFailed;
         }
 
-        std::vector<std::uint8_t> decoded;
-        if (decompress_normal_lzx(decrypted, format, decoded) != NormalDecompressError::Ok)
-            return NormalTransformError::DecompressionFailed;
         output = std::move(decoded);
         return NormalTransformError::Ok;
     }
@@ -542,26 +799,40 @@ public:
     // claim RSA signature verification or payload decryption.
     [[nodiscard]] static LoadError read_complete_diagnostic(
         const std::filesystem::path& path, FullXexImage& output,
-        LoadDiagnostics& diagnostics) {
+        LoadDiagnostics& diagnostics, LoadLimits limits = {}) {
         diagnostics = {};
         const auto fail = [&](LoadError error) {
             diagnostics.error = error;
             return error;
         };
+        try {
         std::ifstream file(path, std::ios::binary);
         if (!file) return fail(LoadError::CannotOpen);
         file.seekg(0, std::ios::end);
         const auto end = file.tellg();
-        if (end < 24 || static_cast<std::uint64_t>(end) > kMaximumImageSize)
+        if (end < 24) return fail(LoadError::InvalidFileSize);
+        const auto file_size = static_cast<std::uint64_t>(end);
+        if (file_size > limits.max_file_size_bytes ||
+            file_size > std::numeric_limits<std::size_t>::max())
             return fail(LoadError::InvalidFileSize);
-        diagnostics.file_size = static_cast<std::uint64_t>(end);
+        diagnostics.file_size = file_size;
         FullXexImage parsed{};
         parsed.bytes.resize(static_cast<std::size_t>(end));
         file.seekg(0, std::ios::beg);
-        file.read(reinterpret_cast<char*>(parsed.bytes.data()),
-                  static_cast<std::streamsize>(parsed.bytes.size()));
-        if (static_cast<std::size_t>(file.gcount()) != parsed.bytes.size())
-            return fail(LoadError::HeaderReadFailure);
+        // Keep each stream operation bounded independently of the total XEX
+        // size. This avoids narrowing a potentially large vector length to
+        // std::streamsize in a single read call.
+        constexpr std::size_t kReadChunkSize = 1024u * 1024u;
+        std::size_t offset = 0;
+        while (offset < parsed.bytes.size()) {
+            const auto amount = std::min(
+                kReadChunkSize, parsed.bytes.size() - offset);
+            file.read(reinterpret_cast<char*>(parsed.bytes.data() + offset),
+                      static_cast<std::streamsize>(amount));
+            if (static_cast<std::size_t>(file.gcount()) != amount)
+                return fail(LoadError::HeaderReadFailure);
+            offset += amount;
+        }
         diagnostics.header_result = parse_header(
             parsed.bytes, parsed.header, parsed.bytes.size());
         if (diagnostics.header_result != ParseResult::Ok)
@@ -589,19 +860,25 @@ public:
         }
         output = std::move(parsed);
         return fail(LoadError::None);
+        } catch (const std::bad_alloc&) {
+            return fail(LoadError::ResourceExhausted);
+        } catch (const std::length_error&) {
+            return fail(LoadError::ResourceExhausted);
+        }
     }
 
     [[nodiscard]] static LoadError read_complete(
-        const std::filesystem::path& path, FullXexImage& output) {
+        const std::filesystem::path& path, FullXexImage& output,
+        LoadLimits limits = {}) {
         LoadDiagnostics diagnostics{};
-        return read_complete_diagnostic(path, output, diagnostics);
+        return read_complete_diagnostic(path, output, diagnostics, limits);
     }
 
     // Parses an XEX already extracted from a mounted game-disc image.
     // The caller owns the bounded byte buffer; no temporary host file is needed.
     [[nodiscard]] static LoadError read_complete_bytes(
-        const std::vector<std::uint8_t>& bytes, FullXexImage& output,
-        LoadDiagnostics* diagnostics_out = nullptr) {
+        std::vector<std::uint8_t> bytes, FullXexImage& output,
+        LoadDiagnostics* diagnostics_out = nullptr, LoadLimits limits = {}) {
         LoadDiagnostics local{};
         auto& diagnostics = diagnostics_out ? *diagnostics_out : local;
         diagnostics = {};
@@ -609,11 +886,12 @@ public:
             diagnostics.error = error;
             return error;
         };
-        if (bytes.size() < 24 || bytes.size() > kMaximumImageSize)
+        try {
+        if (bytes.size() < 24 || bytes.size() > limits.max_file_size_bytes)
             return fail(LoadError::InvalidFileSize);
         diagnostics.file_size = bytes.size();
         FullXexImage parsed{};
-        parsed.bytes = bytes;
+        parsed.bytes = std::move(bytes);
         diagnostics.header_result = parse_header(
             parsed.bytes, parsed.header, parsed.bytes.size());
         if (diagnostics.header_result != ParseResult::Ok)
@@ -641,6 +919,11 @@ public:
         }
         output = std::move(parsed);
         return fail(LoadError::None);
+        } catch (const std::bad_alloc&) {
+            return fail(LoadError::ResourceExhausted);
+        } catch (const std::length_error&) {
+            return fail(LoadError::ResourceExhausted);
+        }
     }
 
     // Normal/LZX transformation followed by mandatory page-hash verification.
@@ -668,20 +951,21 @@ public:
     // Inspects XEX2 metadata and prepares a launch plan. It deliberately does
     // not claim to decrypt, decompress, map PE sections or resolve imports.
     [[nodiscard]] static LoadResult inspect(const std::filesystem::path& path) {
+        try {
         std::ifstream file(path, std::ios::binary);
         if (!file) return {LoadError::CannotOpen, {}};
         file.seekg(0, std::ios::end);
         const auto end = file.tellg();
         if (end < 24) return {LoadError::InvalidFileSize, {}};
         const auto size = static_cast<std::uint64_t>(end);
-        if (size > kMaximumImageSize) return {LoadError::InvalidFileSize, {}};
+        // Inspection reads only the fixed header window; it does not allocate
+        // or load the full container. Do not apply the full-load allocation
+        // ceiling here: large disc/container files can still be inspected.
         const auto window_size = static_cast<std::size_t>(
             std::min<std::uint64_t>(size, kHeaderWindow));
         std::array<std::uint8_t, kHeaderWindow> window{};
-        file.seekg(0, std::ios::beg);
-        file.read(reinterpret_cast<char*>(window.data()),
-                  static_cast<std::streamsize>(window_size));
-        if (static_cast<std::size_t>(file.gcount()) != window_size)
+        if (!read_range(path, 0,
+                std::span<std::uint8_t>(window).first(window_size)))
             return {LoadError::HeaderReadFailure, {}};
         Header header{};
         if (parse_header(std::span<const std::uint8_t>(window.data(), window_size),
@@ -693,6 +977,11 @@ public:
         plan.file_size = size;
         plan.entry_point = header.entry_point;
         return {LoadError::None, std::move(plan)};
+        } catch (const std::bad_alloc&) {
+            return {LoadError::ResourceExhausted, {}};
+        } catch (const std::length_error&) {
+            return {LoadError::ResourceExhausted, {}};
+        }
     }
 };
 

@@ -59,9 +59,15 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    const auto authenticated_output = output;
     single[27] ^= 1;
     if (unpack_normal_chunks(single, first, 5, output) != NormalBlockError::HashMismatch) {
         std::cerr << "Corrupted Normal block was not rejected\n";
+        return EXIT_FAILURE;
+    }
+    // Failed authentication must not replace a previously published output.
+    if (output != authenticated_output) {
+        std::cerr << "Rejected Normal block changed caller output\\n";
         return EXIT_FAILURE;
     }
     std::cout << "XEX Normal single/chained block framing and SHA-1 tests passed\n";

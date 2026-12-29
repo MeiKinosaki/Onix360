@@ -33,5 +33,24 @@ int main() {
           "translates each physical alias window to the same backing offset");
     check(!xenon_physical_alias_address(0x90001234U),
           "does not classify XEX virtual image windows as physical aliases");
+    check(classify_xenon_address(XenonAddressLayout::virtual_4k_end - 1U).region ==
+              XenonAddressRegion::Virtual4K &&
+          classify_xenon_address(XenonAddressLayout::virtual_4k_end).region ==
+              XenonAddressRegion::Virtual64K &&
+          classify_xenon_address(XenonAddressLayout::virtual_64k_end).region ==
+              XenonAddressRegion::XexImage64K &&
+          classify_xenon_address(XenonAddressLayout::xex_image_64k_end).region ==
+              XenonAddressRegion::XexEncryptedImage64K &&
+          classify_xenon_address(XenonAddressLayout::xex_encrypted_image_64k_end).region ==
+              XenonAddressRegion::XexImage4K &&
+          classify_xenon_address(XenonAddressLayout::xex_image_4k_end).region ==
+              XenonAddressRegion::Physical64K,
+          "classifies every adjacent virtual/XEX boundary without gaps or overlap");
+    check(classify_xenon_address(XenonAddressLayout::physical_64k_end).region ==
+              XenonAddressRegion::Physical16M &&
+          classify_xenon_address(XenonAddressLayout::physical_16m_end).region ==
+              XenonAddressRegion::Physical4K &&
+          XenonAddressLayout::physical_alias_window_size == 0x20000000U,
+          "classifies physical alias transitions and uses the shared 512 MiB window size");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

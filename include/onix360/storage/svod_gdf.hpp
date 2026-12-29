@@ -222,19 +222,26 @@ public:
                 const auto physical_size = std::filesystem::file_size(fragment, size_error);
                 if (size_error || physical_offset > physical_size ||
                     in_block > physical_size - physical_offset) return false;
+                if (physical_offset > std::numeric_limits<std::uint64_t>::max() - in_block)
+                    return false;
                 physical_offset += in_block;
                 const auto amount = static_cast<std::size_t>((std::min<std::uint64_t>)({
                     static_cast<std::uint64_t>(output.size() - copied),
                     static_cast<std::uint64_t>(kBlockSize - in_block),
                     static_cast<std::uint64_t>(entry.size) - file_offset,
                     physical_size - physical_offset}));
-                if (amount == 0) return false;
+                if (amount == 0 ||
+                    physical_offset > static_cast<std::uint64_t>(
+                        (std::numeric_limits<std::streamoff>::max)()) ||
+                    amount > static_cast<std::size_t>(
+                        (std::numeric_limits<std::streamsize>::max)())) return false;
                 std::ifstream input(fragment, std::ios::binary);
                 if (!input) return false;
                 input.seekg(static_cast<std::streamoff>(physical_offset), std::ios::beg);
+                if (!input) return false;
                 input.read(reinterpret_cast<char*>(output.data() + copied),
                            static_cast<std::streamsize>(amount));
-                if (!input || static_cast<std::size_t>(input.gcount()) != amount) return false;
+                if (input.gcount() != static_cast<std::streamsize>(amount)) return false;
                 copied += amount;
             }
             return true;

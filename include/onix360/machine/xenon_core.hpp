@@ -12,11 +12,13 @@
 #include "onix360/input/keyboard_mouse_backend.hpp"
 #include "onix360/gpu/xenos_command_processor.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace onix360::machine {
@@ -47,6 +49,19 @@ struct GuestControllerInput {
 };
 
 struct XenonCore {
+    struct PerformanceCounters {
+        std::uint64_t step_calls{};
+        std::uint64_t guest_data_reads{};
+        std::uint64_t guest_data_writes{};
+        std::uint64_t guest_instruction_fetches{};
+        std::uint64_t mmu_translation_requests{};
+    };
+    PerformanceCounters performance_counters{};
+
+    void reset_performance_counters() noexcept {
+        performance_counters = {};
+    }
+
     cpu::XenonThreadState state{};
     // Last guest instruction/fault telemetry for retail-title boot diagnosis.
     std::uint64_t last_instruction_pc{0};
@@ -321,12 +336,16 @@ struct XenonCore {
                 auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
                 const auto physical_address =
                     resolve_untranslated_guest_address(guest_address);
-                const std::array<std::uint8_t, 4> bytes{
-                    static_cast<std::uint8_t>(value >> 24U),
-                    static_cast<std::uint8_t>(value >> 16U),
-                    static_cast<std::uint8_t>(value >> 8U),
-                    static_cast<std::uint8_t>(value)};
-                return physical_ram.write(physical_address, bytes) ==
+                return physical_ram.write_u32_be(physical_address, value) ==
+                    memory::MemoryResult::Ok;
+            }, &ram);
+        gpu.set_physical_writeback_range(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::span<const std::uint32_t> values) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                return physical_ram.write_u32_be(physical_address, values) ==
                     memory::MemoryResult::Ok;
             }, &ram);
         gpu.set_physical_read(
@@ -335,17 +354,24 @@ struct XenonCore {
                 auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
                 const auto physical_address =
                     resolve_untranslated_guest_address(guest_address);
-                std::array<std::uint8_t, 4> bytes{};
-                if (physical_ram.read(physical_address, bytes,
-                                      memory::Access::Read) !=
-                    memory::MemoryResult::Ok)
-                    return false;
-                value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                        (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                        (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                        static_cast<std::uint32_t>(bytes[3]);
-                return true;
+                return physical_ram.read_u32_be(
+                    physical_address, value, memory::Access::Read) ==
+                    memory::MemoryResult::Ok;
             }, &ram);
+        gpu.set_physical_read_range(
+            +[](void* opaque, std::uint32_t guest_address,
+                std::span<std::uint32_t> values) noexcept {
+                auto& physical_ram = *static_cast<memory::PhysicalMemory*>(opaque);
+                const auto physical_address =
+                    resolve_untranslated_guest_address(guest_address);
+                return physical_ram.read_u32_be(
+                    physical_address, values, memory::Access::Read) ==
+                    memory::MemoryResult::Ok;
+            }, &ram);
+        gpu.set_interrupt_request(
+            +[](void* opaque) noexcept {
+                static_cast<XenonCore*>(opaque)->state.request_external_interrupt();
+            }, this);
     }
 
     [[nodiscard]] bool process_gpu_ring_buffer(
@@ -353,28 +379,18 @@ struct XenonCore {
         bind_gpu_physical_writeback(ram);
         const auto read_dword = [this, &ram](std::uint64_t address,
                                              std::uint32_t& value) noexcept {
-            std::array<std::uint8_t, 4> bytes{};
             const auto physical_address =
                 resolve_untranslated_guest_address(address);
-            if (ram.read(physical_address, bytes, memory::Access::Read) !=
-                memory::MemoryResult::Ok)
-                return false;
-            value = (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                    static_cast<std::uint32_t>(bytes[3]);
-            return true;
+            return ram.read_u32_be(
+                physical_address, value, memory::Access::Read) ==
+                memory::MemoryResult::Ok;
         };
         const auto write_dword = [this, &ram](std::uint64_t address,
                                               std::uint32_t value) noexcept {
-            std::array<std::uint8_t, 4> bytes{
-                static_cast<std::uint8_t>(value >> 24U),
-                static_cast<std::uint8_t>(value >> 16U),
-                static_cast<std::uint8_t>(value >> 8U),
-                static_cast<std::uint8_t>(value)};
             const auto physical_address =
                 resolve_untranslated_guest_address(address);
-            return ram.write(physical_address, bytes) == memory::MemoryResult::Ok;
+            return ram.write_u32_be(physical_address, value) ==
+                memory::MemoryResult::Ok;
         };
         return gpu.process_ring_buffer(read_dword, write_dword);
     }
@@ -395,26 +411,43 @@ struct XenonCore {
         } catch (...) {
             return false;
         }
-        std::array<std::uint8_t, 4> bytes{};
-        for (std::size_t i = 0; i < dword_count; ++i) {
-            if (read_guest(ram, guest_address + i * 4U, bytes) != memory::MemoryResult::Ok)
+        if (!mmu_enabled && !hashed_mmu_enabled) {
+            // The untranslated physical path can validate and decode the
+            // complete command image in one range read. Besides avoiding one
+            // bus validation per DWORD, this ensures a protected later page
+            // rejects the submission before any staging element is published.
+            const auto physical_address =
+                resolve_untranslated_guest_address(guest_address);
+            if (ram.read_u32_be(
+                    physical_address,
+                    std::span<std::uint32_t>(gpu_command_scratch),
+                    memory::Access::Read) != memory::MemoryResult::Ok)
                 return false;
-            gpu_command_scratch[i] =
-                (static_cast<std::uint32_t>(bytes[0]) << 24U) |
-                (static_cast<std::uint32_t>(bytes[1]) << 16U) |
-                (static_cast<std::uint32_t>(bytes[2]) << 8U) |
-                static_cast<std::uint32_t>(bytes[3]);
+        } else {
+            // Translated guest addresses still use the virtual bus one DWORD
+            // at a time; the current bus interface does not expose a bulk
+            // translation contract for a whole command-buffer range.
+            std::array<std::uint8_t, 4> bytes{};
+            for (std::size_t i = 0; i < dword_count; ++i) {
+                if (read_guest(ram, guest_address + i * 4U, bytes) !=
+                    memory::MemoryResult::Ok)
+                    return false;
+                gpu_command_scratch[i] =
+                    (static_cast<std::uint32_t>(bytes[0]) << 24U) |
+                    (static_cast<std::uint32_t>(bytes[1]) << 16U) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 8U) |
+                    static_cast<std::uint32_t>(bytes[3]);
+            }
         }
-        const auto read_dword = [this, &ram](std::uint64_t address,
-                                             std::uint32_t& value) noexcept {
-            std::array<std::uint8_t, 4> word{};
-            if (read_guest(ram, address, word) != memory::MemoryResult::Ok)
-                return false;
-            value = (static_cast<std::uint32_t>(word[0]) << 24U) |
-                    (static_cast<std::uint32_t>(word[1]) << 16U) |
-                    (static_cast<std::uint32_t>(word[2]) << 8U) |
-                    static_cast<std::uint32_t>(word[3]);
-            return true;
+        // The primary command stream is fetched through the CPU-visible
+        // guest MMU above. Xenos DMA operands and indirect-buffer addresses,
+        // however, are physical GPU addresses and must not be translated a
+        // second time through the Xenon CPU address space.
+        const auto read_dword = [&ram](std::uint64_t address,
+                                       std::uint32_t& value) noexcept {
+            const auto physical_address = resolve_untranslated_guest_address(address);
+            return ram.read_u32_be(physical_address, value, memory::Access::Read) ==
+                memory::MemoryResult::Ok;
         };
         return gpu.execute_stream(gpu_command_scratch, read_dword);
     }
@@ -440,9 +473,10 @@ struct XenonCore {
     // Only sessions that explicitly adopt a guest thread enforce scheduler gating.
     bool guest_scheduler_enabled{false};
 
-    // First unified machine checkpoint: CPU architectural context, physical
-    // RAM/permissions, software address translations and hashed-HTAB config.
-    // GPU/audio/kernel/device state is deliberately a later extension.
+    // Unified in-memory checkpoint: CPU architectural context, physical
+    // RAM/permissions, software and hashed-MMU translations, Xenos GPU state,
+    // and optional guest-kernel scheduler/synchronization state. Audio and
+    // host-device backend state remain outside this machine checkpoint.
     struct Snapshot {
         cpu::XenonThreadState cpu;
         memory::PhysicalMemory::Snapshot physical_memory;
@@ -455,6 +489,37 @@ struct XenonCore {
         std::optional<kernel::KernelRuntime::Snapshot> kernel;
     };
 
+    // Snapshot capture is a machine-wide read transaction: callers must
+    // quiesce this XenonCore and serialize access to the supplied RAM against
+    // step(), GPU command submission, interrupt callbacks, and RAM mutation.
+    // The current single-owner execution contract does not make capture safe
+    // while another host thread is executing the machine.
+    // Capture into a caller-owned object without exposing a partially
+    // populated checkpoint. Allocation failures in any subsystem are reported
+    // as false; the destination is replaced only after every component has
+    // been captured successfully. As with the value-returning overload, the
+    // caller must quiesce the machine and serialize access to RAM.
+    [[nodiscard]] bool capture_snapshot(
+        Snapshot& destination, const memory::PhysicalMemory& ram) const noexcept {
+        try {
+            Snapshot staged;
+            staged.cpu = state;
+            ram.capture_snapshot(staged.physical_memory);
+            staged.address_space = address_space.capture_snapshot();
+            staged.hashed_page_table = hashed_page_table.capture_snapshot();
+            staged.mmu_enabled = mmu_enabled;
+            staged.hashed_mmu_enabled = hashed_mmu_enabled;
+            staged.execution_paused = execution_paused;
+            if (!gpu.capture_snapshot(staged.gpu)) return false;
+            if (kernel_runtime)
+                staged.kernel = kernel_runtime->capture_snapshot();
+            destination = std::move(staged);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
     [[nodiscard]] Snapshot capture_snapshot(
         const memory::PhysicalMemory& ram) const {
         Snapshot snapshot{state, ram.capture_snapshot(),
@@ -466,6 +531,11 @@ struct XenonCore {
         return snapshot;
     }
 
+    // Restore is a machine-wide publication transaction. Callers must
+    // quiesce execution and serialize access to this XenonCore and RAM for the
+    // entire validation/commit sequence; staging prevents malformed input from
+    // partially publishing state, but is not a host-thread synchronization
+    // primitive.
     // Validate all components against temporary subsystem instances before
     // committing any live state. A malformed snapshot leaves the machine intact.
     [[nodiscard]] bool restore_snapshot(
@@ -483,21 +553,55 @@ struct XenonCore {
         gpu::XenosCommandProcessor validated_gpu;
         if (!validated_gpu.restore_snapshot(snapshot.gpu))
             return false;
+        const auto invalidate_reservation = [](cpu::XenonThreadState& context) noexcept {
+            // PhysicalMemory restore advances every reservation generation.
+            // A saved effective address alone cannot recreate a valid
+            // lwarx/ldarx token, so restored execution must issue a new reserve.
+            context.reservation_valid = false;
+            context.reservation_address = 0;
+            context.reservation_physical_valid = false;
+            context.reservation_physical_address = 0;
+            context.reservation_page_epoch = 0;
+            context.reservation_generation = 0;
+        };
+        // A checkpoint represents the complete attached machine topology.
+        // Accepting a kernel-less checkpoint into a core with a live kernel
+        // would leave scheduler/handle state from a different timeline active.
+        if (snapshot.kernel.has_value() != (kernel_runtime != nullptr))
+            return false;
+
+        kernel::KernelRuntime validated_kernel;
         if (snapshot.kernel) {
-            if (!kernel_runtime) return false;
-            kernel::KernelRuntime validated_kernel;
-            if (!validated_kernel.restore_snapshot(*snapshot.kernel))
+            auto staged_kernel_snapshot = *snapshot.kernel;
+            for (auto& thread : staged_kernel_snapshot.threads.threads)
+                invalidate_reservation(thread.context);
+            if (!validated_kernel.restore_snapshot(staged_kernel_snapshot))
                 return false;
         }
 
-        if (!ram.restore_snapshot(snapshot.physical_memory))
-            return false;
-        if (snapshot.kernel && !kernel_runtime->restore_snapshot(*snapshot.kernel))
-            return false;
-        if (!gpu.restore_snapshot(snapshot.gpu)) return false;
+        // Every component below has already been validated in staging
+        // objects. Publish physical bytes/permissions by vector swap so the
+        // RAM object address remains stable for host callbacks and no second
+        // allocation or validation failure can occur during commit.
+        ram.swap_snapshot_state(validated_ram);
+        if (snapshot.kernel)
+            kernel_runtime->swap_snapshot_state(validated_kernel);
+        // The staged GPU snapshot was fully restored and validated above.
+        // Exchange only guest-visible state; preserve live host callback wiring.
+        gpu.swap_snapshot_state(validated_gpu);
         address_space = std::move(validated_address_space);
-        hashed_page_table = validated_hashed_table;
+        // The HTAB configuration was validated against staged RAM. Its move
+        // assignment is noexcept, as is AddressSpace's move assignment.
+        hashed_page_table = std::move(validated_hashed_table);
         state = snapshot.cpu;
+        // RAM publication invalidated every physical reservation generation;
+        // never resurrect a stale CPU reservation from the saved context.
+        invalidate_reservation(state);
+        // GPU snapshot publication deliberately suppresses host callbacks.
+        // Reconcile the restored device line only after installing the saved
+        // CPU context, so no IRQ can mutate a partially restored machine.
+        if (snapshot.gpu.interrupt_enabled && snapshot.gpu.interrupt_pending)
+            state.request_external_interrupt();
         mmu_enabled = snapshot.mmu_enabled;
         hashed_mmu_enabled = snapshot.hashed_mmu_enabled;
         execution_paused = snapshot.execution_paused;
@@ -537,16 +641,95 @@ struct XenonCore {
         return guest_address;
     }
 
+    // Shared dispatch policy for CPU callbacks and host-facing guest-memory
+    // helpers. Physical aliases precede the experimental OEA MMU paths.
+    enum class GuestAddressRoute : std::uint8_t {
+        DirectRam, PhysicalAlias, VirtualMmu
+    };
+
+    [[nodiscard]] static constexpr GuestAddressRoute classify_guest_address_route(
+        std::uint64_t guest_address, bool software_mmu_enabled) noexcept {
+        if (guest_address <= 0xFFFFFFFFULL &&
+            memory::xenon_physical_alias_address(
+                static_cast<std::uint32_t>(guest_address)).has_value())
+            return GuestAddressRoute::PhysicalAlias;
+        return software_mmu_enabled ? GuestAddressRoute::VirtualMmu
+                                    : GuestAddressRoute::DirectRam;
+    }
+
+    // Physical aliases are separate windows over the same 512 MiB backing
+    // store. A transfer crossing a window boundary must wrap to offset zero
+    // rather than incorrectly continuing past the end of physical RAM.
+    [[nodiscard]] static constexpr std::size_t physical_alias_chunk_size(
+        std::uint32_t guest_address, std::size_t remaining) noexcept {
+        const auto alias = memory::xenon_physical_alias_address(guest_address);
+        if (!alias || remaining == 0U) return 0U;
+        return (std::min)(remaining,
+            static_cast<std::size_t>(memory::XenonAddressLayout::physical_alias_window_size - *alias));
+    }
+
+    [[nodiscard]] static memory::MemoryResult read_physical_alias(
+        memory::PhysicalMemory& ram, std::uint64_t guest_address,
+        std::span<std::uint8_t> output, memory::Access access) noexcept {
+        if (guest_address > 0xFFFFFFFFULL ||
+            output.size() > 0x100000000ULL - guest_address)
+            return memory::MemoryResult::OutOfRange;
+        std::size_t offset = 0U;
+        while (offset < output.size()) {
+            if (guest_address > 0xFFFFFFFFULL)
+                return memory::MemoryResult::OutOfRange;
+            const auto alias = memory::xenon_physical_alias_address(
+                static_cast<std::uint32_t>(guest_address));
+            if (!alias) return memory::MemoryResult::Unmapped;
+            const auto chunk = physical_alias_chunk_size(
+                static_cast<std::uint32_t>(guest_address), output.size() - offset);
+            const auto result = ram.read(*alias, output.subspan(offset, chunk), access);
+            if (result != memory::MemoryResult::Ok) return result;
+            offset += chunk;
+            guest_address += chunk;
+        }
+        return memory::MemoryResult::Ok;
+    }
+
+    [[nodiscard]] static memory::MemoryResult write_physical_alias(
+        memory::PhysicalMemory& ram, std::uint64_t guest_address,
+        std::span<const std::uint8_t> input) noexcept {
+        if (guest_address > 0xFFFFFFFFULL ||
+            input.size() > 0x100000000ULL - guest_address)
+            return memory::MemoryResult::OutOfRange;
+        std::size_t offset = 0U;
+        while (offset < input.size()) {
+            if (guest_address > 0xFFFFFFFFULL)
+                return memory::MemoryResult::OutOfRange;
+            const auto alias = memory::xenon_physical_alias_address(
+                static_cast<std::uint32_t>(guest_address));
+            if (!alias) return memory::MemoryResult::Unmapped;
+            const auto chunk = physical_alias_chunk_size(
+                static_cast<std::uint32_t>(guest_address), input.size() - offset);
+            const auto result = ram.write(*alias, input.subspan(offset, chunk));
+            if (result != memory::MemoryResult::Ok) return result;
+            offset += chunk;
+            guest_address += chunk;
+        }
+        return memory::MemoryResult::Ok;
+    }
+
+    [[nodiscard]] static bool xenos_mmio_range_contains(
+        std::uint64_t guest_address, std::size_t length) noexcept {
+        if (guest_address > 0xFFFFFFFFULL || length == 0U ||
+            guest_address < gpu::XenosCommandProcessor::mmio_base)
+            return false;
+        const auto offset = guest_address -
+            gpu::XenosCommandProcessor::mmio_base;
+        return offset < gpu::XenosCommandProcessor::mmio_size &&
+            length <= gpu::XenosCommandProcessor::mmio_size -
+                static_cast<std::size_t>(offset);
+    }
+
     [[nodiscard]] static bool xenos_mmio_access(
         XenonCore& core, std::uint64_t guest_address,
         std::span<std::uint8_t> output) noexcept {
-        if (guest_address > 0xFFFFFFFFULL || output.empty() ||
-            guest_address < gpu::XenosCommandProcessor::mmio_base ||
-            guest_address - gpu::XenosCommandProcessor::mmio_base >=
-                gpu::XenosCommandProcessor::mmio_size ||
-            output.size() > gpu::XenosCommandProcessor::mmio_size -
-                static_cast<std::size_t>(guest_address -
-                    gpu::XenosCommandProcessor::mmio_base))
+        if (!xenos_mmio_range_contains(guest_address, output.size()))
             return false;
         std::size_t offset = 0;
         while (offset < output.size()) {
@@ -589,14 +772,17 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        ++core.performance_counters.guest_data_reads;
         if (xenos_mmio_access(core, guest_address, output)) return true;
-        const auto alias_address = resolve_untranslated_guest_address(guest_address);
-        if (alias_address != guest_address)
-            return ram.read(alias_address, output, memory::Access::Read) ==
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
+            return read_physical_alias(ram, guest_address, output, memory::Access::Read) ==
                 memory::MemoryResult::Ok;
-        if (!core.mmu_enabled && !core.hashed_mmu_enabled)
+        if (route == GuestAddressRoute::DirectRam)
             return ram.read(guest_address, output, memory::Access::Read) ==
                 memory::MemoryResult::Ok;
+        ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
             core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
         const auto callbacks = bus.callbacks();
@@ -609,6 +795,7 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        ++core.performance_counters.guest_data_writes;
         if (xenos_mmio_write(core, guest_address, input)) {
             constexpr std::uint64_t write_pointer_address =
                 static_cast<std::uint64_t>(gpu::XenosCommandProcessor::mmio_base) +
@@ -618,15 +805,47 @@ struct XenonCore {
                 return core.process_gpu_ring_buffer(ram);
             return true;
         }
-        const auto alias_address = resolve_untranslated_guest_address(guest_address);
-        if (alias_address != guest_address)
-            return ram.write(alias_address, input) == memory::MemoryResult::Ok;
-        if (!core.mmu_enabled && !core.hashed_mmu_enabled)
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
+            return write_physical_alias(ram, guest_address, input) == memory::MemoryResult::Ok;
+        if (route == GuestAddressRoute::DirectRam)
             return ram.write(guest_address, input) == memory::MemoryResult::Ok;
+        ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
             core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
         const auto callbacks = bus.callbacks();
         return callbacks.write(callbacks.context, guest_address, input);
+    }
+
+    [[nodiscard]] static bool interpreter_reservation_generation(
+        void* opaque, std::uint64_t guest_address, std::uint64_t& physical,
+        std::uint64_t& page_epoch, std::uint16_t& generation) noexcept {
+        auto& context = *static_cast<InterpreterBusContext*>(opaque);
+        auto& core = *context.core;
+        auto& ram = *context.ram;
+        if (xenos_mmio_range_contains(guest_address, 1U))
+            return false;
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias) {
+            physical = resolve_untranslated_guest_address(guest_address);
+        } else if (route == GuestAddressRoute::DirectRam) {
+            physical = guest_address;
+        } else {
+            ++core.performance_counters.mmu_translation_requests;
+            cpu::AddressSpaceMemoryBus translated_bus{&core.address_space, &ram,
+                &core.state, core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
+            const auto translated = translated_bus.translate(
+                guest_address, 1U, memory::Access::Read);
+            if (translated.result != memory::MemoryResult::Ok) return false;
+            physical = translated.physical_address;
+        }
+        const auto token = ram.reservation_generation(physical);
+        if (!token) return false;
+        page_epoch = token->page_epoch;
+        generation = token->granule_generation;
+        return true;
     }
 
     [[nodiscard]] static bool interpreter_fetch(
@@ -635,14 +854,17 @@ struct XenonCore {
         auto& context = *static_cast<InterpreterBusContext*>(opaque);
         auto& core = *context.core;
         auto& ram = *context.ram;
+        ++core.performance_counters.guest_instruction_fetches;
         if (xenos_mmio_access(core, guest_address, output)) return true;
-        const auto alias_address = resolve_untranslated_guest_address(guest_address);
-        if (alias_address != guest_address)
-            return ram.read(alias_address, output, memory::Access::Execute) ==
+        const auto route = classify_guest_address_route(
+            guest_address, core.mmu_enabled || core.hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
+            return read_physical_alias(ram, guest_address, output, memory::Access::Execute) ==
                 memory::MemoryResult::Ok;
-        if (!core.mmu_enabled && !core.hashed_mmu_enabled)
+        if (route == GuestAddressRoute::DirectRam)
             return ram.read(guest_address, output, memory::Access::Execute) ==
                 memory::MemoryResult::Ok;
+        ++core.performance_counters.mmu_translation_requests;
         cpu::AddressSpaceMemoryBus bus{&core.address_space, &ram, &core.state,
             core.hashed_mmu_enabled ? &core.hashed_page_table : nullptr};
         const auto callbacks = bus.callbacks();
@@ -665,50 +887,43 @@ struct XenonCore {
     [[nodiscard]] memory::MemoryResult read_guest(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<std::uint8_t> output) const noexcept {
-        const auto alias_address = resolve_untranslated_guest_address(guest_address);
-        if (alias_address != guest_address)
-            return ram.read(alias_address, output, memory::Access::Read);
-        if (hashed_mmu_enabled) {
+        const auto route = classify_guest_address_route(
+            guest_address, mmu_enabled || hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
+            return read_physical_alias(ram, guest_address, output, memory::Access::Read);
+        if (mmu_enabled || hashed_mmu_enabled) {
+            // Use the bus's staged, page-by-page transfer path. A Xenon guest
+            // range may cross virtual pages backed by unrelated physical
+            // frames; translating the whole range to one contiguous host span
+            // incorrectly rejected such valid reads.
             auto& self = *const_cast<XenonCore*>(this);
             cpu::AddressSpaceMemoryBus bus{&self.address_space, &ram, &self.state,
-                                            &self.hashed_page_table};
-            const auto translated = bus.translate(
-                guest_address, output.size(), memory::Access::Read);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            return ram.read(translated.physical_address, output, memory::Access::Read);
+                hashed_mmu_enabled ? &self.hashed_page_table : nullptr};
+            if (bus.read_guest(guest_address, output)) return memory::MemoryResult::Ok;
+            return bus.last_access().result;
         }
-        std::uint64_t physical_address = resolve_untranslated_guest_address(guest_address);
-        if (mmu_enabled) {
-            const auto translated = address_space.translate_range(
-                guest_address, output.size(), memory::Access::Read, ram);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            physical_address = translated.physical_address;
-        }
+        const auto physical_address = resolve_untranslated_guest_address(guest_address);
         return ram.read(physical_address, output, memory::Access::Read);
     }
 
     [[nodiscard]] memory::MemoryResult write_guest(
         memory::PhysicalMemory& ram, std::uint64_t guest_address,
         std::span<const std::uint8_t> input) const noexcept {
-        const auto alias_address = resolve_untranslated_guest_address(guest_address);
-        if (alias_address != guest_address)
-            return ram.write(alias_address, input);
-        if (hashed_mmu_enabled) {
+        const auto route = classify_guest_address_route(
+            guest_address, mmu_enabled || hashed_mmu_enabled);
+        if (route == GuestAddressRoute::PhysicalAlias)
+            return write_physical_alias(ram, guest_address, input);
+        if (mmu_enabled || hashed_mmu_enabled) {
+            // Route stores through the same page-splitting bus used by the
+            // interpreter so non-contiguous mappings are valid and HTAB
+            // writes trigger the translation-cache invalidation policy.
             auto& self = *const_cast<XenonCore*>(this);
             cpu::AddressSpaceMemoryBus bus{&self.address_space, &ram, &self.state,
-                                            &self.hashed_page_table};
-            const auto translated = bus.translate(
-                guest_address, input.size(), memory::Access::Write);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            return ram.write(translated.physical_address, input);
+                hashed_mmu_enabled ? &self.hashed_page_table : nullptr};
+            if (bus.write_guest(guest_address, input)) return memory::MemoryResult::Ok;
+            return bus.last_access().result;
         }
-        std::uint64_t physical_address = resolve_untranslated_guest_address(guest_address);
-        if (mmu_enabled) {
-            const auto translated = address_space.translate_range(
-                guest_address, input.size(), memory::Access::Write, ram);
-            if (translated.result != memory::MemoryResult::Ok) return translated.result;
-            physical_address = translated.physical_address;
-        }
+        const auto physical_address = resolve_untranslated_guest_address(guest_address);
         return ram.write(physical_address, input);
     }
 
@@ -742,7 +957,15 @@ struct XenonCore {
         return LaunchResult::Started;
     }
 
+    // Execution ownership contract: step() is the serialized machine-thread
+    // entry point. WAIT_REG_MEM polling and CP ring-buffer processing happen
+    // inline on this call path; GPU callbacks therefore share the same RAM
+    // owner and do not imply a concurrent GPU worker. Frontends must not call
+    // step(), execute_gpu_command_buffer(), or RAM mutation APIs concurrently
+    // for the same XenonCore/PhysicalMemory pair until an explicit scheduler
+    // and memory synchronization layer is introduced.
     [[nodiscard]] RunResult step(memory::PhysicalMemory& ram) noexcept {
+        ++performance_counters.step_calls;
         if (execution_paused) return RunResult::Paused;
         // A guest WAIT_REG_MEM must be polled while the CPU continues running:
         // the condition may be changed by ordinary guest stores, not only by
@@ -778,7 +1001,8 @@ struct XenonCore {
         InterpreterBusContext bus_context{this, &ram};
         const cpu::MemoryAccess bus{&bus_context, &XenonCore::interpreter_read,
                                     &XenonCore::interpreter_write,
-                                    &XenonCore::interpreter_fetch};
+                                    &XenonCore::interpreter_fetch,
+                                    &XenonCore::interpreter_reservation_generation};
         std::uint32_t instruction = 0;
         const auto fetched = cpu::fetch_virtual_instruction(state.pc, bus, instruction);
         if (fetched != cpu::StepResult::Executed) {
@@ -813,7 +1037,7 @@ struct XenonCore {
             return RunResult::ExceptionTaken;
         }
         std::uint64_t fault_address = 0;
-        const auto result = cpu::execute(state, instruction, ram.raw_bytes(),
+        const auto result = cpu::execute(state, instruction, {},
                                          &fault_address, &bus);
         switch (result) {
         case cpu::StepResult::Executed: return RunResult::Executed;
@@ -834,6 +1058,15 @@ struct XenonCore {
         case cpu::StepResult::ProgramException:
             last_stop_reason = RunResult::ExceptionTaken;
             state.raise_exception(0x700U);
+            return RunResult::ExceptionTaken;
+        case cpu::StepResult::FloatingPointUnavailable:
+            last_stop_reason = RunResult::ExceptionTaken;
+            state.raise_exception(0x800U);
+            return RunResult::ExceptionTaken;
+        case cpu::StepResult::InterruptDelivered:
+            // The interpreter's single-step API can report an already-delivered
+            // asynchronous interrupt; the core must not reinterpret it as an
+            // unsupported opcode.
             return RunResult::ExceptionTaken;
         }
         return RunResult::UnsupportedInstruction;

@@ -5,17 +5,22 @@
 The repository contains an opt-in 32-bit PowerPC OEA hashed-page-table model:
 
 - SDR1 HTABORG/HTABMASK decoding and table-size/alignment validation.
+- Supervisor `mtspr`/`mfspr` SDR1 integration with the opt-in OEA bus: failed configuration leaves the CPU register unchanged, and successful configuration flushes the hashed-translation cache.
 - Eight-entry PTEGs, big-endian PTE0/PTE1, primary and secondary hash lookup.
 - VSID/API matching, 4 KiB page offsets, PP permissions and R/C updates.
 - Segment T (direct-store), Ks/Kp and N handling in the memory-bus adapter.
 - Cross-page accesses when the translated physical pages are contiguous.
 - Synthetic tests and an explicit XenonCore opt-in configuration path.
+- End-to-end synthetic coverage now executes guest `mtspr SDR1` through the interpreter's real `AddressSpaceMemoryBus` callback, checks translation-cache invalidation, and verifies malformed guest values preserve the previous mapping.
 
-This is a generic PowerPC OEA compatibility model. It is not proof that the Xbox 360 Xenon uses the same SDR1/HTAB mechanism.
+This is a generic PowerPC OEA compatibility model. The SDR1 instruction path is deliberately opt-in and must not be treated as an Xbox 360 Xenon hardware implementation; public Xenon research describes a console-specific hypervisor MMU instead.
 
 ## Guest address-space windows
 
+Physical alias reads, writes and instruction fetches split transfers at 512 MiB window boundaries and restart at physical offset zero. A lightweight regression checks the boundary chunk sizes without allocating a 512 MiB RAM image.
+
 A separate classifier now models the software-visible 32-bit guest address windows used by Xenia: 4 KiB/64 KiB virtual ranges, XEX image ranges (including the encrypted window), and physical aliases using 64 KiB, 16 MiB and 4 KiB windows. This is a guest mapping policy reference; it does not replace the Xenon hypervisor page table.
+The adjacent region boundaries and the 512 MiB physical-alias window size are now named constants shared by the classifier and transfer splitter; regression checks exercise each transition exactly at the boundary.
 
 ## Xbox 360-specific gap
 

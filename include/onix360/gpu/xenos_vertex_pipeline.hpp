@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -146,7 +147,16 @@ public:
     [[nodiscard]] static bool fetch(const Layout& layout, std::uint32_t index,
                                     ReadDword reader, void* context,
                                     GuestVertex& output) noexcept {
-        if (!valid(layout) || reader == nullptr) return false;
+        if (!valid(layout)) return false;
+        return fetch_validated(layout,index,reader,context,output);
+    }
+
+    // Caller must validate the immutable layout before processing a batch.
+    // Keeps per-vertex fetch work free of repeated whole-layout validation.
+    [[nodiscard]] static bool fetch_validated(
+        const Layout& layout,std::uint32_t index,ReadDword reader,
+        void* context,GuestVertex& output) noexcept {
+        if (reader == nullptr) return false;
         GuestVertex vertex{};
         for (std::size_t i = 0; i < layout.element_count; ++i) {
             const auto& element = layout.elements[i];
@@ -178,7 +188,15 @@ public:
     [[nodiscard]] static bool transform(const Layout& layout,
                                         const GuestVertex& input,
                                         ClipVertex& output) noexcept {
-        if (!valid(layout) || !input.has_position) return false;
+        if (!valid(layout)) return false;
+        return transform_validated(layout,input,output);
+    }
+
+    // Caller must validate the immutable layout before processing a batch.
+    [[nodiscard]] static bool transform_validated(
+        const Layout& layout,const GuestVertex& input,
+        ClipVertex& output) noexcept {
+        if (!input.has_position) return false;
         const auto& p = input.position;
         ClipVertex result{};
         result.x = layout.position_matrix[0]*p[0] + layout.position_matrix[1]*p[1] +
@@ -209,11 +227,33 @@ public:
         // Xenos guest depth interval is [0,w]; x and y remain [-w,+w].
         std::array<ClipVertex,12> a{}, b{};
         std::size_t count = 3U;
+        const auto outcode=[](const ClipVertex& v) noexcept {
+            std::uint8_t code=0U;
+            if(v.x < -v.w) code|=1U<<0U;
+            if(v.x >  v.w) code|=1U<<1U;
+            if(v.y < -v.w) code|=1U<<2U;
+            if(v.y >  v.w) code|=1U<<3U;
+            if(v.z < 0.0F) code|=1U<<4U;
+            if(v.z > v.w) code|=1U<<5U;
+            return code;
+        };
+        std::uint8_t combined_or=0U,combined_and=0x3FU;
         for (std::size_t i=0;i<3U;++i) {
             const auto& v=input[i];
             if(!std::isfinite(v.x)||!std::isfinite(v.y)||
                !std::isfinite(v.z)||!std::isfinite(v.w)) return false;
+            const auto code=outcode(v);
+            combined_or=static_cast<std::uint8_t>(combined_or|code);
+            combined_and=static_cast<std::uint8_t>(combined_and&code);
             a[i]=v;
+        }
+        // Cohen-Sutherland style trivial tests avoid polygon clipping for
+        // triangles wholly inside or wholly outside a common clip plane.
+        if(combined_and!=0U){output_count=0U;return true;}
+        if(combined_or==0U){
+            std::copy(input.begin(), input.end(), output.begin());
+            output_count=3U;
+            return true;
         }
         const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
             switch(plane){
@@ -285,6 +325,21 @@ public:
             return true;
         };
         if(!finite_vertex(input_a)||!finite_vertex(input_b)) return false;
+        const auto outcode=[](const ClipVertex& v) noexcept {
+            std::uint8_t code=0U;
+            if(v.x < -v.w) code|=1U<<0U;
+            if(v.x >  v.w) code|=1U<<1U;
+            if(v.y < -v.w) code|=1U<<2U;
+            if(v.y >  v.w) code|=1U<<3U;
+            if(v.z < 0.0F) code|=1U<<4U;
+            if(v.z > v.w) code|=1U<<5U;
+            return code;
+        };
+        const auto code_a=outcode(input_a),code_b=outcode(input_b);
+        if((code_a&code_b)!=0U){visible=false;return true;}
+        if((code_a|code_b)==0U){
+            output_a=input_a;output_b=input_b;visible=true;return true;
+        }
         const auto distance=[](const ClipVertex& v,std::size_t plane) noexcept {
             switch(plane){
                 case 0:return v.x+v.w;
@@ -327,23 +382,46 @@ public:
         return true;
     }
 
-    [[nodiscard]] static bool to_screen(const Layout& layout,
-                                        const ClipVertex& input,
-                                        std::array<float, 3>& output) noexcept {
-        if (!valid(layout) || input.w <= 0.0F || !std::isfinite(input.w))
-            return false;
-        const float inv_w = 1.0F / input.w;
-        const float nx = input.x * inv_w;
-        const float ny = input.y * inv_w;
-        const float nz = input.z * inv_w;
-        if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz))
-            return false;
-        output = {
-            static_cast<float>(layout.viewport_x) + (nx * 0.5F + 0.5F) * layout.viewport_width,
-            static_cast<float>(layout.viewport_y) + (1.0F - (ny * 0.5F + 0.5F)) * layout.viewport_height,
-            layout.depth_min + nz *
-                (layout.depth_max - layout.depth_min)};
+    struct ScreenTransform {
+        float viewport_x{0.0F}, viewport_y{0.0F};
+        float viewport_width{0.0F}, viewport_height{0.0F};
+        float depth_min{0.0F}, depth_range{1.0F};
+    };
+
+    [[nodiscard]] static bool make_screen_transform(
+        const Layout& layout,ScreenTransform& output) noexcept {
+        if(!valid(layout))return false;
+        output.viewport_x=static_cast<float>(layout.viewport_x);
+        output.viewport_y=static_cast<float>(layout.viewport_y);
+        output.viewport_width=static_cast<float>(layout.viewport_width);
+        output.viewport_height=static_cast<float>(layout.viewport_height);
+        output.depth_min=layout.depth_min;
+        output.depth_range=layout.depth_max-layout.depth_min;
         return true;
+    }
+
+    [[nodiscard]] static bool to_screen(
+        const ScreenTransform& transform,const ClipVertex& input,
+        std::array<float,3>& output) noexcept {
+        if(input.w<=0.0F||!std::isfinite(input.w))return false;
+        const float inv_w=1.0F/input.w;
+        const float nx=input.x*inv_w;
+        const float ny=input.y*inv_w;
+        const float nz=input.z*inv_w;
+        if(!std::isfinite(nx)||!std::isfinite(ny)||!std::isfinite(nz))
+            return false;
+        output={
+            transform.viewport_x+(nx*0.5F+0.5F)*transform.viewport_width,
+            transform.viewport_y+(1.0F-(ny*0.5F+0.5F))*transform.viewport_height,
+            transform.depth_min+nz*transform.depth_range};
+        return true;
+    }
+
+    [[nodiscard]] static bool to_screen(const Layout& layout,
+        const ClipVertex& input,std::array<float,3>& output) noexcept {
+        ScreenTransform transform{};
+        return make_screen_transform(layout,transform)&&
+               to_screen(transform,input,output);
     }
 
     [[nodiscard]] static std::uint32_t pack_color(

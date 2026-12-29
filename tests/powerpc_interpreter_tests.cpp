@@ -34,6 +34,45 @@ constexpr std::uint32_t x_form(unsigned rt, unsigned ra, unsigned rb, unsigned x
     return (31U << 26U) | (rt << 21U) | (ra << 16U) |
            (rb << 11U) | (xo << 1U) | (rc ? 1U : 0U);
 }
+struct TlbMaintenanceContext {
+    std::uint64_t invalidated_address{};
+    unsigned page_invalidations{};
+    unsigned full_flushes{};
+};
+void invalidate_test_translation(void* opaque, std::uint64_t address) noexcept {
+    auto& context = *static_cast<TlbMaintenanceContext*>(opaque);
+    context.invalidated_address = address;
+    ++context.page_invalidations;
+}
+void flush_test_translations(void* opaque) noexcept {
+    ++static_cast<TlbMaintenanceContext*>(opaque)->full_flushes;
+}
+struct Sdr1WriteContext {
+    std::uint32_t value{};
+    onix360::memory::MemoryResult result{onix360::memory::MemoryResult::Ok};
+    unsigned calls{};
+};
+onix360::memory::MemoryResult configure_test_sdr1(void* opaque,
+                                                   std::uint32_t value) noexcept {
+    auto& context = *static_cast<Sdr1WriteContext*>(opaque);
+    ++context.calls;
+    context.value = value;
+    return context.result;
+}
+struct ReservationTokenContext {
+    std::uint64_t physical_base{0x2000U};
+    std::uint64_t page_epoch{3U};
+    std::uint16_t generation{7U};
+};
+bool reservation_token(void* opaque, std::uint64_t effective_address,
+                       std::uint64_t& physical, std::uint64_t& page_epoch,
+                       std::uint16_t& generation) noexcept {
+    const auto& context = *static_cast<ReservationTokenContext*>(opaque);
+    physical = context.physical_base + effective_address;
+    page_epoch = context.page_epoch;
+    generation = context.generation;
+    return true;
+}
 }
 
 int main() {
@@ -43,8 +82,101 @@ int main() {
                (vb << 11U) | ((xo & 0x7FFU) | (record ? 1U : 0U));
     };
     using namespace onix360::cpu;
+
+    // Exercise segment Ks/Kp, N and T controls through the complete
+    // hashed-page-table translation path, rather than testing only helpers.
+    {
+        using namespace onix360;
+        memory::PhysicalMemory segment_ram(1U << 20U);
+        memory::PowerPcHashedPageTable segment_htab;
+        cpu::XenonThreadState segment_state;
+        constexpr std::uint32_t vsid = 0x123456U;
+        constexpr std::uint64_t ea = 0x20000120ULL;
+        constexpr std::uint32_t frame = 0x30000U;
+        check(segment_htab.configure(0x10000U, 1024U, segment_ram) ==
+                  memory::MemoryResult::Ok &&
+              segment_htab.insert(vsid, ea, frame, 1U, segment_ram) ==
+                  memory::MemoryResult::Ok,
+              "prepares hashed mapping for segment-register access controls");
+        segment_state.reset();
+        segment_state.segment_registers[2] =
+            vsid | cpu::segment_key_problem_mask;
+        segment_state.msr = std::uint64_t{1} << 14U; // problem state
+        cpu::AddressSpaceMemoryBus segment_bus{
+            nullptr, &segment_ram, &segment_state, &segment_htab};
+        const auto read_result = segment_bus.translate(
+            ea, 4U, memory::Access::Read);
+        const auto denied_write = segment_bus.translate(
+            ea, 4U, memory::Access::Write);
+        check(read_result.result == memory::MemoryResult::Ok &&
+              read_result.physical_address == frame + 0x120U &&
+              denied_write.result == memory::MemoryResult::PermissionDenied,
+              "Kp selects problem-state PTE protection and denies PP=01 writes");
+        segment_state.segment_registers[2] = vsid;
+        const auto supervisor_key_write = segment_bus.translate(
+            ea, 4U, memory::Access::Write);
+        check(supervisor_key_write.result == memory::MemoryResult::Ok,
+              "Kp clear selects Ks and permits PP=01 writes");
+        segment_state.segment_registers[2] =
+            vsid | cpu::segment_no_execute_mask;
+        const auto no_execute = segment_bus.translate(
+            ea, 4U, memory::Access::Execute);
+        check(no_execute.result == memory::MemoryResult::PermissionDenied,
+              "segment N bit blocks instruction fetch despite executable PTE");
+        segment_state.segment_registers[2] =
+            vsid | cpu::segment_direct_store_mask;
+        const auto direct_store = segment_bus.translate(
+            ea, 4U, memory::Access::Read);
+        check(direct_store.result == memory::MemoryResult::Unmapped,
+              "segment T bit rejects hashed translation for direct-store segment");
+    }
+
+    // Exhaustively cover the PTE PP permission helper for both segment keys.
+    // Execute follows the read permission in this adapter; segment N is
+    // checked separately by AddressSpaceMemoryBus::translate().
+    {
+        using onix360::memory::Access;
+        constexpr std::array<Access, 3> accesses{
+            Access::Read, Access::Write, Access::Execute};
+        constexpr std::array<const char*, 3> access_names{
+            "read", "write", "execute"};
+        for (unsigned key_value = 0; key_value < 2U; ++key_value) {
+            const bool key = key_value != 0U;
+            for (std::uint8_t pp = 0; pp < 4U; ++pp) {
+                for (std::size_t access_index = 0;
+                     access_index < accesses.size(); ++access_index) {
+                    const auto access = accesses[access_index];
+                    const bool expected = access == Access::Write
+                        ? (key ? pp == 2U : pp != 3U)
+                        : (key ? pp != 0U : true);
+                    check(AddressSpaceMemoryBus::pte_allows_access(
+                              pp, key, access) == expected,
+                          key ? (pp == 0U
+                              ? "Kp PP=00 denies all access"
+                              : access_names[access_index])
+                              : (pp == 3U && access == Access::Write
+                                  ? "Ks PP=11 denies writes"
+                                  : access_names[access_index]));
+                }
+            }
+        }
+        check(!AddressSpaceMemoryBus::pte_allows_access(
+                  4U, false, Access::Read),
+              "reserved PP value is rejected");
+    }
     constexpr std::uint64_t xer_ca = std::uint64_t{1} << 29U;
     XenonThreadState s;
+    s.reservation_valid = true;
+    s.reservation_address = 0x1234U;
+    s.reservation_physical_valid = true;
+    s.reservation_physical_address = 0x5678U;
+    s.reservation_generation = 42U;
+    s.reset(0x2000U);
+    check(!s.reservation_valid && !s.reservation_physical_valid &&
+          s.reservation_address == 0U &&
+          s.reservation_physical_address == 0U &&
+          s.reservation_generation == 0U,
+          "thread reset clears effective and translated physical reservation state");
 
     // mcrxr transfers XER[SO,OV,CA] into the selected CR field and clears
     // the three source bits without disturbing unrelated XER state.
@@ -704,8 +836,9 @@ int main() {
           "FMR copies FRA using the full XO field");
 
     s.fpr[1] = std::bit_cast<std::uint64_t>(12.5);
+    s.fpr[31] = std::bit_cast<std::uint64_t>(-99.0); // FRA is reserved for FCTIW.
     const std::uint32_t fctiw = (63U << 26U) | (15U << 21U) |
-        (1U << 16U) | (14U << 1U);
+        (31U << 16U) | (1U << 11U) | (14U << 1U);
     s.fpscr = 0U;
     check(execute(s, fctiw) == StepResult::Executed &&
           s.fpr[15] == 0xFFF800000000000CULL,
@@ -719,8 +852,9 @@ int main() {
           s.fpr[15] == 0xFFF800000000000CULL,
           "FCTIW honors FPSCR round-toward-negative mode");
     s.fpr[1] = std::bit_cast<std::uint64_t>(-123.875);
+    s.fpr[31] = std::bit_cast<std::uint64_t>(99.0); // FRA must not be read.
     const std::uint32_t fctiwz = (63U << 26U) | (14U << 21U) |
-        (1U << 16U) | (15U << 1U);
+        (31U << 16U) | (1U << 11U) | (15U << 1U);
     check(execute(s, fctiwz) == StepResult::Executed,
           "FCTIWZ executes");
     check(s.fpr[14] == 0xFFF80000FFFFFF85ULL,
@@ -760,6 +894,9 @@ int main() {
           "FSUB infinity minus infinity records sticky FX and VX");
 
     // Indexed Xenon floating-point transfers use X-form XO decoding.
+    // STFIWX above ran with FP enabled; clear it again so the unavailable
+    // exception checks below exercise the architectural MSR[FP]=0 path.
+    s.msr &= ~(std::uint64_t{1} << 13U);
     std::array<std::uint8_t, 64> indexed_fp_ram{};
     s.reset(0x10F0U);
     // STFIWX is a floating-point instruction and requires MSR[FP] enabled.
@@ -792,7 +929,108 @@ int main() {
               StepResult::FloatingPointUnavailable &&
           indexed_fp_ram == stfiwx_before,
           "STFIWX raises floating-point-unavailable without a memory write");
-    // Keep MSR[FP] disabled for the indexed-transfer unavailable checks.
+    XenonThreadState indexed_fp_exception_state{};
+    indexed_fp_exception_state.reset(0x10F0U);
+    indexed_fp_exception_state.gpr[4] = 8U;
+    indexed_fp_exception_state.gpr[5] = 8U;
+    indexed_fp_exception_state.fpr[7] = 0x1122334455667788ULL;
+    const auto indexed_fp_exception_memory_before = indexed_fp_ram;
+    check(execute_with_exception_delivery(
+              indexed_fp_exception_state, x_form(7U, 4U, 5U, 983U),
+              indexed_fp_ram) == StepResult::FloatingPointUnavailable &&
+          indexed_fp_exception_state.exception_pending &&
+          indexed_fp_exception_state.exception_vector == 0x800U &&
+          indexed_fp_exception_state.srr0 == 0x10F0U &&
+          indexed_fp_ram == indexed_fp_exception_memory_before,
+          "indexed STFIWX delivers vector 0x800 and preserves guest memory when MSR[FP] is clear");
+
+    const std::array<std::uint32_t, 3> indexed_fp_unavailable_ops{
+        x_form(2U, 4U, 5U, 727U), // STFDX
+        x_form(2U, 4U, 5U, 599U), // LFDX
+        x_form(2U, 4U, 5U, 631U)  // LFDUX
+    };
+    const std::array<const char*, 3> indexed_fp_unavailable_messages{
+        "STFDX delivers vector 0x800 without changing FPR, base register, or memory",
+        "LFDX delivers vector 0x800 without changing FPR, base register, or memory",
+        "LFDUX delivers vector 0x800 without changing FPR, base register, or memory"
+    };
+    for (std::size_t op = 0; op < indexed_fp_unavailable_ops.size(); ++op) {
+        XenonThreadState unavailable_state{};
+        unavailable_state.reset(0x1200U + op * 4U);
+        unavailable_state.gpr[4] = 8U;
+        unavailable_state.gpr[5] = 8U;
+        unavailable_state.fpr[2] = 0xA1B2C3D4E5F60718ULL;
+        const auto memory_before = indexed_fp_ram;
+        const auto fpr_before = unavailable_state.fpr[2];
+        const auto base_before = unavailable_state.gpr[4];
+        const auto result = execute_with_exception_delivery(
+            unavailable_state, indexed_fp_unavailable_ops[op], indexed_fp_ram);
+        check(result == StepResult::FloatingPointUnavailable &&
+              unavailable_state.exception_pending &&
+              unavailable_state.exception_vector == 0x800U &&
+              unavailable_state.srr0 == 0x1200U + op * 4U &&
+              unavailable_state.fpr[2] == fpr_before &&
+              unavailable_state.gpr[4] == base_before &&
+              indexed_fp_ram == memory_before,
+              indexed_fp_unavailable_messages[op]);
+    }
+    // Indexed FP memory faults must be delivered architecturally without
+    // partially updating memory, FPR destinations, or update-form base registers.
+    {
+        XenonThreadState alignment_state{};
+        alignment_state.reset(0x1300U);
+        alignment_state.msr |= (std::uint64_t{1} << 13U);
+        alignment_state.gpr[4] = 8U;
+        alignment_state.gpr[5] = 9U; // EA=17: STFIWX requires word alignment.
+        alignment_state.fpr[7] = 0x1122334455667788ULL;
+        const auto memory_before = indexed_fp_ram;
+        check(execute_with_exception_delivery(
+                  alignment_state, x_form(7U, 4U, 5U, 983U), indexed_fp_ram) ==
+                  StepResult::AlignmentFault &&
+              alignment_state.exception_pending &&
+              alignment_state.exception_vector == 0x600U &&
+              alignment_state.srr0 == 0x1300U &&
+              alignment_state.gpr[4] == 8U &&
+              indexed_fp_ram == memory_before,
+              "unaligned indexed STFIWX delivers vector 0x600 without changing memory or RA");
+    }
+
+    const std::array<std::uint32_t, 3> indexed_fp_memory_fault_ops{
+        x_form(2U, 4U, 5U, 727U), // STFDX
+        x_form(2U, 4U, 5U, 599U), // LFDX
+        x_form(2U, 4U, 5U, 631U)  // LFDUX
+    };
+    const std::array<const char*, 3> indexed_fp_memory_fault_messages{
+        "STFDX delivers vector 0x300 without a partial memory write",
+        "LFDX delivers vector 0x300 without changing its destination FPR",
+        "LFDUX delivers vector 0x300 without changing its destination FPR or RA"
+    };
+    for (std::size_t op = 0; op < indexed_fp_memory_fault_ops.size(); ++op) {
+        XenonThreadState fault_state{};
+        fault_state.reset(0x1320U + op * 4U);
+        fault_state.msr |= (std::uint64_t{1} << 13U);
+        fault_state.gpr[4] = 64U;
+        fault_state.gpr[5] = 8U; // EA=72, outside indexed_fp_ram.
+        fault_state.fpr[2] = 0xA1B2C3D4E5F60718ULL;
+        const auto memory_before = indexed_fp_ram;
+        const auto fpr_before = fault_state.fpr[2];
+        const auto base_before = fault_state.gpr[4];
+        const auto pc = 0x1320U + op * 4U;
+        check(execute_with_exception_delivery(
+                  fault_state, indexed_fp_memory_fault_ops[op], indexed_fp_ram) ==
+                  StepResult::MemoryFault &&
+              fault_state.exception_pending &&
+              fault_state.exception_vector == 0x300U &&
+              fault_state.srr0 == pc &&
+              fault_state.fpr[2] == fpr_before &&
+              fault_state.gpr[4] == base_before &&
+              indexed_fp_ram == memory_before,
+              indexed_fp_memory_fault_messages[op]);
+    }
+
+    // Force MSR[FP] off here: earlier floating-point tests may have enabled it.
+    // Do not rely on the state left by preceding test cases.
+    s.msr &= ~(std::uint64_t{1} << 13U);
     s.gpr[4] = 8U;
     s.gpr[5] = 8U;
     s.fpr[2] = 0x1122334455667788ULL;
@@ -1486,11 +1724,72 @@ int main() {
     check(!s.exception_pending && s.exception_vector == 0,
           "RFI clears pending exception state");
 
+    // Xenon/PowerPC TLB maintenance is routed through the active memory bus.
+    TlbMaintenanceContext tlb_context{};
+    MemoryAccess tlb_bus{};
+    tlb_bus.context = &tlb_context;
+    tlb_bus.invalidate_translation_page = invalidate_test_translation;
+    tlb_bus.flush_translation_cache = flush_test_translations;
+    s.msr = 0U;
+    s.gpr[7] = 0x12345ABCULL;
+    check(execute(s, x_form(0U, 0U, 7U, 306U), {}, nullptr, &tlb_bus) ==
+              StepResult::Executed &&
+          tlb_context.page_invalidations == 1U &&
+          tlb_context.invalidated_address == 0x12345ABCULL,
+          "TLBIE invalidates the translation selected by RB through the memory bus");
+    check(execute(s, x_form(0U, 0U, 0U, 370U), {}, nullptr, &tlb_bus) ==
+              StepResult::Executed && tlb_context.full_flushes == 1U,
+          "TLBIA flushes the translation cache through the memory bus");
+    check(execute(s, x_form(0U, 0U, 0U, 566U), {}, nullptr, &tlb_bus) ==
+              StepResult::Executed,
+          "TLBSYNC executes as a synchronization barrier");
+    s.msr = 0x4000U;
+    const auto tlbie_calls_before_privilege = tlb_context.page_invalidations;
+    check(execute(s, x_form(0U, 0U, 7U, 306U), {}, nullptr, &tlb_bus) ==
+              StepResult::ProgramException &&
+          tlb_context.page_invalidations == tlbie_calls_before_privilege,
+          "TLBIE is privileged and does not invalidate in problem state");
+    s.msr = 0U;
+    check(execute(s, x_form(0U, 0U, 7U, 306U)) ==
+              StepResult::UnsupportedInstruction,
+          "TLBIE requires an attached memory-bus invalidation interface");
+
     // SPR and condition-register moves used by compiled PowerPC code.
     const auto encode_spr = [](unsigned rt, unsigned spr, unsigned xo) {
         return (31U << 26U) | (rt << 21U) | ((spr & 0x1FU) << 16U) |
                ((spr >> 5U) << 11U) | (xo << 1U);
     };
+    // SDR1 is wired only to the explicitly experimental generic OEA HTAB bus.
+    // The register is committed to CPU state only after the bus accepts it.
+    s.reset(0x1680U);
+    Sdr1WriteContext sdr1_context{};
+    MemoryAccess sdr1_bus{};
+    sdr1_bus.context = &sdr1_context;
+    sdr1_bus.configure_hashed_page_table = configure_test_sdr1;
+    s.gpr[6] = 0x00FF0000U;
+    check(execute(s, encode_spr(6, 25, 467), {}, nullptr, &sdr1_bus) ==
+              StepResult::Executed && s.sdr1 == 0x00FF0000U &&
+          sdr1_context.calls == 1U && sdr1_context.value == 0x00FF0000U,
+          "MTSPR SDR1 configures the attached OEA page-table adapter");
+    check(execute(s, encode_spr(7, 25, 339)) == StepResult::Executed &&
+          s.gpr[7] == 0x00FF0000U,
+          "MFSPR SDR1 reads the committed page-table configuration");
+    sdr1_context.result = onix360::memory::MemoryResult::OutOfRange;
+    s.gpr[6] = 0x00FE0000U;
+    check(execute(s, encode_spr(6, 25, 467), {}, nullptr, &sdr1_bus) ==
+              StepResult::MemoryFault && s.sdr1 == 0x00FF0000U &&
+          sdr1_context.calls == 2U,
+          "rejected SDR1 configuration leaves the prior CPU register unchanged");
+    s.msr = 0x4000U;
+    check(execute(s, encode_spr(6, 25, 467), {}, nullptr, &sdr1_bus) ==
+              StepResult::ProgramException && s.sdr1 == 0x00FF0000U &&
+          sdr1_context.calls == 2U,
+          "MTSPR SDR1 remains privileged and does not call the adapter in problem state");
+    s.msr = 0U;
+    check(execute(s, encode_spr(6, 25, 467)) == StepResult::UnsupportedInstruction &&
+          s.sdr1 == 0x00FF0000U,
+          "MTSPR SDR1 requires an attached page-table configuration interface");
+
     s.lr = 0x1122334455667788ULL;
     check(execute(s, encode_spr(4, 8, 339)) == StepResult::Executed, "MFSPR reads LR");
     check(s.gpr[4] == s.lr, "MFSPR copies LR to RT");
@@ -1516,6 +1815,24 @@ int main() {
     s.gpr[7] = 0x123456789ABCDEF0ULL;
     check(execute(s, encode_spr(7, 9, 467)) == StepResult::Executed, "MTSPR writes CTR");
     check(s.ctr == s.gpr[7], "MTSPR copies RS to CTR");
+    // DSISR is SPR 18 and is privileged in problem state.
+    s.dsisr = 0x02000000U;
+    check(execute(s, encode_spr(9, 18, 339)) == StepResult::Executed &&
+          s.gpr[9] == 0x02000000U, "MFSPR reads DSISR");
+    s.gpr[8] = 0x08000000U;
+    check(execute(s, encode_spr(8, 18, 467)) == StepResult::Executed &&
+          s.dsisr == 0x08000000U, "MTSPR writes DSISR");
+    s.msr = 0x4000U;
+    s.gpr[9] = 0xCAFEBABEU;
+    const auto protected_dsisr = s.dsisr;
+    check(execute(s, encode_spr(9, 18, 339)) == StepResult::ProgramException &&
+          s.gpr[9] == 0xCAFEBABEU,
+          "MFSPR DSISR is privileged in problem state");
+    check(execute(s, encode_spr(8, 18, 467)) == StepResult::ProgramException &&
+          s.dsisr == protected_dsisr,
+          "MTSPR DSISR is privileged in problem state");
+    s.msr = 0;
+
     // DAR/SRR0/SRR1 are privileged Xenon-visible SPRs.
     s.dar = 0x12345678ABCDEF00ULL;
     s.srr0 = 0x0000000087654321ULL;
@@ -1572,8 +1889,11 @@ int main() {
           "MFSPR rejects unsupported SPR without fabricating a value");
     check(s.pc == unsupported_spr_pc, "unsupported MFSPR leaves PC unchanged");
 
-    std::array<std::uint8_t, 16> indexed_ram{
-        0x12,0x34,0x56,0x78, 0,0,0,0, 0,0,0,0, 0,0,0,0
+    // Keep enough backing RAM for reservation-granule tests at offsets
+    // 16 and 32; those stores must execute so the test measures invalidation,
+    // not an unrelated out-of-range memory fault.
+    std::array<std::uint8_t, 64> indexed_ram{
+        0x12,0x34,0x56,0x78
     };
     const auto indexed = [](unsigned rt, unsigned ra, unsigned rb, unsigned xo, bool rc = false) {
         return (31U << 26U) | (rt << 21U) | (ra << 16U) |
@@ -1620,6 +1940,43 @@ int main() {
     check(execute(s, indexed(16, 3, 5, 918), indexed_ram) == StepResult::Executed &&
           indexed_ram[4] == 0xCD && indexed_ram[5] == 0xAB,
           "STHBRX stores indexed halfword in reversed byte order");
+
+    // Update-form indexed operations have architectural operand constraints:
+    // RA cannot be zero, and an update load cannot overwrite its own base.
+    s.reset(0x17A0U);
+    s.gpr[6] = 0xCAFEBABEU;
+    const auto invalid_update_load_pc = s.pc;
+    check(execute(s, indexed(6, 0, 5, 55), indexed_ram) ==
+              StepResult::UnsupportedInstruction &&
+          s.pc == invalid_update_load_pc && s.gpr[6] == 0xCAFEBABEU,
+          "LWZUX rejects RA=0 without changing destination or PC");
+
+    s.reset(0x17A4U);
+    s.gpr[6] = 0xF0000000U;
+    const auto overlapping_update_load_pc = s.pc;
+    check(execute(s, indexed(6, 6, 5, 311), indexed_ram) ==
+              StepResult::UnsupportedInstruction &&
+          s.pc == overlapping_update_load_pc && s.gpr[6] == 0xF0000000U,
+          "LHZUX rejects RT=RA without changing base or PC");
+
+    s.reset(0x17A8U);
+    s.gpr[12] = 0xA1B2C3D4U;
+    const auto invalid_update_store_pc = s.pc;
+    const auto indexed_before_invalid_store = indexed_ram;
+    check(execute(s, indexed(12, 0, 5, 183), indexed_ram) ==
+              StepResult::UnsupportedInstruction &&
+          s.pc == invalid_update_store_pc && s.gpr[12] == 0xA1B2C3D4U &&
+          indexed_ram == indexed_before_invalid_store,
+          "STWUX rejects RA=0 without modifying source, memory, or PC");
+
+    s.reset(0x17ACU);
+    s.gpr[3] = 0U;
+    s.gpr[5] = 4U;
+    s.gpr[12] = 0xBEEFU;
+    check(execute(s, indexed(12, 3, 5, 439), indexed_ram) ==
+              StepResult::Executed && s.gpr[3] == 4U,
+          "STHUX permits a distinct source register and commits RA after store");
+
 
     // Halfword min/max instructions distinguish signed from unsigned lanes.
     s.vr[1].lane = {0x7FFF8000U, 0xFFFF0001U, 0x80007FFFU, 0x1234FEDCU};
@@ -2012,6 +2369,17 @@ int main() {
     check(execute(s, d_form(46, 28, 0, 0), short_multiple_ram) == StepResult::MemoryFault,
           "LMW reports incomplete memory range");
 
+    // RT=31 is the one-register boundary case for both opcodes.
+    s.reset(0x2040);
+    check(execute(s, d_form(46, 31, 0, 12), multiple_ram) == StepResult::Executed &&
+          s.gpr[31] == 0x99AABBCCU,
+          "LMW with RT=31 loads the final GPR only");
+    s.gpr[31] = 0xCAFEBABEU;
+    check(execute(s, d_form(47, 31, 0, 12), multiple_ram) == StepResult::Executed &&
+          multiple_ram[12] == 0xCA && multiple_ram[13] == 0xFE &&
+          multiple_ram[14] == 0xBA && multiple_ram[15] == 0xBE,
+          "STMW with RS=31 stores the final GPR only");
+
     // Indexed loads/stores: XO 23 is LWZX; XO 20 is LWARX.
     s.reset(0x3000);
     s.gpr[3] = 0; s.gpr[5] = 0;
@@ -2047,6 +2415,85 @@ int main() {
     check(execute(s, d_form(36, 8, 3, 4), indexed_ram) == StepResult::Executed,
           "ordinary store executes while reservation is active");
     check(!s.reservation_valid, "overlapping ordinary store invalidates reservation");
+
+    // Reservation invalidation is based on the architectural 32-byte
+    // granule, not exact byte overlap.
+    s.reset(0x3050);
+    s.gpr[3] = 0; s.gpr[5] = 0;
+    check(execute(s, indexed(7, 3, 5, 20), indexed_ram) == StepResult::Executed,
+          "LWARX establishes reservation before granule-boundary checks");
+    s.gpr[8] = 0xCAFEBABEU;
+    check(execute(s, d_form(36, 8, 3, 16), indexed_ram) == StepResult::Executed &&
+          !s.reservation_valid,
+          "ordinary store elsewhere in the same 32-byte granule invalidates reservation");
+
+    s.reset(0x3060);
+    s.gpr[3] = 0; s.gpr[5] = 0;
+    check(execute(s, indexed(7, 3, 5, 20), indexed_ram) == StepResult::Executed,
+          "LWARX establishes reservation before unrelated-granule store");
+    s.gpr[8] = 0x10203040U;
+    check(execute(s, d_form(36, 8, 3, 32), indexed_ram) == StepResult::Executed &&
+          s.reservation_valid,
+          "ordinary store in a different 32-byte granule preserves reservation");
+
+    s.reset(0x3070);
+    s.gpr[3] = 0; s.gpr[5] = 0;
+    check(execute(s, indexed(7, 3, 5, 20), indexed_ram) == StepResult::Executed,
+          "LWARX establishes reservation before failed write");
+    s.gpr[8] = 0x55667788U;
+    const auto failed_store = execute(s, d_form(36, 8, 3, 0),
+                                      std::span<std::uint8_t>{});
+    check(failed_store == StepResult::MemoryFault && s.reservation_valid,
+          "failed ordinary store does not invalidate reservation");
+
+
+    // External writes are detected through the translated physical granule token,
+    // even when the interpreter's local write wrapper did not observe the write.
+    {
+        ReservationTokenContext token_context{};
+        const MemoryAccess token_bus{&token_context, nullptr, nullptr, nullptr,
+                                     &reservation_token};
+        std::array<std::uint8_t, 64> token_ram{};
+        s.reset(0x30E0U);
+        s.gpr[3] = 0U; s.gpr[5] = 0U;
+        check(execute(s, indexed(7, 3, 5, 20), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.reservation_physical_valid &&
+              s.reservation_physical_address == 0x2000U &&
+              s.reservation_page_epoch == 3U && s.reservation_generation == 7U,
+              "LWARX captures translated physical granule and generation token");
+        s.gpr[7] = 0x01020304U;
+        check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.condition_field(0) == 0x2U &&
+              token_ram[0] == 0x01U && token_ram[3] == 0x04U,
+              "STWCX succeeds when physical reservation identity and generation remain unchanged");
+        // Isolate the failed conditional store from the preceding
+        // successful STWCX payload; a rejected store must preserve these
+        // zero bytes rather than undo an earlier successful transaction.
+        std::fill(token_ram.begin(), token_ram.end(), 0U);
+        token_context.generation++;
+        s.gpr[7] = 0xAABBCCDDU;
+        check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.condition_field(0) == 0U && token_ram[0] == 0U,
+              "STWCX fails after an external physical write changes reservation generation");
+
+        token_context.generation = 9U;
+        token_context.page_epoch = 4U;
+        token_context.physical_base = 0x3000U;
+        s.reset(0x30E4U);
+        s.gpr[3] = 0U; s.gpr[5] = 0U;
+        check(execute(s, indexed(7, 3, 5, 20), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed,
+              "LWARX captures a new physical reservation identity");
+        token_context.physical_base = 0x3020U;
+        s.gpr[7] = 0x11223344U;
+        check(execute(s, indexed(7, 3, 5, 150, true), token_ram, nullptr,
+                      &token_bus) == StepResult::Executed &&
+              s.condition_field(0) == 0U && token_ram[0] == 0U,
+              "STWCX rejects a changed physical reservation granule even at the same effective address");
+    }
 
     // 64-bit reservation instructions use the same 32-byte reservation granule.
     s.reset(0x3100);
@@ -2416,6 +2863,28 @@ int main() {
     check(execute(s, mtsr_r7) == StepResult::Executed &&
           s.segment_registers[7] == 0xB7654321U,
           "MTSR writes selected segment register");
+    // Direct MFSR/MTSR use the instruction's SR field; sweep every
+    // architectural register rather than testing only one selector.
+    s.reset(0x6238U);
+    bool direct_segment_register_sweep = true;
+    for (unsigned sr = 0U; sr < 16U; ++sr) {
+        const auto value = 0xD0000000U | (sr << 12U) | (sr * 0x31U);
+        const auto mtsr = (31U << 26U) | (22U << 21U) |
+                          (sr << 16U) | (210U << 1U);
+        const auto mfsr = (31U << 26U) | (21U << 21U) |
+                          (sr << 16U) | (595U << 1U);
+        s.gpr[22] = value;
+        if (execute(s, mtsr) != StepResult::Executed ||
+            s.segment_registers[sr] != value ||
+            execute(s, mfsr) != StepResult::Executed ||
+            s.gpr[21] != value) {
+            direct_segment_register_sweep = false;
+            break;
+        }
+    }
+    check(direct_segment_register_sweep,
+          "MTSR and MFSR write and read all sixteen direct SR selectors");
+
     s.reset(0x6240);
     s.msr = 0x4000U;
     check(execute_with_exception_delivery(s, mfsr_r3) == StepResult::ProgramException &&
@@ -2430,6 +2899,17 @@ int main() {
           "MTSR is privileged and does not modify SR in problem state");
 
     s.segment_registers[4] = 0xFFFFFFFFU;
+    s.reset(0x6258);
+    s.msr = 0x4000U;
+    s.gpr[22] = 0xFFFFFFFFU;
+    s.gpr[23] = 0x70000000U; // RB[0:3] selects SR7.
+    const auto mtsrin_r7 = x_form(22, 0, 23, 242);
+    check(execute_with_exception_delivery(s, mtsrin_r7) ==
+              StepResult::ProgramException &&
+          s.exception_pending && s.exception_vector == 0x700U &&
+          s.segment_registers[7] == 0,
+          "MTSRIN is privileged and leaves selected SR unchanged in problem state");
+
     s.reset(0x6260);
     check(s.segment_registers[4] == 0,
           "thread reset clears all segment registers");
@@ -2483,8 +2963,9 @@ int main() {
         onix360::memory::AddressSpace mmu;
         check(mmu.map_page(0x1000, 0x0000, 5U) == onix360::memory::MemoryResult::Ok,
               "maps executable guest page for segment fetch test");
-        ram.raw_bytes()[0] = 0x60U; ram.raw_bytes()[1] = 0x00U;
-        ram.raw_bytes()[2] = 0x00U; ram.raw_bytes()[3] = 0x00U;
+        const std::array<std::uint8_t, 4> initial_instruction{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        (void)ram.write_backing(0U, initial_instruction);
         s.reset(0x1000);
         onix360::cpu::AddressSpaceMemoryBus bus{&mmu, &ram, &s};
         const auto callbacks = bus.callbacks();
@@ -2521,10 +3002,9 @@ int main() {
         check(htab.insert(vsid, effective, 0x8000, 0, ram) ==
                   onix360::memory::MemoryResult::Ok,
               "inserts segment translation PTE");
-        ram.raw_bytes()[0x8234] = 0x60U;
-        ram.raw_bytes()[0x8235] = 0x00U;
-        ram.raw_bytes()[0x8236] = 0x00U;
-        ram.raw_bytes()[0x8237] = 0x00U;
+        const std::array<std::uint8_t, 4> mapped_instruction{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        (void)ram.write_backing(0x8234U, mapped_instruction);
         s.reset(effective);
         s.segment_registers[0] =
             vsid;
@@ -2534,17 +3014,282 @@ int main() {
                   onix360::memory::MemoryResult::Ok,
               "configures integrated HTAB through guest SDR1 value");
         const auto callbacks = bus.callbacks();
+
+        // Exercise real TLB maintenance against this bus cache, not only
+        // the interpreter's callback mock used by the instruction unit tests.
+        check(htab.insert(vsid, 0x1000U, 0x9000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps a second page for selective TLB maintenance");
+        const auto warm_page = bus.translate(
+            effective, 4U, onix360::memory::Access::Read);
+        const auto preserve_page = bus.translate(
+            0x1000U, 4U, onix360::memory::Access::Read);
+        const auto cache_has = [&](std::uint64_t page) {
+            return std::any_of(bus.hashed_translation_cache.begin(),
+                bus.hashed_translation_cache.end(),
+                [&](const auto& entry) {
+                    return entry.valid && entry.vsid == vsid &&
+                           entry.effective_page == page;
+                });
+        };
+        check(warm_page.result == onix360::memory::MemoryResult::Ok &&
+              preserve_page.result == onix360::memory::MemoryResult::Ok &&
+              cache_has(0x0000U) && cache_has(0x1000U),
+              "warms two real HTAB cache entries before TLBIE");
+        s.gpr[7] = 0x2BC;
+        check(execute(s, x_form(0U, 0U, 7U, 306U), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              !cache_has(0x0000U) && cache_has(0x1000U),
+              "TLBIE invalidates only the selected effective page");
+        check(bus.translate(effective, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok && cache_has(0x0000U),
+              "TLBIE target translation can be refilled");
+        check(execute(s, x_form(0U, 0U, 0U, 370U), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              std::none_of(bus.hashed_translation_cache.begin(),
+                  bus.hashed_translation_cache.end(),
+                  [](const auto& entry) { return entry.valid; }),
+              "TLBIA invalidates every real HTAB cache entry");
+        check(bus.translate(0x1000U, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok && cache_has(0x1000U),
+              "TLBIA target translation can be refilled");
+        check(execute(s, x_form(0U, 0U, 0U, 566U), {}, nullptr, &callbacks) ==
+                  StepResult::Executed && cache_has(0x1000U),
+              "TLBSYNC orders translation maintenance without flushing the cache");
+
+        // MTSR/MTSRIN must select translations by the newly installed
+        // segment VSID even when the effective page is already cached under
+        // another VSID. Keep the old entry valid for the original mapping.
+        constexpr std::uint32_t alternate_vsid = 0x23456U;
+        check(htab.insert(alternate_vsid, effective, 0xA000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps the same effective page under a second VSID");
+        const std::array<std::uint8_t,4> alternate_data{
+            0xDEU,0xADU,0xBEU,0xEFU};
+        check(ram.write_backing(0xA234U, alternate_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds alternate VSID physical frame");
+        check(bus.translate(effective, 4U, onix360::memory::Access::Read).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              cache_has(0x0000U),
+              "warms original VSID after installing the alternate PTE");
+        s.gpr[22] = alternate_vsid;
+        check(execute(s, x_form(22, 0, 0, 210), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              s.segment_registers[0] == alternate_vsid,
+              "MTSR installs the alternate VSID for segment zero");
+        std::array<std::uint8_t,4> vsid_readback{};
+        check(callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == alternate_data,
+              "MTSR lookup selects the alternate VSID mapping");
+        check(std::any_of(bus.hashed_translation_cache.begin(),
+                  bus.hashed_translation_cache.end(),
+                  [&](const auto& entry) {
+                      return entry.valid && entry.vsid == vsid &&
+                             entry.effective_page == 0U;
+                  }) &&
+              std::any_of(bus.hashed_translation_cache.begin(),
+                  bus.hashed_translation_cache.end(),
+                  [&](const auto& entry) {
+                      return entry.valid && entry.vsid == alternate_vsid &&
+                             entry.effective_page == 0U;
+                  }),
+              "distinct VSID mappings coexist in the translation cache");
+        s.gpr[22] = vsid;
+        check(execute(s, x_form(22, 0, 0, 210), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == mapped_instruction,
+              "restoring the original VSID selects its original mapping");
+
+        s.gpr[22] = alternate_vsid;
+        s.gpr[23] = 0U; // RB[0:3] selects segment zero for MTSRIN.
+        check(execute(s, x_form(22, 0, 23, 242), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              s.segment_registers[0] == alternate_vsid &&
+              callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == alternate_data,
+              "MTSRIN changes the selected segment and its translation");
+        s.gpr[22] = vsid;
+        check(execute(s, x_form(22, 0, 23, 242), {}, nullptr, &callbacks) ==
+                  StepResult::Executed &&
+              callbacks.read(callbacks.context, effective, vsid_readback) &&
+              vsid_readback == mapped_instruction,
+              "MTSRIN restores the original segment translation");
+
         std::array<std::uint8_t,4> fetched{};
         check(callbacks.fetch(callbacks.context, effective, fetched) &&
               fetched[0] == 0x60U && fetched[3] == 0x00U,
               "instruction fetch resolves through segment VSID and HTAB PTE");
+        const auto fetch_pte = htab.lookup(vsid, effective, ram);
+        std::array<std::uint8_t,4> fetch_pte1{};
+        check(fetch_pte.result == onix360::memory::MemoryResult::Ok &&
+              ram.read(fetch_pte.pte_address + 4U, fetch_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (fetch_pte1[2] & 0x08U) != 0U &&
+              (fetch_pte1[2] & 0x04U) == 0U,
+              "instruction fetch sets PTE referenced bit without setting changed bit");
         const std::array<std::uint8_t,4> replacement{0x12U,0x34U,0x56U,0x78U};
         check(callbacks.write(callbacks.context, effective, replacement),
               "data write resolves through segment HTAB translation");
+        const auto write_pte = htab.lookup(vsid, effective, ram);
+        std::array<std::uint8_t,4> write_pte1{};
+        check(write_pte.result == onix360::memory::MemoryResult::Ok &&
+              ram.read(write_pte.pte_address + 4U, write_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (write_pte1[2] & 0x0CU) == 0x0CU,
+              "data write preserves referenced bit and sets PTE changed bit");
         std::array<std::uint8_t,4> readback{};
         check(callbacks.read(callbacks.context, effective, readback) &&
               readback == replacement,
               "data read resolves the same translated physical page");
+
+        // Hardware R/C metadata updates must not invalidate a translation
+        // cache entry, while a guest-visible PTE1 remap must invalidate it.
+        const auto lookups_before_repeat = htab.lookup_counters().lookups;
+        check(callbacks.read(callbacks.context, effective, readback) &&
+              readback == replacement &&
+              htab.lookup_counters().lookups == lookups_before_repeat,
+              "cached HTAB translation survives an R/C-only metadata update");
+        // A warm TLB entry must still validate the physical write needed
+        // to set PTE1.R when the backing page's permissions change.
+        constexpr std::uint64_t permission_probe_ea = 0x6000U;
+        check(htab.insert(vsid, permission_probe_ea, 0x30000U, 0U, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps a fresh page for cached PTE metadata permission validation");
+        const auto permission_probe_pte =
+            htab.lookup(vsid, permission_probe_ea, ram);
+        check(permission_probe_pte.result == onix360::memory::MemoryResult::Ok &&
+              bus.translate(permission_probe_ea, 4U,
+                            onix360::memory::Access::Read, false).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "warms a translation while its PTE1 R bit is still clear");
+        const auto pte_storage_page =
+            permission_probe_pte.pte_address &
+            ~std::uint64_t{onix360::memory::PhysicalMemory::page_size - 1U};
+        const auto read_execute_permissions =
+            static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Execute);
+        check(ram.set_page_permissions(
+                  pte_storage_page,
+                  onix360::memory::PhysicalMemory::page_size,
+                  read_execute_permissions) ==
+                  onix360::memory::MemoryResult::Ok &&
+              bus.translate(permission_probe_ea, 4U,
+                            onix360::memory::Access::Read, false).result ==
+                  onix360::memory::MemoryResult::PermissionDenied,
+              "cached translation rejects an R-bit update when PTE storage becomes read-only");
+        std::array<std::uint8_t, 4> permission_probe_pte1{};
+        check(ram.read(permission_probe_pte.pte_address + 4U,
+                       permission_probe_pte1) ==
+                  onix360::memory::MemoryResult::Ok &&
+              (permission_probe_pte1[2] & 0x0CU) == 0U,
+              "rejected cached access leaves PTE1 R/C bits unchanged");
+        check(ram.set_page_permissions(
+                  pte_storage_page,
+                  onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              bus.translate(permission_probe_ea, 4U,
+                            onix360::memory::Access::Read, false).result ==
+                  onix360::memory::MemoryResult::Ok,
+              "cached translation succeeds again after PTE storage write permission is restored");
+
+        std::array<std::uint8_t, 4> permission_probe_data{};
+        check(callbacks.read(callbacks.context, permission_probe_ea,
+                             permission_probe_data),
+              "reads mapped data and completes its PTE referenced-bit update");
+        const auto permission_probe_lookups = htab.lookup_counters().lookups;
+        const auto no_read_permissions =
+            static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Execute);
+        check(ram.set_page_permissions(
+                  0x30000U, onix360::memory::PhysicalMemory::page_size,
+                  no_read_permissions) == onix360::memory::MemoryResult::Ok &&
+              !callbacks.read(callbacks.context, permission_probe_ea,
+                              permission_probe_data),
+              "cached data translation rejects access after its physical frame becomes unreadable");
+        check(ram.set_page_permissions(
+                  0x30000U, onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              callbacks.read(callbacks.context, permission_probe_ea,
+                             permission_probe_data) &&
+              htab.lookup_counters().lookups == permission_probe_lookups,
+              "cached data translation resumes after physical read permission returns without a new HTAB walk");
+
+        // Instruction fetch must recheck physical execute permission even
+        // when the effective-to-physical translation is already cached.
+        constexpr std::uint64_t execute_probe_ea = 0x7000U;
+        constexpr std::uint64_t execute_probe_pa = 0x31000U;
+        const std::array<std::uint8_t, 4> execute_probe_instruction{
+            0x60U, 0x00U, 0x00U, 0x00U};
+        check(htab.insert(vsid, execute_probe_ea, execute_probe_pa, 0U, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              ram.write_backing(execute_probe_pa, execute_probe_instruction) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps and seeds a separate page for cached instruction-fetch permissions");
+        std::array<std::uint8_t, 4> fetched_probe{};
+        check(bus.translate(execute_probe_ea, fetched_probe.size(),
+                            onix360::memory::Access::Execute).result ==
+                  onix360::memory::MemoryResult::Ok &&
+              callbacks.fetch(callbacks.context, execute_probe_ea, fetched_probe) &&
+              fetched_probe == execute_probe_instruction,
+              "warms HTAB cache and successfully fetches from executable physical frame");
+        const auto execute_probe_lookups = htab.lookup_counters().lookups;
+        const auto no_execute_permissions =
+            static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+            static_cast<std::uint8_t>(onix360::memory::Access::Write);
+        check(ram.set_page_permissions(
+                  execute_probe_pa,
+                  onix360::memory::PhysicalMemory::page_size,
+                  no_execute_permissions) ==
+                  onix360::memory::MemoryResult::Ok &&
+              !callbacks.fetch(callbacks.context, execute_probe_ea, fetched_probe),
+              "cached instruction fetch is denied after physical execute permission is removed");
+        const auto execute_failure = bus.last_access();
+        check(execute_failure.result ==
+                  onix360::memory::MemoryResult::PermissionDenied &&
+              ram.set_page_permissions(
+                  execute_probe_pa,
+                  onix360::memory::PhysicalMemory::page_size,
+                  static_cast<std::uint8_t>(onix360::memory::Access::Read) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Write) |
+                  static_cast<std::uint8_t>(onix360::memory::Access::Execute)) ==
+                  onix360::memory::MemoryResult::Ok &&
+              callbacks.fetch(callbacks.context, execute_probe_ea, fetched_probe) &&
+              fetched_probe == execute_probe_instruction &&
+              htab.lookup_counters().lookups == execute_probe_lookups,
+              "cached instruction fetch resumes after execute permission returns without a new HTAB walk");
+
+        const auto cached_pte = htab.lookup(vsid, effective, ram);
+        const auto lookups_before_remap = htab.lookup_counters().lookups;
+        const std::array<std::uint8_t, 4> remapped_data{
+            0x91U, 0x82U, 0x73U, 0x64U};
+        check(ram.write_backing(0x9234U, remapped_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "seeds replacement physical frame for guest PTE remap");
+        const std::uint32_t remapped_pte1 = 0x9000U;
+        const std::array<std::uint8_t, 4> remapped_pte1_bytes{
+            static_cast<std::uint8_t>(remapped_pte1 >> 24U),
+            static_cast<std::uint8_t>(remapped_pte1 >> 16U),
+            static_cast<std::uint8_t>(remapped_pte1 >> 8U),
+            static_cast<std::uint8_t>(remapped_pte1)};
+        check(cached_pte.result == onix360::memory::MemoryResult::Ok &&
+              ram.write_backing(cached_pte.pte_address + 4U,
+                                remapped_pte1_bytes) ==
+                  onix360::memory::MemoryResult::Ok,
+              "rewrites guest PTE1 to point at a different physical frame");
+        readback.fill(0U);
+        check(callbacks.read(callbacks.context, effective, readback) &&
+              readback == remapped_data &&
+              htab.lookup_counters().lookups > lookups_before_remap,
+              "HTAB cache refills after guest PTE remapping");
+
         constexpr std::uint64_t crossing_ea = 0x2FFCU;
         check(htab.insert(vsid, 0x2000U, 0xA000U, 0, ram) ==
                   onix360::memory::MemoryResult::Ok &&
@@ -2556,12 +3301,109 @@ int main() {
         check(crossing.result == onix360::memory::MemoryResult::Ok &&
               crossing.physical_address == 0xAFFCU,
               "hashed MMU translates an access spanning adjacent pages");
+
+        // Virtual adjacency does not imply physical-frame adjacency. Bus
+        // callbacks must gather/scatter each page independently.
+        constexpr std::uint64_t discontiguous_ea = 0x4FFCU;
+        check(htab.insert(vsid, 0x4000U, 0xC000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab.insert(vsid, 0x5000U, 0xE000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps adjacent virtual pages to discontiguous physical frames");
+        const std::array<std::uint8_t, 4> first_frame{0x10U,0x11U,0x12U,0x13U};
+        const std::array<std::uint8_t, 4> second_frame{0x20U,0x21U,0x22U,0x23U};
+        (void)ram.write_backing(0xCFFCU, first_frame);
+        (void)ram.write_backing(0xE000U, second_frame);
+        std::array<std::uint8_t, 8> gathered{};
+        check(callbacks.read(callbacks.context, discontiguous_ea, gathered) &&
+              gathered == std::array<std::uint8_t,8>{
+                  0x10U,0x11U,0x12U,0x13U,0x20U,0x21U,0x22U,0x23U},
+              "HTAB read gathers bytes across noncontiguous physical frames");
+        const std::array<std::uint8_t, 8> scattered{
+            0xA0U,0xA1U,0xA2U,0xA3U,0xB0U,0xB1U,0xB2U,0xB3U};
+        check(callbacks.write(callbacks.context, discontiguous_ea, scattered),
+              "HTAB write scatters bytes across noncontiguous physical frames");
+        std::array<std::uint8_t, 4> first_after{}, second_after{};
+        (void)ram.read(0xCFFCU, first_after);
+        (void)ram.read(0xE000U, second_after);
+        check(first_after == std::array<std::uint8_t,4>{0xA0U,0xA1U,0xA2U,0xA3U} &&
+              second_after == std::array<std::uint8_t,4>{0xB0U,0xB1U,0xB2U,0xB3U},
+              "HTAB cross-frame store writes each physical fragment");
+
+        // A missing second PTE must be discovered during preflight, before
+        // the first physical fragment is changed.
+        check(htab.insert(vsid, 0xF000U, 0x12000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps first page of a deliberately incomplete cross-page range");
+        const std::array<std::uint8_t, 4> protected_sentinel{
+            0x5AU,0x5AU,0x5AU,0x5AU};
+        (void)ram.write_backing(0x12FFCU, protected_sentinel);
+        check(!callbacks.write(callbacks.context, 0xFFFCU, scattered),
+              "HTAB cross-page store rejects an unmapped second page");
+        std::array<std::uint8_t, 4> sentinel_after{};
+        (void)ram.read(0x12FFCU, sentinel_after);
+        check(sentinel_after == protected_sentinel,
+              "failed HTAB cross-page store leaves first frame unchanged");
+
+        // A failed cross-page read must not expose a prefix copied from the
+        // first frame when the second virtual page has no translation.
+        check(htab.insert(vsid, 0x9000U, 0x18000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps first page of an incomplete cross-page read range");
+        const std::array<std::uint8_t, 4> readable_prefix{
+            0x31U, 0x32U, 0x33U, 0x34U};
+        (void)ram.write_backing(0x18FFCU, readable_prefix);
+        std::array<std::uint8_t, 8> read_output{
+            0xE1U, 0xE2U, 0xE3U, 0xE4U, 0xE5U, 0xE6U, 0xE7U, 0xE8U};
+        const auto read_output_before = read_output;
+        check(!callbacks.read(callbacks.context, 0x9FFCU, read_output) &&
+              read_output == read_output_before,
+              "failed HTAB cross-page read leaves caller output unchanged");
+
+        // The first page permits user writes, but the second page denies
+        // them through PP=11. The whole range must be rejected in preflight.
+        check(htab.insert(vsid, 0x7000U, 0x14000U, 2, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab.insert(vsid, 0x8000U, 0x16000U, 3, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps cross-page store with a protected second PTE");
+        const std::array<std::uint8_t, 4> permission_sentinel{
+            0x6BU,0x6BU,0x6BU,0x6BU};
+        (void)ram.write_backing(0x14FFCU, permission_sentinel);
+        s.segment_registers[0] = segment_key_problem_mask | vsid;
+        s.msr = (1ULL << 14U); // Problem state selects Kp.
+        check(!callbacks.write(callbacks.context, 0x7FFCU, scattered),
+              "HTAB cross-page store rejects PP=11 on the second page");
+        std::array<std::uint8_t, 4> permission_after{};
+        (void)ram.read(0x14FFCU, permission_after);
+        check(permission_after == permission_sentinel,
+              "permission fault on second page leaves first frame unchanged");
+
         s.segment_registers[0] =
             segment_key_problem_mask | vsid;
         s.msr = (1ULL << 14U); // Problem state selects Kp.
         check(!callbacks.read(callbacks.context, effective, readback),
               "user key is denied by PP=00");
-        constexpr std::uint64_t user_rw_ea = 0x1234U;
+
+        // A read that crosses into a PTE denied to the problem-state key
+        // must not publish bytes gathered from the first, readable page.
+        check(htab.insert(vsid, 0xD000U, 0x1A000U, 2, ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              htab.insert(vsid, 0xE000U, 0x1B000U, 0, ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "maps cross-page read with a protected second PTE");
+        const std::array<std::uint8_t, 4> readable_permission_prefix{
+            0x41U, 0x42U, 0x43U, 0x44U};
+        (void)ram.write_backing(0x1AFFCU, readable_permission_prefix);
+        std::array<std::uint8_t, 8> permission_read_output{
+            0xF1U, 0xF2U, 0xF3U, 0xF4U, 0xF5U, 0xF6U, 0xF7U, 0xF8U};
+        const auto permission_read_before = permission_read_output;
+        check(!callbacks.read(callbacks.context, 0xDFFCU,
+                              permission_read_output) &&
+              permission_read_output == permission_read_before,
+              "HTAB cross-page read permission fault preserves caller output");
+
+        constexpr std::uint64_t user_rw_ea = 0x11000U;
         check(htab.insert(vsid, user_rw_ea, 0x9000, 2, ram) ==
                   onix360::memory::MemoryResult::Ok,
               "inserts user read-write PTE");
@@ -2570,12 +3412,62 @@ int main() {
         check(callbacks.read(callbacks.context, user_rw_ea, readback) &&
               readback == replacement,
               "user key can read PP=10 mapping");
+        // Exercise the complete MSR[PR] -> SR Ks/Kp -> PTE PP path.
+        // Each PTE is mapped to a distinct physical frame to prevent aliasing.
+        {
+            constexpr std::uint64_t matrix_ea_base = 0x9000U;
+            constexpr std::uint64_t matrix_pa_base = 0x18000U;
+            const std::array<std::uint8_t, 4> instruction{
+                0x60U, 0x00U, 0x00U, 0x00U};
+            const std::array<std::uint8_t, 4> data{
+                0xA1U, 0xB2U, 0xC3U, 0xD4U};
+            for (unsigned pr = 0; pr < 2U; ++pr) {
+                for (unsigned selected_key = 0; selected_key < 2U;
+                     ++selected_key) {
+                    const auto key_mask = selected_key == 0U
+                        ? segment_key_supervisor_mask
+                        : segment_key_problem_mask;
+                    s.msr = pr != 0U ? (1ULL << 14U) : 0U;
+                    s.segment_registers[0] = vsid | key_mask;
+                    for (std::uint8_t pp = 0; pp < 4U; ++pp) {
+                        const auto ea = matrix_ea_base +
+                            static_cast<std::uint64_t>(pp) * 0x1000U;
+                        const auto pa = matrix_pa_base +
+                            static_cast<std::uint64_t>(pp) * 0x1000U;
+                        check(htab.insert(vsid, ea, static_cast<std::uint32_t>(pa),
+                                          pp, ram) ==
+                                  onix360::memory::MemoryResult::Ok,
+                              "installs integrated Ks/Kp permission matrix PTE");
+                        (void)ram.write_backing(pa, instruction);
+                        const bool active_key = selected_key == 0U
+                            ? (pr == 0U) : (pr != 0U);
+                        const bool expected_read = !active_key || pp != 0U;
+                        const bool expected_write = !active_key
+                            ? pp != 3U : pp == 2U;
+                        const bool expected_execute = expected_read;
+                        std::array<std::uint8_t, 4> actual{};
+                        check(callbacks.read(callbacks.context, ea, actual) ==
+                                  expected_read,
+                              "MSR[PR] selects the expected key for PTE reads");
+                        check(callbacks.write(callbacks.context, ea, data) ==
+                                  expected_write,
+                              "MSR[PR] selects the expected key for PTE writes");
+                        check(callbacks.fetch(callbacks.context, ea, actual) ==
+                                  expected_execute,
+                              "MSR[PR] selects the expected key for PTE fetches");
+                    }
+                }
+            }
+            s.msr = 0U;
+            s.segment_registers[0] = vsid;
+        }
+
         // N=1 inhibits instruction fetch for this segment but does not
         // revoke ordinary data access to a valid PTE mapping.
         s.segment_registers[0] = segment_no_execute_mask | vsid;
         check(!callbacks.fetch(callbacks.context, effective, fetched),
               "hashed translation enforces segment N bit on instruction fetch");
-        check(callbacks.read(callbacks.context, effective, readback) &&
+        check(callbacks.read(callbacks.context, user_rw_ea, readback) &&
               readback == replacement,
               "segment N bit leaves ordinary data reads available");
         s.segment_registers[0] = vsid;
@@ -2598,19 +3490,65 @@ int main() {
     check(execute(s, x_form(24, 0, 23, 659)) == StepResult::Executed &&
           s.gpr[24] == 0xD2345678U && s.pc == 0x6274U,
           "MFSRIN reads the segment register selected by RB effective address");
+    // Sweep all sixteen SR selectors and verify MFSRIN samples RB
+    // before writing RT, including the RT==RB aliasing case.
+    s.reset(0x6278U);
+    bool mfsrin_all_segments = true;
+    for (unsigned sr = 0U; sr < 16U; ++sr) {
+        const auto expected = 0xA5000000U | (sr << 16U) | (sr * 0x101U);
+        s.segment_registers[sr] = expected;
+        s.gpr[23] = sr << 28U;
+        if (execute(s, x_form(24, 0, 23, 659)) != StepResult::Executed ||
+            s.gpr[24] != expected) {
+            mfsrin_all_segments = false;
+            break;
+        }
+    }
+    check(mfsrin_all_segments,
+          "MFSRIN selects and reads every one of the sixteen segment registers");
+    s.reset(0x627CU);
+    s.segment_registers[12] = 0xC1234567U;
+    s.gpr[7] = 0xC0000000U;
+    check(execute(s, x_form(7, 0, 7, 659)) == StepResult::Executed &&
+          s.gpr[7] == 0xC1234567U,
+          "MFSRIN reads selector from RB before overwriting aliased RT/RB");
+
     s.reset(0x6280);
     s.gpr[25] = 0xE7654321U;
     s.gpr[26] = 0xF0000000U;
     check(execute(s, x_form(25, 0, 26, 242)) == StepResult::Executed &&
           s.segment_registers[15] == 0xE7654321U,
           "MTSRIN writes the segment register selected by RB effective address");
+    // MTSRIN must cover the complete selector space and sample RT/RB
+    // before committing the selected segment-register write.
+    s.reset(0x6288U);
+    bool mtsrin_all_segments = true;
+    for (unsigned sr = 0U; sr < 16U; ++sr) {
+        const auto value = 0xB6000000U | (sr << 16U) | (sr * 0x111U);
+        s.gpr[25] = value;
+        s.gpr[26] = sr << 28U;
+        if (execute(s, x_form(25, 0, 26, 242)) != StepResult::Executed ||
+            s.segment_registers[sr] != value) {
+            mtsrin_all_segments = false;
+            break;
+        }
+    }
+    check(mtsrin_all_segments,
+          "MTSRIN writes all sixteen segment registers selected by RB");
+    s.reset(0x628CU);
+    s.gpr[7] = 0xC1234567U; // RT=RB; high nibble selects SR12.
+    check(execute(s, x_form(7, 0, 7, 242)) == StepResult::Executed &&
+          s.segment_registers[12] == 0xC1234567U,
+          "MTSRIN samples aliased RT/RB before writing selected segment register");
+
     s.reset(0x6290);
     s.msr = 0x4000U;
     s.gpr[23] = 0xA0000000U;
+    s.gpr[24] = 0xCAFEBABEU;
     check(execute_with_exception_delivery(s, x_form(24, 0, 23, 659)) ==
-              StepResult::ProgramException && s.pc == 0x700U &&
-          s.gpr[24] == 0,
-          "MFSRIN is privileged and traps in problem state");
+              StepResult::ProgramException && s.exception_pending &&
+          s.exception_vector == 0x700U && s.gpr[24] == 0xCAFEBABEU,
+          "MFSRIN privilege fault preserves destination GPR and delivers program exception");
     s.reset(0x62A0);
     s.msr = 0x4000U;
     s.gpr[25] = 0xFFFFFFFFU;
@@ -3051,5 +3989,421 @@ int main() {
     }
 
     if (failures == 0) std::cout << "Onix360 PowerPC interpreter tests passed\n";
+
+    // A PTE write invalidates translations whose PTE metadata shares the
+    // modified physical backing page, but must retain unrelated cached pages.
+    {
+        onix360::memory::PhysicalMemory selective_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable selective_htab;
+        onix360::cpu::XenonThreadState selective_state;
+        constexpr std::uint32_t vsid = 0x612345U;
+        constexpr std::uint64_t changed_ea = 0x12000000ULL;
+        constexpr std::uint32_t old_frame = 0x30000U;
+        constexpr std::uint32_t new_frame = 0x50000U;
+        constexpr std::uint32_t independent_frame = 0x70000U;
+        const std::array<std::uint8_t, 4> changed_old{0x10U,0x20U,0x30U,0x40U};
+        const std::array<std::uint8_t, 4> changed_new{0x91U,0x82U,0x73U,0x64U};
+        const std::array<std::uint8_t, 4> independent_data{0xA1U,0xB2U,0xC3U,0xD4U};
+        check(selective_htab.configure(0x10000U, 1024U, selective_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_htab.insert(vsid, changed_ea, old_frame, 2U,
+                                    selective_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_ram.write(old_frame, changed_old) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_ram.write(new_frame, changed_new) ==
+                  onix360::memory::MemoryResult::Ok &&
+              selective_ram.write(independent_frame, independent_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures primary HTAB mapping and data frames for selective cache invalidation");
+        const auto changed_pte = selective_htab.lookup(
+            vsid, changed_ea, selective_ram);
+        std::uint64_t independent_ea = 0U;
+        onix360::memory::PowerPcHashedPageTable::Lookup independent_pte{};
+        bool found_independent_pte_page = false;
+        for (std::uint64_t page = 1U; page < 512U; ++page) {
+            const auto candidate = changed_ea + page * 0x1000U;
+            if (selective_htab.insert(vsid, candidate, independent_frame, 2U,
+                                      selective_ram) !=
+                onix360::memory::MemoryResult::Ok)
+                continue;
+            const auto candidate_pte = selective_htab.lookup(
+                vsid, candidate, selective_ram);
+            if (candidate_pte.result == onix360::memory::MemoryResult::Ok &&
+                (candidate_pte.pte_address & ~std::uint64_t{0xFFFU}) !=
+                    (changed_pte.pte_address & ~std::uint64_t{0xFFFU})) {
+                independent_ea = candidate;
+                independent_pte = candidate_pte;
+                found_independent_pte_page = true;
+                break;
+            }
+        }
+        check(changed_pte.result == onix360::memory::MemoryResult::Ok &&
+              found_independent_pte_page,
+              "finds a second mapping whose PTE resides on a different physical metadata page");
+        selective_state.reset();
+        selective_state.segment_registers[1] = vsid;
+        onix360::cpu::AddressSpaceMemoryBus selective_bus{
+            nullptr, &selective_ram, &selective_state, &selective_htab};
+        const auto selective_callbacks = selective_bus.callbacks();
+        std::array<std::uint8_t, 4> changed_read{}, independent_read{};
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       changed_ea, changed_read) &&
+              selective_callbacks.read(selective_callbacks.context,
+                                       independent_ea, independent_read) &&
+              changed_read == changed_old &&
+              independent_read == independent_data,
+              "warms two independent HTAB translation-cache entries");
+        const auto lookups_before_pte_change =
+            selective_htab.lookup_counters().lookups;
+        check(selective_ram.write_u32_be(
+                  changed_pte.pte_address + 4U, new_frame | 2U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "rewrites only the first mapping PTE1");
+        changed_read.fill(0U);
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       changed_ea, changed_read) &&
+              changed_read == changed_new &&
+              selective_htab.lookup_counters().lookups >
+                  lookups_before_pte_change,
+              "changed mapping is re-walked and observes its replacement frame");
+        const auto lookups_after_changed_page =
+            selective_htab.lookup_counters().lookups;
+        independent_read.fill(0U);
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       independent_ea, independent_read) &&
+              independent_read == independent_data &&
+              selective_htab.lookup_counters().lookups ==
+                  lookups_after_changed_page,
+              "unrelated cached mapping remains valid without another HTAB walk");
+        // Clearing PTE0.Valid must also invalidate the cached translation:
+        // the next access must walk the table and observe an unmapped page.
+        const auto lookups_before_invalidate =
+            selective_htab.lookup_counters().lookups;
+        check(selective_ram.write_u32_be(changed_pte.pte_address, 0U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "clears the valid bit in the remapped guest PTE0");
+        changed_read.fill(0U);
+        const bool invalid_mapping_read = selective_callbacks.read(
+            selective_callbacks.context, changed_ea, changed_read);
+        const auto invalid_mapping_access = selective_bus.last_access();
+        check(!invalid_mapping_read &&
+              selective_htab.lookup_counters().lookups >
+                  lookups_before_invalidate &&
+              invalid_mapping_access.result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "invalidated cached translation is re-walked and rejected when PTE0.Valid is clear");
+        independent_read.fill(0U);
+        const auto lookups_before_independent_recheck =
+            selective_htab.lookup_counters().lookups;
+        check(selective_callbacks.read(selective_callbacks.context,
+                                       independent_ea, independent_read) &&
+              independent_read == independent_data &&
+              selective_htab.lookup_counters().lookups ==
+                  lookups_before_independent_recheck,
+              "unrelated cached translation survives invalidation of the first PTE");
+        (void)independent_pte;
+    }
+
+
+    // Force a mapping into the secondary hash group by filling every slot
+    // in its primary group. Its cached translation must still track PTE edits
+    // without disturbing an unrelated mapping in a different PTE page.
+    {
+        onix360::memory::PhysicalMemory collision_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable collision_htab;
+        onix360::cpu::XenonThreadState collision_state;
+        constexpr std::uint32_t collision_vsid = 0x523456U;
+        constexpr std::uint64_t secondary_ea = 0x10000000ULL;
+        constexpr std::uint32_t first_frame = 0x30000U;
+        constexpr std::uint32_t replacement_frame = 0x50000U;
+        constexpr std::uint32_t unrelated_frame = 0x70000U;
+        const std::array<std::uint8_t, 4> first_data{0x11U,0x22U,0x33U,0x44U};
+        const std::array<std::uint8_t, 4> replacement_data{0x91U,0x82U,0x73U,0x64U};
+        const std::array<std::uint8_t, 4> unrelated_data{0xA1U,0xB2U,0xC3U,0xD4U};
+        check(collision_htab.configure(0x10000U, 1024U, collision_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              collision_ram.write(first_frame, first_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              collision_ram.write(replacement_frame, replacement_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              collision_ram.write(unrelated_frame, unrelated_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB secondary-group collision fixture");
+        bool primary_group_filled = true;
+        for (std::uint64_t slot = 1U; slot <=
+             onix360::memory::PowerPcHashedPageTable::entries_per_group; ++slot) {
+            const auto colliding_ea = secondary_ea + slot * 0x400000ULL;
+            if (collision_htab.insert(collision_vsid, colliding_ea,
+                                      first_frame, 2U, collision_ram) !=
+                onix360::memory::MemoryResult::Ok) {
+                primary_group_filled = false;
+                break;
+            }
+        }
+        check(primary_group_filled,
+              "fills all eight PTE slots in the target primary hash group");
+        check(collision_htab.insert(collision_vsid, secondary_ea,
+                                    first_frame, 2U, collision_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "inserts target mapping through its secondary hash group");
+        const auto secondary_pte = collision_htab.lookup(
+            collision_vsid, secondary_ea, collision_ram);
+        check(secondary_pte.result == onix360::memory::MemoryResult::Ok &&
+              secondary_pte.secondary,
+              "lookup identifies the target mapping as a secondary-hash PTE");
+
+        std::uint64_t unrelated_ea = 0U;
+        onix360::memory::PowerPcHashedPageTable::Lookup unrelated_pte{};
+        bool found_unrelated_page = false;
+        for (std::uint64_t page = 1U; page < 1024U; ++page) {
+            const auto candidate = secondary_ea + page * 0x1000ULL;
+            if (collision_htab.insert(collision_vsid, candidate,
+                                      unrelated_frame, 2U, collision_ram) !=
+                onix360::memory::MemoryResult::Ok)
+                continue;
+            const auto candidate_pte = collision_htab.lookup(
+                collision_vsid, candidate, collision_ram);
+            if (candidate_pte.result == onix360::memory::MemoryResult::Ok &&
+                (candidate_pte.pte_address & ~std::uint64_t{0xFFFU}) !=
+                    (secondary_pte.pte_address & ~std::uint64_t{0xFFFU})) {
+                unrelated_ea = candidate;
+                unrelated_pte = candidate_pte;
+                found_unrelated_page = true;
+                break;
+            }
+        }
+        check(found_unrelated_page,
+              "finds an unrelated mapping in a distinct physical PTE metadata page");
+        collision_state.reset();
+        collision_state.segment_registers[1] = collision_vsid;
+        onix360::cpu::AddressSpaceMemoryBus collision_bus{
+            nullptr, &collision_ram, &collision_state, &collision_htab};
+        const auto collision_callbacks = collision_bus.callbacks();
+        std::array<std::uint8_t, 4> secondary_read{}, unrelated_read{};
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       secondary_ea, secondary_read) &&
+              collision_callbacks.read(collision_callbacks.context,
+                                       unrelated_ea, unrelated_read) &&
+              secondary_read == first_data &&
+              unrelated_read == unrelated_data,
+              "warms secondary and unrelated HTAB cache entries");
+        const auto lookups_before_secondary_remap =
+            collision_htab.lookup_counters().lookups;
+        check(collision_ram.write_u32_be(
+                  secondary_pte.pte_address + 4U,
+                  replacement_frame | 2U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "rewrites PTE1 belonging to the secondary hash group");
+        secondary_read.fill(0U);
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       secondary_ea, secondary_read) &&
+              secondary_read == replacement_data &&
+              collision_htab.lookup_counters().lookups >
+                  lookups_before_secondary_remap,
+              "secondary-hash cache entry is refreshed after PTE1 remap");
+        const auto lookups_after_secondary_remap =
+            collision_htab.lookup_counters().lookups;
+        unrelated_read.fill(0U);
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       unrelated_ea, unrelated_read) &&
+              unrelated_read == unrelated_data &&
+              collision_htab.lookup_counters().lookups ==
+                  lookups_after_secondary_remap,
+              "unrelated cache entry survives secondary PTE1 remap");
+        check(collision_ram.write_u32_be(secondary_pte.pte_address, 0U) ==
+                  onix360::memory::MemoryResult::Ok,
+              "clears PTE0.Valid for the secondary-hash mapping");
+        secondary_read.fill(0U);
+        const bool removed_secondary_read = collision_callbacks.read(
+            collision_callbacks.context, secondary_ea, secondary_read);
+        check(!removed_secondary_read &&
+              collision_bus.last_access().result ==
+                  onix360::memory::MemoryResult::Unmapped,
+              "removed secondary-hash PTE is rejected after a fresh lookup");
+        unrelated_read.fill(0U);
+        const auto lookups_before_unrelated_final =
+            collision_htab.lookup_counters().lookups;
+        check(collision_callbacks.read(collision_callbacks.context,
+                                       unrelated_ea, unrelated_read) &&
+              unrelated_read == unrelated_data &&
+              collision_htab.lookup_counters().lookups ==
+                  lookups_before_unrelated_final,
+              "unrelated mapping remains cached after secondary PTE removal");
+        (void)unrelated_pte;
+    }
+
+
+    // The 64-entry translation cache uses round-robin replacement. Verify
+    // that the 65th distinct page evicts only the oldest entry, then that
+    // subsequent misses advance the replacement slot predictably.
+    {
+        onix360::memory::PhysicalMemory cache_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable cache_htab;
+        onix360::cpu::XenonThreadState cache_state;
+        constexpr std::uint32_t cache_vsid = 0x334455U;
+        constexpr std::uint64_t cache_base_ea = 0x14000000ULL;
+        constexpr std::uint32_t cache_frame = 0x30000U;
+        constexpr std::size_t cache_capacity = 64U;
+        constexpr std::size_t page_count = cache_capacity + 1U;
+        const std::array<std::uint8_t, 4> cache_payload{
+            0xC1U, 0xD2U, 0xE3U, 0xF4U};
+        check(cache_htab.configure(0x10000U, 1024U, cache_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              cache_ram.write(cache_frame, cache_payload) ==
+                  onix360::memory::MemoryResult::Ok,
+              "configures HTAB cache-capacity fixture");
+        bool all_pages_mapped = true;
+        for (std::size_t page = 0; page < page_count; ++page) {
+            const auto ea = cache_base_ea + page * 0x1000ULL;
+            if (cache_htab.insert(cache_vsid, ea, cache_frame, 2U,
+                                  cache_ram) !=
+                onix360::memory::MemoryResult::Ok) {
+                all_pages_mapped = false;
+                break;
+            }
+        }
+        check(all_pages_mapped,
+              "maps 65 distinct effective pages for a 64-entry cache");
+        cache_state.reset();
+        cache_state.segment_registers[1] = cache_vsid;
+        onix360::cpu::AddressSpaceMemoryBus cache_bus{
+            nullptr, &cache_ram, &cache_state, &cache_htab};
+        const auto cache_callbacks = cache_bus.callbacks();
+        std::array<std::uint8_t, 4> cache_read{};
+        bool warmed_all_slots = true;
+        for (std::size_t page = 0; page < cache_capacity; ++page) {
+            cache_read.fill(0U);
+            const auto ea = cache_base_ea + page * 0x1000ULL;
+            if (!cache_callbacks.read(cache_callbacks.context, ea, cache_read) ||
+                cache_read != cache_payload) {
+                warmed_all_slots = false;
+                break;
+            }
+        }
+        check(warmed_all_slots,
+              "warms all 64 hashed translation cache entries");
+        const auto lookups_before_overflow =
+            cache_htab.lookup_counters().lookups;
+        cache_read.fill(0U);
+        check(cache_callbacks.read(
+                  cache_callbacks.context,
+                  cache_base_ea + cache_capacity * 0x1000ULL, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_before_overflow + 1U,
+              "65th distinct page incurs one HTAB walk and replaces oldest cache entry");
+        const auto lookups_after_overflow =
+            cache_htab.lookup_counters().lookups;
+        cache_read.fill(0U);
+        check(cache_callbacks.read(cache_callbacks.context,
+                                   cache_base_ea + 0x1000ULL, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_after_overflow,
+              "second-oldest entry remains cached after first-slot eviction");
+        cache_read.fill(0U);
+        check(cache_callbacks.read(cache_callbacks.context,
+                                   cache_base_ea, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_after_overflow + 1U,
+              "oldest entry is evicted and must be walked again");
+        const auto lookups_after_oldest_refill =
+            cache_htab.lookup_counters().lookups;
+        cache_read.fill(0U);
+        check(cache_callbacks.read(cache_callbacks.context,
+                                   cache_base_ea + 0x1000ULL, cache_read) &&
+              cache_read == cache_payload &&
+              cache_htab.lookup_counters().lookups ==
+                  lookups_after_oldest_refill + 1U,
+              "round-robin replacement advances to the next cache slot");
+    }
+
+
+    // Reconfiguring SDR1 changes the active HTAB and must invalidate every
+    // cached translation. A rejected SDR1 value must leave the prior setup
+    // and its cache usable.
+    {
+        onix360::memory::PhysicalMemory sdr1_ram(1U << 20U);
+        onix360::memory::PowerPcHashedPageTable sdr1_htab;
+        onix360::cpu::XenonThreadState sdr1_state;
+        constexpr std::uint32_t sdr1_vsid = 0x456789U;
+        constexpr std::uint64_t sdr1_ea = 0x22000120ULL;
+        constexpr std::uint32_t old_frame = 0x30000U;
+        constexpr std::uint32_t new_frame = 0x50000U;
+        const std::array<std::uint8_t, 4> old_table_data{
+            0x12U, 0x34U, 0x56U, 0x78U};
+        const std::array<std::uint8_t, 4> new_table_data{
+            0x9AU, 0xBCU, 0xDEU, 0xF0U};
+        check(sdr1_htab.configure(0x10000U, 1024U, sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_htab.insert(sdr1_vsid, sdr1_ea, old_frame, 2U,
+                               sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_ram.write(old_frame + 0x120U, old_table_data) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_ram.write(new_frame + 0x120U, new_table_data) ==
+                  onix360::memory::MemoryResult::Ok,
+              "prepares original HTAB and data for SDR1 reconfiguration");
+        sdr1_state.reset();
+        sdr1_state.segment_registers[2] = sdr1_vsid;
+        onix360::cpu::AddressSpaceMemoryBus sdr1_bus{
+            nullptr, &sdr1_ram, &sdr1_state, &sdr1_htab};
+        const auto sdr1_callbacks = sdr1_bus.callbacks();
+        std::array<std::uint8_t, 4> sdr1_read{};
+        check(sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == old_table_data &&
+              std::any_of(sdr1_bus.hashed_translation_cache.begin(),
+                          sdr1_bus.hashed_translation_cache.end(),
+                          [](const auto& entry) { return entry.valid; }),
+              "warms a translation from the original SDR1 table");
+        // Execute guest MTSPR against the real AddressSpaceMemoryBus callback.
+        sdr1_state.gpr[6] = 0x00010000U;
+        const auto sdr1_generation_before_guest_write =
+            sdr1_htab.configuration_generation();
+        check(onix360::cpu::execute(
+                  sdr1_state, encode_spr(6, 25, 467), {}, nullptr,
+                  &sdr1_callbacks) == onix360::cpu::StepResult::Executed &&
+              sdr1_state.sdr1 == 0x00010000U &&
+              sdr1_htab.configuration_generation() !=
+                  sdr1_generation_before_guest_write &&
+              std::none_of(sdr1_bus.hashed_translation_cache.begin(),
+                           sdr1_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "guest MTSPR SDR1 reaches the real OEA bus and flushes its translation cache");
+        sdr1_read.fill(0U);
+        check(sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == old_table_data,
+              "translation refills after guest SDR1 reprogramming");
+        sdr1_state.gpr[6] = 0x0002FE00U;
+        const auto invalid_sdr1_result = onix360::cpu::execute(
+            sdr1_state, encode_spr(6, 25, 467), {}, nullptr, &sdr1_callbacks);
+        sdr1_read.fill(0U);
+        check(invalid_sdr1_result == onix360::cpu::StepResult::MemoryFault &&
+              sdr1_state.sdr1 == 0x00010000U &&
+              sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == old_table_data,
+              "guest MTSPR rejects malformed SDR1 without destroying the active translation");
+        check(sdr1_htab.configure(0x20000U, 1024U, sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_htab.insert(sdr1_vsid, sdr1_ea, new_frame, 2U,
+                               sdr1_ram) ==
+                  onix360::memory::MemoryResult::Ok,
+              "prepares replacement HTAB at a distinct physical base");
+        const auto old_generation = sdr1_htab.configuration_generation();
+        check(sdr1_bus.configure_htab_from_sdr1(0x00020000U) ==
+                  onix360::memory::MemoryResult::Ok &&
+              sdr1_htab.configuration_generation() != old_generation &&
+              std::none_of(sdr1_bus.hashed_translation_cache.begin(),
+                           sdr1_bus.hashed_translation_cache.end(),
+                           [](const auto& entry) { return entry.valid; }),
+              "valid SDR1 switch advances HTAB generation and flushes all cached translations");
+        sdr1_read.fill(0U);
+        check(sdr1_callbacks.read(sdr1_callbacks.context, sdr1_ea, sdr1_read) &&
+              sdr1_read == new_table_data,
+              "next access walks replacement HTAB and observes its physical frame");
+    }
+
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

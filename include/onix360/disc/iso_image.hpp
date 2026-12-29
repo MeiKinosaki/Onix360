@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,19 +31,15 @@ public:
  const std::string& error() const noexcept { return error_; }
  bool read_sector(std::uint32_t s,std::uint8_t* out,std::size_t n) {
   if(!file_.is_open()||!out||n!=kSectorSize) return false;
-  std::uint64_t off=static_cast<std::uint64_t>(s)*kSectorSize;
-  if(off>image_size_||n>image_size_-off) return false;
-  file_.clear(); file_.seekg(static_cast<std::streamoff>(off)); file_.read(reinterpret_cast<char*>(out),static_cast<std::streamsize>(n));
-  return file_.gcount()==static_cast<std::streamsize>(n);
+  const std::uint64_t off=static_cast<std::uint64_t>(s)*kSectorSize;
+  return read_at(off,out,n);
  }
  // Reads a bounded portion of a file without loading the whole ISO or file.
  bool read_file_range(const XdvdfsFileEntry& entry,std::uint32_t offset,std::uint8_t* output,std::size_t count) {
   if(!is_open()||entry.is_directory||(!output&&count)||offset>entry.size||count>entry.size-offset) return false;
-  std::uint64_t absolute=static_cast<std::uint64_t>(entry.first_sector)*kSectorSize+offset;
-  if(absolute>image_size_||count>image_size_-absolute) return false;
-  file_.clear(); file_.seekg(static_cast<std::streamoff>(absolute));
-  file_.read(reinterpret_cast<char*>(output),static_cast<std::streamsize>(count));
-  return file_.gcount()==static_cast<std::streamsize>(count);
+  const std::uint64_t base=static_cast<std::uint64_t>(entry.first_sector)*kSectorSize;
+  if(offset>std::numeric_limits<std::uint64_t>::max()-base) return false;
+  return read_at(base+offset,output,count);
  }
  // Root-only compatibility helper. Full relative paths should use find_file().
  bool find_root_file(std::string_view wanted,XdvdfsFileEntry& result) {
@@ -78,15 +75,24 @@ private:
  static std::uint16_t le16(const std::uint8_t*p){return static_cast<std::uint16_t>(p[0]|(static_cast<std::uint16_t>(p[1])<<8));}
  static std::uint32_t le32(const std::uint8_t*p){return static_cast<std::uint32_t>(p[0])|(static_cast<std::uint32_t>(p[1])<<8)|(static_cast<std::uint32_t>(p[2])<<16)|(static_cast<std::uint32_t>(p[3])<<24);}
  static bool equal_name(std::string_view a,std::string_view b){if(a.size()!=b.size())return false;for(std::size_t i=0;i<a.size();++i)if(std::tolower(static_cast<unsigned char>(a[i]))!=std::tolower(static_cast<unsigned char>(b[i])))return false;return true;}
+ bool read_at(std::uint64_t offset,std::uint8_t* output,std::size_t count) {
+  if(!file_.is_open()||(!output&&count)||offset>image_size_||count>image_size_-offset||
+     offset>static_cast<std::uint64_t>(std::numeric_limits<std::streamoff>::max())||
+     count>static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())) return false;
+  file_.clear();
+  file_.seekg(static_cast<std::streamoff>(offset),std::ios::beg);
+  if(!file_) return false;
+  if(count==0) return true;
+  file_.read(reinterpret_cast<char*>(output),static_cast<std::streamsize>(count));
+  return file_.gcount()==static_cast<std::streamsize>(count);
+ }
  bool find_in_directory(std::uint32_t directory_sector,std::uint32_t directory_size,
                        std::string_view wanted,XdvdfsFileEntry& result) {
   if(wanted.empty()||directory_size==0||directory_size>64U*1024U*1024U||
      !range_valid(directory_sector,directory_size)) return fail("invalid XDVDFS directory extent");
   std::vector<std::uint8_t> dir(directory_size);
   const std::uint64_t base=static_cast<std::uint64_t>(directory_sector)*kSectorSize;
-  file_.clear(); file_.seekg(static_cast<std::streamoff>(base));
-  file_.read(reinterpret_cast<char*>(dir.data()),static_cast<std::streamsize>(dir.size()));
-  if(file_.gcount()!=static_cast<std::streamsize>(dir.size())) return fail("unable to read XDVDFS directory");
+  if(!read_at(base,dir.data(),dir.size())) return fail("unable to read XDVDFS directory");
   std::vector<std::uint32_t> todo{0}; std::vector<bool> seen(dir.size(),false);
   while(!todo.empty()) {
    const auto pos=todo.back(); todo.pop_back();

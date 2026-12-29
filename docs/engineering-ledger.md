@@ -154,3 +154,58 @@ A contagem formal não apaga código parcial existente. Da mesma forma, código 
 - Releitura confirmou a presença do tradutor completo e que a entrada `load_native_vertex_alu_program()` o utiliza. A execução de shader IR já existente aplica a operação escalar e a vetorial no mesmo passo.
 - CI dos três commits ainda estava em andamento na consulta: runs `48509690572`, `48509726275` e `48509755295`; Ubuntu estava em build/configure e Windows ainda em configure/fila. Portanto, build/teste desta integração ainda não estão validados.
 - Escopo não inclui tradução de todos os opcodes escalares, resolução de constant banks, predicação nativa, endereçamento relativo, exports, controle de fluxo completo, pixel shader nativo nem compatibilidade de jogos. Não aceitar critério amplo de GPU com base nesta etapa.
+
+
+## Regressão integrada — bits R/C da HTAB no caminho CPU–memória
+
+- **Commit de teste:** `71f2844b9902d5f06feaf2ab7b4e9787cd26ce51`.
+- **Arquivo:** `tests/powerpc_interpreter_tests.cpp`.
+- **Cobertura adicionada:** após um fetch de instrução através de `AddressSpaceMemoryBus` e da HTAB, o teste consulta PTE1 e exige R=1/C=0; após uma escrita de dados na mesma tradução, exige R=1/C=1.
+- **Objetivo:** proteger a integração entre tradução por VSID/PTE, permissões físicas e atualização dos bits de referência/alteração, sem confundir fetch com escrita.
+- **Estado:** regressões adicionadas ao código-fonte; compilação e execução ainda não validadas nesta etapa. Nenhum critério formal é aceito por esta alteração.
+- **Limite:** fixture sintética de memória; não demonstra precisão temporal, cobertura completa da MMU Xenon ou compatibilidade com jogos.
+
+
+## Exceção de armazenamento para falha de tradução HTAB (22/12/2026)
+
+- **Commit:** `1eafe8b68a10bb9f3c3d00127e8155e8166cc374`.
+- **Arquivo:** `tests/powerpc_exception_delivery_tests.cpp`.
+- **Cobertura:** uma leitura LWZ com VSID válido, HTAB configurada e PTE ausente deve retornar `MemoryFault`, entrar no vetor de data-storage `0x300`, salvar o PC da instrução em SRR0 e registrar o endereço efetivo original em DAR.
+- **Limite:** teste sintético da integração entre walker HTAB, callback de memória e wrapper de exceções; não prova conformidade integral do MMU PowerPC nem execução de jogos.
+- **Validação:** teste adicionado e relido no repositório; compilação e execução ainda não confirmadas.
+
+
+## Transferências HTAB entre frames físicos não contíguos (23/12/2026)
+
+- **Commits:** implementação `3f339507bf520feebb0857be7d78becaf02ed4bf`; regressões `4212c7126cfa75a1829f1f5f66ff406c8a10bb38`.
+- **Implementação:** callbacks de leitura, escrita e fetch passam a dividir acessos HTAB nos limites de páginas virtuais e traduzir cada fragmento separadamente. O caminho de tradução simples, que devolve um único endereço físico, continua exigindo contiguidade.
+- **Proteção contra stores parciais por falta de mapeamento/permissão:** a faixa inteira é pré-validada antes da cópia; só depois os fragmentos físicos são transferidos. Isso não promete atomicidade contra mutações concorrentes da HTAB ou falhas externas durante a segunda passagem.
+- **Testes adicionados:** leitura e escrita atravessando duas páginas virtuais adjacentes que apontam para frames físicos não contíguos; store com segunda PTE ausente deve falhar sem alterar o primeiro frame.
+- **Validação:** código e testes gravados e commits retornados pelo GitHub. Build, execução dos testes e CI ainda não confirmados. Nenhum critério formal aceito por esta etapa.
+- **Limite:** fixture sintética do walker HTAB; não demonstra precisão integral da MMU Xenon nem compatibilidade com jogos.
+
+
+## Proteção da segunda página em stores HTAB (23/12/2026)
+
+- **Commit de regressão:** `e76f0ad4690752d46abab86280d8d46b50cc133d`.
+- **Caso coberto:** uma escrita que começa em uma página PP=10, permitida para Kp, e atravessa para uma página PP=11, negada para Kp em problem state.
+- **Resultado esperado no teste:** callback rejeita a escrita durante a pré-validação e os bytes sentinela do primeiro frame permanecem inalterados.
+- **Validação:** teste adicionado e relido no repositório; compilação, execução e CI ainda não confirmadas.
+- **Escopo:** regressão sintética de proteção por PTE; não comprova todas as combinações arquiteturais de Ks/Kp/PP nem a MMU completa do Xenon.
+
+
+## Regressão da matriz de permissões PTE Ks/Kp/PP (23/12/2026)
+
+- Commit de teste: `22b03ec5d33e5ca4e292990b8c63cc25081329a4`.
+- Acrescentada cobertura exaustiva do helper `AddressSpaceMemoryBus::pte_allows_access`: ambos os estados de chave (sem chave selecionada / chave selecionada), PP=00/01/10/11 e Read/Write/Execute, além de rejeição de PP reservado.
+- Contrato exercitado conforme o código atual: sem chave, PP=00/01/10 permitem escrita e PP=11 nega escrita; com chave, PP=00 nega tudo, PP=01 e PP=11 permitem leitura/execução mas negam escrita, PP=10 permite os três acessos. Execute usa a mesma regra PP de Read; o bit N do segmento é uma verificação separada no tradutor.
+- Limite da cobertura: o novo bloco testa diretamente a tabela de permissões PTE. Não substitui testes integrados da seleção real de Ks/Kp via MSR[PR], nem prova a entrega arquitetural de exceções para todos os acessos.
+- Estado: teste adicionado; compilação, execução local/cloud e CI ainda não confirmadas. Nenhum gate da MMU é promovido a aprovado.
+
+
+## Regressão integrada da seleção Ks/Kp pelo MSR[PR] (23/12/2026)
+
+- **Commit de teste:** `2819d3cb6b92eae586809c37e50ba8f34beff012`.
+- **Cobertura:** percorre MSR[PR]=0/1, as chaves Ks/Kp no registrador de segmento e PP=00/01/10/11, exercitando callbacks reais de leitura, escrita e fetch através de `AddressSpaceMemoryBus` e HTAB.
+- **Oráculo:** a chave efetiva é Ks em supervisor (PR=0) e Kp em problem state (PR=1); a outra chave do SR é selecionada no fixture como controle negativo. As permissões esperadas seguem a tabela já documentada na regressão isolada.
+- **Estado:** teste adicionado e commit registrado; ainda não compilado nem executado. Não declarar a seleção arquitetural validada até execução e revisão dos resultados.

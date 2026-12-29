@@ -34,13 +34,13 @@ void put_be32(std::vector<std::uint8_t>& b, std::size_t o, std::uint32_t v) {
 std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false) {
     constexpr std::size_t pe = 0x80, coff = pe + 4, optional = coff + 20;
     constexpr std::size_t section = optional + 224, raw = 0x200;
-    std::vector<std::uint8_t> image(0x400, 0);
+    std::vector<std::uint8_t> image(0x600, 0);
     put16(image, 0, 0x5A4D); put32(image, 0x3C, static_cast<std::uint32_t>(pe));
     put32(image, pe, 0x00004550); put16(image, coff, 0x01F2);
-    put16(image, coff + 2, 1); put16(image, coff + 16, 224);
+    put16(image, coff + 2, 2); put16(image, coff + 16, 224);
     put16(image, optional, 0x010B); put32(image, optional + 16, 0x1000);
     put32(image, optional + 28, 0x82000000); put32(image, optional + 32, 0x1000);
-    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x2000); put32(image, optional + 72, 0x10000);
+    put32(image, optional + 36, 0x200); put32(image, optional + 56, 0x3000); put32(image, optional + 72, 0x10000);
     put32(image, optional + 76, 0x1000);
     put32(image, optional + 60, 0x200); put16(image, optional + 68, 14);
     put32(image, optional + 92, 16);
@@ -48,19 +48,29 @@ std::vector<std::uint8_t> make_synthetic_xbox_pe(bool call_kernel_import = false
     image[section + 3] = 'x'; image[section + 4] = 't';
     put32(image, section + 8, 0x200); put32(image, section + 12, 0x1000);
     put32(image, section + 16, 0x200); put32(image, section + 20, static_cast<std::uint32_t>(raw));
-    put32(image, section + 36, 0xE0000020); // writable executable synthetic test page
-    // XEX import records used by the loader-to-kernel integration test.
-    // They are included before page hashing so the synthetic image remains
-    // integrity-valid when loaded through the production path.
-    put_be32(image, raw + 0x40, call_kernel_import ? 0x00000066U : 0x00000123U); // type 0: registered ordinal for integrated call
-    put_be32(image, raw + 0x44, call_kernel_import ? 0x01000066U : 0x01000123U); // type 1: callable thunk
+    put32(image, section + 36, 0x60000020); // read/execute code page
+    constexpr std::size_t data_section = section + 40, data_raw = 0x400;
+    image[data_section] = '.'; image[data_section + 1U] = 'd';
+    image[data_section + 2U] = 'a'; image[data_section + 3U] = 't';
+    image[data_section + 4U] = 'a';
+    put32(image, data_section + 8U, 0x200);
+    put32(image, data_section + 12U, 0x2000);
+    put32(image, data_section + 16U, 0x200);
+    put32(image, data_section + 20U, static_cast<std::uint32_t>(data_raw));
+    put32(image, data_section + 36U, 0xC0000040); // read/write data page
+    // Import metadata lives in the writable data section; the callable thunk
+    // remains in the executable code section.
+    put_be32(image, data_raw + 0x40U,
+        call_kernel_import ? 0x00000066U : 0x00000123U);
+    put_be32(image, raw + 0x44U,
+        call_kernel_import ? 0x01000066U : 0x01000123U);
     // Synthetic PPC payload: LIS r6,0x8200; initialize r3/r4; STW/LWZ through
     // the mapped guest image page; then invoke the development test service.
     put_be32(image, raw, 0x3CC08200U);       // lis r6, 0x8200
     put_be32(image, raw + 4U, 0x3860002AU);  // li r3, 42
     put_be32(image, raw + 8U, 0x38800007U);  // li r4, 7
-    put_be32(image, raw + 12U, 0x90661100U); // stw r3, 0x1100(r6)
-    put_be32(image, raw + 16U, 0x80A61100U); // lwz r5, 0x1100(r6)
+    put_be32(image, raw + 12U, 0x90662100U); // stw r3, 0x2100(r6)
+    put_be32(image, raw + 16U, 0x80A62100U); // lwz r5, 0x2100(r6)
     put_be32(image, raw + 20U, 0x38000042U); // li r0, 0x42
     put_be32(image, raw + 24U, call_kernel_import ? 0x4800002DU : 0x44000002U); // bl import thunk, or development sc
     return image;
@@ -111,7 +121,7 @@ std::vector<std::uint8_t> make_synthetic_xex2_with_kernel_import(
     put_be32(xex, library, 0x30U);    // library record plus two VAs
     put_be16(xex, library + 0x24U, 0U);
     put_be16(xex, library + 0x26U, 2U);
-    put_be32(xex, library + 0x28U, 0x82001040U);
+    put_be32(xex, library + 0x28U, 0x82002040U);
     put_be32(xex, library + 0x2CU, 0x82001044U);
 
     // The optional-header directory changes the authenticated XEX metadata.
@@ -171,10 +181,18 @@ int main() {
     memory::PhysicalMemory ram(0x10000);
     constexpr std::uint64_t physical_base = 0x2000;
     constexpr std::uint32_t guest_base = 0x82000000;
+    xex::LoadDiagnostics synthetic_diagnostics{};
     const auto validated = xex::XexImageLoader::load_validated(
-        complete_image, ram, physical_base, guest_base);
+        complete_image, ram, physical_base, guest_base,
+        crypto::XexKeySet::Retail, nullptr, nullptr, &synthetic_diagnostics);
     if (!validated) {
-        std::cerr << "Synthetic XEX2 integrity validation or PE mapping failed\n";
+        std::cerr << "Synthetic XEX2 integrity validation or PE mapping failed"
+                  << " (stage=" << static_cast<unsigned>(synthetic_diagnostics.stage)
+                  << ", error=" << static_cast<unsigned>(synthetic_diagnostics.error)
+                  << ", transform=" << static_cast<unsigned>(synthetic_diagnostics.transform_error_code)
+                  << ", page_hash=" << static_cast<unsigned>(synthetic_diagnostics.page_hash_error_code)
+                  << ", pe_map=" << static_cast<unsigned>(synthetic_diagnostics.pe_map_error_code)
+                  << ")\\n";
         return EXIT_FAILURE;
     }
     if (validated->stack_reserve_size() != 0x10000U ||
@@ -283,7 +301,7 @@ int main() {
     xex::ImportLibraryRecord import_library{};
     import_library.name = "xboxkrnl";
     import_library.import_count = 2;
-    import_library.import_thunks = {0x82001040U, 0x82001044U};
+    import_library.import_thunks = {0x82002040U, 0x82001044U};
     import_image.imports.libraries.push_back(std::move(import_library));
     // Mirror GameSession: load_validated commits the import-bearing image
     // mappings directly into the core's own address space. The session then
@@ -302,7 +320,7 @@ int main() {
     }
     std::array<std::uint8_t, 4> patched_descriptor{};
     std::array<std::uint8_t, 8> patched_thunk{};
-    if (import_ram.read(0x3040U, patched_descriptor) != memory::MemoryResult::Ok ||
+    if (import_ram.read(0x4040U, patched_descriptor) != memory::MemoryResult::Ok ||
         import_ram.read(0x3044U, patched_thunk) != memory::MemoryResult::Ok ||
         patched_descriptor != std::array<std::uint8_t,4>{0xDE,0xAD,0xC0,0xDE} ||
         patched_thunk != std::array<std::uint8_t,8>{
@@ -353,12 +371,13 @@ int main() {
     vm_library.name = "xboxkrnl";
     vm_library.import_count = 8U;
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
-        const auto record_offset = 0x300U + 0x200U + 0x40U + i * 20U;
+        const auto value_record_offset = 0x300U + 0x400U + 0x40U + i * 20U;
+        const auto thunk_record_offset = 0x300U + 0x200U + 0x44U + i * 20U;
         const auto ordinal = static_cast<std::uint32_t>(vm_ordinals[i]);
-        put_be32(vm_image.bytes, record_offset, ordinal);
-        put_be32(vm_image.bytes, record_offset + 4U, 0x01000000U | ordinal);
+        put_be32(vm_image.bytes, value_record_offset, ordinal);
+        put_be32(vm_image.bytes, thunk_record_offset, 0x01000000U | ordinal);
         vm_library.import_thunks.push_back(
-            0x82001040U + static_cast<std::uint32_t>(i * 20U));
+            0x82002040U + static_cast<std::uint32_t>(i * 20U));
         vm_library.import_thunks.push_back(
             0x82001044U + static_cast<std::uint32_t>(i * 20U));
     }
@@ -410,9 +429,10 @@ int main() {
     for (std::size_t i = 0; i < vm_ordinals.size(); ++i) {
         std::array<std::uint8_t, 4> descriptor{};
         std::array<std::uint8_t, 8> thunk{};
-        const auto descriptor_physical = 0x3040U + i * 20U;
+        const auto descriptor_physical = 0x4040U + i * 20U;
+        const auto thunk_physical = 0x3044U + i * 20U;
         if (vm_ram.read(descriptor_physical, descriptor) != memory::MemoryResult::Ok ||
-            vm_ram.read(descriptor_physical + 4U, thunk) != memory::MemoryResult::Ok ||
+            vm_ram.read(thunk_physical, thunk) != memory::MemoryResult::Ok ||
             descriptor != std::array<std::uint8_t, 4>{0xDE, 0xAD, 0xC0, 0xDE} ||
             thunk != std::array<std::uint8_t, 8>{
                 0x44, 0x00, 0x00, 0x42, 0x4E, 0x80, 0x00, 0x20}) {
@@ -432,10 +452,10 @@ int main() {
     xex::ImportLibraryRecord rejected_library{};
     rejected_library.name = "xboxkrnl";
     rejected_library.import_count = 2;
-    rejected_library.import_thunks = {0x82001040U, 0x82001044U};
+    rejected_library.import_thunks = {0x82002040U, 0x82001044U};
     rejected_image.imports.libraries.push_back(std::move(rejected_library));
     // Unknown ordinal 0x124: no matching function export is registered.
-    put_be32(rejected_image.bytes, 0x300U + 0x200U + 0x40U, 0x00000124U);
+    put_be32(rejected_image.bytes, 0x300U + 0x400U + 0x40U, 0x00000124U);
     put_be32(rejected_image.bytes, 0x300U + 0x200U + 0x44U, 0x01000124U);
     if (xex::XexImageLoader::load_validated(
             rejected_image, rejected_ram, 0x2000U, 0x82000000U,
@@ -476,14 +496,26 @@ int main() {
         !session_batch.instruction_limit_reached ||
         session_batch.stop_reason != machine::RunResult::Executed ||
         session_batch.instruction_pc != 0x82001010U ||
-        session_batch.instruction_word != 0x80A61100U ||
+        session_batch.instruction_word != 0x80A62100U ||
         session_batch.guest_pc != 0x82001014U ||
         session.core().state.gpr[3] != 42U ||
         session.core().state.gpr[4] != 7U ||
         session.core().state.gpr[5] != 42U ||
         session.core().state.pc != 0x82001014U ||
         session.status() != machine::GameSession::Status::Running) {
-        std::cerr << "GameSession did not execute arithmetic and guest memory instructions\\n";
+        std::cerr << "GameSession did not execute arithmetic and guest memory instructions"
+                  << " executed=" << session_batch.instructions_executed
+                  << " limit=" << session_batch.instruction_limit_reached
+                  << " stop=" << static_cast<unsigned>(session_batch.stop_reason)
+                  << " instruction_pc=0x" << std::hex << session_batch.instruction_pc
+                  << " instruction=0x" << session_batch.instruction_word
+                  << " guest_pc=0x" << session_batch.guest_pc
+                  << " state_pc=0x" << session.core().state.pc
+                  << " r3=0x" << session.core().state.gpr[3]
+                  << " r4=0x" << session.core().state.gpr[4]
+                  << " r5=0x" << session.core().state.gpr[5]
+                  << " fault=0x" << session.core().last_fault_address
+                  << std::dec << '\n';
         return EXIT_FAILURE;
     }
     // An unhandled development syscall is delivered as a guest program
@@ -573,24 +605,24 @@ int main() {
     constexpr std::array<std::uint32_t, 13> vm_call_code{
         0x3860FFFFU, // li   r3, -1 (current-process pseudo-handle)
         0x3C808200U, // lis  r4, 0x8200
-        0x38841100U, // addi r4, r4, 0x1100 (BaseAddress*)
+        0x38842100U, // addi r4, r4, 0x2100 (BaseAddress*)
         0x38A00000U, // li   r5, ZeroBits
         0x3CC08200U, // lis  r6, 0x8200
-        0x38C61104U, // addi r6, r6, 0x1104 (RegionSize*)
+        0x38C62104U, // addi r6, r6, 0x2104 (RegionSize*)
         0x38E03000U, // li   r7, MEM_RESERVE | MEM_COMMIT
         0x39000004U, // li   r8, PAGE_READWRITE
         0x48000025U, // bl   0x82001044 (resolved import thunk)
         0x3D208200U, // lis  r9, 0x8200
-        0x81091100U, // lwz  r8, 0x1100(r9)
-        0x81491104U, // lwz  r10, 0x1104(r9)
+        0x81092100U, // lwz  r8, 0x2100(r9)
+        0x81492104U, // lwz  r10, 0x2104(r9)
         0x81680000U  // lwz  r11, 0(r8): verify zero-filled committed page
     };
     for (std::size_t i = 0; i < vm_call_code.size(); ++i)
         put_be32(vm_call_pe, vm_call_raw + i * 4U, vm_call_code[i]);
-    put_be32(vm_call_pe, vm_call_raw + 0x40U, 0x000000CCU);
-    put_be32(vm_call_pe, vm_call_raw + 0x44U, 0x010000CCU);
-    put_be32(vm_call_pe, vm_call_raw + 0x100U, 0U);
-    put_be32(vm_call_pe, vm_call_raw + 0x104U, 0x1000U);
+    put_be32(vm_call_pe, 0x400U + 0x40U, 0x000000CCU); // type-0 descriptor in RW data
+    put_be32(vm_call_pe, vm_call_raw + 0x44U, 0x010000CCU); // type-1 thunk in RX code
+    put_be32(vm_call_pe, 0x400U + 0x100U, 0U);
+    put_be32(vm_call_pe, 0x400U + 0x104U, 0x1000U);
     const auto vm_call_xex = make_synthetic_xex2_with_kernel_import(vm_call_pe);
     machine::GameSession vm_call_session;
     const auto vm_call_start = vm_call_session.start_xex_bytes(
@@ -609,9 +641,9 @@ int main() {
     }
     if (vm_call_session.core().state.pc != 0x82001044U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[3]) != 0xFFFFFFFFU ||
-        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[4]) != 0x82001100U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[4]) != 0x82002100U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[5]) != 0U ||
-        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[6]) != 0x82001104U ||
+        static_cast<std::uint32_t>(vm_call_session.core().state.gpr[6]) != 0x82002104U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[7]) != 0x3000U ||
         static_cast<std::uint32_t>(vm_call_session.core().state.gpr[8]) != 4U) {
         std::cerr << "Guest NtAllocateVirtualMemory ABI setup is incorrect"
@@ -653,7 +685,17 @@ int main() {
         const auto batch = vm_call_session.run_batch(1U);
         if (batch.instructions_executed != 1U ||
             batch.stop_reason != machine::RunResult::Executed) {
-            std::cerr << "Guest failed while reading NtAllocateVirtualMemory outputs\n";
+            std::cerr << "Guest failed while reading NtAllocateVirtualMemory outputs"
+                      << " iteration=" << i
+                      << " executed=" << batch.instructions_executed
+                      << " stop=" << static_cast<unsigned>(batch.stop_reason)
+                      << " status=" << static_cast<unsigned>(vm_call_session.status())
+                      << " pc=0x" << std::hex << vm_call_session.core().state.pc
+                      << " r8=0x" << vm_call_session.core().state.gpr[8]
+                      << " r9=0x" << vm_call_session.core().state.gpr[9]
+                      << " r10=0x" << vm_call_session.core().state.gpr[10]
+                      << " r11=0x" << vm_call_session.core().state.gpr[11]
+                      << std::dec << '\n';
             return EXIT_FAILURE;
         }
     }

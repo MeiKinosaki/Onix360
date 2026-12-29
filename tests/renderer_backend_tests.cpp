@@ -113,5 +113,22 @@ int main() {
     check(software.front_buffer()[0] == 0xFF336699U &&
           software.present_count() == 2,
           "Xenos framebuffer contents reach software presentation buffer");
+
+    SoftwareRendererBackend budgeted(16U);
+    check(budgeted.initialize(2U, 2U),
+          "software renderer accepts framebuffer exactly within byte budget");
+    check(budgeted.allocated_bytes() == 16U &&
+          budgeted.memory_budget_bytes() == 16U,
+          "software renderer reports exact framebuffer memory accounting");
+    check(!budgeted.initialize(3U, 2U),
+          "software renderer rejects framebuffer exceeding byte budget");
+    check(budgeted.front_buffer().size() == 4U,
+          "over-budget resize preserves previous framebuffer");
+    check(!budgeted.set_memory_budget_bytes(8U),
+          "software renderer refuses budget below current allocation");
+    check(budgeted.set_memory_budget_bytes(32U) &&
+          budgeted.initialize(2U, 4U) &&
+          budgeted.allocated_bytes() == 32U,
+          "software renderer accepts a larger budget and bounded resize");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -28,6 +28,9 @@ struct KernelThread {
 // host threads or claim preemptive Xbox scheduling.
 class KernelThreadScheduler {
 public:
+    // Save-state input must not be able to restore an effectively unbounded
+    // host-side thread table. The normal runtime default remains 256 threads.
+    static constexpr std::size_t maximum_capacity = 4096U;
     struct Snapshot {
         std::size_t capacity{};
         std::uint32_t next_id{1};
@@ -40,7 +43,9 @@ public:
     };
 
     explicit KernelThreadScheduler(std::size_t capacity = 256) noexcept
-        : capacity_(capacity) {}
+        : capacity_((std::min)(capacity, maximum_capacity)) {}
+
+    [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
 
     [[nodiscard]] Snapshot capture_snapshot() const {
         Snapshot snapshot;
@@ -63,7 +68,9 @@ public:
 
     // Validate the complete scheduler graph before replacing live state.
     [[nodiscard]] bool restore_snapshot(const Snapshot& snapshot) {
-        if (snapshot.next_id == 0 || snapshot.threads.size() > snapshot.capacity ||
+        if (snapshot.next_id == 0 || snapshot.capacity > maximum_capacity ||
+            snapshot.cycle_remainder >= 320U ||
+            snapshot.threads.size() > snapshot.capacity ||
             snapshot.ready_order.size() > snapshot.threads.size())
             return false;
 
@@ -117,7 +124,7 @@ public:
         ready_.swap(restored_ready);
         timed_waiters_.swap(restored_timers);
         virtual_time_100ns_ = snapshot.virtual_time_100ns;
-        cycle_remainder_ = snapshot.cycle_remainder % 320U;
+        cycle_remainder_ = snapshot.cycle_remainder;
         current_ = snapshot.current;
         return true;
     }
@@ -237,6 +244,9 @@ public:
         } catch (...) {
             return false;
         }
+        // A synchronization wake-up wins over a pending timeout. Remove the
+        // timer only after queue insertion succeeds, preserving failure atomicity.
+        (void)cancel_timer(id);
         it->second.status = ThreadStatus::Ready;
         return true;
     }
@@ -331,9 +341,12 @@ public:
         const auto thread = threads_.find(id);
         if (thread == threads_.end() || thread->second.status != ThreadStatus::Blocked)
             return false;
-        (void)cancel_timer(id);
+        // Let unblock() publish the ready-queue entry before it cancels the
+        // timer or changes the thread state. If queue allocation fails, the
+        // original timeout and blocked state must remain available for retry.
+        if (!unblock(id)) return false;
         thread->second.context.gpr[3] = status;
-        return unblock(id);
+        return true;
     }
 
     [[nodiscard]] bool block_current_until(

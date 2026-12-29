@@ -1,9 +1,11 @@
 #pragma once
+#include <algorithm>
 #include "onix360/cpu/xenon_state.hpp"
 #include "onix360/memory/physical_memory.hpp"
 #include "onix360/memory/address_space.hpp"
 #include "onix360/memory/powerpc_hashed_page_table.hpp"
 #include "onix360/machine/xenon_core.hpp"
+#include "onix360/state/shader_state_codec.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +16,8 @@
 #include <utility>
 #include <optional>
 #include <map>
+#include <cmath>
+#include <cstring>
 
 namespace onix360::state {
 struct Snapshot {
@@ -26,10 +30,34 @@ struct Snapshot {
  bool hashed_mmu_enabled{false};
  bool execution_paused{false};
  std::optional<kernel::KernelRuntime::Snapshot> kernel;
+ // Persistent subset: Xenos registers and software framebuffer only.
+ std::vector<std::uint32_t> gpu_registers;
+ gpu::XenosFramebuffer::Snapshot gpu_framebuffer;
+ gpu::XenosCommandProcessor::DrawSubmission gpu_last_draw;
+ gpu::XenosVertexPipeline::Layout gpu_vertex_layout{};
+ bool gpu_vertex_layout_valid{false};
+ std::uint64_t gpu_draw_count{0},gpu_event_write_completion_count{0};
+ bool gpu_blend_state_supported{true};
+ std::array<bool,1024> gpu_alu_constant_written{};
+ std::array<bool,8> gpu_bool_constant_written{};
+ bool gpu_interrupt_enabled{false},gpu_interrupt_pending{false};
+ // Persisted shader IR and execution state. Host texture pointers are
+ // represented only by stable binding-presence bits in the v11 wire schema.
+ std::vector<gpu::XenosShaderProgram::Instruction> gpu_fragment_program,gpu_fragment_alu_program;
+ std::vector<gpu::XenosShaderProgram::FlowInstruction> gpu_fragment_flow_program;
+ gpu::XenosShaderProgram::State gpu_fragment_state{};
+ std::array<bool,16> gpu_fragment_texture_bound{};
+ bool gpu_fragment_program_enabled{false},gpu_fragment_control_flow_enabled{false};
+ std::vector<gpu::XenosShaderProgram::Instruction> gpu_vertex_program,gpu_vertex_alu_program;
+ std::vector<gpu::XenosShaderProgram::FlowInstruction> gpu_vertex_flow_program;
+ gpu::XenosShaderProgram::State gpu_vertex_state{};
+ std::array<bool,16> gpu_vertex_texture_bound{};
+ std::array<std::uint8_t,6> gpu_vertex_register_mapping{};
+ bool gpu_vertex_program_enabled{false},gpu_vertex_control_flow_enabled{false};
 };
 class StateFile {
 public:
- static constexpr std::uint32_t kVersion=8;
+ static constexpr std::uint32_t kVersion=11;
  static constexpr std::uint32_t kMaxAddressMappings=1U<<20U;
  static constexpr std::uint64_t kMaxRamBytes=512ULL*1024ULL*1024ULL;
  static bool save(const std::string& path,const Snapshot& snapshot,std::string* error=nullptr) {
@@ -94,6 +122,47 @@ public:
    put32(payload,static_cast<std::uint32_t>(sync.semaphores.size()));
    for(const auto& sem:sync.semaphores){if(sem.waiters.size()+sem.granted_waiters.size()>sch.threads.size())return fail(error,"too many semaphore waiters");put32(payload,sem.id);put32(payload,sem.count);put32(payload,sem.maximum_count);put32(payload,static_cast<std::uint32_t>(sem.waiters.size()));for(auto id:sem.waiters)put32(payload,id);put32(payload,static_cast<std::uint32_t>(sem.granted_waiters.size()));for(auto id:sem.granted_waiters)put32(payload,id);}
   }
+  if(!snapshot.gpu_registers.empty()){
+   if(snapshot.gpu_registers.size()>65536U)return fail(error,"GPU register image exceeds safety limit");
+   if(!gpu::XenosFramebuffer::valid_snapshot(snapshot.gpu_framebuffer))return fail(error,"invalid GPU framebuffer snapshot");
+   put32(payload,static_cast<std::uint32_t>(snapshot.gpu_registers.size()));
+   for(auto value:snapshot.gpu_registers)put32(payload,value);
+   const auto& fb=snapshot.gpu_framebuffer;
+   put32(payload,fb.width);put32(payload,fb.height);put64(payload,fb.present_count);put64(payload,fb.generation);put8(payload,fb.alpha_blend_enabled);
+   const auto put_pixels=[&](const std::vector<std::uint32_t>& values){put32(payload,static_cast<std::uint32_t>(values.size()));for(auto value:values)put32(payload,value);};
+   put_pixels(fb.pixels);put_pixels(fb.front_buffer);
+   put32(payload,static_cast<std::uint32_t>(fb.depth_buffer.size()));
+   for(float value:fb.depth_buffer){if(!std::isfinite(value)||value<0.0F||value>1.0F)return fail(error,"invalid GPU depth-buffer value");std::uint32_t bits=0;std::memcpy(&bits,&value,sizeof(bits));put32(payload,bits);}
+  }else{
+   if(!snapshot.gpu_framebuffer.pixels.empty()||snapshot.gpu_framebuffer.width!=0U||snapshot.gpu_framebuffer.height!=0U)return fail(error,"GPU framebuffer cannot be saved without a register image");
+   put32(payload,0U);
+  }
+  const auto& draw=snapshot.gpu_last_draw;
+  if(draw.index_count>65535U||(draw.indices_available&&draw.indices.size()!=draw.index_count)||(draw.triangles_available&&draw.triangle_indices.size()%3U!=0U)||
+     draw.indices.size()>65535U||draw.triangle_indices.size()>196605U||draw.line_indices.size()>131070U||draw.point_indices.size()>65535U||draw.adjacency_indices.size()>65535U)
+   return fail(error,"invalid GPU draw submission snapshot");
+  if(snapshot.gpu_vertex_layout_valid&&!gpu::XenosVertexPipeline::valid(snapshot.gpu_vertex_layout))return fail(error,"invalid GPU vertex layout snapshot");
+  put32(payload,draw.primitive_type);put32(payload,draw.source_select);put32(payload,draw.major_mode);put32(payload,draw.index_format);
+  put32(payload,draw.index_count);put32(payload,draw.index_address);put32(payload,draw.index_byte_length);put32(payload,draw.endian_mode);
+  put8(payload,draw.indexed);put8(payload,draw.indices_available);put8(payload,draw.triangles_available);put8(payload,draw.lines_available);put8(payload,draw.points_available);put8(payload,draw.adjacency_available);
+  const auto put_index_vector=[&](const std::vector<std::uint32_t>& values,std::size_t limit){if(values.size()>limit)return false;put32(payload,static_cast<std::uint32_t>(values.size()));for(auto value:values)put32(payload,value);return true;};
+  if(!put_index_vector(draw.indices,65535U)||!put_index_vector(draw.triangle_indices,196605U)||!put_index_vector(draw.line_indices,131070U)||!put_index_vector(draw.point_indices,65535U)||!put_index_vector(draw.adjacency_indices,65535U))return fail(error,"GPU draw index data exceeds safety limit");
+  const auto& layout=snapshot.gpu_vertex_layout;
+  for(const auto& stream:layout.streams){put32(payload,stream.guest_address);put32(payload,stream.stride);put32(payload,stream.vertex_count);put32(payload,stream.endian);}
+  for(const auto& element:layout.elements){put32(payload,element.stream);put32(payload,element.offset);put8(payload,static_cast<std::uint8_t>(element.format));}
+  put8(payload,layout.element_count);put8(payload,layout.position_element);put8(payload,layout.color_element);put8(payload,layout.texcoord_element);
+  const auto put_float=[&](float value){std::uint32_t bits=0;std::memcpy(&bits,&value,sizeof(bits));put32(payload,bits);};
+  for(float value:layout.position_matrix)put_float(value);
+  put32(payload,layout.viewport_x);put32(payload,layout.viewport_y);put32(payload,layout.viewport_width);put32(payload,layout.viewport_height);put_float(layout.depth_min);put_float(layout.depth_max);
+  put8(payload,snapshot.gpu_vertex_layout_valid);put64(payload,snapshot.gpu_draw_count);put64(payload,snapshot.gpu_event_write_completion_count);put8(payload,snapshot.gpu_blend_state_supported);
+  for(bool value:snapshot.gpu_alu_constant_written)put8(payload,value);for(bool value:snapshot.gpu_bool_constant_written)put8(payload,value);
+  put8(payload,snapshot.gpu_interrupt_enabled);put8(payload,snapshot.gpu_interrupt_pending);
+  if(!encode_shader_set(payload,snapshot.gpu_fragment_program,snapshot.gpu_fragment_flow_program,snapshot.gpu_fragment_alu_program,snapshot.gpu_fragment_state,snapshot.gpu_fragment_texture_bound,snapshot.gpu_fragment_program_enabled,snapshot.gpu_fragment_control_flow_enabled)||
+     !encode_shader_set(payload,snapshot.gpu_vertex_program,snapshot.gpu_vertex_flow_program,snapshot.gpu_vertex_alu_program,snapshot.gpu_vertex_state,snapshot.gpu_vertex_texture_bound,snapshot.gpu_vertex_program_enabled,snapshot.gpu_vertex_control_flow_enabled))
+   return fail(error,"shader program exceeds save-state safety limits");
+  if(!valid_vertex_register_mapping(snapshot.gpu_vertex_register_mapping))
+   return fail(error,"invalid GPU vertex shader register mapping");
+  for(auto value:snapshot.gpu_vertex_register_mapping)put8(payload,value);
   std::ofstream out(path,std::ios::binary|std::ios::trunc);
   if(!out)return fail(error,"cannot create save-state file");
   out.write("Onix360ST\0",8); write32(out,kVersion);write64(out,snapshot.ram.size());write64(out,payload.size());
@@ -116,7 +185,12 @@ public:
   const std::uint64_t max_v5_size=max_v4_size+256ULL*1024ULL*1024ULL;
   const std::uint64_t max_v6_size=max_v5_size+4ULL+65536ULL*4ULL;
   const std::uint64_t max_v7_size=max_v6_size+2ULL*65536ULL*4ULL;
-  if((version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size))||(version==6U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v6_size))||(version==7U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v7_size)))return fail(error,"invalid save-state payload size");
+  const std::uint64_t max_v8_size=max_v7_size+4ULL+65536ULL*12ULL+16ULL;
+  const std::uint64_t max_v9_size=max_v8_size+65536ULL*4ULL+25ULL+3ULL*2073600ULL*4ULL+12ULL;
+  const std::uint64_t max_v10_size=max_v9_size+128ULL*1024ULL*1024ULL;
+  const std::uint64_t max_v11_shader_size=2ULL*(14ULL+2ULL*ShaderStateCodec::kMaxProgramInstructions*37ULL+ShaderStateCodec::kMaxProgramInstructions*14ULL+6707ULL)+6ULL;
+  const std::uint64_t max_v11_size=max_v10_size+max_v11_shader_size;
+  if((version>=11U&&payload_size>max_v11_size)||(version==10U&&payload_size>max_v10_size)||(version==9U&&payload_size>max_v9_size)||(version==8U&&payload_size>max_v8_size)||(version<4U&&payload_size!=legacy_size)||(version==4U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+4ULL||payload_size>max_v4_size))||(version==5U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v5_size))||(version==6U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v6_size))||(version==7U&&(payload_size<legacy_size+4ULL+8ULL*26ULL+4ULL+8ULL+5ULL||payload_size>max_v7_size)))return fail(error,"invalid save-state payload size");
   std::vector<std::uint8_t> payload(static_cast<std::size_t>(payload_size));
   in.read(reinterpret_cast<char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
   if(in.gcount()!=static_cast<std::streamsize>(payload.size()))return fail(error,"truncated save-state payload");
@@ -198,17 +272,69 @@ public:
     kernel::KernelRuntime validator;if(!validator.restore_snapshot(k))return fail(error,"invalid kernel runtime snapshot");candidate.kernel=std::move(k);
    }
   }
+  if(version>=9U){
+   if(p+4U>payload.size())return fail(error,"truncated GPU register count");
+   const auto count=get32(payload,p);
+   if(count>65536U||static_cast<std::uint64_t>(count)*4ULL>payload.size()-p)return fail(error,"invalid GPU register count");
+   candidate.gpu_registers.reserve(count);for(std::uint32_t i=0;i<count;++i)candidate.gpu_registers.push_back(get32(payload,p));
+   if(count!=0U){
+    if(p+25U>payload.size())return fail(error,"truncated GPU framebuffer header");
+    auto& fb=candidate.gpu_framebuffer;fb.width=get32(payload,p);fb.height=get32(payload,p);fb.present_count=get64(payload,p);fb.generation=get64(payload,p);fb.alpha_blend_enabled=get8(payload,p)!=0U;
+    const auto expected=static_cast<std::uint64_t>(fb.width)*fb.height;
+    if(fb.width>1920U||fb.height>1080U||((fb.width==0U)!=(fb.height==0U))||expected>2073600ULL)return fail(error,"invalid GPU framebuffer dimensions");
+    const auto read_pixels=[&](std::vector<std::uint32_t>& values)->bool{if(p+4U>payload.size())return false;const auto n=get32(payload,p);if(n>2073600U||static_cast<std::uint64_t>(n)*4ULL>payload.size()-p)return false;values.reserve(n);for(std::uint32_t i=0;i<n;++i)values.push_back(get32(payload,p));return true;};
+    if(!read_pixels(fb.pixels)||!read_pixels(fb.front_buffer))return fail(error,"invalid GPU framebuffer pixel count");
+    if(p+4U>payload.size())return fail(error,"truncated GPU depth-buffer count");const auto depths=get32(payload,p);
+    if(depths>2073600U||static_cast<std::uint64_t>(depths)*4ULL>payload.size()-p)return fail(error,"invalid GPU depth-buffer count");
+    fb.depth_buffer.reserve(depths);for(std::uint32_t i=0;i<depths;++i){const auto bits=get32(payload,p);float value=0.0F;std::memcpy(&value,&bits,sizeof(value));if(!std::isfinite(value)||value<0.0F||value>1.0F)return fail(error,"invalid GPU depth-buffer value");fb.depth_buffer.push_back(value);}
+    if(!gpu::XenosFramebuffer::valid_snapshot(fb))return fail(error,"invalid GPU framebuffer snapshot");
+   }
+  }
+  if(version>=10U){
+   auto& draw=candidate.gpu_last_draw;
+   if(p+38U>payload.size())return fail(error,"truncated GPU draw metadata");
+   draw.primitive_type=get32(payload,p);draw.source_select=get32(payload,p);draw.major_mode=get32(payload,p);draw.index_format=get32(payload,p);draw.index_count=get32(payload,p);draw.index_address=get32(payload,p);draw.index_byte_length=get32(payload,p);draw.endian_mode=get32(payload,p);
+   draw.indexed=get8(payload,p)!=0U;draw.indices_available=get8(payload,p)!=0U;draw.triangles_available=get8(payload,p)!=0U;draw.lines_available=get8(payload,p)!=0U;draw.points_available=get8(payload,p)!=0U;draw.adjacency_available=get8(payload,p)!=0U;
+   const auto get_indices=[&](std::vector<std::uint32_t>& values,std::uint32_t limit)->bool{if(p+4U>payload.size())return false;const auto n=get32(payload,p);if(n>limit||static_cast<std::uint64_t>(n)*4ULL>payload.size()-p)return false;values.reserve(n);for(std::uint32_t i=0;i<n;++i)values.push_back(get32(payload,p));return true;};
+   if(!get_indices(draw.indices,65535U)||!get_indices(draw.triangle_indices,196605U)||!get_indices(draw.line_indices,131070U)||!get_indices(draw.point_indices,65535U)||!get_indices(draw.adjacency_indices,65535U))return fail(error,"invalid GPU draw index vectors");
+   auto& layout=candidate.gpu_vertex_layout;
+   for(auto& stream:layout.streams){if(p+16U>payload.size())return fail(error,"truncated GPU vertex streams");stream.guest_address=get32(payload,p);stream.stride=get32(payload,p);stream.vertex_count=get32(payload,p);stream.endian=get32(payload,p);}
+   for(auto& element:layout.elements){if(p+9U>payload.size())return fail(error,"truncated GPU vertex elements");const auto stream=get32(payload,p);const auto offset=get32(payload,p);if(stream>65535U||offset>65535U)return fail(error,"GPU vertex element index exceeds limit");element.stream=static_cast<std::uint16_t>(stream);element.offset=static_cast<std::uint16_t>(offset);const auto format=get8(payload,p);if(format>static_cast<std::uint8_t>(gpu::VertexElementFormat::SNorm10_10_10_2))return fail(error,"invalid GPU vertex element format");element.format=static_cast<gpu::VertexElementFormat>(format);}
+   if(p+4U>payload.size())return fail(error,"truncated GPU vertex layout header");layout.element_count=get8(payload,p);layout.position_element=get8(payload,p);layout.color_element=get8(payload,p);layout.texcoord_element=get8(payload,p);
+   const auto get_float=[&](float& value)->bool{if(p+4U>payload.size())return false;const auto bits=get32(payload,p);std::memcpy(&value,&bits,sizeof(value));return std::isfinite(value);};
+   for(auto& value:layout.position_matrix)if(!get_float(value))return fail(error,"invalid GPU position matrix");
+   layout.viewport_x=get32(payload,p);layout.viewport_y=get32(payload,p);layout.viewport_width=get32(payload,p);layout.viewport_height=get32(payload,p);if(!get_float(layout.depth_min)||!get_float(layout.depth_max))return fail(error,"invalid GPU vertex depth range");
+   if(p+18U+1024U+8U>payload.size())return fail(error,"truncated GPU execution metadata");candidate.gpu_vertex_layout_valid=get8(payload,p)!=0U;candidate.gpu_draw_count=get64(payload,p);candidate.gpu_event_write_completion_count=get64(payload,p);candidate.gpu_blend_state_supported=get8(payload,p)!=0U;
+   for(auto& value:candidate.gpu_alu_constant_written)value=get8(payload,p)!=0U;for(auto& value:candidate.gpu_bool_constant_written)value=get8(payload,p)!=0U;
+   candidate.gpu_interrupt_enabled=get8(payload,p)!=0U;candidate.gpu_interrupt_pending=get8(payload,p)!=0U;
+   if(candidate.gpu_vertex_layout_valid&&!gpu::XenosVertexPipeline::valid(layout))return fail(error,"invalid GPU vertex layout snapshot");
+   if(draw.index_count>65535U||(draw.indices_available&&draw.indices.size()!=draw.index_count)||(draw.triangles_available&&draw.triangle_indices.size()%3U!=0U))return fail(error,"invalid GPU draw submission snapshot");
+  }
+  if(version>=11U){
+   if(!decode_shader_set(payload,p,candidate.gpu_fragment_program,candidate.gpu_fragment_flow_program,candidate.gpu_fragment_alu_program,candidate.gpu_fragment_state,candidate.gpu_fragment_texture_bound,candidate.gpu_fragment_program_enabled,candidate.gpu_fragment_control_flow_enabled)||
+      !decode_shader_set(payload,p,candidate.gpu_vertex_program,candidate.gpu_vertex_flow_program,candidate.gpu_vertex_alu_program,candidate.gpu_vertex_state,candidate.gpu_vertex_texture_bound,candidate.gpu_vertex_program_enabled,candidate.gpu_vertex_control_flow_enabled))
+    return fail(error,"invalid or truncated GPU shader program state");
+   if(p+candidate.gpu_vertex_register_mapping.size()>payload.size())return fail(error,"truncated GPU vertex register mapping");
+   for(auto& value:candidate.gpu_vertex_register_mapping)value=get8(payload,p);
+   if(!valid_vertex_register_mapping(candidate.gpu_vertex_register_mapping))
+    return fail(error,"invalid GPU vertex shader register mapping");
+  }
   if(p!=payload.size())return fail(error,"unexpected save-state payload fields");
   destination=std::move(candidate);if(error)error->clear();return true;
  }
 
  // Capture the live machine and persist it using the versioned state format.
- // Kernel, GPU, audio and device internals remain outside this checkpoint.
+ // The v11 disk schema also persists both shader stages, their IR and execution
+ // state. Refuse pending command continuations rather than silently losing the
+ // WAIT scheduler continuation. Audio/device backend state remains excluded.
  static bool save_machine(const std::string& path,
                           const machine::XenonCore& core,
                           const memory::PhysicalMemory& ram,
                           std::string* error=nullptr) {
   const auto machine_snapshot=core.capture_snapshot(ram);
+  if(machine_snapshot.gpu.wait_pending &&
+     !machine_snapshot.gpu.pending_stream.empty())
+   return fail(error,"GPU command continuation is pending; disk save format does not yet serialize command continuations");
   Snapshot file_snapshot;
   file_snapshot.cpu=machine_snapshot.cpu;
   file_snapshot.ram=machine_snapshot.physical_memory.bytes;
@@ -219,6 +345,33 @@ public:
   file_snapshot.hashed_mmu_enabled=machine_snapshot.hashed_mmu_enabled;
   file_snapshot.execution_paused=machine_snapshot.execution_paused;
   file_snapshot.kernel=machine_snapshot.kernel;
+  file_snapshot.gpu_registers=machine_snapshot.gpu.registers;
+  file_snapshot.gpu_framebuffer=machine_snapshot.gpu.framebuffer;
+  file_snapshot.gpu_last_draw=machine_snapshot.gpu.last_draw;
+  file_snapshot.gpu_vertex_layout=machine_snapshot.gpu.vertex_layout;
+  file_snapshot.gpu_vertex_layout_valid=machine_snapshot.gpu.vertex_layout_valid;
+  file_snapshot.gpu_draw_count=machine_snapshot.gpu.draw_count;
+  file_snapshot.gpu_event_write_completion_count=machine_snapshot.gpu.event_write_completion_count;
+  file_snapshot.gpu_blend_state_supported=machine_snapshot.gpu.blend_state_supported;
+  file_snapshot.gpu_alu_constant_written=machine_snapshot.gpu.alu_constant_written;
+  file_snapshot.gpu_bool_constant_written=machine_snapshot.gpu.bool_constant_written;
+  file_snapshot.gpu_interrupt_enabled=machine_snapshot.gpu.interrupt_enabled;
+  file_snapshot.gpu_interrupt_pending=machine_snapshot.gpu.interrupt_pending;
+  file_snapshot.gpu_fragment_program=machine_snapshot.gpu.fragment_program;
+  file_snapshot.gpu_fragment_flow_program=machine_snapshot.gpu.fragment_flow_program;
+  file_snapshot.gpu_fragment_alu_program=machine_snapshot.gpu.fragment_alu_program;
+  file_snapshot.gpu_fragment_state=machine_snapshot.gpu.fragment_state;
+  file_snapshot.gpu_fragment_texture_bound=machine_snapshot.gpu.fragment_texture_bound;
+  file_snapshot.gpu_fragment_program_enabled=machine_snapshot.gpu.fragment_program_enabled;
+  file_snapshot.gpu_fragment_control_flow_enabled=machine_snapshot.gpu.fragment_control_flow_enabled;
+  file_snapshot.gpu_vertex_program=machine_snapshot.gpu.vertex_program;
+  file_snapshot.gpu_vertex_flow_program=machine_snapshot.gpu.vertex_flow_program;
+  file_snapshot.gpu_vertex_alu_program=machine_snapshot.gpu.vertex_alu_program;
+  file_snapshot.gpu_vertex_state=machine_snapshot.gpu.vertex_state;
+  file_snapshot.gpu_vertex_texture_bound=machine_snapshot.gpu.vertex_texture_bound;
+  file_snapshot.gpu_vertex_register_mapping=machine_snapshot.gpu.vertex_register_mapping;
+  file_snapshot.gpu_vertex_program_enabled=machine_snapshot.gpu.vertex_program_enabled;
+  file_snapshot.gpu_vertex_control_flow_enabled=machine_snapshot.gpu.vertex_control_flow_enabled;
   return save(path,file_snapshot,error);
  }
 
@@ -242,12 +395,115 @@ public:
   machine_snapshot.hashed_mmu_enabled=file_snapshot.hashed_mmu_enabled;
   machine_snapshot.execution_paused=file_snapshot.execution_paused;
   machine_snapshot.kernel=std::move(file_snapshot.kernel);
+  // Restore the persisted register/framebuffer subset over a clean GPU state.
+  gpu::XenosCommandProcessor reset_gpu;
+  if(!reset_gpu.capture_snapshot(machine_snapshot.gpu))
+   return fail(error,"cannot stage reset GPU state for disk load");
+  if(!file_snapshot.gpu_registers.empty()){
+   machine_snapshot.gpu.registers=std::move(file_snapshot.gpu_registers);
+   machine_snapshot.gpu.framebuffer=std::move(file_snapshot.gpu_framebuffer);
+   machine_snapshot.gpu.last_draw=std::move(file_snapshot.gpu_last_draw);
+   machine_snapshot.gpu.vertex_layout=file_snapshot.gpu_vertex_layout;
+   machine_snapshot.gpu.vertex_layout_valid=file_snapshot.gpu_vertex_layout_valid;
+   machine_snapshot.gpu.draw_count=file_snapshot.gpu_draw_count;
+   machine_snapshot.gpu.event_write_completion_count=file_snapshot.gpu_event_write_completion_count;
+   machine_snapshot.gpu.blend_state_supported=file_snapshot.gpu_blend_state_supported;
+   machine_snapshot.gpu.alu_constant_written=file_snapshot.gpu_alu_constant_written;
+   machine_snapshot.gpu.bool_constant_written=file_snapshot.gpu_bool_constant_written;
+   machine_snapshot.gpu.interrupt_enabled=file_snapshot.gpu_interrupt_enabled;
+   machine_snapshot.gpu.interrupt_pending=file_snapshot.gpu_interrupt_pending;
+   machine_snapshot.gpu.fragment_program=std::move(file_snapshot.gpu_fragment_program);
+   machine_snapshot.gpu.fragment_flow_program=std::move(file_snapshot.gpu_fragment_flow_program);
+   machine_snapshot.gpu.fragment_alu_program=std::move(file_snapshot.gpu_fragment_alu_program);
+   machine_snapshot.gpu.fragment_state=file_snapshot.gpu_fragment_state;
+   machine_snapshot.gpu.fragment_texture_bound=file_snapshot.gpu_fragment_texture_bound;
+   machine_snapshot.gpu.fragment_program_enabled=file_snapshot.gpu_fragment_program_enabled;
+   machine_snapshot.gpu.fragment_control_flow_enabled=file_snapshot.gpu_fragment_control_flow_enabled;
+   machine_snapshot.gpu.vertex_program=std::move(file_snapshot.gpu_vertex_program);
+   machine_snapshot.gpu.vertex_flow_program=std::move(file_snapshot.gpu_vertex_flow_program);
+   machine_snapshot.gpu.vertex_alu_program=std::move(file_snapshot.gpu_vertex_alu_program);
+   machine_snapshot.gpu.vertex_state=file_snapshot.gpu_vertex_state;
+   machine_snapshot.gpu.vertex_texture_bound=file_snapshot.gpu_vertex_texture_bound;
+   machine_snapshot.gpu.vertex_register_mapping=file_snapshot.gpu_vertex_register_mapping;
+   machine_snapshot.gpu.vertex_program_enabled=file_snapshot.gpu_vertex_program_enabled;
+   machine_snapshot.gpu.vertex_control_flow_enabled=file_snapshot.gpu_vertex_control_flow_enabled;
+  }
   if(!core.restore_snapshot(machine_snapshot,ram))
    return fail(error,"machine rejected save-state snapshot");
   if(error)error->clear();
   return true;
  }
 private:
+ static bool is_positive_zero(float value) noexcept {
+  return value==0.0F&&!std::signbit(value);
+ }
+ static bool shader_state_is_default(const gpu::XenosShaderProgram::State& state) noexcept {
+  for(const auto& reg:state.registers)for(const auto lane:reg)if(!is_positive_zero(lane))return false;
+  for(const auto& constant:state.constants)for(const auto lane:constant)if(!is_positive_zero(lane))return false;
+  for(const auto value:state.bool_constants)if(value)return false;
+  for(const auto* texture:state.textures)if(texture!=nullptr)return false;
+  for(const auto& sampler:state.samplers){
+   if(sampler.min_filter!=gpu::XenosTexture::Filter::Nearest||
+      sampler.mag_filter!=gpu::XenosTexture::Filter::Nearest||
+      sampler.u!=gpu::XenosTexture::Address::Clamp||
+      sampler.v!=gpu::XenosTexture::Address::Clamp||
+      !is_positive_zero(sampler.min_lod)||sampler.max_lod!=16.0F||!is_positive_zero(sampler.lod_bias))
+    return false;
+  }
+  return state.instruction_pointer==0U&&state.instruction_budget==4096U&&
+         state.previous_scalar==-std::numeric_limits<float>::max()&&
+         std::all_of(state.exported_color.begin(),state.exported_color.end(),is_positive_zero)&&
+         state.exported_depth==1.0F&&!state.has_color_export&&
+         !state.has_depth_export&&!state.fragment_killed;
+ }
+ static bool valid_shader_set_shape(const std::vector<gpu::XenosShaderProgram::Instruction>& program,
+                                     const std::vector<gpu::XenosShaderProgram::FlowInstruction>& flow,
+                                     const std::vector<gpu::XenosShaderProgram::Instruction>& alu,
+                                     bool enabled,bool control_flow) noexcept {
+  return !(enabled&&control_flow)&&
+         (!enabled||(!program.empty()&&flow.empty()&&alu.empty()&&program.size()<=4096U))&&
+         (!control_flow||(program.empty()&&!flow.empty()&&!alu.empty()&&
+                          flow.size()<=32768U&&alu.size()<=65536U))&&
+         program.size()<=4096U&&flow.size()<=32768U&&alu.size()<=65536U;
+ }
+ static bool valid_vertex_register_mapping(const std::array<std::uint8_t,6>& mapping) noexcept {
+  return std::all_of(mapping.begin(),mapping.end(),[](std::uint8_t value){return value<128U;});
+ }
+ static bool encode_shader_set(std::vector<std::uint8_t>& payload, const std::vector<gpu::XenosShaderProgram::Instruction>& program, const std::vector<gpu::XenosShaderProgram::FlowInstruction>& flow, const std::vector<gpu::XenosShaderProgram::Instruction>& alu, const gpu::XenosShaderProgram::State& state, const std::array<bool,16>& texture_bound, bool enabled, bool control_flow) {
+  if(!valid_shader_set_shape(program,flow,alu,enabled,control_flow))return false;
+  put8(payload,enabled?1U:0U);put8(payload,control_flow?1U:0U);
+  ShaderStateCodec::encode_instruction_program(payload,program);ShaderStateCodec::encode_flow_program(payload,flow);ShaderStateCodec::encode_instruction_program(payload,alu);ShaderStateCodec::encode_state(payload,state,texture_bound);
+  return true;
+ }
+ static bool decode_shader_set(const std::vector<std::uint8_t>& payload,std::size_t& p, std::vector<gpu::XenosShaderProgram::Instruction>& program, std::vector<gpu::XenosShaderProgram::FlowInstruction>& flow, std::vector<gpu::XenosShaderProgram::Instruction>& alu, gpu::XenosShaderProgram::State& state, std::array<bool,16>& texture_bound, bool& enabled, bool& control_flow) {
+  if(p>payload.size()||2U>payload.size()-p)return false;
+  const auto enabled_raw=payload[p++],flow_raw=payload[p++];if(enabled_raw>1U||flow_raw>1U)return false;
+  const bool decoded_enabled=enabled_raw!=0U,decoded_control_flow=flow_raw!=0U;
+  std::vector<gpu::XenosShaderProgram::Instruction> decoded_program,decoded_alu;std::vector<gpu::XenosShaderProgram::FlowInstruction> decoded_flow;gpu::XenosShaderProgram::State decoded_state{};std::array<bool,16> decoded_bindings{};
+  if(!ShaderStateCodec::decode_instruction_program(payload,p,decoded_program)||!ShaderStateCodec::decode_flow_program(payload,p,decoded_flow)||!ShaderStateCodec::decode_instruction_program(payload,p,decoded_alu)||!ShaderStateCodec::decode_state(payload,p,decoded_state,decoded_bindings)||
+     !valid_shader_set_shape(decoded_program,decoded_flow,decoded_alu,decoded_enabled,decoded_control_flow))return false;
+  program=std::move(decoded_program);flow=std::move(decoded_flow);alu=std::move(decoded_alu);state=decoded_state;texture_bound=decoded_bindings;enabled=decoded_enabled;control_flow=decoded_control_flow;return true;
+ }
+ static bool has_unserialized_shader_data(const Snapshot& snapshot) noexcept {
+  const auto any_bound=[](const auto& mask){return std::any_of(mask.begin(),mask.end(),[](bool value){return value;});};
+  return !snapshot.gpu_fragment_program.empty()||
+         !snapshot.gpu_fragment_flow_program.empty()||
+         !snapshot.gpu_fragment_alu_program.empty()||
+         snapshot.gpu_fragment_program_enabled||
+         snapshot.gpu_fragment_control_flow_enabled||
+         any_bound(snapshot.gpu_fragment_texture_bound)||
+         !shader_state_is_default(snapshot.gpu_fragment_state)||
+         !snapshot.gpu_vertex_program.empty()||
+         !snapshot.gpu_vertex_flow_program.empty()||
+         !snapshot.gpu_vertex_alu_program.empty()||
+         snapshot.gpu_vertex_program_enabled||
+         snapshot.gpu_vertex_control_flow_enabled||
+         any_bound(snapshot.gpu_vertex_texture_bound)||
+         !shader_state_is_default(snapshot.gpu_vertex_state)||
+         std::any_of(snapshot.gpu_vertex_register_mapping.begin(),
+                     snapshot.gpu_vertex_register_mapping.end(),
+                     [](std::uint8_t value){return value!=0U;});
+ }
  static constexpr std::uint64_t kCpuV1Bytes=32ULL*8+5ULL*8+4+4;
  static constexpr std::uint64_t kCpuV2Bytes=32ULL*8+32ULL*8+128ULL*16+
      10ULL*8+4+4+16ULL*4+4+4+4;

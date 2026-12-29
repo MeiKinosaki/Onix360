@@ -10,6 +10,17 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << label << '\n'; ++failures; }
     };
 
+    kernel::KernelThreadScheduler oversized_runtime_capacity(
+        kernel::KernelThreadScheduler::maximum_capacity + 1U);
+    check(oversized_runtime_capacity.capacity() ==
+              kernel::KernelThreadScheduler::maximum_capacity,
+          "clamps runtime scheduler capacity to the bounded host-thread limit");
+    kernel::KernelThreadScheduler zero_runtime_capacity(0U);
+    cpu::XenonThreadState empty_context{};
+    check(zero_runtime_capacity.capacity() == 0U &&
+          !zero_runtime_capacity.create(empty_context).has_value(),
+          "zero-capacity scheduler cannot allocate a guest thread");
+
     // A successfully launched XEX entry must be adoptable as the initial
     // running guest thread before any child-thread import is dispatched.
     kernel::KernelThreadScheduler boot_scheduler(2);
@@ -93,6 +104,60 @@ int main() {
           restored.thread_count() == before_invalid_restore.threads.size(),
           "invalid scheduler snapshot leaves live scheduler unchanged");
 
+    auto oversized_capacity = saved;
+    oversized_capacity.capacity = kernel::KernelThreadScheduler::maximum_capacity + 1U;
+    check(!restored.restore_snapshot(oversized_capacity),
+          "rejects save-state thread capacity above the kernel safety limit");
+    check(restored.current_id() == before_invalid_restore.current &&
+          restored.thread_count() == before_invalid_restore.threads.size(),
+          "oversized scheduler snapshot leaves live scheduler unchanged");
+
+    // A synchronization wake must cancel its old timeout; otherwise that
+    // stale deadline can spuriously wake the same thread after it blocks again.
+    kernel::KernelThreadScheduler timeout_race_scheduler(1U);
+    cpu::XenonThreadState timeout_context{}, timeout_live{};
+    timeout_context.reset(0x6000U);
+    const auto timeout_thread =
+        timeout_race_scheduler.adopt_current(timeout_context);
+    check(timeout_thread &&
+          timeout_race_scheduler.block_current_until(timeout_live, 10U),
+          "blocks current thread with a timed wait");
+    check(timeout_race_scheduler.unblock(*timeout_thread) &&
+          timeout_race_scheduler.schedule(timeout_live) &&
+          timeout_race_scheduler.current_id() == timeout_thread,
+          "synchronization wake cancels pending timed wait");
+    check(timeout_race_scheduler.block_current(timeout_live),
+          "re-blocks thread without a timeout");
+    const auto stale_timeout_wake =
+        timeout_race_scheduler.advance_guest_instructions(3200U);
+    check(stale_timeout_wake.empty() &&
+          timeout_race_scheduler.find(*timeout_thread)->status ==
+              kernel::ThreadStatus::Blocked &&
+          !timeout_race_scheduler.current_id(),
+          "cancelled timeout cannot spuriously wake a subsequently blocked thread");
+
+    // Object/event wakeups use the caller-supplied NT status and must
+    // cancel the timeout only after the thread is safely queued as Ready.
+    kernel::KernelThreadScheduler object_wake_scheduler(1U);
+    cpu::XenonThreadState object_wake_context{}, object_wake_live{};
+    object_wake_context.reset(0x6100U);
+    const auto object_wake_thread =
+        object_wake_scheduler.adopt_current(object_wake_context);
+    check(object_wake_thread &&
+          object_wake_scheduler.block_current_until(object_wake_live, 20U),
+          "blocks a thread for an object wait with a timeout");
+    check(object_wake_scheduler.wake_timed_or_blocked(
+              *object_wake_thread, 0x00000000U) &&
+          object_wake_scheduler.find(*object_wake_thread)->status ==
+              kernel::ThreadStatus::Ready &&
+          object_wake_scheduler.find(*object_wake_thread)->context.gpr[3] == 0U &&
+          !object_wake_scheduler.next_timer_deadline(),
+          "successful object wake publishes status and removes its stale timer");
+    check(object_wake_scheduler.schedule(object_wake_live) &&
+          object_wake_scheduler.current_id() == object_wake_thread &&
+          object_wake_live.gpr[3] == 0U,
+          "scheduled object-woken thread observes the success status");
+
     // Failed ExCreateThread publication must be able to remove a child
     // before it is dispatched, without disturbing the running parent.
     kernel::KernelThreadScheduler rollback_scheduler(2);
@@ -117,6 +182,18 @@ int main() {
     const auto replacement_id = rollback_scheduler.create(unpublished, 16U);
     check(replacement_id && *replacement_id > *unpublished_id,
           "keeps thread IDs monotonic after rollback");
+
+    // A save-state clock remainder is an invariant in [0, 319]. Reject
+    // corrupted values rather than silently normalizing guest time on restore.
+    auto invalid_clock = saved;
+    invalid_clock.cycle_remainder = 320U;
+    const auto before_invalid_clock_restore = restored.capture_snapshot();
+    check(!restored.restore_snapshot(invalid_clock),
+          "rejects scheduler snapshot with out-of-range cycle remainder");
+    check(restored.capture_snapshot().cycle_remainder ==
+              before_invalid_clock_restore.cycle_remainder &&
+          restored.current_id() == before_invalid_clock_restore.current,
+          "invalid scheduler clock snapshot leaves live state unchanged");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

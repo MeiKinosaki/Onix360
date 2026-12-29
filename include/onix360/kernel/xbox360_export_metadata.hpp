@@ -19,7 +19,7 @@ struct ExportMetadata {
     ExportMetadataKind kind;
 };
 
-inline constexpr std::array<ExportMetadata, 39> kKnownExportMetadata{{
+inline constexpr std::array<ExportMetadata, 63> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x0001, "DbgBreakPoint", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0002, "DbgBreakPointWithStatus", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x0003, "DbgPrint", ExportMetadataKind::Function},
@@ -59,6 +59,30 @@ inline constexpr std::array<ExportMetadata, 39> kKnownExportMetadata{{
     {"xboxkrnl.exe", 0x00DF, "NtOpenFile", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00E8, "NtQueryInformationFile", ExportMetadataKind::Function},
     {"xboxkrnl.exe", 0x00F0, "NtReadFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0019, "ExTerminateThread", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x001A, "ExTerminateTitleProcess", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0054, "KeCancelTimer", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x006F, "KeInitializeDpc", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x007B, "KeInsertQueueDpc", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0092, "KeResumeThread", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00A6, "KeSetTimer", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00A9, "KeSuspendThread", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00AF, "KeWaitForMultipleObjects", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00B9, "MmAllocatePhysicalMemory", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00BA, "MmAllocatePhysicalMemoryEx", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00BD, "MmFreePhysicalMemory", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00BE, "MmGetPhysicalAddress", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00D2, "NtCreateFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00D9, "NtDeviceIoControlFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00E4, "NtQueryDirectoryFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x00FF, "NtWriteFile", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0197, "XexGetProcedureAddress", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0198, "XexLoadExecutable", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0199, "XexLoadImage", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x01D3, "VdSetDisplayMode", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x01E6, "XInputdReadState", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x01F5, "XAudioSubmitRenderDriverFrame", ExportMetadataKind::Function},
+    {"xboxkrnl.exe", 0x0225, "XMAInitializeContext", ExportMetadataKind::Function},
 }};
 
 [[nodiscard]] constexpr char export_ascii_lower(char ch) noexcept {

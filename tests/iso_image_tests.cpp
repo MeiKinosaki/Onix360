@@ -65,5 +65,36 @@ int main(){
  {std::ofstream out(invalid,std::ios::binary);std::array<char,34*2048> zeros{};out.write(zeros.data(),zeros.size());}
  check(!image.open(invalid),"rejects image without XDVDFS magic");
  check(!image.error().empty(),"reports validation error"); std::remove(invalid.c_str());
+
+ // Sparse XDVDFS fixture places its root directory and file beyond 4 GiB.
+ const std::string large_path="onix360_sparse_large_disc.iso";
+ constexpr std::uint32_t large_root_sector=0x00200001U;
+ constexpr std::uint32_t large_file_sector=large_root_sector+1U;
+ {
+  std::ofstream out(large_path,std::ios::binary);
+  std::array<unsigned char,IsoImage::kSectorSize> sector{};
+  for(std::size_t i=0;i<IsoImage::kXdvdfsMagic.size();++i) sector[i]=static_cast<unsigned char>(IsoImage::kXdvdfsMagic[i]);
+  put_le32(sector,20,large_root_sector); put_le32(sector,24,IsoImage::kSectorSize);
+  out.seekp(static_cast<std::streamoff>(IsoImage::kVolumeDescriptorSector)*IsoImage::kSectorSize);
+  out.write(reinterpret_cast<const char*>(sector.data()),sector.size());
+  sector.fill(0); put_le16(sector,0,0xFFFF); put_le16(sector,2,0xFFFF);
+  put_le32(sector,4,large_file_sector); put_le32(sector,8,4);
+  const std::string large_name="large.bin"; sector[13]=static_cast<unsigned char>(large_name.size());
+  std::copy(large_name.begin(),large_name.end(),sector.begin()+14);
+  out.seekp(static_cast<std::streamoff>(large_root_sector)*IsoImage::kSectorSize);
+  out.write(reinterpret_cast<const char*>(sector.data()),sector.size());
+  sector.fill(0x5A);
+  out.seekp(static_cast<std::streamoff>(large_file_sector)*IsoImage::kSectorSize);
+  out.write(reinterpret_cast<const char*>(sector.data()),sector.size());
+ }
+ IsoImage large_image;
+ check(large_image.open(large_path),"opens sparse XDVDFS image larger than 4 GiB");
+ onix360::disc::XdvdfsFileEntry large_entry;
+ check(large_image.find_file("large.bin",large_entry),"finds file whose extent starts beyond 4 GiB");
+ std::array<std::uint8_t,4> large_bytes{};
+ check(large_image.read_file_range(large_entry,0,large_bytes.data(),large_bytes.size()),
+       "reads file range beyond 4 GiB using 64-bit seek");
+ check(large_bytes[0]==0x5A&&large_bytes[3]==0x5A,"large-offset read returns expected bytes");
+ large_image.close(); std::remove(large_path.c_str());
  return failures==0?EXIT_SUCCESS:EXIT_FAILURE;
 }

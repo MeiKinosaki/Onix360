@@ -22,7 +22,7 @@ struct ImportLibraryRecord {
 enum class ImportTableError : std::uint8_t {
     Ok, MissingHeader, Truncated, InvalidSize, InvalidStringTable,
     InvalidLibrary, TooManyLibraries, InvalidName, InvalidThunkAddress,
-    InvalidThunkRecord
+    InvalidThunkRecord, ResourceExhausted
 };
 struct ImportTable {
     std::vector<ImportLibraryRecord> libraries;

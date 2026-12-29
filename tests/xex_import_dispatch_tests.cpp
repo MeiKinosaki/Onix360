@@ -2,9 +2,47 @@
 #include "onix360/kernel/kernel_runtime.hpp"
 
 #include <array>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <new>
+
+namespace {
+std::atomic<int> allocation_failure_countdown{-1};
+
+class AllocationFailureScope {
+public:
+    explicit AllocationFailureScope(int countdown) noexcept {
+        allocation_failure_countdown.store(countdown, std::memory_order_relaxed);
+    }
+    ~AllocationFailureScope() {
+        allocation_failure_countdown.store(-1, std::memory_order_relaxed);
+    }
+    AllocationFailureScope(const AllocationFailureScope&) = delete;
+    AllocationFailureScope& operator=(const AllocationFailureScope&) = delete;
+};
+}
+
+void* operator new(std::size_t size) {
+    int remaining = allocation_failure_countdown.load(std::memory_order_relaxed);
+    while (remaining >= 0) {
+        const int next = remaining == 0 ? -1 : remaining - 1;
+        if (allocation_failure_countdown.compare_exchange_weak(
+                remaining, next, std::memory_order_relaxed)) {
+            if (remaining == 0) throw std::bad_alloc{};
+            break;
+        }
+    }
+    if (void* memory = std::malloc(size == 0 ? 1 : size)) return memory;
+    throw std::bad_alloc{};
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete[](void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 void synthetic_import_service(onix360::cpu::XenonThreadState& state) noexcept {
@@ -96,6 +134,16 @@ int main() {
             0x44,0x00,0x00,0x42, 0x4E,0x80,0x00,0x20,
             0x60,0x00,0x00,0x00, 0x60,0x00,0x00,0x00}) {
         std::cerr << "Resolved guest import thunk bytes are incorrect\n";
+        return EXIT_FAILURE;
+    }
+
+    // A malformed 64-bit PC must not alias a valid 32-bit import thunk
+    // through narrowing conversion, nor execute the registered service.
+    cpu::XenonThreadState rejected_pc_state{};
+    rejected_pc_state.gpr[3] = 0x1234U;
+    if (runtime.dispatch_import_thunk(0x1'82000120ULL, rejected_pc_state) ||
+        rejected_pc_state.gpr[3] != 0x1234U) {
+        std::cerr << "Out-of-range import thunk PC aliased a valid kernel export\\n";
         return EXIT_FAILURE;
     }
 
@@ -345,6 +393,146 @@ int main() {
             std::cerr << "XamInputGetState disconnected guest call failed\\n";
             return EXIT_FAILURE;
         }
+    }
+
+    // A duplicate virtual thunk must abort before either guest-memory patches
+    // or the staged host-dispatch table are published.
+    constexpr std::uint16_t second_ordinal = 0x0124U;
+    if (!runtime.register_function_export("xboxkrnl.exe", second_ordinal,
+            0x0043U, 0x1840U, &synthetic_import_service, ram)) {
+        std::cerr << "Could not register second synthetic Xbox kernel export\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array<std::uint8_t, 16> thunk_guard{
+        0xA5,0x5A,0xC3,0x3C,0x11,0x22,0x33,0x44,
+        0x55,0x66,0x77,0x88,0x99,0xAA,0xBB,0xCC
+    };
+    const std::array<std::uint8_t, 4> slot_guard{0xDE,0xAD,0xBE,0xEF};
+    if (ram.write(0x1200U, thunk_guard) != memory::MemoryResult::Ok ||
+        ram.write(0x1220U, slot_guard) != memory::MemoryResult::Ok ||
+        ram.write(0x1224U, slot_guard) != memory::MemoryResult::Ok) {
+        std::cerr << "Could not prepare duplicate-thunk rollback guards\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array duplicate_thunk_imports{
+        kernel::XexImport{"xboxkrnl.exe", ordinal, 0x82000200U,
+            kernel::ImportKind::Function, 0x82000220U},
+        kernel::XexImport{"xboxkrnl.exe", second_ordinal, 0x82000200U,
+            kernel::ImportKind::Function, 0x82000224U}
+    };
+    if (runtime.resolve_imports_virtual(
+            duplicate_thunk_imports, core.address_space, ram) !=
+            kernel::ImportResolveError::DuplicateThunk) {
+        std::cerr << "Duplicate virtual import thunk was not rejected\\n";
+        return EXIT_FAILURE;
+    }
+    std::array<std::uint8_t, 16> thunk_after_failure{};
+    std::array<std::uint8_t, 4> first_slot_after_failure{};
+    std::array<std::uint8_t, 4> second_slot_after_failure{};
+    cpu::XenonThreadState unpublished_state{};
+    unpublished_state.gpr[3] = 0x1234U;
+    cpu::XenonThreadState previously_published_state{};
+    previously_published_state.gpr[3] = 0x1234U;
+    if (ram.read(0x1200U, thunk_after_failure) != memory::MemoryResult::Ok ||
+        ram.read(0x1220U, first_slot_after_failure) != memory::MemoryResult::Ok ||
+        ram.read(0x1224U, second_slot_after_failure) != memory::MemoryResult::Ok ||
+        thunk_after_failure != thunk_guard ||
+        first_slot_after_failure != slot_guard ||
+        second_slot_after_failure != slot_guard ||
+        runtime.dispatch_import_thunk(0x82000200U, unpublished_state) ||
+        unpublished_state.gpr[3] != 0x1234U ||
+        !runtime.dispatch_import_thunk(0x82000100U, previously_published_state) ||
+        previously_published_state.gpr[3] != 0xC0DEU) {
+        std::cerr << "Duplicate-thunk failure partially published guest or dispatch state\\n";
+        return EXIT_FAILURE;
+    }
+
+    // Fail the first allocation while KernelRuntime copies its dispatch map.
+    // The failure must not publish a thunk or patch any guest import bytes.
+    constexpr std::uint16_t allocation_failure_ordinal = 0x0125U;
+    if (!runtime.register_function_export("xboxkrnl.exe",
+            allocation_failure_ordinal, 0x0044U, 0x1880U,
+            &synthetic_import_service, ram)) {
+        std::cerr << "Could not register allocation-failure export\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array<std::uint8_t, 16> allocation_guard{
+        0x10,0x20,0x30,0x40,0x50,0x60,0x70,0x80,
+        0x90,0xA0,0xB0,0xC0,0xD0,0xE0,0xF0,0x00
+    };
+    if (ram.write(0x1300U, allocation_guard) != memory::MemoryResult::Ok) {
+        std::cerr << "Could not prepare allocation-failure thunk guard\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array allocation_failure_imports{
+        kernel::XexImport{"xboxkrnl.exe", allocation_failure_ordinal,
+            0x82000300U, kernel::ImportKind::Function, 0x82000320U}
+    };
+    kernel::ImportResolveError allocation_failure_result{};
+    {
+        AllocationFailureScope fail_allocations_after_copy(0);
+        allocation_failure_result = runtime.resolve_imports_virtual(
+            allocation_failure_imports, core.address_space, ram);
+    }
+    std::array<std::uint8_t, 16> allocation_guard_after{};
+    cpu::XenonThreadState allocation_failure_state{};
+    allocation_failure_state.gpr[3] = 0x5678U;
+    cpu::XenonThreadState retained_dispatch_state{};
+    retained_dispatch_state.gpr[3] = 0x1234U;
+    if (allocation_failure_result != kernel::ImportResolveError::ResourceExhausted ||
+        ram.read(0x1300U, allocation_guard_after) != memory::MemoryResult::Ok ||
+        allocation_guard_after != allocation_guard ||
+        runtime.dispatch_import_thunk(0x82000300U, allocation_failure_state) ||
+        allocation_failure_state.gpr[3] != 0x5678U ||
+        !runtime.dispatch_import_thunk(0x82000100U, retained_dispatch_state) ||
+        retained_dispatch_state.gpr[3] != 0xC0DEU) {
+        std::cerr << "Dispatch-map allocation failure partially published guest or host state\\n";
+        return EXIT_FAILURE;
+    }
+
+    // Fail a later allocation while copying the existing dispatch map.
+    // This exercises rollback after staging has already made partial progress.
+    constexpr std::uint16_t late_allocation_ordinal = 0x0126U;
+    if (!runtime.register_function_export("xboxkrnl.exe",
+            late_allocation_ordinal, 0x0048U, 0x1890U,
+            &synthetic_import_service, ram)) {
+        std::cerr << "Could not register late-allocation export\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array<std::uint8_t, 16> late_allocation_guard{
+        0x21,0x32,0x43,0x54,0x65,0x76,0x87,0x98,
+        0xA9,0xBA,0xCB,0xDC,0xED,0xFE,0x0F,0x10
+    };
+    if (ram.write(0x1400U, late_allocation_guard) != memory::MemoryResult::Ok) {
+        std::cerr << "Could not prepare late-allocation thunk guard\\n";
+        return EXIT_FAILURE;
+    }
+    const std::array late_allocation_imports{
+        kernel::XexImport{"xboxkrnl.exe", late_allocation_ordinal,
+            0x82000400U, kernel::ImportKind::Function, 0x82000420U}
+    };
+    // The countdown permits one allocation before failing the next copy
+    // allocation; do not assume a particular standard-library map node layout.
+    kernel::ImportResolveError late_allocation_result{};
+    {
+        AllocationFailureScope fail_late_staging_allocation(1);
+        late_allocation_result = runtime.resolve_imports_virtual(
+            late_allocation_imports, core.address_space, ram);
+    }
+    std::array<std::uint8_t, 16> late_allocation_after{};
+    cpu::XenonThreadState late_unpublished_state{};
+    late_unpublished_state.gpr[3] = 0x789AU;
+    cpu::XenonThreadState late_retained_state{};
+    late_retained_state.gpr[3] = 0x1234U;
+    if (late_allocation_result != kernel::ImportResolveError::ResourceExhausted ||
+        ram.read(0x1400U, late_allocation_after) != memory::MemoryResult::Ok ||
+        late_allocation_after != late_allocation_guard ||
+        runtime.dispatch_import_thunk(0x82000400U, late_unpublished_state) ||
+        late_unpublished_state.gpr[3] != 0x789AU ||
+        !runtime.dispatch_import_thunk(0x82000100U, late_retained_state) ||
+        late_retained_state.gpr[3] != 0xC0DEU) {
+        std::cerr << "Later dispatch-map staging failure partially published state\\n";
+        return EXIT_FAILURE;
     }
 
     std::cout << "Onix360 virtual XEX import thunk dispatch and return test passed\\n";

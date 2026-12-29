@@ -12,6 +12,7 @@
 #include <limits>
 #include <algorithm>
 #include <atomic>
+#include <vector>
 
 namespace onix360::cpu {
 
@@ -25,11 +26,19 @@ enum class StepResult {
     InterruptDelivered,
 };
 
+struct GuestMemoryAccessResult;
+
 struct MemoryAccess {
     void* context{};
     bool (*read)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
     bool (*write)(void*, std::uint64_t, std::span<const std::uint8_t>) noexcept{};
     bool (*fetch)(void*, std::uint64_t, std::span<std::uint8_t>) noexcept{};
+    bool (*reservation_generation)(void*, std::uint64_t, std::uint64_t&, std::uint64_t&, std::uint16_t&) noexcept{};
+    void (*invalidate_translation_page)(void*, std::uint64_t) noexcept{};
+    void (*flush_translation_cache)(void*) noexcept{};
+    GuestMemoryAccessResult (*last_access_result)(void*) noexcept{};
+    void (*clear_last_access_result)(void*) noexcept{};
+    memory::MemoryResult (*configure_hashed_page_table)(void*, std::uint32_t) noexcept{};
 };
 
 // PowerPC segment-register fields: T=direct-store, Ks/Kp keys, N=execute inhibit.
@@ -79,17 +88,183 @@ struct SegmentRegisterFields {
     return !decode_segment_register(state.segment_registers[segment]).no_execute;
 }
 
+struct GuestMemoryAccessResult {
+    std::uint64_t effective_address{};
+    std::size_t length{};
+    memory::Access access{memory::Access::Read};
+    memory::MemoryResult result{memory::MemoryResult::Unmapped};
+    std::uint64_t physical_address{};
+
+    [[nodiscard]] constexpr bool succeeded() const noexcept {
+        return result == memory::MemoryResult::Ok;
+    }
+};
+
 struct AddressSpaceMemoryBus {
     memory::AddressSpace* address_space{};
     memory::PhysicalMemory* physical_memory{};
     XenonThreadState* thread_state{};
     memory::PowerPcHashedPageTable* hashed_page_table{};
 
+    struct HashedTranslationEntry {
+        bool valid{};
+        std::uint32_t vsid{};
+        std::uint64_t effective_page{};
+        std::uint64_t configuration_generation{};
+        std::uint64_t backing_epoch{};
+        std::uint64_t physical_pte_page_generation{};
+        memory::PowerPcHashedPageTable::Lookup pte{};
+    };
+    mutable std::array<HashedTranslationEntry, 64> hashed_translation_cache{};
+    mutable std::size_t hashed_translation_cache_next{};
+    GuestMemoryAccessResult last_guest_access{};
+
+    [[nodiscard]] GuestMemoryAccessResult last_access() const noexcept {
+        return last_guest_access;
+    }
+
+    void set_guest_access_result(std::uint64_t effective_address,
+                                 std::size_t length, memory::Access access,
+                                 memory::MemoryResult result,
+                                 std::uint64_t physical_address = 0U) noexcept {
+        last_guest_access = {effective_address, length, access, result,
+                             physical_address};
+    }
+
+    void record_failed_access(std::uint64_t effective_address,
+                              std::size_t length,
+                              memory::Access access) noexcept {
+        last_guest_access = {effective_address, length, access,
+                             memory::MemoryResult::Unmapped, 0U};
+        if (!physical_memory || length == 0U) return;
+        std::size_t completed = 0U;
+        while (completed < length) {
+            if (completed > std::numeric_limits<std::uint64_t>::max() -
+                                effective_address) {
+                last_guest_access.effective_address = effective_address;
+                last_guest_access.result = memory::MemoryResult::OutOfRange;
+                return;
+            }
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(length - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate_detailed(current, chunk, access);
+            if (!translated.succeeded()) {
+                last_guest_access = translated;
+                return;
+            }
+            const auto physical_result = physical_memory->check_access(
+                translated.physical_address, chunk, access);
+            if (physical_result != memory::MemoryResult::Ok) {
+                last_guest_access = {current, chunk, access, physical_result,
+                                     translated.physical_address};
+                return;
+            }
+            completed += chunk;
+        }
+        // Translation preflight succeeded but the actual operation failed.
+        // Preserve a conservative unmapped result rather than inventing a cause.
+    }
+
     [[nodiscard]] memory::MemoryResult configure_htab_from_sdr1(
         std::uint32_t sdr1) noexcept {
         if (!hashed_page_table || !physical_memory)
             return memory::MemoryResult::Unmapped;
-        return hashed_page_table->configure_from_sdr1(sdr1, *physical_memory);
+        const auto result =
+            hashed_page_table->configure_from_sdr1(sdr1, *physical_memory);
+        if (result == memory::MemoryResult::Ok)
+            flush_hashed_translation_cache();
+        return result;
+    }
+
+    void invalidate_hashed_translation_page(std::uint64_t effective_address) const noexcept {
+        if (!thread_state) return;
+        const auto segment = static_cast<unsigned>((effective_address >> 28U) & 0xFU);
+        const auto vsid = decode_segment_register(
+            thread_state->segment_registers[segment]).vsid;
+        const auto page = effective_address & ~std::uint64_t{0xFFFU};
+        for (auto& entry : hashed_translation_cache) {
+            if (entry.valid && entry.vsid == vsid &&
+                entry.effective_page == page)
+                entry.valid = false;
+        }
+    }
+
+    void invalidate_hashed_translation_cache_range(
+        std::uint64_t physical_address, std::size_t length) const noexcept {
+        if (length == 0U ||
+            length > std::numeric_limits<std::uint64_t>::max() - physical_address)
+            return;
+        const auto end = physical_address + length;
+        const auto first_metadata_page =
+            physical_address & ~std::uint64_t{0xFFFU};
+        const auto last_metadata_page =
+            (end - 1U) & ~std::uint64_t{0xFFFU};
+        for (auto& entry : hashed_translation_cache) {
+            if (!entry.valid) continue;
+            // A PTEG search depends on the preceding entries in its 4 KiB
+            // metadata page. Mutating any PTE in that page can therefore
+            // change the result for cached peers on the same page, while
+            // entries backed by other metadata pages remain independent.
+            const auto pte_metadata_page =
+                entry.pte.pte_address & ~std::uint64_t{0xFFFU};
+            if (pte_metadata_page >= first_metadata_page &&
+                pte_metadata_page <= last_metadata_page)
+                entry.valid = false;
+        }
+    }
+
+    void flush_hashed_translation_cache() const noexcept {
+        for (auto& entry : hashed_translation_cache) entry.valid = false;
+        hashed_translation_cache_next = 0U;
+    }
+
+    [[nodiscard]] memory::PowerPcHashedPageTable::Lookup lookup_hashed_translation(
+        std::uint32_t vsid, std::uint64_t effective_address) const noexcept {
+        const auto page = effective_address & ~std::uint64_t{0xFFFU};
+        for (auto& entry : hashed_translation_cache) {
+            if (!entry.valid || entry.vsid != vsid ||
+                entry.effective_page != page)
+                continue;
+            const auto pte_page_generation =
+                physical_memory->mapping_page_generation(entry.pte.pte_address);
+            const bool current =
+                entry.configuration_generation ==
+                    hashed_page_table->configuration_generation() &&
+                entry.backing_epoch == physical_memory->backing_epoch() &&
+                pte_page_generation.has_value() &&
+                *pte_page_generation == entry.physical_pte_page_generation &&
+                hashed_page_table->validate_cached_lookup(
+                    entry.pte, vsid, effective_address, *physical_memory);
+            if (!current) {
+                entry.valid = false;
+                continue;
+            }
+            auto result = entry.pte;
+            result.physical_address += effective_address & 0xFFFU;
+            return result;
+        }
+        auto result = hashed_page_table->lookup(
+            vsid, effective_address, *physical_memory);
+        if (result.result == memory::MemoryResult::Ok) {
+            auto& slot = hashed_translation_cache[
+                hashed_translation_cache_next % hashed_translation_cache.size()];
+            auto cached_pte = result;
+            cached_pte.physical_address &= ~std::uint64_t{0xFFFU};
+            const auto pte_page_generation =
+                physical_memory->mapping_page_generation(cached_pte.pte_address);
+            if (pte_page_generation) {
+                slot = {true, vsid, page,
+                        hashed_page_table->configuration_generation(),
+                        physical_memory->backing_epoch(),
+                        *pte_page_generation, cached_pte};
+                hashed_translation_cache_next =
+                    (hashed_translation_cache_next + 1U) %
+                    hashed_translation_cache.size();
+            }
+        }
+        return result;
     }
 
     [[nodiscard]] static constexpr bool pte_allows_access(
@@ -104,12 +279,27 @@ struct AddressSpaceMemoryBus {
         return true;
     }
 
+    // Preserve the guest-side context alongside the low-level translation
+    // result. Exception delivery can consume this record without guessing
+    // whether a failed bool callback represented a permission or mapping fault.
+    [[nodiscard]] GuestMemoryAccessResult translate_detailed(
+        std::uint64_t effective_address, std::size_t length,
+        memory::Access access, bool update_reference_bits = true) const noexcept {
+        const auto translated = translate(
+            effective_address, length, access, update_reference_bits);
+        return {effective_address, length, access, translated.result,
+                translated.physical_address};
+    }
+
     [[nodiscard]] memory::AddressSpace::Translation translate(
         std::uint64_t effective_address, std::size_t length,
-        memory::Access access) const noexcept {
-        if (!address_space || !physical_memory)
+        memory::Access access,
+        bool update_reference_bits = true) const noexcept {
+        if (!physical_memory)
             return {memory::MemoryResult::Unmapped, 0};
         const bool use_hashed_table = hashed_page_table && hashed_page_table->configured();
+        if (!address_space && !use_hashed_table)
+            return {memory::MemoryResult::Unmapped, 0};
         if (use_hashed_table && !thread_state)
             return {memory::MemoryResult::Unmapped, 0};
         if (thread_state) {
@@ -137,26 +327,49 @@ struct AddressSpaceMemoryBus {
                     return {memory::MemoryResult::Unmapped, 0};
                 if (access == memory::Access::Execute && current_fields.no_execute)
                     return {memory::MemoryResult::PermissionDenied, 0};
-                const bool key = problem_state
-                    ? current_fields.key_problem : current_fields.key_supervisor;
-                const auto pte = hashed_page_table->lookup(
-                    current_fields.vsid, current_ea, *physical_memory);
-                if (pte.result != memory::MemoryResult::Ok)
-                    return {pte.result, 0};
-                if (!pte_allows_access(pte.pp, key, access))
-                    return {memory::MemoryResult::PermissionDenied, 0};
                 const auto page_remaining = memory::PhysicalMemory::page_size -
                     static_cast<std::size_t>(current_ea & 0xFFFU);
                 const auto chunk = (std::min)(length - completed, page_remaining);
+
+                // Kernel allocations are explicit AddressSpace mappings. Use
+                // them for committed guest pages while retaining hashed-HTAB
+                // translation for ordinary Xenon virtual mappings.
+                if (address_space && address_space->has_page_mapping(
+                        current_ea & ~std::uint64_t{0xFFFU})) {
+                    const auto mapped = address_space->translate_range(
+                        current_ea, chunk, access, *physical_memory);
+                    if (mapped.result != memory::MemoryResult::Ok)
+                        return mapped;
+                    if (completed == 0U) first_physical = mapped.physical_address;
+                    else if (mapped.physical_address != first_physical + completed)
+                        return {memory::MemoryResult::Unmapped,
+                                mapped.physical_address};
+                    completed += chunk;
+                    continue;
+                }
+
+                const bool key = problem_state
+                    ? current_fields.key_problem : current_fields.key_supervisor;
+                const auto pte = lookup_hashed_translation(
+                    current_fields.vsid, current_ea);
+                if (pte.result != memory::MemoryResult::Ok)
+                    return {pte.result, 0};
+                if (!pte_allows_access(pte.pp, key, access))
+                    return {memory::MemoryResult::PermissionDenied,
+                            pte.physical_address};
                 if (completed == 0) first_physical = pte.physical_address;
                 else if (pte.physical_address != first_physical + completed)
-                    return {memory::MemoryResult::Unmapped, 0};
+                    return {memory::MemoryResult::Unmapped,
+                            pte.physical_address};
                 const auto permission = physical_memory->check_access(
                     pte.physical_address, chunk, access);
                 if (permission != memory::MemoryResult::Ok)
-                    return {permission, 0};
-                const auto reference_status = hashed_page_table->mark_access(
-                    pte, access, *physical_memory);
+                    return {permission, pte.physical_address};
+                const auto reference_status = update_reference_bits
+                    ? hashed_page_table->mark_access(
+                          pte, access, *physical_memory)
+                    : hashed_page_table->validate_mark_access(
+                          pte, access, *physical_memory);
                 if (reference_status != memory::MemoryResult::Ok)
                     return {reference_status, 0};
                 completed += chunk;
@@ -167,31 +380,327 @@ struct AddressSpaceMemoryBus {
             effective_address, length, access, *physical_memory);
     }
 
+    // A guest access may span virtual pages whose PTEs point at unrelated
+    // physical frames. Preflight every page before copying any bytes so a
+    // missing/protected later page cannot leave a partially completed store.
+    [[nodiscard]] GuestMemoryAccessResult validate_htab_range_detailed(
+        std::uint64_t effective_address, std::size_t length,
+        memory::Access access) const noexcept {
+        if (length == 0)
+            return {effective_address, 0U, access, memory::MemoryResult::Ok, 0U};
+        if (length - 1U > std::numeric_limits<std::uint64_t>::max() -
+                              effective_address)
+            return {effective_address, length, access,
+                    memory::MemoryResult::OutOfRange, 0U};
+        if (!physical_memory || !hashed_page_table ||
+            !hashed_page_table->configured() || !thread_state)
+            return {effective_address, length, access,
+                    memory::MemoryResult::Unmapped, 0U};
+
+        std::size_t completed = 0U;
+        std::uint64_t first_physical = 0U;
+        while (completed < length) {
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(length - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate(current, chunk, access, false);
+            if (translated.result != memory::MemoryResult::Ok)
+                return {current, chunk, access, translated.result,
+                        translated.physical_address};
+            if (completed == 0U) first_physical = translated.physical_address;
+            completed += chunk;
+        }
+        return {effective_address, length, access,
+                memory::MemoryResult::Ok, first_physical};
+    }
+
+    [[nodiscard]] bool validate_htab_range(
+        std::uint64_t effective_address, std::size_t length,
+        memory::Access access) const noexcept {
+        return validate_htab_range_detailed(
+            effective_address, length, access).succeeded();
+    }
+
+    [[nodiscard]] bool read_guest(
+        std::uint64_t effective_address, std::span<std::uint8_t> output,
+        memory::Access access = memory::Access::Read) noexcept {
+        set_guest_access_result(effective_address, output.size(), access,
+                                memory::MemoryResult::Ok);
+        if (!physical_memory) {
+            set_guest_access_result(effective_address, output.size(), access,
+                                    memory::MemoryResult::Unmapped);
+            return false;
+        }
+        if (output.empty()) return true;
+        if (!hashed_page_table || !hashed_page_table->configured()) {
+            struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
+            std::vector<Chunk> chunks;
+            std::vector<std::uint8_t> staged;
+            try {
+                chunks.reserve(output.size() / memory::PhysicalMemory::page_size + 2U);
+                staged.resize(output.size());
+            } catch (...) {
+                set_guest_access_result(effective_address, output.size(), access,
+                                        memory::MemoryResult::Unmapped);
+                return false;
+            }
+            std::size_t completed = 0;
+            while (completed < output.size()) {
+                if (completed > std::numeric_limits<std::uint64_t>::max() -
+                                    effective_address) {
+                    set_guest_access_result(effective_address, output.size(), access,
+                                            memory::MemoryResult::OutOfRange);
+                    return false;
+                }
+                const auto current = effective_address + completed;
+                const auto page_remaining = memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU);
+                const auto chunk_size = (std::min)(output.size() - completed, page_remaining);
+                const auto translated = translate(current, chunk_size, access);
+                if (translated.result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(current, chunk_size, access,
+                                            translated.result,
+                                            translated.physical_address);
+                    return false;
+                }
+                chunks.push_back({translated.physical_address, completed, chunk_size});
+                completed += chunk_size;
+            }
+            for (const auto& chunk : chunks) {
+                const auto result = physical_memory->read(chunk.physical,
+                    std::span<std::uint8_t>(staged).subspan(chunk.offset, chunk.size),
+                    access);
+                if (result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(
+                        effective_address + chunk.offset, chunk.size, access,
+                        result, chunk.physical);
+                    return false;
+                }
+            }
+            std::copy(staged.begin(), staged.end(), output.begin());
+            return true;
+        }
+        const auto preflight = validate_htab_range_detailed(
+            effective_address, output.size(), access);
+        if (!preflight.succeeded()) {
+            last_guest_access = preflight;
+            return false;
+        }
+        std::vector<std::uint8_t> staged;
+        try {
+            staged.resize(output.size());
+        } catch (...) {
+            set_guest_access_result(effective_address, output.size(), access,
+                                    memory::MemoryResult::Unmapped);
+            return false;
+        }
+        std::size_t completed = 0;
+        while (completed < output.size()) {
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(output.size() - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate(current, chunk, access);
+            if (translated.result != memory::MemoryResult::Ok) {
+                set_guest_access_result(current, chunk, access,
+                                        translated.result,
+                                        translated.physical_address);
+                return false;
+            }
+            const auto result = physical_memory->read(
+                translated.physical_address,
+                std::span<std::uint8_t>(staged).subspan(completed, chunk), access);
+            if (result != memory::MemoryResult::Ok) {
+                set_guest_access_result(current, chunk, access, result,
+                                        translated.physical_address);
+                return false;
+            }
+            completed += chunk;
+        }
+        std::copy(staged.begin(), staged.end(), output.begin());
+        return true;
+    }
+
+    [[nodiscard]] bool write_guest(
+        std::uint64_t effective_address,
+        std::span<const std::uint8_t> input) noexcept {
+        set_guest_access_result(effective_address, input.size(),
+                                memory::Access::Write, memory::MemoryResult::Ok);
+        if (!physical_memory) {
+            set_guest_access_result(effective_address, input.size(),
+                                    memory::Access::Write,
+                                    memory::MemoryResult::Unmapped);
+            return false;
+        }
+        if (input.empty()) return true;
+        if (!hashed_page_table || !hashed_page_table->configured()) {
+            struct Chunk { std::uint64_t physical{}; std::size_t offset{}; std::size_t size{}; };
+            std::vector<Chunk> chunks;
+            try { chunks.reserve(input.size() / memory::PhysicalMemory::page_size + 2U); }
+            catch (...) {
+                set_guest_access_result(effective_address, input.size(),
+                    memory::Access::Write, memory::MemoryResult::Unmapped);
+                return false;
+            }
+            std::size_t completed = 0;
+            while (completed < input.size()) {
+                if (completed > std::numeric_limits<std::uint64_t>::max() -
+                                    effective_address) {
+                    set_guest_access_result(effective_address, input.size(),
+                        memory::Access::Write, memory::MemoryResult::OutOfRange);
+                    return false;
+                }
+                const auto current = effective_address + completed;
+                const auto page_remaining = memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU);
+                const auto chunk_size = (std::min)(input.size() - completed, page_remaining);
+                const auto translated = translate(current, chunk_size, memory::Access::Write);
+                if (translated.result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(current, chunk_size,
+                        memory::Access::Write, translated.result,
+                        translated.physical_address);
+                    return false;
+                }
+                chunks.push_back({translated.physical_address, completed, chunk_size});
+                completed += chunk_size;
+            }
+            // All virtual pages and physical ranges are validated before the
+            // first write, so a later-page permission fault cannot partially
+            // mutate an earlier physical frame.
+            for (const auto& chunk : chunks) {
+                const auto result = physical_memory->write(
+                    chunk.physical, input.subspan(chunk.offset, chunk.size));
+                if (result != memory::MemoryResult::Ok) {
+                    set_guest_access_result(effective_address + chunk.offset,
+                        chunk.size, memory::Access::Write, result, chunk.physical);
+                    return false;
+                }
+            }
+            return true;
+        }
+        const auto preflight = validate_htab_range_detailed(
+            effective_address, input.size(), memory::Access::Write);
+        if (!preflight.succeeded()) {
+            last_guest_access = preflight;
+            return false;
+        }
+        struct HashedWriteChunk {
+            std::uint64_t physical{};
+            std::size_t offset{};
+            std::size_t size{};
+        };
+        std::vector<HashedWriteChunk> chunks;
+        try {
+            chunks.reserve(input.size() / memory::PhysicalMemory::page_size + 2U);
+        } catch (...) {
+            set_guest_access_result(effective_address, input.size(),
+                memory::Access::Write, memory::MemoryResult::Unmapped);
+            return false;
+        }
+
+        // Complete all translations and R/C metadata updates before changing
+        // guest data. A later PTE metadata-write failure must not leave an
+        // earlier physical page partially modified.
+        std::size_t completed = 0;
+        while (completed < input.size()) {
+            const auto current = effective_address + completed;
+            const auto chunk = (std::min)(input.size() - completed,
+                memory::PhysicalMemory::page_size -
+                    static_cast<std::size_t>(current & 0xFFFU));
+            const auto translated = translate(current, chunk, memory::Access::Write);
+            if (translated.result != memory::MemoryResult::Ok) {
+                set_guest_access_result(current, chunk,
+                    memory::Access::Write, translated.result,
+                    translated.physical_address);
+                return false;
+            }
+            chunks.push_back({translated.physical_address, completed, chunk});
+            completed += chunk;
+        }
+
+        for (const auto& chunk : chunks) {
+            const auto result = physical_memory->write(
+                chunk.physical, input.subspan(chunk.offset, chunk.size));
+            if (result != memory::MemoryResult::Ok) {
+                set_guest_access_result(effective_address + chunk.offset,
+                    chunk.size, memory::Access::Write, result, chunk.physical);
+                return false;
+            }
+        }
+        // Invalidate translations whose PTEG metadata page was modified.
+        // A PTE edit can affect peer entries in that same page, but unrelated
+        // PTE metadata pages remain valid and retain their cached translations.
+        for (const auto& chunk : chunks) {
+            // The range helper filters by cached PTE backing page. Calling it
+            // for every guest write is safe: ordinary data pages cannot match
+            // an HTAB PTE address unless they physically alias HTAB storage.
+            // Avoid a separate overlap gate so aliases and boundary writes
+            // cannot skip invalidation after the physical store succeeds.
+            invalidate_hashed_translation_cache_range(
+                chunk.physical, chunk.size);
+        }
+        return true;
+    }
+
     [[nodiscard]] MemoryAccess callbacks() noexcept {
         return {this,
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
-                const auto p = b.translate(a, out.size(), memory::Access::Read);
-                return p.result == memory::MemoryResult::Ok &&
-                    b.physical_memory->read(p.physical_address, out) ==
-                        memory::MemoryResult::Ok;
+                const bool ok = b.read_guest(a, out, memory::Access::Read);
+                return ok;
             },
             +[](void* c, std::uint64_t a, std::span<const std::uint8_t> in) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
-                const auto p = b.translate(a, in.size(), memory::Access::Write);
-                return p.result == memory::MemoryResult::Ok &&
-                    b.physical_memory->write(p.physical_address, in) ==
-                        memory::MemoryResult::Ok;
+                const bool ok = b.write_guest(a, in);
+                return ok;
             },
             +[](void* c, std::uint64_t a, std::span<std::uint8_t> out) noexcept {
                 auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
-                if (!b.thread_state ||
-                    !segment_allows_instruction_fetch(*b.thread_state, a))
+                const bool allowed = b.thread_state &&
+                    segment_allows_instruction_fetch(*b.thread_state, a);
+                if (!allowed) {
+                    b.last_guest_access = {a, out.size(), memory::Access::Execute,
+                        memory::MemoryResult::PermissionDenied, 0U};
                     return false;
-                const auto p = b.translate(a, out.size(), memory::Access::Execute);
-                return p.result == memory::MemoryResult::Ok &&
-                    b.physical_memory->read(p.physical_address, out,
-                        memory::Access::Execute) == memory::MemoryResult::Ok;
+                }
+                const bool ok = b.read_guest(a, out, memory::Access::Execute);
+                return ok;
+            },
+            +[](void* c, std::uint64_t a, std::uint64_t& physical,
+                std::uint64_t& page_epoch, std::uint16_t& generation) noexcept {
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                if (!b.physical_memory) return false;
+                const auto translated = b.translate(a, 1U, memory::Access::Read);
+                if (translated.result != memory::MemoryResult::Ok) return false;
+                const auto token = b.physical_memory->reservation_generation(
+                    translated.physical_address);
+                if (!token) return false;
+                physical = translated.physical_address;
+                page_epoch = token->page_epoch;
+                generation = token->granule_generation;
+                return true;
+            },
+            +[](void* c, std::uint64_t a) noexcept {
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                if (b.address_space)
+                    b.address_space->invalidate_translation_page(a);
+                b.invalidate_hashed_translation_page(a);
+            },
+            +[](void* c) noexcept {
+                auto& b = *static_cast<AddressSpaceMemoryBus*>(c);
+                if (b.address_space) b.address_space->flush_translation_cache();
+                b.flush_hashed_translation_cache();
+            },
+            +[](void* c) noexcept {
+                return static_cast<AddressSpaceMemoryBus*>(c)->last_access();
+            },
+            +[](void* c) noexcept {
+                static_cast<AddressSpaceMemoryBus*>(c)->set_guest_access_result(
+                    0U, 0U, memory::Access::Read, memory::MemoryResult::Unmapped);
+            },
+            +[](void* c, std::uint32_t sdr1) noexcept {
+                return static_cast<AddressSpaceMemoryBus*>(c)->configure_htab_from_sdr1(sdr1);
             }};
     }
 };
@@ -948,7 +1457,7 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             break;
         }
         if (d.xo == 14U || d.xo == 15U) { // fctiw / fctiwz.
-            const double source = std::bit_cast<double>(state.fpr[d.ra]);
+            const double source = std::bit_cast<double>(state.fpr[d.rb]);
             constexpr std::uint64_t integer_word_prefix = 0xFFF8000000000000ULL;
             constexpr std::uint64_t integer_indefinite =
                 integer_word_prefix | 0x80000000ULL;
@@ -1569,6 +2078,26 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         break;
     }
     case 31:
+        if (d.xo == 306U || d.xo == 370U || d.xo == 566U) {
+            // TLB maintenance instructions are supervisor-only. The
+            // software MMU exposes cache invalidation through its memory bus;
+            // tlbsync is a host-side ordering barrier for this single-core model.
+            constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            if ((state.msr & msr_pr) != 0U)
+                return StepResult::ProgramException;
+            if (d.xo == 306U) { // tlbie RB
+                if (!bus || !bus->invalidate_translation_page)
+                    return StepResult::UnsupportedInstruction;
+                bus->invalidate_translation_page(bus->context, state.gpr[d.rb]);
+            } else if (d.xo == 370U) { // tlbia
+                if (!bus || !bus->flush_translation_cache)
+                    return StepResult::UnsupportedInstruction;
+                bus->flush_translation_cache(bus->context);
+            } else { // tlbsync
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+            }
+            break;
+        }
         if (d.xo == 512U) { // mcrxr: move XER[SO,OV,CA] to CR[BF], then clear them.
             const unsigned field = (instruction >> 23U) & 7U;
             const std::uint8_t xer_field = static_cast<std::uint8_t>(
@@ -1861,6 +2390,22 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             writes_result = true;
             state.reservation_valid = true;
             state.reservation_address = address;
+            state.reservation_physical_valid = false;
+            state.reservation_physical_address = 0U;
+            state.reservation_page_epoch = 0U;
+            state.reservation_generation = 0U;
+            if (bus && bus->reservation_generation) {
+                std::uint64_t physical = 0U, page_epoch = 0U;
+                std::uint16_t generation = 0U;
+                state.reservation_physical_valid =
+                    bus->reservation_generation(bus->context, address,
+                                                physical, page_epoch, generation);
+                if (state.reservation_physical_valid) {
+                    state.reservation_physical_address = physical;
+                    state.reservation_page_epoch = page_epoch;
+                    state.reservation_generation = generation;
+                }
+            }
             break;
         }
         case 150: case 214: { // stwcx. / stdcx.: conditional word or doubleword store.
@@ -1873,9 +2418,21 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 if (fault_address) *fault_address = address;
                 return StepResult::AlignmentFault;
             }
-            const bool success = state.reservation_valid &&
+            bool success = state.reservation_valid &&
                 state.reservation_address == address;
+            if (success && bus && bus->reservation_generation) {
+                std::uint64_t physical = 0U, page_epoch = 0U;
+                std::uint16_t generation = 0U;
+                success = state.reservation_physical_valid &&
+                    bus->reservation_generation(bus->context, address,
+                                                 physical, page_epoch, generation) &&
+                    (physical & ~std::uint64_t{31}) ==
+                        (state.reservation_physical_address & ~std::uint64_t{31}) &&
+                    page_epoch == state.reservation_page_epoch &&
+                    generation == state.reservation_generation;
+            }
             state.reservation_valid = false;
+            state.reservation_physical_valid = false;
             if (success) {
                 const std::uint64_t value = state.gpr[d.rt];
                 std::array<std::uint8_t, 8> bytes{};
@@ -2000,18 +2557,28 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             state.segment_registers[sr] = static_cast<std::uint32_t>(state.gpr[d.rt]);
             break;
         }
-        case 659: { // mfsrin: read SR selected by EA[0:3] in RB.
+        case 659: { // mfsrin: read SR selected by the effective-address top nibble in RB.
             constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            constexpr std::uint64_t msr_sf = std::uint64_t{1} << 63U;
             if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
-            const unsigned sr = static_cast<unsigned>((state.gpr[d.rb] >> 28U) & 0xFU);
+            const auto effective_address =
+                normalize_effective_address(state, state.gpr[d.rb]);
+            const unsigned shift = (state.msr & msr_sf) != 0U ? 60U : 28U;
+            const unsigned sr =
+                static_cast<unsigned>((effective_address >> shift) & 0xFU);
             result = state.segment_registers[sr];
             writes_result = true;
             break;
         }
-        case 242: { // mtsrin: write SR selected by EA[0:3] in RB.
+        case 242: { // mtsrin: write SR selected by the effective-address top nibble in RB.
             constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
+            constexpr std::uint64_t msr_sf = std::uint64_t{1} << 63U;
             if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
-            const unsigned sr = static_cast<unsigned>((state.gpr[d.rb] >> 28U) & 0xFU);
+            const auto effective_address =
+                normalize_effective_address(state, state.gpr[d.rb]);
+            const unsigned shift = (state.msr & msr_sf) != 0U ? 60U : 28U;
+            const unsigned sr =
+                static_cast<unsigned>((effective_address >> shift) & 0xFU);
             state.segment_registers[sr] = static_cast<std::uint32_t>(state.gpr[d.rt]);
             break;
         }
@@ -2035,6 +2602,11 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: result = state.xer; break; // XER
             case 8: result = state.lr; break;  // LR
             case 9: result = state.ctr; break; // CTR
+            case 18: // DSISR: data-storage exception syndrome.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                result = state.dsisr;
+                break;
             case 19: // DAR: data address of the last storage exception.
             case 26: // SRR0: saved instruction address.
             case 27: // SRR1: saved machine state.
@@ -2042,6 +2614,12 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                     return StepResult::ProgramException;
                 result = spr == 19U ? state.dar : (spr == 26U ? state.srr0 : state.srr1);
                 break;
+            case 25: { // SDR1 is supervisor-readable in the experimental OEA HTAB model.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                result = state.sdr1;
+                break;
+            }
             case 22: { // DEC is supervisor-readable on PowerPC.
                 constexpr std::uint64_t msr_pr = std::uint64_t{1} << 14U;
                 if ((state.msr & msr_pr) != 0) return StepResult::ProgramException;
@@ -2094,6 +2672,11 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
             case 1: state.xer = source; break; // XER
             case 8: state.lr = source; break;  // LR
             case 9: state.ctr = source; break; // CTR
+            case 18: // DSISR
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                state.dsisr = static_cast<std::uint32_t>(source);
+                break;
             case 19: // DAR
             case 26: // SRR0
             case 27: { // SRR1
@@ -2102,6 +2685,18 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
                 if (spr == 19U) state.dar = source;
                 else if (spr == 26U) state.srr0 = source;
                 else state.srr1 = source;
+                break;
+            }
+            case 25: { // SDR1 configures the opt-in generic PowerPC OEA HTAB adapter.
+                if ((state.msr & (std::uint64_t{1} << 14U)) != 0)
+                    return StepResult::ProgramException;
+                if (!bus || !bus->configure_hashed_page_table)
+                    return StepResult::UnsupportedInstruction;
+                const auto configured = bus->configure_hashed_page_table(
+                    bus->context, static_cast<std::uint32_t>(source));
+                if (configured != memory::MemoryResult::Ok)
+                    return StepResult::MemoryFault;
+                state.sdr1 = static_cast<std::uint32_t>(source);
                 break;
             }
             case 22: { // DEC is supervisor-writable on PowerPC.
@@ -2697,13 +3292,57 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
     XenonThreadState& state, std::uint32_t instruction,
     std::span<std::uint8_t> memory = {},
     std::uint64_t* fault_address = nullptr,
-    const MemoryAccess* bus = nullptr) noexcept {
+    const MemoryAccess* bus = nullptr,
+    GuestMemoryAccessResult* access_result = nullptr) noexcept {
     std::uint64_t local_fault = 0;
     auto* fault = fault_address ? fault_address : &local_fault;
+    if (bus && bus->clear_last_access_result)
+        bus->clear_last_access_result(bus->context);
     const auto result = execute(state, instruction, memory, fault, bus);
-    if (result == StepResult::MemoryFault)
-        state.raise_exception(0x300U, *fault);
-    else if (result == StepResult::AlignmentFault)
+    if (result == StepResult::MemoryFault) {
+        GuestMemoryAccessResult local_access_result{};
+        auto* reported_access = access_result ? access_result : &local_access_result;
+        *reported_access = {};
+        if (bus && bus->last_access_result)
+            *reported_access = bus->last_access_result(bus->context);
+        // For a multi-page operation, the bus records the first chunk that
+        // actually failed. Use that effective address for DAR rather than
+        // blindly retaining the instruction's initial EA.
+        const bool has_precise_access =
+            !reported_access->succeeded() &&
+            reported_access->length != 0U;
+        if (has_precise_access) {
+            *fault = reported_access->effective_address;
+        }
+        const unsigned primary_opcode = instruction >> 26U;
+        // D-form integer stores supported by this interpreter. DSISR[6]
+        // identifies a store; detailed cause bits require a richer bus result.
+        bool store_access =
+            primary_opcode == 36U || primary_opcode == 37U ||
+            primary_opcode == 38U || primary_opcode == 39U ||
+            primary_opcode == 44U || primary_opcode == 45U ||
+            primary_opcode == 47U;
+        if (primary_opcode == 31U) {
+            const unsigned xo = (instruction >> 1U) & 0x3FFU;
+            // Indexed integer stores implemented by the X-form decoder.
+            // Keep this list aligned with its store classification.
+            switch (xo) {
+            case 149U: case 181U: case 151U: case 183U:
+            case 215U: case 247U: case 407U: case 439U:
+            case 662U: case 918U:
+                store_access = true;
+                break;
+            default:
+                break;
+            }
+        }
+        // When the memory bus reports the actual failed operation, prefer
+        // that access direction over opcode heuristics. This also covers
+        // indexed and floating-point stores without extending opcode lists.
+        if (has_precise_access)
+            store_access = reported_access->access == memory::Access::Write;
+        state.raise_data_storage_exception(*fault, store_access);
+    } else if (result == StepResult::AlignmentFault)
         state.raise_exception(0x600U, *fault);
     else if (result == StepResult::ProgramException)
         state.raise_exception(0x700U);
@@ -2713,7 +3352,8 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
 }
 
 [[nodiscard]] inline StepResult fetch_and_execute_with_exception_delivery(
-    XenonThreadState& state, const MemoryAccess& bus) noexcept {
+    XenonThreadState& state, const MemoryAccess& bus,
+    GuestMemoryAccessResult* access_result = nullptr) noexcept {
     // Interrupts are sampled at the instruction boundary, before the next
     // guest fetch. Do not nest an asynchronous interrupt while an exception
     // handler is active; RFI clears exception_pending after restoring context.
@@ -2721,13 +3361,22 @@ inline void update_cr0(XenonThreadState& state, std::uint64_t value,
         return StepResult::InterruptDelivered;
 
     std::uint32_t instruction=0;
+    if (bus.clear_last_access_result)
+        bus.clear_last_access_result(bus.context);
     const auto fetched=fetch_virtual_instruction(state.pc,bus,instruction);
     if (fetched!=StepResult::Executed) {
+        if (access_result) {
+            *access_result = {};
+            if (bus.last_access_result)
+                *access_result = bus.last_access_result(bus.context);
+        }
         state.raise_exception(0x400U,state.pc);
         return StepResult::MemoryFault;
     }
-    return execute_with_exception_delivery(state,instruction,{},nullptr,&bus);
+    return execute_with_exception_delivery(state,instruction,{},nullptr,&bus,access_result);
 }
+
+ 
 
 
 } // namespace onix360::cpu
