@@ -704,18 +704,26 @@ public:
         if (end < 24) return fail(LoadError::InvalidFileSize);
         const auto file_size = static_cast<std::uint64_t>(end);
         if (file_size > limits.max_file_size_bytes ||
-            file_size > std::numeric_limits<std::size_t>::max() ||
-            file_size > static_cast<std::uint64_t>(
-                std::numeric_limits<std::streamsize>::max()))
+            file_size > std::numeric_limits<std::size_t>::max())
             return fail(LoadError::InvalidFileSize);
         diagnostics.file_size = file_size;
         FullXexImage parsed{};
         parsed.bytes.resize(static_cast<std::size_t>(end));
         file.seekg(0, std::ios::beg);
-        file.read(reinterpret_cast<char*>(parsed.bytes.data()),
-                  static_cast<std::streamsize>(parsed.bytes.size()));
-        if (static_cast<std::size_t>(file.gcount()) != parsed.bytes.size())
-            return fail(LoadError::HeaderReadFailure);
+        // Keep each stream operation bounded independently of the total XEX
+        // size. This avoids narrowing a potentially large vector length to
+        // std::streamsize in a single read call.
+        constexpr std::size_t kReadChunkSize = 1024u * 1024u;
+        std::size_t offset = 0;
+        while (offset < parsed.bytes.size()) {
+            const auto amount = std::min(
+                kReadChunkSize, parsed.bytes.size() - offset);
+            file.read(reinterpret_cast<char*>(parsed.bytes.data() + offset),
+                      static_cast<std::streamsize>(amount));
+            if (static_cast<std::size_t>(file.gcount()) != amount)
+                return fail(LoadError::HeaderReadFailure);
+            offset += amount;
+        }
         diagnostics.header_result = parse_header(
             parsed.bytes, parsed.header, parsed.bytes.size());
         if (diagnostics.header_result != ParseResult::Ok)
