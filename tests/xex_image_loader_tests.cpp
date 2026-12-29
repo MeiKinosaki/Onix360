@@ -635,6 +635,14 @@ int main() {
         const auto limited_result =
             onix360::xex::XexImageLoader::read_complete_bytes(
                 bytes, limited_image, &limited_diagnostics, constrained_budget);
+        const auto disk_limited_result =
+            onix360::xex::XexImageLoader::read_complete_diagnostic(
+                path, limited_image, limited_diagnostics, constrained_budget);
+        if (disk_limited_result != onix360::xex::LoadError::InvalidFileSize ||
+            limited_diagnostics.error != onix360::xex::LoadError::InvalidFileSize) {
+            std::cerr << "Disk XEX reader ignored its configured memory budget\\n";
+            return EXIT_FAILURE;
+        }
         if (limited_result != onix360::xex::LoadError::InvalidFileSize ||
             limited_diagnostics.error != onix360::xex::LoadError::InvalidFileSize ||
             !limited_image.bytes.empty()) {
