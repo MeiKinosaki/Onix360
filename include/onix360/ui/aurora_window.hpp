@@ -1190,7 +1190,12 @@ private:
  std::wstring setting_category_name() const {
   const auto index = static_cast<std::size_t>((std::max)(0, (std::min)(selected_settings_page_, kSettingsPageCount - 1)));
   const auto label = kDashboardSettings[index].label;
-  return std::wstring(label.begin(), label.end());
+  if (label.empty()) return {};
+  const int required = MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), nullptr, 0);
+  if (required <= 0) return L"Configuracao";
+  std::wstring result(static_cast<std::size_t>(required), L"\\0"[0]);
+  MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), result.data(), required);
+  return result;
  }
  std::wstring setting_description() const {
   static const wchar_t* descriptions[] = {
@@ -1835,14 +1840,26 @@ private:
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
-   const auto category_label = L"CATEGORIA: " + setting_category_name();
-   draw_text(dc, 280, 205, category_label.c_str(), RGB(105, 225, 245));
-   draw_text(dc, 280, 250, setting_description().c_str(), RGB(220, 232, 245));
-   draw_text(dc, 280, 300, (L"Valor atual: " + setting_value()).c_str(), RGB(120, 220, 190));
-   draw_text(dc, 280, 355, (L"Pagina " + std::to_wstring(selected_settings_page_ + 1) + L" de " + std::to_wstring(kSettingsPageCount)).c_str(), RGB(174, 197, 215));
-   draw_text(dc, 280, 400, L"Setas esquerda/direita: trocar categoria | + / - / espaco: alterar valor", RGB(190, 205, 220));
-   draw_text(dc, 280, 445, L"As escolhas suportadas sao gravadas automaticamente em configs/settings.ini.", RGB(105, 225, 245));
-   draw_text(dc, 280, 490, L"Opcoes de menu nao substituem backends: renderer, CPU e audio dependem da implementacao real.", RGB(245, 190, 125));
+   draw_text(dc, 280, 198, L"CATEGORIAS", RGB(105, 225, 245));
+   for (int i = 0; i < kSettingsPageCount; ++i) {
+    const int column = i / 5;
+    const int row = i % 5;
+    const int x = 280 + column * 375;
+    const int y = 225 + row * 43;
+    const bool active = i == selected_settings_page_;
+    panel(dc, x, y, 350, 36, active ? RGB(0, 105, 145) : RGB(27, 39, 56));
+    const auto label = kDashboardSettings[static_cast<std::size_t>(i)].label;
+    const int required = MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), nullptr, 0);
+    std::wstring wide_label(required > 0 ? static_cast<std::size_t>(required) : 0, L"\\0"[0]);
+    if (required > 0) MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), wide_label.data(), required);
+    draw_text(dc, x + 12, y + 9, wide_label.c_str(), active ? RGB(255, 255, 255) : RGB(185, 205, 220));
+   }
+   panel(dc, 280, 455, 725, 145, RGB(17, 29, 40));
+   draw_text(dc, 298, 470, (L"SELECIONADO: " + setting_category_name()).c_str(), RGB(105, 225, 245));
+   draw_text(dc, 298, 505, setting_description().c_str(), RGB(220, 232, 245));
+   draw_text(dc, 298, 540, (L"Valor atual: " + setting_value()).c_str(), RGB(120, 220, 190));
+   draw_text(dc, 280, 620, L"Esquerda/direita: trocar categoria | + / - / espaco: alterar valor", RGB(190, 205, 220));
+   draw_text(dc, 280, 650, L"Configuracoes sao salvas automaticamente. Recursos dependem do backend implementado.", RGB(245, 190, 125));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (game_session_.status() == machine::GameSession::Status::Running) {
