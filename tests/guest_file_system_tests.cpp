@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,40 @@ int main() {
     check(!fs.write(*lazy_handle, initial),
           "lazy-backed guest file remains read-only");
     check(fs.close(*lazy_handle), "closes lazy-backed guest file handle");
+    // A virtual media file may exceed the 64 MiB in-memory save-file
+    // limit. Exercise a sparse 20 GiB backing source without allocating it.
+    constexpr std::uint64_t large_media_size = 20ull * 1024ull * 1024ull * 1024ull;
+    std::uint64_t last_requested_offset = 0;
+    check(fs.mount_read_only_reader("game/content/large-media.bin", large_media_size,
+          [&](std::uint64_t offset, std::span<std::uint8_t> output) {
+              if (offset > large_media_size ||
+                  output.size() > large_media_size - offset) return false;
+              last_requested_offset = offset;
+              for (std::size_t i = 0; i < output.size(); ++i)
+                  output[i] = static_cast<std::uint8_t>((offset + i) & 0xFFu);
+              return true;
+          }), "mounts a sparse read-only media file larger than 20 GiB");
+    const auto large_handle = fs.open("game/content/large-media.bin");
+    constexpr std::uint64_t large_probe_offset = 10ull * 1024ull * 1024ull * 1024ull + 123u;
+    std::array<std::uint8_t,4> large_probe{};
+    check(large_handle.has_value() &&
+          fs.seek(*large_handle, static_cast<std::int64_t>(large_probe_offset),
+                  GuestSeekOrigin::Begin),
+          "seeks to a 64-bit offset beyond 10 GiB");
+    const auto large_read = large_handle
+        ? fs.read(*large_handle, large_probe)
+        : std::optional<std::uint64_t>{};
+    check(large_read && *large_read == large_probe.size() &&
+          last_requested_offset == large_probe_offset &&
+          large_probe == std::array<std::uint8_t,4>{
+              static_cast<std::uint8_t>(large_probe_offset & 0xFFu),
+              static_cast<std::uint8_t>((large_probe_offset + 1u) & 0xFFu),
+              static_cast<std::uint8_t>((large_probe_offset + 2u) & 0xFFu),
+              static_cast<std::uint8_t>((large_probe_offset + 3u) & 0xFFu)},
+          "reads the correct sparse media range using 64-bit offsets");
+    check(large_handle && fs.close(*large_handle),
+          "closes large sparse media handle");
+
     check(!fs.list_directory("../outside"),
           "rejects traversal in guest directory enumeration");
     check(fs.create_file("game/saves/temp.dat"),
