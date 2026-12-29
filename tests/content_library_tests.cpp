@@ -137,6 +137,25 @@ int main() {
         ++failures;
     }
 
+    // Content scanning must include secondary library roots (e.g. removable USB drives)
+    // and must not duplicate entries when the same root is supplied twice.
+    const auto usb_root = root / "USB";
+    const auto usb_god = usb_root / "Content" / "0000000000000000" / "87654321" / "00007000";
+    std::filesystem::create_directories(usb_god, ec);
+    touch(usb_god / "Data0000");
+    const auto multi_root_entries = onix360::storage::ContentLibrary::scan_roots(
+        {root, usb_root, usb_root});
+    int multi_root_god_count = 0;
+    bool found_usb_god = false;
+    for (const auto& entry : multi_root_entries) {
+        if (entry.format == "GOD") ++multi_root_god_count;
+        if (entry.path == usb_god && entry.format == "GOD") found_usb_god = true;
+    }
+    if (multi_root_god_count != 2 || !found_usb_god) {
+        std::cerr << "GOD content on secondary/removable root was not found exactly once\n";
+        ++failures;
+    }
+
     std::filesystem::remove_all(root, ec);
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
