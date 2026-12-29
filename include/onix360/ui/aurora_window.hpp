@@ -1647,33 +1647,48 @@ private:
        L"  |  ORDEM: " + std::wstring(library_sort_ == 1 ? L"Z-A" : (library_sort_ == 2 ? L"Formato" : L"A-Z")) +
        L"  |  SOMENTE FAVORITOS: " + std::wstring(favorites_only_ ? L"SIM" : L"NAO")).c_str(), RGB(165, 190, 174));
    draw_text(dc, 280, 246, L"F2 ordenar  |  F3 formato  |  F4 favoritos  |  F5 atualizar  |  Ctrl+I importar capa", RGB(140, 165, 150));
+   panel(dc, 890, 145, 190, 465, RGB(17, 29, 40));
+   draw_text(dc, 902, 158, L"DETALHES DO JOGO", RGB(105, 225, 245));
    if (!selected_game_path_.empty()) {
     const auto selected_name = selected_game_path_.stem().wstring();
-    const auto clipped_name = selected_name.size() > 30 ? selected_name.substr(0, 27) + L"..." : selected_name;
+    const auto clipped_name = selected_name.size() > 23 ? selected_name.substr(0, 20) + L"..." : selected_name;
     std::error_code size_error;
     const auto bytes = std::filesystem::file_size(selected_game_path_, size_error);
-    std::wstring size_label = size_error ? L"Tamanho indisponivel" :
-        (bytes >= 1024ull * 1024ull
-          ? std::to_wstring(bytes / (1024ull * 1024ull)) + L" MB"
-          : std::to_wstring(bytes / 1024ull) + L" KB");
+    std::wstring size_label = size_error ? L"Indisponivel" :
+        (bytes >= 1024ull * 1024ull * 1024ull
+          ? std::to_wstring(bytes / (1024ull * 1024ull * 1024ull)) + L" GB"
+          : (bytes >= 1024ull * 1024ull
+             ? std::to_wstring(bytes / (1024ull * 1024ull)) + L" MB"
+             : std::to_wstring(bytes / 1024ull) + L" KB"));
     const auto format_label = selected_game_path_.extension().wstring();
     const auto game_id = selected_game_path_.stem().string();
     const bool cached_cover = cover_library_.has_cover(game_id);
-    draw_text(dc, 900, 153, (L"SELECIONADO: " + clipped_name).c_str(), RGB(105, 225, 245));
-    draw_text(dc, 900, 180, (L"FORMATO: " + format_label + L" | TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
-    draw_text(dc, 900, 207, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: NAO ENCONTRADA", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
-    
+    const bool is_favorite = std::find(favorites_.begin(), favorites_.end(), selected_game_path_) != favorites_.end();
+    draw_text(dc, 902, 190, clipped_name.c_str(), RGB(245, 248, 255));
+    draw_text(dc, 902, 220, (L"FORMATO: " + format_label).c_str(), RGB(174, 197, 215));
+    draw_text(dc, 902, 248, (L"TAMANHO: " + size_label).c_str(), RGB(174, 197, 215));
+    draw_text(dc, 902, 276, is_favorite ? L"FAVORITO: SIM" : L"FAVORITO: NAO", is_favorite ? RGB(255, 205, 90) : RGB(174, 197, 215));
+    draw_text(dc, 902, 304, cached_cover ? L"CAPA: ARQUIVADA" : L"CAPA: AUSENTE", cached_cover ? RGB(120, 220, 190) : RGB(190, 165, 135));
     if (cached_cover) {
      const auto cover_path = cover_library_.cover_path(game_id);
      Gdiplus::Image cover(cover_path.c_str());
      if (cover.GetLastStatus() == Gdiplus::Ok) {
       Gdiplus::Graphics graphics(dc);
       graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-      graphics.DrawImage(&cover, 900, 225, 80, 45);
+      graphics.DrawImage(&cover, 902, 340, 150, 170);
      }
+    } else {
+     panel(dc, 902, 340, 150, 170, RGB(9, 17, 24));
+     draw_text(dc, 946, 414, L"SEM CAPA", RGB(140, 165, 188));
     }
+    draw_text(dc, 902, 535, L"ENTER: iniciar jogo", RGB(105, 225, 145));
+    draw_text(dc, 902, 562, L"F: alternar favorito", RGB(174, 197, 215));
+    draw_text(dc, 902, 589, L"Ctrl+I: importar capa", RGB(174, 197, 215));
    } else {
-    draw_text(dc, 900, 153, L"SELECIONE UM JOGO PARA VER OS DETALHES", RGB(140, 165, 188));
+    draw_text(dc, 902, 205, L"Selecione um jogo", RGB(140, 165, 188));
+    draw_text(dc, 902, 233, L"na grade para ver", RGB(140, 165, 188));
+    draw_text(dc, 902, 261, L"formato, tamanho e", RGB(140, 165, 188));
+    draw_text(dc, 902, 289, L"capa.", RGB(140, 165, 188));
    }
    if (games_.empty()) {
     draw_text(dc, 252, 325, L"Nenhum jogo encontrado. Use Arquivo > Abrir imagem ISO ou Abrir executavel XEX.", RGB(190, 205, 220));
