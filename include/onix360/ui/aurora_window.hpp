@@ -133,9 +133,9 @@ private:
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU emulation_menu = CreatePopupMenu();
-  AppendMenuW(emulation_menu, MF_STRING, CmdBoot, L"Iniciar jogo selecionado\\tEnter");
+  AppendMenuW(emulation_menu, MF_STRING, CmdBoot, L"Iniciar jogo selecionado\tEnter");
   AppendMenuW(emulation_menu, MF_STRING, CmdPause, L"Pausar / continuar");
-  AppendMenuW(emulation_menu, MF_STRING, CmdStop, L"Encerrar emulacao\\tF6");
+  AppendMenuW(emulation_menu, MF_STRING, CmdStop, L"Encerrar emulacao\tF6");
   AppendMenuW(emulation_menu, MF_SEPARATOR, 0, nullptr);
   HMENU save_state = CreatePopupMenu();
   AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
