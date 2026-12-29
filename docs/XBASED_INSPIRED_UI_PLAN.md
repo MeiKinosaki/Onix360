@@ -49,6 +49,8 @@ An action is enabled only when its backend capability exists. Do not show a work
 - Visual dashboard: first Home-page hero panel is now drawn by the existing Windows GUI; it displays the first library entry, its cached cover when available, format, and library/device counts.
 - Library page: cover tiles and selection highlighting remain available in the existing window host.
 - This is an incremental visual implementation, not yet a full-screen console shell or a replacement renderer.
+- Library UI now displays its active search text, format filter, sort order, favorite-only state, and keyboard shortcuts.
+- Format filter cycles through All, XEX, ISO and XBE; XBE remains a detected legacy Xbox executable format and is not represented as an Xbox 360 game.
 - Remaining: dedicated game details, recent list, responsive scaling, complete controller focus model, capability-aware settings pages, and in-game overlay polish.
 - Build/test status for the latest UI commit: pending; no GitHub Actions run has been reported for the commit yet.
 - Manual Windows runtime screenshot: not yet captured.
