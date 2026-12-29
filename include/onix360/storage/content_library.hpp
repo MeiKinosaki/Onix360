@@ -31,9 +31,20 @@ struct ContentEntry {
 class ContentLibrary {
 public:
     [[nodiscard]] static std::vector<ContentEntry> scan(const std::filesystem::path& rom_root) {
+        return scan_roots({rom_root});
+    }
+
+    [[nodiscard]] static std::vector<ContentEntry> scan_roots(
+        const std::vector<std::filesystem::path>& roots) {
         std::vector<ContentEntry> entries;
+        std::vector<std::filesystem::path> visited_roots;
+        for (const auto& rom_root : roots) {
         std::error_code ec;
-        if (!std::filesystem::is_directory(rom_root, ec) || ec) return entries;
+        if (!std::filesystem::is_directory(rom_root, ec) || ec) continue;
+        auto root_identity = std::filesystem::weakly_canonical(rom_root, ec);
+        if (ec) { ec.clear(); root_identity = rom_root.lexically_normal(); }
+        if (std::find(visited_roots.begin(), visited_roots.end(), root_identity) != visited_roots.end()) continue;
+        visited_roots.push_back(std::move(root_identity));
 
         const auto add_directory = [&](const std::filesystem::path& directory,
                                        ContentKind kind, const char* format) {
@@ -116,6 +127,7 @@ public:
             it.increment(ec);
         }
 
+        }
         std::sort(entries.begin(), entries.end(), [](const ContentEntry& a, const ContentEntry& b) {
             return a.path.generic_string() < b.path.generic_string();
         });
