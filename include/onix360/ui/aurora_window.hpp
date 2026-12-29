@@ -283,7 +283,7 @@ private:
    case CmdOpenContent: open_content_dialog(h); break;
    case CmdOpenContentFolder: open_content_folder_dialog(h); break;
    case CmdOpenGodFolder: open_god_folder_dialog(h); break;
-   case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_); break;
+   case CmdRefresh: refresh_library(); library_page_ = 0; break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
     if (selected_game_path_.empty()) {
@@ -1298,6 +1298,7 @@ private:
   std::vector<std::filesystem::path> roots{rom_root_};
   usb_roots_ = storage::RemovableStorage::mounted_roots();
   roots.insert(roots.end(), usb_roots_.begin(), usb_roots_.end());
+  if (!content_root_.empty()) roots.push_back(content_root_);
   games_ = storage::GameLibrary::scan_roots(roots);
   content_entries_ = storage::ContentLibrary::scan_roots(roots);
  }
