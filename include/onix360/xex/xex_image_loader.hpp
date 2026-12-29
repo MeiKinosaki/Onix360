@@ -827,7 +827,9 @@ public:
         const auto end = file.tellg();
         if (end < 24) return {LoadError::InvalidFileSize, {}};
         const auto size = static_cast<std::uint64_t>(end);
-        if (size > kMaximumImageSize) return {LoadError::InvalidFileSize, {}};
+        // Inspection reads only the fixed header window; it does not allocate
+        // or load the full container. Do not apply the full-load allocation
+        // ceiling here: large disc/container files can still be inspected.
         const auto window_size = static_cast<std::size_t>(
             std::min<std::uint64_t>(size, kHeaderWindow));
         std::array<std::uint8_t, kHeaderWindow> window{};
