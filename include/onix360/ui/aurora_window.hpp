@@ -1577,15 +1577,52 @@ private:
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
    draw_text(dc, 280, 205, L"Pressione ENTER ou clique em SAIR para fechar o emulador.", RGB(174,197,215));
   } else if (selected_nav_ == 0) {
-   draw_text(dc, 278, 155, L"BEM-VINDO AO ONIX360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Emulador Xbox 360 | Biblioteca, sistema e configuracoes", RGB(174, 197, 215));
-   draw_text(dc, 280, 285, L"Biblioteca de jogos", RGB(235, 235, 235));
-   draw_text(dc, 280, 325, L"Abra uma ISO ou um XEX pelo menu Arquivo.", RGB(190, 205, 220));
-   draw_text(dc, 280, 365, L"Configure CPU, graficos, audio e controles no menu Configuracoes.", RGB(190, 205, 220));
-   draw_text(dc, 280, 405, L"Gerencie jogos e favoritos na biblioteca; Save State fica em Sistema.", RGB(190, 205, 220));
-   draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
-       L" | USB: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(105, 225, 245));
-   draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
+   draw_text(dc, 278, 155, L"ONIX360  |  XBOX 360 EMULATOR", RGB(255, 255, 255));
+   draw_text(dc, 280, 190, L"SEU HUB DE JOGOS", RGB(105, 225, 145));
+   panel(dc, 270, 225, 760, 285, RGB(17, 29, 24));
+   panel(dc, 270, 225, 5, 285, RGB(35, 210, 90));
+   if (!games_.empty()) {
+    const auto& featured = games_.front();
+    const auto featured_name = featured.path.stem().wstring();
+    const auto featured_id = featured.path.stem().string();
+    bool drew_featured_cover = false;
+    if (cover_library_.has_cover(featured_id)) {
+     const auto featured_cover_path = cover_library_.cover_path(featured_id);
+     Gdiplus::Image featured_cover(featured_cover_path.c_str());
+     if (featured_cover.GetLastStatus() == Gdiplus::Ok) {
+      Gdiplus::Graphics graphics(dc);
+      graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      graphics.DrawImage(&featured_cover, 292, 245, 150, 220);
+      drew_featured_cover = true;
+     }
+    }
+    if (!drew_featured_cover) {
+     panel(dc, 292, 245, 150, 220, RGB(9, 17, 13));
+     draw_text(dc, 325, 340, L"ONIX360", RGB(105, 225, 145));
+     draw_text(dc, 318, 375, L"SEM CAPA", RGB(140, 165, 150));
+    }
+    draw_text(dc, 470, 265, L"CONTINUAR EXPLORANDO", RGB(105, 225, 145));
+    auto featured_label = featured_name.size() > 34 ? featured_name.substr(0, 31) + L"..." : featured_name;
+    draw_text(dc, 470, 310, featured_label.c_str(), RGB(250, 250, 250));
+    const auto featured_format = std::wstring(featured.format.begin(), featured.format.end());
+    draw_text(dc, 470, 350, (L"FORMATO: " + featured_format).c_str(), RGB(185, 205, 192));
+    draw_text(dc, 470, 390, L"Selecione JOGOS para abrir a biblioteca completa.", RGB(210, 225, 215));
+    draw_text(dc, 470, 430, L"Use ENTER para iniciar o jogo selecionado na biblioteca.", RGB(145, 175, 155));
+   } else {
+    draw_text(dc, 310, 280, L"BEM-VINDO AO ONIX360", RGB(250, 250, 250));
+    draw_text(dc, 310, 325, L"Adicione jogos XEX, ISO ou pastas GOD a sua biblioteca.", RGB(190, 210, 195));
+    draw_text(dc, 310, 370, L"Use Arquivo > Abrir para selecionar seu primeiro jogo.", RGB(145, 175, 155));
+   }
+   panel(dc, 270, 535, 235, 72, RGB(22, 39, 29));
+   panel(dc, 520, 535, 235, 72, RGB(22, 39, 29));
+   panel(dc, 770, 535, 260, 72, RGB(22, 39, 29));
+   draw_text(dc, 290, 550, L"JOGOS NA BIBLIOTECA", RGB(145, 175, 155));
+   draw_text(dc, 290, 575, std::to_wstring(games_.size()).c_str(), RGB(105, 225, 145));
+   draw_text(dc, 540, 550, L"DISPOSITIVOS USB", RGB(145, 175, 155));
+   draw_text(dc, 540, 575, std::to_wstring(usb_roots_.size()).c_str(), RGB(105, 225, 145));
+   draw_text(dc, 790, 550, L"ATALHOS", RGB(145, 175, 155));
+   draw_text(dc, 790, 575, L"Ctrl+O ISO  |  Ctrl+Shift+O XEX", RGB(210, 225, 215));
+   draw_text(dc, 252, 635, L"F5 atualizar biblioteca  |  F6 encerrar emulacao  |  ENTER iniciar jogo selecionado", RGB(140, 165, 150));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
    if (!selected_game_path_.empty()) {
