@@ -1725,19 +1725,38 @@ private:
    if (content_entries_.empty()) {
     draw_text(dc, 252, 300, L"Nenhum item Content/GOD encontrado na pasta selecionada ou na biblioteca padrao.", RGB(190, 205, 220));
    } else {
-    const int visible = std::min<int>(static_cast<int>(content_entries_.size()), 7);
+    const int visible = std::min<int>(static_cast<int>(content_entries_.size()), 6);
     for (int i = 0; i < visible; ++i) {
      const auto& entry = content_entries_[static_cast<std::size_t>(i)];
+     const int y = 274 + i * 54;
+     panel(dc, 250, y, 790, 48, RGB(25, 36, 48));
      auto label = std::wstring(entry.format.begin(), entry.format.end()) + L" | " + entry.path.filename().wstring();
+     if (label.size() > 76) label = label.substr(0, 73) + L"...";
+     draw_text(dc, 262, y + 5, label.c_str(), RGB(235, 242, 250));
+     std::wstring details = L"Estado: identificado";
      if (entry.stfs_header_valid) {
-      label += L" | Title ID: " + std::to_wstring(entry.title_id);
-      if (!entry.title_name.empty()) label += L" | " + std::wstring(entry.title_name.begin(), entry.title_name.end());
-      if (entry.stfs_file_table_valid) label += L" | " + std::to_wstring(entry.stfs_file_count) + L" arquivos";
+      details += L" | Title ID: " + std::to_wstring(entry.title_id);
+      details += L" | Content type: 0x";
+      std::wostringstream type_value;
+      type_value << std::hex << std::uppercase << entry.content_type;
+      details += type_value.str();
+      if (entry.stfs_file_table_valid)
+       details += L" | Arquivos: " + std::to_wstring(entry.stfs_file_count);
+      details += entry.contains_default_xex ? L" | default.xex presente" : L" | default.xex nao confirmado";
+      if (!entry.title_name.empty())
+       details += L" | " + std::wstring(entry.title_name.begin(), entry.title_name.end());
+     } else if (entry.kind == storage::ContentKind::GamesOnDemand) {
+      details += L" | Pacote GOD: montagem ainda nao validada";
+     } else if (entry.kind == storage::ContentKind::DownloadableContent) {
+      details += L" | DLC: montagem ainda nao validada";
+     } else if (entry.kind == storage::ContentKind::TitleUpdate) {
+      details += L" | Title Update: aplicacao ainda nao validada";
      }
-     draw_text(dc, 252, 280 + i * 34, label.c_str(), RGB(220, 232, 245));
+     if (details.size() > 112) details = details.substr(0, 109) + L"...";
+     draw_text(dc, 262, y + 27, details.c_str(), RGB(145, 190, 215));
     }
    }
-   draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
+   draw_text(dc, 252, r.bottom - 68, L"Identificacao nao significa montagem ou inicializacao. GOD/SVOD, DLC e Title Updates ainda exigem suporte proprio.", RGB(140, 165, 188));
   } else if (selected_nav_ == 3 && state_manager_open_) {
    draw_text(dc, 278, 155, L"SAVE STATE — SLOTS DESTE JOGO", RGB(255, 255, 255));
    const auto active_title = selected_game_path_.empty() ? std::wstring(L"NENHUM JOGO SELECIONADO") : selected_game_path_.stem().wstring();
