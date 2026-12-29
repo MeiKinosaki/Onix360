@@ -1018,3 +1018,69 @@ instrumentation, and then apply bounded budgets to shader/texture caches.
   interpreter; it does not add native Xenos microcode decoding or establish
   game compatibility. Compilation, execution, CI and performance measurements
   remain unverified.
+
+
+## Large-game media compatibility target (8.5 GB, 10 GB, 15 GB, 20 GB and beyond)
+
+The compatibility target is to load and run Xbox 360 titles whose complete disc/content
+containers exceed 8.5 GB, 10 GB, 15 GB, 20 GB, and larger sizes, without an arbitrary
+2 GiB whole-container ceiling. This is a target, not a claim that these sizes or all
+commercial titles currently work.
+
+### Required architecture
+
+- Separate the size and address limits of each layer: physical media/container, extracted
+  XEX payload, decompressed PE image, guest virtual/physical memory, and host working set.
+  A 20 GB ISO does not imply a 20 GB guest executable image or a need to allocate 20 GB
+  of host RAM at once.
+- Keep metadata inspection bounded and independent of whole-container allocation.
+- Add random-access, 64-bit-offset media readers for ISO and SVOD/GOD containers; validate
+  sector arithmetic, file extents, directory records, content tables and all offset/length
+  additions before seeking or reading.
+- Mount/extract default.xex and game assets on demand. Avoid extracting an entire disc
+  into RAM; use bounded read windows and a bounded cache with deterministic eviction.
+- Preserve support for the existing XEX Normal block chain and its SHA-1 authentication.
+  Because the current LZX backend can seek within its input, do not replace its input with
+  a forward-only stream until a seek-capable bounded source or authenticated spool is
+  implemented and tested.
+- Replace the current full-container vector load path with a seekable file-backed XEX
+  source and bounded transform stages. Decryption, block authentication, decompression,
+  page-hash validation and PE mapping must complete successfully before guest-visible
+  memory is committed.
+- Make resource budgets configurable per subsystem and platform. Reject requests that
+  exceed the configured host budget cleanly; do not silently remove bounds or attempt
+  allocations likely to exhaust the host.
+- Support multi-disc identity, disc-change events and session continuity only after the
+  media layer can identify and mount each volume correctly.
+
+### Acceptance matrix
+
+| Test fixture / media size | Required evidence |
+|---|---|
+| 8.5 GB | Open, enumerate, mount, locate default.xex, load and run a validated test title |
+| 10 GB | Same, including 64-bit offsets and bounded memory use |
+| 15 GB | Same, including random seeks across large extents |
+| 20 GB | Same, including directory/content metadata beyond 4 GiB where format permits |
+| Larger than 20 GB | Same; no arbitrary fixed container-size ceiling |
+| Multi-disc title | Disc swap, correct volume identity, preserved session/save state |
+
+For each size, CI must include sparse and populated synthetic images, malformed metadata,
+truncated reads, integer-overflow boundaries, out-of-range extents, allocation-failure
+injection and hash-corruption cases. A synthetic container passing these tests proves
+container handling only. A commercial title counts as compatible only after a recorded
+successful boot and meaningful gameplay test on a named commit/build.
+
+### Current limitations and next implementation gates
+
+- XexImageLoader::inspect(path) reads a bounded header window and can inspect a large
+  container, but read_complete_diagnostic still allocates the entire XEX file in one
+  vector. Its default LoadLimits is 2 GiB; raising that value is not a safe substitute
+  for bounded/file-backed loading.
+- The Normal/LZX path still stages the compressed block stream and decoded image in
+  vectors. The LZX library input abstraction supports seek operations, so incremental
+  decoding requires a seek-capable source and must preserve complete-block SHA-1 checks.
+- The PE mapper and guest memory have their own image-size/address constraints. Those
+  must remain explicit and must not be confused with the size of an ISO/GOD container.
+- No claim is made here that 8.5 GB, 10 GB, 15 GB, 20 GB, or all commercial games have
+  been loaded or played successfully. Each acceptance row remains pending until CI and
+  runtime evidence are attached.
