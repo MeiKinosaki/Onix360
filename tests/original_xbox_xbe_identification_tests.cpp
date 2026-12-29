@@ -1,20 +1,84 @@
 #include "onix360/original_xbox/xbe_identification.hpp"
 
 #include <array>
-#include <cstdlib>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
+
+namespace {
+void put_le32(std::span<std::uint8_t> b, std::size_t o, std::uint32_t v) {
+    b[o] = static_cast<std::uint8_t>(v);
+    b[o + 1] = static_cast<std::uint8_t>(v >> 8U);
+    b[o + 2] = static_cast<std::uint8_t>(v >> 16U);
+    b[o + 3] = static_cast<std::uint8_t>(v >> 24U);
+}
+bool check(bool ok, const char* message) {
+    if (!ok) std::cerr << "FAIL: " << message << '\n';
+    return ok;
+}
+}
 
 int main() {
     using namespace onix360::original_xbox::xbe;
-    std::array<std::uint8_t, kMinimumHeaderSize> bytes{};
-    Identification result{};
-    if (identify(bytes, result) != IdentifyResult::BadMagic) return EXIT_FAILURE;
+    std::array<std::uint8_t, 0x300> bytes{};
     bytes[0] = 'X'; bytes[1] = 'B'; bytes[2] = 'E'; bytes[3] = 'H';
-    if (identify(bytes, result) != IdentifyResult::Xbe) return EXIT_FAILURE;
-    if (result.magic != 0x48454258U || result.file_size != bytes.size()) return EXIT_FAILURE;
-    if (identify(std::span<const std::uint8_t>(bytes.data(), 3), result) !=
-        IdentifyResult::TooSmall) return EXIT_FAILURE;
-    std::cout << "Original Xbox XBE identification tests passed\n";
+    constexpr std::uint32_t base = 0x00010000U;
+    put_le32(bytes, 0x104, base);
+    put_le32(bytes, 0x108, 0x200);
+    put_le32(bytes, 0x10C, 0x1000);
+    put_le32(bytes, 0x110, 0x178);
+    put_le32(bytes, 0x118, base + 0x200);
+    put_le32(bytes, 0x11C, 1);
+    put_le32(bytes, 0x120, base + 0x178);
+    put_le32(bytes, 0x128, base + 0x300);
+    const std::size_t section = 0x178;
+    put_le32(bytes, section, 0x00000004);
+    put_le32(bytes, section + 4, base + 0x300);
+    put_le32(bytes, section + 8, 0x100);
+    put_le32(bytes, section + 12, 0x200);
+    put_le32(bytes, section + 16, 0x20);
+
+    Identification id{};
+    if (!check(identify(bytes, id) == IdentifyResult::Xbe, "recognize XBEH signature"))
+        return EXIT_FAILURE;
+    Header header{};
+    if (!check(parse_header(bytes, header) == ParseResult::Ok, "parse valid header and section"))
+        return EXIT_FAILURE;
+    if (!check(header.sections.size() == 1 && header.entry_point == base + 0x300,
+               "expose validated section and entry point")) return EXIT_FAILURE;
+
+    auto bad_magic = bytes;
+    bad_magic[0] = 'Z';
+    if (!check(parse_header(bad_magic, header) == ParseResult::BadIdentification,
+               "reject wrong signature")) return EXIT_FAILURE;
+    auto bad_entry = bytes;
+    put_le32(bad_entry, 0x128, base + 0x2000);
+    if (!check(parse_header(bad_entry, header) == ParseResult::InvalidEntryPoint,
+               "reject entry point outside image")) return EXIT_FAILURE;
+    auto bad_count = bytes;
+    put_le32(bad_count, 0x11C, 0xffffffffU);
+    if (!check(parse_header(bad_count, header) == ParseResult::InvalidSectionCount,
+               "bound section count")) return EXIT_FAILURE;
+    auto bad_table = bytes;
+    put_le32(bad_table, 0x120, base + 0x1f0);
+    if (!check(parse_header(bad_table, header) == ParseResult::SectionTableOutOfRange,
+               "reject section table outside header")) return EXIT_FAILURE;
+    auto bad_raw = bytes;
+    put_le32(bad_raw, section + 12, 0x2f0);
+    put_le32(bad_raw, section + 16, 0x40);
+    if (!check(parse_header(bad_raw, header) == ParseResult::InvalidSectionRange,
+               "reject section raw range beyond file")) return EXIT_FAILURE;
+    auto overlap = bytes;
+    put_le32(overlap, 0x11c, 2);
+    put_le32(overlap, 0x108, 0x240);
+    const std::size_t second = section + kSectionHeaderSize;
+    put_le32(overlap, second + 4, base + 0x380);
+    put_le32(overlap, second + 8, 0x100);
+    put_le32(overlap, second + 12, 0x220);
+    put_le32(overlap, second + 16, 0x20);
+    if (!check(parse_header(overlap, header) == ParseResult::OverlappingSections,
+               "reject overlapping virtual sections")) return EXIT_FAILURE;
+
+    std::cout << "Original Xbox XBE header parser tests passed\n";
     return EXIT_SUCCESS;
 }
