@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <span>
 
 namespace {
 void put_le32(std::span<std::uint8_t> b, std::size_t o, std::uint32_t v) {
@@ -13,39 +14,56 @@ void put_le32(std::span<std::uint8_t> b, std::size_t o, std::uint32_t v) {
     b[o + 3] = static_cast<std::uint8_t>(v >> 24U);
 }
 bool check(bool ok, const char* message) {
-    if (!ok) std::cerr << "FAIL: " << message << '\n';
+    if (!ok) std::cerr << "FAIL: " << message << '\\n';
     return ok;
 }
 }
 
 int main() {
     using namespace onix360::original_xbox::xbe;
-    std::array<std::uint8_t, 0x300> bytes{};
+    std::array<std::uint8_t, 0x400> bytes{};
     bytes[0] = 'X'; bytes[1] = 'B'; bytes[2] = 'E'; bytes[3] = 'H';
     constexpr std::uint32_t base = 0x00010000U;
+    constexpr std::size_t certificate = 0x200U;
+    constexpr std::size_t section_table = certificate + 0xD0U;
+    constexpr std::size_t section = section_table;
     put_le32(bytes, 0x104, base);
-    put_le32(bytes, 0x108, 0x200);
+    put_le32(bytes, 0x108, static_cast<std::uint32_t>(certificate));
     put_le32(bytes, 0x10C, 0x1000);
     put_le32(bytes, 0x110, 0x178);
-    put_le32(bytes, 0x118, base + 0x200);
+    put_le32(bytes, 0x118, base + static_cast<std::uint32_t>(certificate));
     put_le32(bytes, 0x11C, 1);
-    put_le32(bytes, 0x120, base + 0x178);
-    put_le32(bytes, 0x128, base + 0x300);
-    const std::size_t section = 0x178;
+    put_le32(bytes, 0x120, base + static_cast<std::uint32_t>(section_table));
+    put_le32(bytes, 0x128, base + 0x400);
+    put_le32(bytes, certificate, 0xD0);
+    put_le32(bytes, certificate + 4, 0x12345678);
+    put_le32(bytes, certificate + 8, 0x4D530001);
+    bytes[certificate + 0x0C] = 'T';
+    bytes[certificate + 0x0D] = 0;
+    put_le32(bytes, certificate + 0x9C, 0x800000FF);
+    put_le32(bytes, certificate + 0xA0, 0x00000007);
+    put_le32(bytes, certificate + 0xA4, 0xFFFFFFFF);
+    put_le32(bytes, certificate + 0xA8, 1);
+    put_le32(bytes, certificate + 0xAC, 1);
+
     put_le32(bytes, section, 0x00000004);
-    put_le32(bytes, section + 4, base + 0x300);
+    put_le32(bytes, section + 4, base + 0x400);
     put_le32(bytes, section + 8, 0x100);
-    put_le32(bytes, section + 12, 0x200);
+    put_le32(bytes, section + 12, 0x380);
     put_le32(bytes, section + 16, 0x20);
 
     Identification id{};
     if (!check(identify(bytes, id) == IdentifyResult::Xbe, "recognize XBEH signature"))
         return EXIT_FAILURE;
     Header header{};
-    if (!check(parse_header(bytes, header) == ParseResult::Ok, "parse valid header and section"))
+    if (!check(parse_header(bytes, header) == ParseResult::Ok, "parse header, certificate and section"))
         return EXIT_FAILURE;
-    if (!check(header.sections.size() == 1 && header.entry_point == base + 0x300,
+    if (!check(header.sections.size() == 1 && header.entry_point == base + 0x400,
                "expose validated section and entry point")) return EXIT_FAILURE;
+    if (!check(header.certificate.title_id == 0x4D530001 &&
+               header.certificate.title_name[0] == 'T' &&
+               header.certificate.allowed_media == 0x800000FF,
+               "decode common certificate metadata")) return EXIT_FAILURE;
 
     auto bad_magic = bytes;
     bad_magic[0] = 'Z';
@@ -60,21 +78,29 @@ int main() {
     if (!check(parse_header(bad_count, header) == ParseResult::InvalidSectionCount,
                "bound section count")) return EXIT_FAILURE;
     auto bad_table = bytes;
-    put_le32(bad_table, 0x120, base + 0x1f0);
+    put_le32(bad_table, 0x120, base + static_cast<std::uint32_t>(section_table + 8));
     if (!check(parse_header(bad_table, header) == ParseResult::SectionTableOutOfRange,
-               "reject section table outside header")) return EXIT_FAILURE;
+               "reject section table not following certificate")) return EXIT_FAILURE;
+    auto bad_certificate_size = bytes;
+    put_le32(bad_certificate_size, certificate, 0x80);
+    if (!check(parse_header(bad_certificate_size, header) == ParseResult::InvalidCertificateSize,
+               "reject undersized certificate")) return EXIT_FAILURE;
+    auto bad_certificate_address = bytes;
+    put_le32(bad_certificate_address, 0x118, base + 0x1F0);
+    if (!check(parse_header(bad_certificate_address, header) == ParseResult::CertificateOutOfRange,
+               "reject certificate address inconsistent with header size")) return EXIT_FAILURE;
+
     auto bad_raw = bytes;
-    put_le32(bad_raw, section + 12, 0x2f0);
+    put_le32(bad_raw, section + 12, 0x3F0);
     put_le32(bad_raw, section + 16, 0x40);
     if (!check(parse_header(bad_raw, header) == ParseResult::InvalidSectionRange,
                "reject section raw range beyond file")) return EXIT_FAILURE;
     auto overlap = bytes;
-    put_le32(overlap, 0x11c, 2);
-    put_le32(overlap, 0x108, 0x240);
+    put_le32(overlap, 0x11C, 2);
     const std::size_t second = section + kSectionHeaderSize;
-    put_le32(overlap, second + 4, base + 0x380);
+    put_le32(overlap, second + 4, base + 0x480);
     put_le32(overlap, second + 8, 0x100);
-    put_le32(overlap, second + 12, 0x220);
+    put_le32(overlap, second + 12, 0x3A0);
     put_le32(overlap, second + 16, 0x20);
     if (!check(parse_header(overlap, header) == ParseResult::OverlappingSections,
                "reject overlapping virtual sections")) return EXIT_FAILURE;
@@ -83,12 +109,10 @@ int main() {
     put_le32(bad_virtual, section + 4, base + 0x1000);
     if (!check(parse_header(bad_virtual, header) == ParseResult::InvalidSectionRange,
                "reject virtual section outside image")) return EXIT_FAILURE;
-
     auto raw_larger_than_virtual = bytes;
     put_le32(raw_larger_than_virtual, section + 16, 0x101);
     if (!check(parse_header(raw_larger_than_virtual, header) == ParseResult::InvalidSectionRange,
                "reject raw section larger than virtual section")) return EXIT_FAILURE;
-
     auto bad_header_size = bytes;
     put_le32(bad_header_size, 0x108, 0x100);
     if (!check(parse_header(bad_header_size, header) == ParseResult::InvalidHeaderSize,
@@ -99,6 +123,6 @@ int main() {
     if (!check(identify(short_file, id) == IdentifyResult::TooSmall,
                "reject truncated XBE header during identification")) return EXIT_FAILURE;
 
-    std::cout << "Original Xbox XBE header parser tests passed\n";
+    std::cout << "Original Xbox XBE header and certificate parser tests passed\\n";
     return EXIT_SUCCESS;
 }
