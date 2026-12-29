@@ -303,6 +303,69 @@ public:
         }
     }
 
+    // Inspect the fixed header and optional-header directory without
+    // buffering the executable payload. This is suitable for library scans
+    // and launch planning; it does not authenticate SecurityInfo, transform
+    // the image, map PE sections, or authorize execution.
+    [[nodiscard]] static LoadResult inspect_launch_plan(
+        const std::filesystem::path& path, LoadLimits limits = {}) {
+        LoadResult result{};
+        std::error_code size_error;
+        const auto file_size = std::filesystem::file_size(path, size_error);
+        if (size_error) {
+            result.error = LoadError::CannotOpen;
+            return result;
+        }
+        if (file_size < 24u || file_size > limits.max_file_size_bytes) {
+            result.error = LoadError::InvalidFileSize;
+            return result;
+        }
+
+        std::array<std::uint8_t, 24> fixed_header{};
+        if (!read_range(path, 0, fixed_header)) {
+            result.error = LoadError::HeaderReadFailure;
+            return result;
+        }
+        const auto optional_count = read_be32(fixed_header, 20u);
+        constexpr std::uint64_t fixed_size = 24u;
+        constexpr std::uint64_t entry_size = 8u;
+        const auto directory_size = static_cast<std::uint64_t>(optional_count) * entry_size;
+        if (directory_size > kHeaderWindow - fixed_size ||
+            fixed_size + directory_size > file_size) {
+            result.error = LoadError::InvalidHeader;
+            return result;
+        }
+
+        try {
+            std::vector<std::uint8_t> header_bytes(
+                static_cast<std::size_t>(fixed_size + directory_size));
+            if (!read_range(path, 0, header_bytes)) {
+                result.error = LoadError::HeaderReadFailure;
+                return result;
+            }
+            Header parsed{};
+            if (parse_header(header_bytes, parsed, file_size) != ParseResult::Ok) {
+                result.error = LoadError::InvalidHeader;
+                return result;
+            }
+            result.plan.header = parsed;
+            result.plan.source = path;
+            result.plan.file_size = file_size;
+            result.plan.entry_point = parsed.entry_point;
+            result.error = LoadError::None;
+            return result;
+        } catch (const std::bad_alloc&) {
+            result.error = LoadError::ResourceExhausted;
+            return result;
+        } catch (const std::length_error&) {
+            result.error = LoadError::ResourceExhausted;
+            return result;
+        } catch (...) {
+            result.error = LoadError::HeaderReadFailure;
+            return result;
+        }
+    }
+
     // Input must already be decrypted. XEX Normal consists of linked
     // SHA-1-authenticated blocks; each block contains u16-length-prefixed
     // LZX chunks. Strip and authenticate that framing before LZX decoding.
