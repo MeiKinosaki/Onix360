@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 1
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
@@ -82,6 +84,7 @@ jobs:
           if-no-files-found: error
 
   build-linux-arm64:
+    needs: build-and-test
     name: Build Linux ARM64 (cross-compile)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -129,6 +132,7 @@ jobs:
           if-no-files-found: error
 
   build-windows-arm64:
+    needs: build-linux-arm64
     name: Build Windows ARM64 (MSVC cross-compile)
     runs-on: windows-latest
     timeout-minutes: 45
@@ -166,6 +170,7 @@ jobs:
           if-no-files-found: error
 
   build-ps3-ppu-bootstrap:
+    needs: build-windows-arm64
     name: Build PS3 PPU bootstrap (cross-compile)
     runs-on: ubuntu-latest
     timeout-minutes: 45
