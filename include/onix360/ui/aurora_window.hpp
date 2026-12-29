@@ -73,7 +73,7 @@ public:
   instance_ = instance;
   std::wstring window_title = L"Onix360 ";
   window_title += version::display;
-  window_title += L" | PCSX2-style Desktop";
+  window_title += L" | Xbox 360 Dashboard";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
       nullptr, build_menu_bar(), instance, this);
