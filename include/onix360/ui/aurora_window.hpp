@@ -1193,7 +1193,7 @@ private:
   if (label.empty()) return {};
   const int required = MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), nullptr, 0);
   if (required <= 0) return L"Configuracao";
-  std::wstring result(static_cast<std::size_t>(required), L"\\0"[0]);
+  std::wstring result(static_cast<std::size_t>(required), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), result.data(), required);
   return result;
  }
@@ -1850,7 +1850,7 @@ private:
     panel(dc, x, y, 350, 36, active ? RGB(0, 105, 145) : RGB(27, 39, 56));
     const auto label = kDashboardSettings[static_cast<std::size_t>(i)].label;
     const int required = MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), nullptr, 0);
-    std::wstring wide_label(required > 0 ? static_cast<std::size_t>(required) : 0, L"\\0"[0]);
+    std::wstring wide_label(required > 0 ? static_cast<std::size_t>(required) : 0, L'\0');
     if (required > 0) MultiByteToWideChar(CP_UTF8, 0, label.data(), static_cast<int>(label.size()), wide_label.data(), required);
     draw_text(dc, x + 12, y + 9, wide_label.c_str(), active ? RGB(255, 255, 255) : RGB(185, 205, 220));
    }
