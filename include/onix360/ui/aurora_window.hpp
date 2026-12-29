@@ -597,8 +597,8 @@ private:
       const int card_x = 250 + col * 158;
       const int card_y = 300 + row * 180;
       const auto visible_games = self->visible_games();
-      const std::size_t index = self->library_page_ * 10U + static_cast<std::size_t>(row * 5 + col);
-      if (col >= 0 && col < 5 && row >= 0 && row < 2 &&
+      const std::size_t index = self->library_page_ * 8U + static_cast<std::size_t>(row * 4 + col);
+      if (col >= 0 && col < 4 && row >= 0 && row < 2 &&
           x < card_x + 146 && y < card_y + 170 && index < visible_games.size()) {
        const auto& game = visible_games[index];
        self->selected_game_path_ = game.path;
@@ -646,7 +646,7 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->selected_nav_ == 3 && self->state_manager_open_) {
      for (int i = 0; i < 10; ++i) {
-      const int col = i % 5, row = i / 5;
+      const int col = i % 4, row = i / 4;
       const int sx = 250 + col * 170, sy = 300 + row * 105;
       if (x >= sx && x < sx + 150 && y >= sy && y < sy + 78) {
        self->selected_slot_ = i;
@@ -1680,13 +1680,13 @@ private:
    } else {
     const auto filtered_games = visible_games();
 
-    const std::size_t page_count = std::max<std::size_t>(1, (filtered_games.size() + 9U) / 10U);
+    const std::size_t page_count = std::max<std::size_t>(1, (filtered_games.size() + 7U) / 8U);
 
     if (library_page_ >= page_count) library_page_ = page_count - 1U;
 
-    const std::size_t page_begin = library_page_ * 10U;
+    const std::size_t page_begin = library_page_ * 8U;
 
-    const int visible = static_cast<int>(std::min<std::size_t>(filtered_games.size() - std::min(page_begin, filtered_games.size()), 10U));
+    const int visible = static_cast<int>(std::min<std::size_t>(filtered_games.size() - std::min(page_begin, filtered_games.size()), 8U));
 
     for (int i = 0; i < visible; ++i) {
 
