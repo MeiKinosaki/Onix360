@@ -36,6 +36,7 @@
 #include "onix360/ui/favorites_store.hpp"
 #include "onix360/library/cover_library.hpp"
 #include "onix360/ui/clock_display.hpp"
+#include "onix360/ui/dashboard_model.hpp"
 #include "onix360/version.hpp"
 #include "onix360/xex/xex_image_loader.hpp"
 #include "onix360/xex/xex_pe_mapper.hpp"
@@ -1186,6 +1187,11 @@ private:
    case 9: cycle_controller_binding(direction); break;
   }
  }
+ std::wstring setting_category_name() const {
+  const auto index = static_cast<std::size_t>((std::max)(0, (std::min)(selected_settings_page_, kSettingsPageCount - 1)));
+  const auto label = kDashboardSettings[index].label;
+  return std::wstring(label.begin(), label.end());
+ }
  std::wstring setting_description() const {
   static const wchar_t* descriptions[] = {
    L"Perfil por jogo: seguro / padrao / experimental / personalizado",
@@ -1829,7 +1835,8 @@ private:
    if (!xex_message_.empty()) draw_text(dc, 252, 650, xex_message_.c_str(), RGB(120, 220, 190));
   } else {
    draw_text(dc, 278, 155, L"CONFIGURACOES DO ONIX360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"CONFIGURACAO SELECIONADA", RGB(105, 225, 245));
+   const auto category_label = L"CATEGORIA: " + setting_category_name();
+   draw_text(dc, 280, 205, category_label.c_str(), RGB(105, 225, 245));
    draw_text(dc, 280, 250, setting_description().c_str(), RGB(220, 232, 245));
    draw_text(dc, 280, 300, (L"Valor atual: " + setting_value()).c_str(), RGB(120, 220, 190));
    draw_text(dc, 280, 355, (L"Pagina " + std::to_wstring(selected_settings_page_ + 1) + L" de " + std::to_wstring(kSettingsPageCount)).c_str(), RGB(174, 197, 215));
