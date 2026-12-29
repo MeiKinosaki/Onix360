@@ -5,6 +5,7 @@ int main() {
  using namespace onix360::ui;
  if (kDashboardNavigation.size() != 6) return EXIT_FAILURE;
  if (action_for_page(DashboardPage::Library) != DashboardAction::OpenLibrary) return EXIT_FAILURE;
+ if (action_for_page(DashboardPage::Content) != DashboardAction::OpenContent) return EXIT_FAILURE;
  if (action_for_page(DashboardPage::Favorites) != DashboardAction::OpenFavorites) return EXIT_FAILURE;
  if (action_for_page(DashboardPage::SaveStates) != DashboardAction::OpenSaveStates) return EXIT_FAILURE;
  if (action_for_page(DashboardPage::Video) != DashboardAction::OpenSettings) return EXIT_FAILURE;
