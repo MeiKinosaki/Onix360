@@ -127,6 +127,24 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    const auto& executable_entry = parsed.entries[1];
+    auto random_reader = onix360::storage::SvodGdfReader::make_read_at(
+        parsed.inspection, executable_entry);
+    std::array<std::uint8_t, 5> random_payload{};
+    if (!random_reader || !random_reader(0, random_payload) ||
+        !std::equal(random_payload.begin(), random_payload.end(),
+                    payload.begin(), payload.end())) {
+        std::cerr << "SVOD random-access reader returned incorrect bytes\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+    std::array<std::uint8_t, 1> out_of_range{};
+    if (random_reader(executable_entry.size, out_of_range)) {
+        std::cerr << "SVOD random-access reader accepted an out-of-range read\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+
     onix360::storage::StfsParseError error{};
     const auto destination = root / "extracted";
     if (!onix360::storage::SvodGdfReader::extract(package, destination, error)) {
