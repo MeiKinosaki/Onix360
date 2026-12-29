@@ -45,7 +45,10 @@ An action is enabled only when its backend capability exists. Do not show a work
 - XEX support remains independently tracked: a dashboard card for a large XEX is not proof that the XEX loader can boot it.
 
 ## Status
-- Architecture/model: initial code added.
-- Visual dashboard renderer: not implemented yet.
-- Existing Windows GUI: still a separate Aurora-style desktop window and is not yet replaced.
-- Build/test status for this branch: pending CI.
+- Architecture/model: initial code added, with unit tests registered in CTest.
+- Visual dashboard: first Home-page hero panel is now drawn by the existing Windows GUI; it displays the first library entry, its cached cover when available, format, and library/device counts.
+- Library page: cover tiles and selection highlighting remain available in the existing window host.
+- This is an incremental visual implementation, not yet a full-screen console shell or a replacement renderer.
+- Remaining: dedicated game details, recent list, responsive scaling, complete controller focus model, capability-aware settings pages, and in-game overlay polish.
+- Build/test status for the latest UI commit: pending; no GitHub Actions run has been reported for the commit yet.
+- Manual Windows runtime screenshot: not yet captured.
