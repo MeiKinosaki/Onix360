@@ -39,7 +39,12 @@ enum class NormalBlockError : std::uint8_t {
     std::vector<std::uint8_t>& output,
     bool require_exact_output = true) {
     std::vector<std::uint8_t> decoded;
-    decoded.reserve(expected_output_size);
+    // expected_output_size is a safety bound, not a reliable estimate of the
+    // compressed chunk stream. Reserving the entire bound can duplicate most
+    // of a large XEX payload before LZX allocates its decoded image. Start
+    // with a modest buffer and let authenticated chunks grow it as required.
+    constexpr std::size_t kInitialChunkCapacity = 64u * 1024u;
+    decoded.reserve(std::min(expected_output_size, kInitialChunkCapacity));
     std::size_t cursor=0;
     NormalBlockDescriptor descriptor=first;
     if (descriptor.block_size == 0) return NormalBlockError::InvalidBlockSize;
