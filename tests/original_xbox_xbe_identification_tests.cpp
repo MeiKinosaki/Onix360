@@ -64,6 +64,20 @@ int main() {
                header.certificate.title_name[0] == 'T' &&
                header.certificate.allowed_media == 0x800000FF,
                "decode common certificate metadata")) return EXIT_FAILURE;
+    if (!check(header.entry_point_encoding == EntryPointEncoding::Retail,
+               "identify retail entry-point encoding")) return EXIT_FAILURE;
+    auto debug_entry = bytes;
+    put_le32(debug_entry, 0x128, (base + 0x400) ^ kEntryPointKeyDebug);
+    if (!check(parse_header(debug_entry, header) == ParseResult::Ok &&
+               header.entry_point_encoding == EntryPointEncoding::Debug &&
+               header.entry_point == base + 0x400,
+               "decode debug entry-point encoding")) return EXIT_FAILURE;
+    auto beta_entry = bytes;
+    put_le32(beta_entry, 0x128, (base + 0x400) ^ kEntryPointKeyBeta);
+    if (!check(parse_header(beta_entry, header) == ParseResult::Ok &&
+               header.entry_point_encoding == EntryPointEncoding::Beta &&
+               header.entry_point == base + 0x400,
+               "decode beta entry-point encoding")) return EXIT_FAILURE;
 
     auto bad_magic = bytes;
     bad_magic[0] = 'Z';
