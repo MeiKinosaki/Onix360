@@ -1707,7 +1707,23 @@ private:
      if (label.size() > 19) label = label.substr(0, 16) + L"...";
      draw_text(dc, x + 8, y + 128, label.c_str(), RGB(245, 248, 255));
      const auto format = std::wstring(game_entry.format.begin(), game_entry.format.end());
-     draw_text(dc, x + 8, y + 148, format.c_str(), RGB(105, 225, 245));
+     std::wstring size_label = L"tamanho indisponivel";
+     if (game_entry.size_known) {
+      const double bytes = static_cast<double>(game_entry.size_bytes);
+      std::wostringstream size_text;
+      size_text << std::fixed << std::setprecision(1);
+      if (bytes >= 1024.0 * 1024.0 * 1024.0)
+       size_text << (bytes / (1024.0 * 1024.0 * 1024.0)) << L" GB";
+      else if (bytes >= 1024.0 * 1024.0)
+       size_text << (bytes / (1024.0 * 1024.0)) << L" MB";
+      else if (bytes >= 1024.0)
+       size_text << (bytes / 1024.0) << L" KB";
+      else
+       size_text << game_entry.size_bytes << L" B";
+      size_label = size_text.str();
+     }
+     draw_text(dc, x + 8, y + 148,
+         (format + L" | " + size_label).c_str(), RGB(105, 225, 245));
      if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
       draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
