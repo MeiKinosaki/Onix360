@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <type_traits>
 #include <vector>
 #include <utility>
@@ -998,9 +999,17 @@ int main() {
             path, offset, actual);
         const bool rejected_past_end = !onix360::xex::XexImageLoader::read_range(
             path, offset + 2, actual);
+        const auto file_size = offset + expected.size();
+        const bool accepted_empty_at_eof =
+            onix360::xex::XexImageLoader::read_range(
+                path, file_size, std::span<std::uint8_t>{});
+        const bool rejected_offset_overflow =
+            !onix360::xex::XexImageLoader::read_range(
+                path, (std::numeric_limits<std::uint64_t>::max)(), actual);
         std::error_code remove_error;
         std::filesystem::remove(path, remove_error);
-        if (!read_ok || actual != expected || !rejected_past_end) {
+        if (!read_ok || actual != expected || !rejected_past_end ||
+            !accepted_empty_at_eof || !rejected_offset_overflow) {
             std::cerr << "64-bit sparse XEX range read failed\\n";
             return EXIT_FAILURE;
         }
