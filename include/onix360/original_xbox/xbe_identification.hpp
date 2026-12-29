@@ -11,6 +11,7 @@ namespace onix360::original_xbox::xbe {
 
 inline constexpr std::size_t kMinimumHeaderSize = 0x178U;
 inline constexpr std::size_t kSectionHeaderSize = 56U;
+inline constexpr std::uint32_t kMinimumCertificateSize = 0xD0U;
 inline constexpr std::uint32_t kMaximumSectionCount = 4096U;
 
 enum class IdentifyResult : std::uint8_t { Xbe, TooSmall, BadMagic };
@@ -29,7 +30,8 @@ struct Identification { std::uint32_t magic{}; std::size_t file_size{}; };
 enum class ParseResult : std::uint8_t {
     Ok, BadIdentification, InvalidHeaderSize, InvalidImageSize,
     InvalidBaseAddress, InvalidEntryPoint, InvalidSectionCount,
-    SectionTableOutOfRange, InvalidSectionRange, OverlappingSections
+    CertificateOutOfRange, InvalidCertificateSize, SectionTableOutOfRange,
+    InvalidSectionRange, OverlappingSections
 };
 
 struct Section {
@@ -38,6 +40,18 @@ struct Section {
     std::uint32_t virtual_size{};
     std::uint32_t raw_address{};
     std::uint32_t raw_size{};
+};
+
+struct Certificate {
+    std::uint32_t size{};
+    std::uint32_t timestamp{};
+    std::uint32_t title_id{};
+    std::array<std::uint16_t, 40> title_name{};
+    std::uint32_t allowed_media{};
+    std::uint32_t game_region{};
+    std::uint32_t game_ratings{};
+    std::uint32_t disc_number{};
+    std::uint32_t version{};
 };
 
 struct Header {
@@ -49,6 +63,7 @@ struct Header {
     std::uint32_t section_count{};
     std::uint32_t section_table_address{};
     std::uint32_t entry_point{};
+    Certificate certificate{};
     std::vector<Section> sections;
 };
 
@@ -65,9 +80,10 @@ struct Header {
     return offset <= limit && size <= limit - offset;
 }
 
-// Parses the fixed header and section directory. It validates file-backed
-// section ranges and virtual ranges, but does not yet parse the certificate,
-// resolve section names, relocate/import the image, or map guest memory.
+// Parses the fixed header, certificate's common v1 fields, and section directory.
+// Extended certificate bytes are range-checked but preserved only in the source.
+// This does not verify the XBE signature, resolve section names/imports, relocate,
+// or map guest memory.
 [[nodiscard]] inline ParseResult parse_header(
     std::span<const std::uint8_t> bytes, Header& output) {
     Identification identification{};
@@ -101,14 +117,49 @@ struct Header {
             static_cast<std::uint64_t>(parsed.base_address) + parsed.image_size)
         return ParseResult::InvalidEntryPoint;
 
-    if (parsed.section_table_address < parsed.base_address)
+    // XBE layout: image headers, certificate at BaseAddress + HeaderSize,
+    // then the section-header array immediately after the certificate.
+    if (parsed.certificate_address < parsed.base_address)
+        return ParseResult::CertificateOutOfRange;
+    const std::uint64_t certificate_offset =
+        static_cast<std::uint64_t>(parsed.certificate_address) - parsed.base_address;
+    if (certificate_offset != parsed.header_size ||
+        !range_fits(certificate_offset, 4U, bytes.size()) ||
+        !range_fits(certificate_offset, 4U, parsed.image_size))
+        return ParseResult::CertificateOutOfRange;
+    const auto certificate_size = read_le32(bytes, static_cast<std::size_t>(certificate_offset));
+    if (certificate_size < kMinimumCertificateSize)
+        return ParseResult::InvalidCertificateSize;
+    if (!range_fits(certificate_offset, certificate_size, bytes.size()) ||
+        !range_fits(certificate_offset, certificate_size, parsed.image_size))
+        return ParseResult::CertificateOutOfRange;
+
+    parsed.certificate.size = certificate_size;
+    parsed.certificate.timestamp = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 4U);
+    parsed.certificate.title_id = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 8U);
+    for (std::size_t i = 0; i < parsed.certificate.title_name.size(); ++i) {
+        const auto at = static_cast<std::size_t>(certificate_offset) + 0x0CU + i * 2U;
+        parsed.certificate.title_name[i] =
+            static_cast<std::uint16_t>(bytes[at]) |
+            static_cast<std::uint16_t>(static_cast<std::uint16_t>(bytes[at + 1U]) << 8U);
+    }
+    parsed.certificate.allowed_media = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 0x9CU);
+    parsed.certificate.game_region = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 0xA0U);
+    parsed.certificate.game_ratings = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 0xA4U);
+    parsed.certificate.disc_number = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 0xA8U);
+    parsed.certificate.version = read_le32(bytes, static_cast<std::size_t>(certificate_offset) + 0xACU);
+
+    const std::uint64_t expected_sections =
+        static_cast<std::uint64_t>(parsed.base_address) + certificate_offset + certificate_size;
+    if (expected_sections > std::numeric_limits<std::uint32_t>::max() ||
+        parsed.section_table_address != expected_sections)
         return ParseResult::SectionTableOutOfRange;
     const std::uint64_t table_offset =
         static_cast<std::uint64_t>(parsed.section_table_address) - parsed.base_address;
     const std::uint64_t table_bytes =
         static_cast<std::uint64_t>(parsed.section_count) * kSectionHeaderSize;
-    if (!range_fits(table_offset, table_bytes, parsed.header_size) ||
-        !range_fits(table_offset, table_bytes, bytes.size()))
+    if (!range_fits(table_offset, table_bytes, bytes.size()) ||
+        !range_fits(table_offset, table_bytes, parsed.image_size))
         return ParseResult::SectionTableOutOfRange;
 
     parsed.sections.reserve(parsed.section_count);
