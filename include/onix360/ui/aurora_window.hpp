@@ -73,7 +73,7 @@ public:
   instance_ = instance;
   std::wstring window_title = L"Onix360 ";
   window_title += version::display;
-  window_title += L" | PCSX2-style Desktop";
+  window_title += L" | Xbox 360 Dashboard";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
       nullptr, build_menu_bar(), instance, this);
@@ -133,9 +133,9 @@ private:
   AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(system), L"Sistema");
 
   HMENU emulation_menu = CreatePopupMenu();
-  AppendMenuW(emulation_menu, MF_STRING, CmdBoot, L"Iniciar jogo selecionado\\tEnter");
+  AppendMenuW(emulation_menu, MF_STRING, CmdBoot, L"Iniciar jogo selecionado\tEnter");
   AppendMenuW(emulation_menu, MF_STRING, CmdPause, L"Pausar / continuar");
-  AppendMenuW(emulation_menu, MF_STRING, CmdStop, L"Encerrar emulacao\\tF6");
+  AppendMenuW(emulation_menu, MF_STRING, CmdStop, L"Encerrar emulacao\tF6");
   AppendMenuW(emulation_menu, MF_SEPARATOR, 0, nullptr);
   HMENU save_state = CreatePopupMenu();
   AppendMenuW(save_state, MF_STRING, CmdSaveState, L"Salvar estado no slot selecionado");
@@ -283,7 +283,7 @@ private:
    case CmdOpenContent: open_content_dialog(h); break;
    case CmdOpenContentFolder: open_content_folder_dialog(h); break;
    case CmdOpenGodFolder: open_god_folder_dialog(h); break;
-   case CmdRefresh: refresh_library(); content_entries_ = storage::ContentLibrary::scan(content_root_.empty() ? rom_root_ : content_root_); break;
+   case CmdRefresh: refresh_library(); library_page_ = 0; break;
    case CmdExit: DestroyWindow(h); return;
    case CmdBoot:
     if (selected_game_path_.empty()) {
@@ -388,7 +388,7 @@ private:
    case CmdClearSearch: library_filter_.clear(); library_page_ = 0; selected_nav_ = 1; xex_message_ = L"Busca da biblioteca limpa."; break;
    case CmdShowAllGames: library_filter_.clear(); library_format_filter_ = 0; favorites_only_ = false; library_page_ = 0; selected_nav_ = 1; xex_message_ = L"Todos os jogos da biblioteca estao visiveis."; break;
    case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
-   case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 4; library_page_ = 0; selected_nav_ = 1; break;
    case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
    case CmdImportCover: selected_nav_ = 1; import_selected_cover(h); break;
    case CmdToggleFavorite:
@@ -469,7 +469,14 @@ private:
     }
     break;
    case WM_KEYDOWN:
-    if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    if (w == VK_TAB && !self->session_menu_open_) {
+     const int delta = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
+     self->selected_nav_ = (self->selected_nav_ + delta + 6) % 6;
+     self->state_manager_open_ = (self->selected_nav_ == 3);
+     if (self->state_manager_open_) self->refresh_slots();
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
@@ -516,7 +523,7 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_F2 && self->selected_nav_ == 1) { self->library_sort_ = (self->library_sort_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
-    else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 4; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F4 && self->selected_nav_ == 1) { self->favorites_only_ = !self->favorites_only_; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_PRIOR && self->selected_nav_ == 1) {
      self->change_library_page(-1); InvalidateRect(h, nullptr, FALSE);
@@ -548,7 +555,16 @@ private:
    case WM_LBUTTONDOWN: {
     const int x = static_cast<short>(LOWORD(l)) + 210;
     const int y = static_cast<short>(HIWORD(l));
-    if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
+    if (y >= 108 && y < 148 && x >= 250 && x < 250 + 6 * 128) {
+     const int index = (x - 250) / 128;
+     if (index >= 0 && index < 6) {
+      self->selected_nav_ = index;
+      self->state_manager_open_ = (index == 3);
+      if (index == 3) self->refresh_slots();
+      InvalidateRect(h, nullptr, FALSE);
+     }
+    }
+    else if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
      const int tile = row * 3 + col;
@@ -700,6 +716,12 @@ private:
       (move_left || move_right)) {
    const int delta = move_right ? 1 : kSettingsPageCount - 1;
    selected_settings_page_ = (selected_settings_page_ + delta) % kSettingsPageCount;
+   InvalidateRect(h, nullptr, FALSE);
+  } else if (!session_menu_open_ && selected_nav_ != 5 &&
+             (move_left || move_right)) {
+   selected_nav_ = (selected_nav_ + (move_right ? 1 : 5)) % 6;
+   state_manager_open_ = (selected_nav_ == 3);
+   if (state_manager_open_) refresh_slots();
    InvalidateRect(h, nullptr, FALSE);
   }
   if (pressed(input::GameAction::Confirm)) {
@@ -1253,7 +1275,8 @@ private:
    }), result.end());
   }
   if (library_format_filter_ != 0) {
-   const std::string wanted = library_format_filter_ == 1 ? "XEX" : "ISO";
+   const std::string wanted = library_format_filter_ == 1 ? "XEX" :
+        (library_format_filter_ == 2 ? "ISO" : "XBE");
    result.erase(std::remove_if(result.begin(), result.end(), [&](const auto& game) {
     return game.format != wanted;
    }), result.end());
@@ -1275,8 +1298,9 @@ private:
   std::vector<std::filesystem::path> roots{rom_root_};
   usb_roots_ = storage::RemovableStorage::mounted_roots();
   roots.insert(roots.end(), usb_roots_.begin(), usb_roots_.end());
+  if (!content_root_.empty()) roots.push_back(content_root_);
   games_ = storage::GameLibrary::scan_roots(roots);
-  content_entries_ = storage::ContentLibrary::scan(rom_root_);
+  content_entries_ = storage::ContentLibrary::scan_roots(roots);
  }
 
  void update_clock() {
@@ -1513,7 +1537,7 @@ private:
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
   GetClientRect(h, &r);
-  panel(dc, 0, 0, r.right, r.bottom, RGB(30, 30, 30));
+  panel(dc, 0, 0, r.right, r.bottom, RGB(13, 17, 16));
   // The former left navigation rail is removed; all page navigation is in the top menu bar.
   SetViewportOrgEx(dc, -210, 0, nullptr);
   SetBkMode(dc, TRANSPARENT);
@@ -1536,23 +1560,82 @@ private:
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
 
-  panel(dc, 250, 82, r.right - 280, 92, RGB(48, 48, 48));
+  panel(dc, 250, 82, r.right - 280, 92, RGB(25, 34, 30));
+  // Xbased-inspired dashboard navigation: persistent, controller-friendly page tabs.
+  static constexpr const wchar_t* nav_labels[] = {
+   L"INICIO", L"JOGOS", L"CONTENT", L"ESTADOS", L"FAVORITOS", L"CONFIG"
+  };
+  for (int i = 0; i < 6; ++i) {
+   const int nav_x = 250 + i * 128;
+   const bool active = selected_nav_ == i;
+   panel(dc, nav_x, 108, 118, 38, active ? RGB(28, 126, 78) : RGB(34, 47, 40));
+   SelectObject(dc, small_font);
+   draw_text(dc, nav_x + 13, 120, nav_labels[i],
+       active ? RGB(255, 255, 255) : RGB(165, 190, 174));
+  }
+  SelectObject(dc, normal);
 
   if (selected_nav_ == 6) {
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
    draw_text(dc, 280, 205, L"Pressione ENTER ou clique em SAIR para fechar o emulador.", RGB(174,197,215));
   } else if (selected_nav_ == 0) {
-   draw_text(dc, 278, 155, L"BEM-VINDO AO ONIX360", RGB(255, 255, 255));
-   draw_text(dc, 280, 205, L"Emulador Xbox 360 | Biblioteca, sistema e configuracoes", RGB(174, 197, 215));
-   draw_text(dc, 280, 285, L"Biblioteca de jogos", RGB(235, 235, 235));
-   draw_text(dc, 280, 325, L"Abra uma ISO ou um XEX pelo menu Arquivo.", RGB(190, 205, 220));
-   draw_text(dc, 280, 365, L"Configure CPU, graficos, audio e controles no menu Configuracoes.", RGB(190, 205, 220));
-   draw_text(dc, 280, 405, L"Gerencie jogos e favoritos na biblioteca; Save State fica em Sistema.", RGB(190, 205, 220));
-   draw_text(dc, 252, 575, (L"Jogos detectados: " + std::to_wstring(games_.size()) +
-       L" | USB: " + std::to_wstring(usb_roots_.size())).c_str(), RGB(105, 225, 245));
-   draw_text(dc, 252, 610, L"Atalhos: Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F5 atualizar | F6 encerrar", RGB(140, 165, 188));
+   draw_text(dc, 278, 155, L"ONIX360  |  XBOX 360 EMULATOR", RGB(255, 255, 255));
+   draw_text(dc, 280, 190, L"SEU HUB DE JOGOS", RGB(105, 225, 145));
+   panel(dc, 270, 225, 760, 285, RGB(17, 29, 24));
+   panel(dc, 270, 225, 5, 285, RGB(35, 210, 90));
+   if (!games_.empty()) {
+    const auto& featured = games_.front();
+    const auto featured_name = featured.path.stem().wstring();
+    const auto featured_id = featured.path.stem().string();
+    bool drew_featured_cover = false;
+    if (cover_library_.has_cover(featured_id)) {
+     const auto featured_cover_path = cover_library_.cover_path(featured_id);
+     Gdiplus::Image featured_cover(featured_cover_path.c_str());
+     if (featured_cover.GetLastStatus() == Gdiplus::Ok) {
+      Gdiplus::Graphics graphics(dc);
+      graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      graphics.DrawImage(&featured_cover, 292, 245, 150, 220);
+      drew_featured_cover = true;
+     }
+    }
+    if (!drew_featured_cover) {
+     panel(dc, 292, 245, 150, 220, RGB(9, 17, 13));
+     draw_text(dc, 325, 340, L"ONIX360", RGB(105, 225, 145));
+     draw_text(dc, 318, 375, L"SEM CAPA", RGB(140, 165, 150));
+    }
+    draw_text(dc, 470, 265, L"CONTINUAR EXPLORANDO", RGB(105, 225, 145));
+    auto featured_label = featured_name.size() > 34 ? featured_name.substr(0, 31) + L"..." : featured_name;
+    draw_text(dc, 470, 310, featured_label.c_str(), RGB(250, 250, 250));
+    const auto featured_format = std::wstring(featured.format.begin(), featured.format.end());
+    draw_text(dc, 470, 350, (L"FORMATO: " + featured_format).c_str(), RGB(185, 205, 192));
+    draw_text(dc, 470, 390, L"Selecione JOGOS para abrir a biblioteca completa.", RGB(210, 225, 215));
+    draw_text(dc, 470, 430, L"Use ENTER para iniciar o jogo selecionado na biblioteca.", RGB(145, 175, 155));
+   } else {
+    draw_text(dc, 310, 280, L"BEM-VINDO AO ONIX360", RGB(250, 250, 250));
+    draw_text(dc, 310, 325, L"Adicione jogos XEX, ISO ou pastas GOD a sua biblioteca.", RGB(190, 210, 195));
+    draw_text(dc, 310, 370, L"Use Arquivo > Abrir para selecionar seu primeiro jogo.", RGB(145, 175, 155));
+   }
+   panel(dc, 270, 535, 235, 72, RGB(22, 39, 29));
+   panel(dc, 520, 535, 235, 72, RGB(22, 39, 29));
+   panel(dc, 770, 535, 260, 72, RGB(22, 39, 29));
+   draw_text(dc, 290, 550, L"JOGOS NA BIBLIOTECA", RGB(145, 175, 155));
+   draw_text(dc, 290, 575, std::to_wstring(games_.size()).c_str(), RGB(105, 225, 145));
+   draw_text(dc, 540, 550, L"DISPOSITIVOS USB", RGB(145, 175, 155));
+   draw_text(dc, 540, 575, std::to_wstring(usb_roots_.size()).c_str(), RGB(105, 225, 145));
+   draw_text(dc, 790, 550, L"ATALHOS", RGB(145, 175, 155));
+   draw_text(dc, 790, 575, L"Ctrl+O ISO  |  Ctrl+Shift+O XEX", RGB(210, 225, 215));
+   draw_text(dc, 252, 635, L"F5 atualizar biblioteca  |  F6 encerrar emulacao  |  ENTER iniciar jogo selecionado", RGB(140, 165, 150));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
+   const wchar_t* format_filter_labels[] = {L"Todos", L"XEX", L"ISO", L"XBE"};
+   const auto filter_label = format_filter_labels[(std::min)(library_format_filter_, 3)];
+   const auto search_label = library_filter_.empty() ? std::wstring(L"digite para pesquisar") :
+       std::wstring(library_filter_.begin(), library_filter_.end());
+   draw_text(dc, 280, 190, (L"BUSCA: " + search_label).c_str(), RGB(105, 225, 145));
+   draw_text(dc, 280, 218, (L"FORMATO: " + std::wstring(filter_label) +
+       L"  |  ORDEM: " + std::wstring(library_sort_ == 1 ? L"Z-A" : (library_sort_ == 2 ? L"Formato" : L"A-Z")) +
+       L"  |  SOMENTE FAVORITOS: " + std::wstring(favorites_only_ ? L"SIM" : L"NAO")).c_str(), RGB(165, 190, 174));
+   draw_text(dc, 280, 246, L"F2 ordenar  |  F3 formato  |  F4 favoritos  |  F5 atualizar  |  Ctrl+I importar capa", RGB(140, 165, 150));
    if (!selected_game_path_.empty()) {
     const auto selected_name = selected_game_path_.stem().wstring();
     const auto clipped_name = selected_name.size() > 30 ? selected_name.substr(0, 27) + L"..." : selected_name;
@@ -1600,7 +1683,7 @@ private:
      const int col = i % 5, row = i / 5;
      const int x = 250 + col * 158, y = 300 + row * 180;
      const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
-     panel(dc, x, y, 146, 170, selected ? RGB(0, 92, 125) : RGB(37, 47, 60));
+     panel(dc, x, y, 146, 170, selected ? RGB(24, 105, 66) : RGB(28, 39, 35));
      const auto game_id = game_entry.path.stem().string();
      bool drew_cover = false;
      if (cover_library_.has_cover(game_id)) {
@@ -1614,7 +1697,7 @@ private:
       }
      }
      if (!drew_cover) {
-      panel(dc, x + 12, y + 9, 122, 112, RGB(25, 34, 46));
+      panel(dc, x + 12, y + 9, 122, 112, RGB(18, 27, 23));
       const auto initial = game_entry.path.stem().wstring();
       const std::wstring mark = initial.empty() ? L"?" : initial.substr(0, 1);
       draw_text(dc, x + 62, y + 48, mark.c_str(), RGB(105, 225, 245));
@@ -1624,7 +1707,23 @@ private:
      if (label.size() > 19) label = label.substr(0, 16) + L"...";
      draw_text(dc, x + 8, y + 128, label.c_str(), RGB(245, 248, 255));
      const auto format = std::wstring(game_entry.format.begin(), game_entry.format.end());
-     draw_text(dc, x + 8, y + 148, format.c_str(), RGB(105, 225, 245));
+     std::wstring size_label = L"tamanho indisponivel";
+     if (game_entry.size_known) {
+      const double bytes = static_cast<double>(game_entry.size_bytes);
+      std::wostringstream size_text;
+      size_text << std::fixed << std::setprecision(1);
+      if (bytes >= 1024.0 * 1024.0 * 1024.0)
+       size_text << (bytes / (1024.0 * 1024.0 * 1024.0)) << L" GB";
+      else if (bytes >= 1024.0 * 1024.0)
+       size_text << (bytes / (1024.0 * 1024.0)) << L" MB";
+      else if (bytes >= 1024.0)
+       size_text << (bytes / 1024.0) << L" KB";
+      else
+       size_text << game_entry.size_bytes << L" B";
+      size_label = size_text.str();
+     }
+     draw_text(dc, x + 8, y + 148,
+         (format + L" | " + size_label).c_str(), RGB(105, 225, 245));
      if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
       draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
@@ -1643,19 +1742,38 @@ private:
    if (content_entries_.empty()) {
     draw_text(dc, 252, 300, L"Nenhum item Content/GOD encontrado na pasta selecionada ou na biblioteca padrao.", RGB(190, 205, 220));
    } else {
-    const int visible = std::min<int>(static_cast<int>(content_entries_.size()), 7);
+    const int visible = std::min<int>(static_cast<int>(content_entries_.size()), 6);
     for (int i = 0; i < visible; ++i) {
      const auto& entry = content_entries_[static_cast<std::size_t>(i)];
+     const int y = 274 + i * 54;
+     panel(dc, 250, y, 790, 48, RGB(25, 36, 48));
      auto label = std::wstring(entry.format.begin(), entry.format.end()) + L" | " + entry.path.filename().wstring();
+     if (label.size() > 76) label = label.substr(0, 73) + L"...";
+     draw_text(dc, 262, y + 5, label.c_str(), RGB(235, 242, 250));
+     std::wstring details = L"Estado: identificado";
      if (entry.stfs_header_valid) {
-      label += L" | Title ID: " + std::to_wstring(entry.title_id);
-      if (!entry.title_name.empty()) label += L" | " + std::wstring(entry.title_name.begin(), entry.title_name.end());
-      if (entry.stfs_file_table_valid) label += L" | " + std::to_wstring(entry.stfs_file_count) + L" arquivos";
+      details += L" | Title ID: " + std::to_wstring(entry.title_id);
+      details += L" | Content type: 0x";
+      std::wostringstream type_value;
+      type_value << std::hex << std::uppercase << entry.content_type;
+      details += type_value.str();
+      if (entry.stfs_file_table_valid)
+       details += L" | Arquivos: " + std::to_wstring(entry.stfs_file_count);
+      details += entry.contains_default_xex ? L" | default.xex presente" : L" | default.xex nao confirmado";
+      if (!entry.title_name.empty())
+       details += L" | " + std::wstring(entry.title_name.begin(), entry.title_name.end());
+     } else if (entry.kind == storage::ContentKind::GamesOnDemand) {
+      details += L" | Pacote GOD: montagem ainda nao validada";
+     } else if (entry.kind == storage::ContentKind::DownloadableContent) {
+      details += L" | DLC: montagem ainda nao validada";
+     } else if (entry.kind == storage::ContentKind::TitleUpdate) {
+      details += L" | Title Update: aplicacao ainda nao validada";
      }
-     draw_text(dc, 252, 280 + i * 34, label.c_str(), RGB(220, 232, 245));
+     if (details.size() > 112) details = details.substr(0, 109) + L"...";
+     draw_text(dc, 262, y + 27, details.c_str(), RGB(145, 190, 215));
     }
    }
-   draw_text(dc, 252, r.bottom - 68, L"STFS com default.xex pode ser aberto pelo menu Arquivo. GOD/SVOD e DLC ainda exigem montagem especifica.", RGB(140, 165, 188));
+   draw_text(dc, 252, r.bottom - 68, L"Identificacao nao significa montagem ou inicializacao. GOD/SVOD, DLC e Title Updates ainda exigem suporte proprio.", RGB(140, 165, 188));
   } else if (selected_nav_ == 3 && state_manager_open_) {
    draw_text(dc, 278, 155, L"SAVE STATE — SLOTS DESTE JOGO", RGB(255, 255, 255));
    const auto active_title = selected_game_path_.empty() ? std::wstring(L"NENHUM JOGO SELECIONADO") : selected_game_path_.stem().wstring();

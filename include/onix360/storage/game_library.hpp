@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -13,6 +14,8 @@ namespace onix360::storage {
 struct GameFile {
     std::filesystem::path path;
     std::string format;
+    std::uintmax_t size_bytes = 0;
+    bool size_known = false;
 };
 
 class GameLibrary {
@@ -64,7 +67,11 @@ public:
                     if (canonical_error) identity = it->path().lexically_normal();
                     if (std::find(visited.begin(), visited.end(), identity) == visited.end()) {
                         visited.push_back(std::move(identity));
-                        games.push_back({it->path(), extension == ".iso" ? "ISO" : (extension == ".xbe" ? "XBE" : "XEX")});
+                        std::error_code size_error;
+                        const auto size = std::filesystem::file_size(it->path(), size_error);
+                        games.push_back({it->path(),
+                            extension == ".iso" ? "ISO" : (extension == ".xbe" ? "XBE" : "XEX"),
+                            size_error ? 0U : size, !size_error});
                     }
                 }
             }
