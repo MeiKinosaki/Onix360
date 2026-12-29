@@ -977,5 +977,34 @@ int main() {
         return EXIT_FAILURE;
     }
 
+
+    // A sparse file exercises offsets beyond 10 GiB without allocating
+    // storage proportional to the file size.
+    {
+        const auto path = std::filesystem::temp_directory_path() /
+            "onix360_sparse_xex_range_test.bin";
+        constexpr std::uint64_t offset = 10ull * 1024ull * 1024ull * 1024ull + 37ull;
+        const std::array<std::uint8_t, 4> expected{{0x58, 0x45, 0x58, 0x32}};
+        {
+            std::ofstream file(path, std::ios::binary | std::ios::trunc);
+            if (!file) return EXIT_FAILURE;
+            file.seekp(static_cast<std::streamoff>(offset), std::ios::beg);
+            file.write(reinterpret_cast<const char*>(expected.data()),
+                       static_cast<std::streamsize>(expected.size()));
+            if (!file) return EXIT_FAILURE;
+        }
+        std::array<std::uint8_t, 4> actual{};
+        const bool read_ok = onix360::xex::XexImageLoader::read_range(
+            path, offset, actual);
+        const bool rejected_past_end = !onix360::xex::XexImageLoader::read_range(
+            path, offset + 2, actual);
+        std::error_code remove_error;
+        std::filesystem::remove(path, remove_error);
+        if (!read_ok || actual != expected || !rejected_past_end) {
+            std::cerr << "64-bit sparse XEX range read failed\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
