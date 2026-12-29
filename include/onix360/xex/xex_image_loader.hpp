@@ -17,6 +17,7 @@
 #include <fstream>
 #include <optional>
 #include <new>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -46,6 +47,13 @@ struct LaunchPlan {
     std::filesystem::path source;
     std::uint64_t file_size{};
     std::uint32_t entry_point{}; // XEX virtual entry point; inspection only
+};
+
+// Per-load resource policy. The default preserves the historical 2 GiB
+// ceiling; callers with a larger, explicitly budgeted host-memory allowance
+// may raise it. Representability checks remain mandatory on every platform.
+struct LoadLimits {
+    std::uint64_t max_file_size_bytes{2ull * 1024ull * 1024ull * 1024ull};
 };
 
 struct FullXexImage {
@@ -693,9 +701,14 @@ public:
         if (!file) return fail(LoadError::CannotOpen);
         file.seekg(0, std::ios::end);
         const auto end = file.tellg();
-        if (end < 24 || static_cast<std::uint64_t>(end) > kMaximumImageSize)
+        if (end < 24) return fail(LoadError::InvalidFileSize);
+        const auto file_size = static_cast<std::uint64_t>(end);
+        if (file_size > limits.max_file_size_bytes ||
+            file_size > std::numeric_limits<std::size_t>::max() ||
+            file_size > static_cast<std::uint64_t>(
+                std::numeric_limits<std::streamsize>::max()))
             return fail(LoadError::InvalidFileSize);
-        diagnostics.file_size = static_cast<std::uint64_t>(end);
+        diagnostics.file_size = file_size;
         FullXexImage parsed{};
         parsed.bytes.resize(static_cast<std::size_t>(end));
         file.seekg(0, std::ios::beg);
@@ -738,16 +751,17 @@ public:
     }
 
     [[nodiscard]] static LoadError read_complete(
-        const std::filesystem::path& path, FullXexImage& output) {
+        const std::filesystem::path& path, FullXexImage& output,
+        LoadLimits limits = {}) {
         LoadDiagnostics diagnostics{};
-        return read_complete_diagnostic(path, output, diagnostics);
+        return read_complete_diagnostic(path, output, diagnostics, limits);
     }
 
     // Parses an XEX already extracted from a mounted game-disc image.
     // The caller owns the bounded byte buffer; no temporary host file is needed.
     [[nodiscard]] static LoadError read_complete_bytes(
         std::vector<std::uint8_t> bytes, FullXexImage& output,
-        LoadDiagnostics* diagnostics_out = nullptr) {
+        LoadDiagnostics* diagnostics_out = nullptr, LoadLimits limits = {}) {
         LoadDiagnostics local{};
         auto& diagnostics = diagnostics_out ? *diagnostics_out : local;
         diagnostics = {};
@@ -756,7 +770,7 @@ public:
             return error;
         };
         try {
-        if (bytes.size() < 24 || bytes.size() > kMaximumImageSize)
+        if (bytes.size() < 24 || bytes.size() > limits.max_file_size_bytes)
             return fail(LoadError::InvalidFileSize);
         diagnostics.file_size = bytes.size();
         FullXexImage parsed{};
