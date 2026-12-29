@@ -664,23 +664,29 @@ public:
         if (security.image_size != 0 && security.image_size != format.image_size)
             return NormalTransformError::InvalidImageSize;
 
-        std::vector<std::uint8_t> decrypted;
+        std::vector<std::uint8_t> decoded;
         if (format.encryption == XexEncryption::Normal) {
+            // Encrypted images need an owned plaintext buffer, but unencrypted
+            // payloads can be passed directly to the authenticated block/LZX
+            // decoder. Avoid duplicating the complete payload in that case.
+            std::vector<std::uint8_t> decrypted;
             const auto decrypt_result = decrypt_xex_normal_payload(
                 security, key_set, payload, decrypted);
             if (decrypt_result == crypto::AesResult::KeyUnavailable)
                 return NormalTransformError::KeyUnavailable;
             if (decrypt_result != crypto::AesResult::Ok)
                 return NormalTransformError::DecryptionFailed;
+            if (decompress_normal_lzx(decrypted, format, decoded) !=
+                NormalDecompressError::Ok)
+                return NormalTransformError::DecompressionFailed;
         } else if (format.encryption == XexEncryption::None) {
-            decrypted.assign(payload.begin(), payload.end());
+            if (decompress_normal_lzx(payload, format, decoded) !=
+                NormalDecompressError::Ok)
+                return NormalTransformError::DecompressionFailed;
         } else {
             return NormalTransformError::DecryptionFailed;
         }
 
-        std::vector<std::uint8_t> decoded;
-        if (decompress_normal_lzx(decrypted, format, decoded) != NormalDecompressError::Ok)
-            return NormalTransformError::DecompressionFailed;
         output = std::move(decoded);
         return NormalTransformError::Ok;
     }
