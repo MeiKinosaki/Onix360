@@ -4,19 +4,20 @@
 #include <cstdint>
 #include <string_view>
 namespace onix360::ui {
-enum class DashboardPage : std::uint8_t { Home, Library, Favorites, Recent, GameDetails, SaveStates, Settings, Controller, Video, Audio, Storage, About };
+enum class DashboardPage : std::uint8_t { Home, Library, Content, Favorites, Recent, GameDetails, SaveStates, Settings, Controller, Video, Audio, Storage, About };
 enum class LibraryView : std::uint8_t { LargeCovers, CompactCovers, List };
-enum class DashboardAction : std::uint8_t { None, LaunchSelected, OpenLibrary, OpenFavorites, OpenRecent, OpenSettings, OpenSaveStates, ScanLibrary, OpenGameDetails };
+enum class DashboardAction : std::uint8_t { None, LaunchSelected, OpenLibrary, OpenContent, OpenFavorites, OpenRecent, OpenSettings, OpenSaveStates, ScanLibrary, OpenGameDetails };
 struct DashboardNavigationItem { DashboardPage page; std::string_view label; std::string_view glyph; };
 inline constexpr std::array<DashboardNavigationItem, 6> kDashboardNavigation{{
  {DashboardPage::Home, "Início", "home"}, {DashboardPage::Library, "Jogos", "library"},
- {DashboardPage::Favorites, "Favoritos", "star"}, {DashboardPage::Recent, "Recentes", "history"},
- {DashboardPage::SaveStates, "Estados", "save"}, {DashboardPage::Settings, "Configurações", "settings"}
+ {DashboardPage::Content, "Content", "folder"}, {DashboardPage::SaveStates, "Estados", "save"},
+ {DashboardPage::Favorites, "Favoritos", "star"}, {DashboardPage::Settings, "Configurações", "settings"}
 }};
 [[nodiscard]] constexpr DashboardAction action_for_page(DashboardPage page) noexcept {
  switch (page) {
  case DashboardPage::Home: return DashboardAction::None;
  case DashboardPage::Library: return DashboardAction::OpenLibrary;
+ case DashboardPage::Content: return DashboardAction::OpenContent;
  case DashboardPage::Favorites: return DashboardAction::OpenFavorites;
  case DashboardPage::Recent: return DashboardAction::OpenRecent;
  case DashboardPage::SaveStates: return DashboardAction::OpenSaveStates;
