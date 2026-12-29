@@ -19,6 +19,7 @@
 #include <new>
 #include <limits>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
