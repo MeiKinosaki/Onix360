@@ -51,6 +51,12 @@ int main() {
     put_le32(bytes, section + 8, 0x100);
     put_le32(bytes, section + 12, 0x380);
     put_le32(bytes, section + 16, 0x20);
+    put_le32(bytes, section + 20, base + 0x500);
+    put_le32(bytes, section + 24, 3);
+    put_le32(bytes, section + 28, 4);
+    put_le32(bytes, section + 32, 5);
+    for (std::size_t i = 0; i < 20; ++i)
+        bytes[section + 36 + i] = static_cast<std::uint8_t>(0xA0U + i);
 
     Identification id{};
     if (!check(identify(bytes, id) == IdentifyResult::Xbe, "recognize XBEH signature"))
@@ -60,6 +66,13 @@ int main() {
         return EXIT_FAILURE;
     if (!check(header.sections.size() == 1 && header.entry_point == base + 0x400,
                "expose validated section and entry point")) return EXIT_FAILURE;
+    if (!check(header.sections[0].name_address == base + 0x500 &&
+               header.sections[0].reference_count == 3 &&
+               header.sections[0].head_shared_page_reference_count == 4 &&
+               header.sections[0].tail_shared_page_reference_count == 5 &&
+               header.sections[0].digest[0] == 0xA0 &&
+               header.sections[0].digest[19] == 0xB3,
+               "decode all section-header metadata and SHA-1 digest bytes")) return EXIT_FAILURE;
     if (!check(header.certificate.title_id == 0x4D530001 &&
                header.certificate.title_name[0] == 'T' &&
                header.certificate.allowed_media == 0x800000FF,
