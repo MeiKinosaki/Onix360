@@ -690,7 +690,7 @@ public:
     // claim RSA signature verification or payload decryption.
     [[nodiscard]] static LoadError read_complete_diagnostic(
         const std::filesystem::path& path, FullXexImage& output,
-        LoadDiagnostics& diagnostics) {
+        LoadDiagnostics& diagnostics, LoadLimits limits = {}) {
         diagnostics = {};
         const auto fail = [&](LoadError error) {
             diagnostics.error = error;
