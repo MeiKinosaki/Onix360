@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: [ main, feature/xex-game-session, gpu/native-control-flow-shader-loading ]
+    branches: [ main, feature/xex-game-session ]
   pull_request:
   workflow_dispatch:
 
