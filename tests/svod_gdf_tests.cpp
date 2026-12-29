@@ -145,6 +145,33 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    onix360::storage::GuestFileSystem guest_files;
+    onix360::storage::StfsParseError mount_error{};
+    if (!onix360::storage::SvodGdfReader::mount_read_only(
+            package, guest_files, mount_error)) {
+        std::cerr << "SVOD guest filesystem mount failed: "
+                  << static_cast<int>(mount_error) << "\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+    const auto guest_handle = guest_files.open("game/default.xex");
+    std::array<std::uint8_t, 5> guest_payload{};
+    const auto guest_read = guest_handle
+        ? guest_files.read(*guest_handle, guest_payload)
+        : std::optional<std::uint64_t>{};
+    if (!guest_read || *guest_read != payload.size() ||
+        !std::equal(guest_payload.begin(), guest_payload.end(),
+                    payload.begin(), payload.end())) {
+        std::cerr << "Mounted SVOD guest file did not return expected bytes\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+    if (!guest_files.close(*guest_handle)) {
+        std::cerr << "Mounted SVOD guest file handle did not close\\n";
+        std::filesystem::remove_all(root, ec);
+        return EXIT_FAILURE;
+    }
+
     onix360::storage::StfsParseError error{};
     const auto destination = root / "extracted";
     if (!onix360::storage::SvodGdfReader::extract(package, destination, error)) {
