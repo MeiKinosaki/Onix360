@@ -74,6 +74,30 @@ int main() {
     put32(pe, sh + 36, 0x60000020); // code, read, execute
     pe[0x200] = 0x38; pe[0x201] = 0x60; pe[0x202] = 0; pe[0x203] = 42;
 
+    // A Windows x86 PE32 executable is not an Xbox 360 XEX image.
+    // Reject it by COFF machine before touching guest memory; PE32 magic alone
+    // is not sufficient to identify the Xbox 360 PowerPC big-endian format.
+    {
+        auto windows_x86_pe = pe;
+        put16(windows_x86_pe, 0x84, 0x014C); // IMAGE_FILE_MACHINE_I386
+        onix360::memory::PhysicalMemory wrong_machine_ram(0x10000);
+        const std::array<std::uint8_t, 4> wrong_machine_sentinel{{
+            0xC1, 0xD2, 0xE3, 0xF4}};
+        if (wrong_machine_ram.write(0x2000, wrong_machine_sentinel) !=
+            onix360::memory::MemoryResult::Ok) return EXIT_FAILURE;
+        const auto wrong_machine_result = onix360::xex::XexPeMapper::map(
+            windows_x86_pe, wrong_machine_ram, 0x2000, 0x82000000);
+        std::array<std::uint8_t, 4> wrong_machine_after{};
+        if (wrong_machine_result ||
+            wrong_machine_result.error != onix360::xex::PeMapError::WrongMachine ||
+            wrong_machine_ram.read(0x2000, wrong_machine_after) !=
+                onix360::memory::MemoryResult::Ok ||
+            wrong_machine_after != wrong_machine_sentinel) {
+            std::cerr << "Windows x86 PE32 was not rejected atomically\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     onix360::memory::PhysicalMemory ram(0x10000);
     const auto result = onix360::xex::XexPeMapper::map(pe, ram, 0x2000, 0x82000000);
     if (!result || result.mapped_entry != 0x3000 || result.image_size != 0x2000) {
