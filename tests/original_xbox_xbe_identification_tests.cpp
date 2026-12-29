@@ -79,6 +79,26 @@ int main() {
     if (!check(parse_header(overlap, header) == ParseResult::OverlappingSections,
                "reject overlapping virtual sections")) return EXIT_FAILURE;
 
+    auto bad_virtual = bytes;
+    put_le32(bad_virtual, section + 4, base + 0x1000);
+    if (!check(parse_header(bad_virtual, header) == ParseResult::InvalidSectionRange,
+               "reject virtual section outside image")) return EXIT_FAILURE;
+
+    auto raw_larger_than_virtual = bytes;
+    put_le32(raw_larger_than_virtual, section + 16, 0x101);
+    if (!check(parse_header(raw_larger_than_virtual, header) == ParseResult::InvalidSectionRange,
+               "reject raw section larger than virtual section")) return EXIT_FAILURE;
+
+    auto bad_header_size = bytes;
+    put_le32(bad_header_size, 0x108, 0x100);
+    if (!check(parse_header(bad_header_size, header) == ParseResult::InvalidHeaderSize,
+               "reject header size smaller than fixed XBE header")) return EXIT_FAILURE;
+
+    auto short_file = bytes;
+    short_file.resize(kMinimumHeaderSize - 1);
+    if (!check(identify(short_file, id) == IdentifyResult::TooSmall,
+               "reject truncated XBE header during identification")) return EXIT_FAILURE;
+
     std::cout << "Original Xbox XBE header parser tests passed\n";
     return EXIT_SUCCESS;
 }
