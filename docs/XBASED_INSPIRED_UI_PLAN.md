@@ -16,7 +16,7 @@ Reference project: https://github.com/crazyriddler/xbased
 - Scalable layout for 16:9, ultrawide and high-DPI displays.
 
 ## Navigation map
-Home, Games, Favorites, Recent, Save States, Settings, Controller, Video, Audio, Storage and About. The library should support search, sorting, format filters (XEX, ISO, GOD/SVOD and packages), background scanning and incremental display.
+Current first-pass navigation: Home, Games, Content, Save States, Favorites and Settings. Planned secondary pages: Recent, Controller, Video, Audio, Storage and About. The library should support search, sorting, format filters (XEX, ISO, GOD/SVOD and packages), background scanning and incremental display.
 
 ## Functional integration
 The dashboard must call existing Onix360 services rather than duplicate them:
