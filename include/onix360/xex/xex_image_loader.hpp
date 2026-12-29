@@ -263,6 +263,45 @@ public:
     static constexpr std::size_t kHeaderWindow = 0x10000;
     static constexpr std::uint64_t kMaximumImageSize = 2ull * 1024ull * 1024ull * 1024ull;
 
+    // Read one bounded interval from an XEX/media-backed host file. Offsets
+    // remain 64-bit; the requested span is the only allocation owned by the
+    // caller. This primitive is the basis for the later streaming transform
+    // path and deliberately does not impose the whole-image 2 GiB budget.
+    [[nodiscard]] static bool read_range(
+        const std::filesystem::path& path, std::uint64_t offset,
+        std::span<std::uint8_t> output) {
+        if (offset > static_cast<std::uint64_t>(
+                (std::numeric_limits<std::streamoff>::max)()) ||
+            output.size() > static_cast<std::uint64_t>(
+                (std::numeric_limits<std::streamsize>::max)()))
+            return false;
+        try {
+            std::ifstream file(path, std::ios::binary);
+            if (!file) return false;
+            file.seekg(0, std::ios::end);
+            const auto end = file.tellg();
+            if (end < 0) return false;
+            const auto file_size = static_cast<std::uint64_t>(end);
+            if (offset > file_size || output.size() > file_size - offset)
+                return false;
+            if (output.empty()) return true;
+            file.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+            if (!file) return false;
+            constexpr std::size_t kChunkSize = 1024u * 1024u;
+            std::size_t completed = 0;
+            while (completed < output.size()) {
+                const auto amount = std::min(kChunkSize, output.size() - completed);
+                file.read(reinterpret_cast<char*>(output.data() + completed),
+                          static_cast<std::streamsize>(amount));
+                if (static_cast<std::size_t>(file.gcount()) != amount) return false;
+                completed += amount;
+            }
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
     // Input must already be decrypted. XEX Normal consists of linked
     // SHA-1-authenticated blocks; each block contains u16-length-prefixed
     // LZX chunks. Strip and authenticate that framing before LZX decoding.
@@ -861,10 +900,8 @@ public:
         const auto window_size = static_cast<std::size_t>(
             std::min<std::uint64_t>(size, kHeaderWindow));
         std::array<std::uint8_t, kHeaderWindow> window{};
-        file.seekg(0, std::ios::beg);
-        file.read(reinterpret_cast<char*>(window.data()),
-                  static_cast<std::streamsize>(window_size));
-        if (static_cast<std::size_t>(file.gcount()) != window_size)
+        if (!read_range(path, 0,
+                std::span<std::uint8_t>(window).first(window_size)))
             return {LoadError::HeaderReadFailure, {}};
         Header header{};
         if (parse_header(std::span<const std::uint8_t>(window.data(), window_size),
