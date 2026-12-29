@@ -388,7 +388,7 @@ private:
    case CmdClearSearch: library_filter_.clear(); library_page_ = 0; selected_nav_ = 1; xex_message_ = L"Busca da biblioteca limpa."; break;
    case CmdShowAllGames: library_filter_.clear(); library_format_filter_ = 0; favorites_only_ = false; library_page_ = 0; selected_nav_ = 1; xex_message_ = L"Todos os jogos da biblioteca estao visiveis."; break;
    case CmdLibrarySort: library_sort_ = (library_sort_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
-   case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 3; library_page_ = 0; selected_nav_ = 1; break;
+   case CmdLibraryFormat: library_format_filter_ = (library_format_filter_ + 1) % 4; library_page_ = 0; selected_nav_ = 1; break;
    case CmdFavoritesOnly: favorites_only_ = !favorites_only_; library_page_ = 0; selected_nav_ = 1; break;
    case CmdImportCover: selected_nav_ = 1; import_selected_cover(h); break;
    case CmdToggleFavorite:
@@ -523,7 +523,7 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_F2 && self->selected_nav_ == 1) { self->library_sort_ = (self->library_sort_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
-    else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 3; InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_F3 && self->selected_nav_ == 1) { self->library_format_filter_ = (self->library_format_filter_ + 1) % 4; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F4 && self->selected_nav_ == 1) { self->favorites_only_ = !self->favorites_only_; InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_PRIOR && self->selected_nav_ == 1) {
      self->change_library_page(-1); InvalidateRect(h, nullptr, FALSE);
@@ -1275,7 +1275,8 @@ private:
    }), result.end());
   }
   if (library_format_filter_ != 0) {
-   const std::string wanted = library_format_filter_ == 1 ? "XEX" : "ISO";
+   const std::string wanted = library_format_filter_ == 1 ? "XEX" :
+        (library_format_filter_ == 2 ? "ISO" : "XBE");
    result.erase(std::remove_if(result.begin(), result.end(), [&](const auto& game) {
     return game.format != wanted;
    }), result.end());
@@ -1625,6 +1626,15 @@ private:
    draw_text(dc, 252, 635, L"F5 atualizar biblioteca  |  F6 encerrar emulacao  |  ENTER iniciar jogo selecionado", RGB(140, 165, 150));
   } else if (selected_nav_ == 1) {
    draw_text(dc, 278, 155, L"BIBLIOTECA DE JOGOS", RGB(255, 255, 255));
+   const wchar_t* format_filter_labels[] = {L"Todos", L"XEX", L"ISO", L"XBE"};
+   const auto filter_label = format_filter_labels[(std::min)(library_format_filter_, 3)];
+   const auto search_label = library_filter_.empty() ? std::wstring(L"digite para pesquisar") :
+       std::wstring(library_filter_.begin(), library_filter_.end());
+   draw_text(dc, 280, 190, (L"BUSCA: " + search_label).c_str(), RGB(105, 225, 145));
+   draw_text(dc, 280, 218, (L"FORMATO: " + std::wstring(filter_label) +
+       L"  |  ORDEM: " + std::wstring(library_sort_ == 1 ? L"Z-A" : (library_sort_ == 2 ? L"Formato" : L"A-Z")) +
+       L"  |  SOMENTE FAVORITOS: " + std::wstring(favorites_only_ ? L"SIM" : L"NAO")).c_str(), RGB(165, 190, 174));
+   draw_text(dc, 280, 246, L"F2 ordenar  |  F3 formato  |  F4 favoritos  |  F5 atualizar  |  Ctrl+I importar capa", RGB(140, 165, 150));
    if (!selected_game_path_.empty()) {
     const auto selected_name = selected_game_path_.stem().wstring();
     const auto clipped_name = selected_name.size() > 30 ? selected_name.substr(0, 27) + L"..." : selected_name;
