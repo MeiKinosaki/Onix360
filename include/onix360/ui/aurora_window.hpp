@@ -469,7 +469,14 @@ private:
     }
     break;
    case WM_KEYDOWN:
-    if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    if (w == VK_TAB && !self->session_menu_open_) {
+     const int delta = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
+     self->selected_nav_ = (self->selected_nav_ + delta + 6) % 6;
+     self->state_manager_open_ = (self->selected_nav_ == 3);
+     if (self->state_manager_open_) self->refresh_slots();
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
@@ -548,7 +555,16 @@ private:
    case WM_LBUTTONDOWN: {
     const int x = static_cast<short>(LOWORD(l)) + 210;
     const int y = static_cast<short>(HIWORD(l));
-    if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
+    if (y >= 108 && y < 148 && x >= 250 && x < 250 + 6 * 128) {
+     const int index = (x - 250) / 128;
+     if (index >= 0 && index < 6) {
+      self->selected_nav_ = index;
+      self->state_manager_open_ = (index == 3);
+      if (index == 3) self->refresh_slots();
+      InvalidateRect(h, nullptr, FALSE);
+     }
+    }
+    else if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
      const int tile = row * 3 + col;
@@ -700,6 +716,12 @@ private:
       (move_left || move_right)) {
    const int delta = move_right ? 1 : kSettingsPageCount - 1;
    selected_settings_page_ = (selected_settings_page_ + delta) % kSettingsPageCount;
+   InvalidateRect(h, nullptr, FALSE);
+  } else if (!session_menu_open_ && selected_nav_ != 5 &&
+             (move_left || move_right)) {
+   selected_nav_ = (selected_nav_ + (move_right ? 1 : 5)) % 6;
+   state_manager_open_ = (selected_nav_ == 3);
+   if (state_manager_open_) refresh_slots();
    InvalidateRect(h, nullptr, FALSE);
   }
   if (pressed(input::GameAction::Confirm)) {
@@ -1513,7 +1535,7 @@ private:
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
   GetClientRect(h, &r);
-  panel(dc, 0, 0, r.right, r.bottom, RGB(30, 30, 30));
+  panel(dc, 0, 0, r.right, r.bottom, RGB(13, 17, 16));
   // The former left navigation rail is removed; all page navigation is in the top menu bar.
   SetViewportOrgEx(dc, -210, 0, nullptr);
   SetBkMode(dc, TRANSPARENT);
@@ -1536,7 +1558,20 @@ private:
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
   SelectObject(dc, normal);
 
-  panel(dc, 250, 82, r.right - 280, 92, RGB(48, 48, 48));
+  panel(dc, 250, 82, r.right - 280, 92, RGB(25, 34, 30));
+  // Xbased-inspired dashboard navigation: persistent, controller-friendly page tabs.
+  static constexpr const wchar_t* nav_labels[] = {
+   L"INICIO", L"JOGOS", L"CONTENT", L"ESTADOS", L"FAVORITOS", L"CONFIG"
+  };
+  for (int i = 0; i < 6; ++i) {
+   const int nav_x = 250 + i * 128;
+   const bool active = selected_nav_ == i;
+   panel(dc, nav_x, 108, 118, 38, active ? RGB(28, 126, 78) : RGB(34, 47, 40));
+   SelectObject(dc, small_font);
+   draw_text(dc, nav_x + 13, 120, nav_labels[i],
+       active ? RGB(255, 255, 255) : RGB(165, 190, 174));
+  }
+  SelectObject(dc, normal);
 
   if (selected_nav_ == 6) {
    draw_text(dc, 278, 155, L"SAIR DO ONIX360", RGB(255,255,255));
@@ -1600,7 +1635,7 @@ private:
      const int col = i % 5, row = i / 5;
      const int x = 250 + col * 158, y = 300 + row * 180;
      const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
-     panel(dc, x, y, 146, 170, selected ? RGB(0, 92, 125) : RGB(37, 47, 60));
+     panel(dc, x, y, 146, 170, selected ? RGB(24, 105, 66) : RGB(28, 39, 35));
      const auto game_id = game_entry.path.stem().string();
      bool drew_cover = false;
      if (cover_library_.has_cover(game_id)) {
@@ -1614,7 +1649,7 @@ private:
       }
      }
      if (!drew_cover) {
-      panel(dc, x + 12, y + 9, 122, 112, RGB(25, 34, 46));
+      panel(dc, x + 12, y + 9, 122, 112, RGB(18, 27, 23));
       const auto initial = game_entry.path.stem().wstring();
       const std::wstring mark = initial.empty() ? L"?" : initial.substr(0, 1);
       draw_text(dc, x + 62, y + 48, mark.c_str(), RGB(105, 225, 245));
