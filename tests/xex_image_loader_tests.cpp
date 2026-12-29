@@ -979,6 +979,53 @@ int main() {
     }
 
 
+    // Metadata-only inspection reads the XEX header directory without
+    // allocating or reading the executable payload. Invalid/truncated
+    // directories and caller file-size budgets are rejected before a plan
+    // can be published.
+    {
+        const auto path = std::filesystem::temp_directory_path() /
+            "onix360_xex_launch_plan_test.bin";
+        std::vector<std::uint8_t> bytes(0x100, 0);
+        bytes[0] = 'X'; bytes[1] = 'E'; bytes[2] = 'X'; bytes[3] = '2';
+        put_be32(bytes, 8, 0x80);
+        put_be32(bytes, 16, 0x40);
+        put_be32(bytes, 20, 1);
+        put_be32(bytes, 24, 0x00010100);
+        put_be32(bytes, 28, 0x82001234);
+        {
+            std::ofstream file(path, std::ios::binary | std::ios::trunc);
+            if (!file) return EXIT_FAILURE;
+            file.write(reinterpret_cast<const char*>(bytes.data()),
+                       static_cast<std::streamsize>(bytes.size()));
+            if (!file) return EXIT_FAILURE;
+        }
+
+        const auto plan = onix360::xex::XexImageLoader::inspect_launch_plan(path);
+        const auto limited = onix360::xex::XexImageLoader::inspect_launch_plan(
+            path, onix360::xex::LoadLimits{0x80});
+        auto malformed = bytes;
+        put_be32(malformed, 20, 0xFFFFFFFFu);
+        {
+            std::ofstream file(path, std::ios::binary | std::ios::trunc);
+            if (!file) return EXIT_FAILURE;
+            file.write(reinterpret_cast<const char*>(malformed.data()),
+                       static_cast<std::streamsize>(malformed.size()));
+            if (!file) return EXIT_FAILURE;
+        }
+        const auto invalid = onix360::xex::XexImageLoader::inspect_launch_plan(path);
+        std::error_code remove_error;
+        std::filesystem::remove(path, remove_error);
+        if (!plan || plan.plan.entry_point != 0x82001234u ||
+            plan.plan.file_size != bytes.size() ||
+            plan.plan.source != path ||
+            limited.error != onix360::xex::LoadError::InvalidFileSize ||
+            invalid.error != onix360::xex::LoadError::InvalidHeader) {
+            std::cerr << "Metadata-only XEX launch-plan inspection failed\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     // A sparse file exercises offsets beyond 10 GiB without allocating
     // storage proportional to the file size.
     {
