@@ -1299,7 +1299,7 @@ private:
   usb_roots_ = storage::RemovableStorage::mounted_roots();
   roots.insert(roots.end(), usb_roots_.begin(), usb_roots_.end());
   games_ = storage::GameLibrary::scan_roots(roots);
-  content_entries_ = storage::ContentLibrary::scan(rom_root_);
+  content_entries_ = storage::ContentLibrary::scan_roots(roots);
  }
 
  void update_clock() {
