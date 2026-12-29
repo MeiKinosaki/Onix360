@@ -51,6 +51,8 @@ An action is enabled only when its backend capability exists. Do not show a work
 - This is an incremental visual implementation, not yet a full-screen console shell or a replacement renderer.
 - Library UI now displays its active search text, format filter, sort order, favorite-only state, and keyboard shortcuts.
 - Format filter cycles through All, XEX, ISO and XBE; XBE remains a detected legacy Xbox executable format and is not represented as an Xbox 360 game.
+- Content discovery now scans the ROM root and all detected removable roots for GOD (`00007000`/`Data0000`), XBLA (`000D0000`), DLC, title updates and validated STFS packages; overlapping roots are deduplicated.
+- The Content page is a discovery/listing view. Finding GOD/XBLA content does not mean every package/container is mounted or launchable; GOD/SVOD mounting and XBLA package execution retain separate capability gates.
 - Remaining: dedicated game details, recent list, responsive scaling, complete controller focus model, capability-aware settings pages, and in-game overlay polish.
 - Build/test status for the latest UI commit: pending; no GitHub Actions run has been reported for the commit yet.
 - Manual Windows runtime screenshot: not yet captured.
