@@ -626,6 +626,22 @@ int main() {
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
     }
+    // Callers can lower the full-load budget for constrained hosts; the
+    // policy is enforced before parsing or publishing any image data.
+    {
+        onix360::xex::FullXexImage limited_image{};
+        onix360::xex::LoadDiagnostics limited_diagnostics{};
+        const onix360::xex::LoadLimits constrained_budget{0x10000};
+        const auto limited_result =
+            onix360::xex::XexImageLoader::read_complete_bytes(
+                bytes, limited_image, &limited_diagnostics, constrained_budget);
+        if (limited_result != onix360::xex::LoadError::InvalidFileSize ||
+            limited_diagnostics.error != onix360::xex::LoadError::InvalidFileSize ||
+            !limited_image.bytes.empty()) {
+            std::cerr << "XEX per-load memory budget was not enforced\\n";
+            return EXIT_FAILURE;
+        }
+    }
     const auto result = onix360::xex::XexImageLoader::inspect(path);
     std::error_code ec;
     std::filesystem::remove(path, ec);
