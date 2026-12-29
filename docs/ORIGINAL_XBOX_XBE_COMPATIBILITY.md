@@ -15,7 +15,7 @@ This track is deliberately isolated from the Xbox 360 Xenon/XEX runtime. An XBE 
 ## Milestones and acceptance gates
 
 1. **Format identification (this change):** recognize the XBEH little-endian signature and reject undersized input. This is identification only.
-2. **Header and certificate parser:** validate the complete XBE header, section table, certificate, image bounds, and entry point using overflow-safe ranges.
+2. **Header and certificate parser (partial):** parse the common certificate fields (size, timestamp, title ID/name, media, region, ratings, disc and version); validate the certificate range and its placement at `BaseAddress + HeaderSize`; require the section-header table immediately after the certificate; validate image/file bounds and entry point with overflow-safe ranges. Extended certificate bytes are range-checked but not decoded. Signature verification, section names, library versions and imports remain outstanding.
 3. **Image mapper:** map sections with original Xbox base-address semantics, section flags, read-only protections, and zero-fill rules.
 4. **x86 guest CPU:** implement the original Xbox-supported x86 instruction subset, flags, exceptions, segmentation/paging behavior, and deterministic tests.
 5. **Memory and hardware:** original Xbox RAM/virtual-memory map, MCPX southbridge, interrupts/timers, audio, input, and NV2A GPU. No Xenos reuse.
@@ -26,6 +26,7 @@ This track is deliberately isolated from the Xbox 360 Xenon/XEX runtime. An XBE 
 
 - Never dispatch .xbe to XexImageLoader, GameSession's Xenon startup path, or the Xbox 360 kernel runtime.
 - UI detection is not launch support. The launch action remains disabled until the original Xbox runtime reports a validated capability.
-- Report XBE parsing, image mapping, CPU execution, kernel services, boot, and gameplay as separate metrics.
+- Report XBE identification, header/certificate parsing, image mapping, CPU execution, kernel services, boot, and gameplay as separate metrics.
+- The certificate parser reads common metadata only. It does not verify the 256-byte XBE digital signature or certify retail/debug authenticity.
 - No game is considered compatible without repeatable boot and gameplay evidence.
 - Keep the product version at v0.1b until the repository's normal acceptance gates are met; this parallel branch does not promote a version.
