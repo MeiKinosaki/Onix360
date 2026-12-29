@@ -14,7 +14,7 @@ void put_le32(std::span<std::uint8_t> b, std::size_t o, std::uint32_t v) {
     b[o + 3] = static_cast<std::uint8_t>(v >> 24U);
 }
 bool check(bool ok, const char* message) {
-    if (!ok) std::cerr << "FAIL: " << message << '\\n';
+    if (!ok) std::cerr << "FAIL: " << message << '\n';
     return ok;
 }
 }
@@ -123,6 +123,6 @@ int main() {
     if (!check(identify(short_file, id) == IdentifyResult::TooSmall,
                "reject truncated XBE header during identification")) return EXIT_FAILURE;
 
-    std::cout << "Original Xbox XBE header and certificate parser tests passed\\n";
+    std::cout << "Original Xbox XBE header and certificate parser tests passed\n";
     return EXIT_SUCCESS;
 }
