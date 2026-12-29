@@ -44,6 +44,11 @@ struct Section {
     std::uint32_t virtual_size{};
     std::uint32_t raw_address{};
     std::uint32_t raw_size{};
+    std::uint32_t name_address{};
+    std::uint32_t reference_count{};
+    std::uint32_t head_shared_page_reference_count{};
+    std::uint32_t tail_shared_page_reference_count{};
+    std::array<std::uint8_t, 20> digest{};
 };
 
 struct Certificate {
@@ -198,6 +203,12 @@ struct Header {
         s.virtual_size = read_le32(bytes, at + 8);
         s.raw_address = read_le32(bytes, at + 12);
         s.raw_size = read_le32(bytes, at + 16);
+        s.name_address = read_le32(bytes, at + 20);
+        s.reference_count = read_le32(bytes, at + 24);
+        s.head_shared_page_reference_count = read_le32(bytes, at + 28);
+        s.tail_shared_page_reference_count = read_le32(bytes, at + 32);
+        for (std::size_t digest_byte = 0; digest_byte < s.digest.size(); ++digest_byte)
+            s.digest[digest_byte] = bytes[at + 36 + digest_byte];
 
         const std::uint64_t image_end =
             static_cast<std::uint64_t>(parsed.base_address) + parsed.image_size;
