@@ -634,6 +634,31 @@ int main() {
         std::cerr << "XEX launch plan inspection failed\n";
         return EXIT_FAILURE;
     }
+    // Metadata inspection reads only the bounded header window. A large
+    // container must remain inspectable even when a full in-memory load would
+    // exceed the loader's explicit allocation ceiling.
+    {
+        {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes.data()),
+                      static_cast<std::streamsize>(bytes.size()));
+        }
+        std::error_code resize_error;
+        const auto oversized_size =
+            onix360::xex::XexImageLoader::kMaximumImageSize + 1U;
+        std::filesystem::resize_file(path, oversized_size, resize_error);
+        if (resize_error) {
+            std::filesystem::remove(path, ec);
+            std::cerr << "Could not create oversized sparse XEX inspection fixture\\n";
+            return EXIT_FAILURE;
+        }
+        const auto large_result = onix360::xex::XexImageLoader::inspect(path);
+        std::filesystem::remove(path, ec);
+        if (!large_result || large_result.plan.file_size != oversized_size) {
+            std::cerr << "Metadata inspection incorrectly applied the full-load size cap\\n";
+            return EXIT_FAILURE;
+        }
+    }
     // An XEX that declares imports must not be treated as validated unless
     // both the kernel export registry and guest MMU are supplied. The early
     // rejection must leave caller RAM and mappings untouched.
