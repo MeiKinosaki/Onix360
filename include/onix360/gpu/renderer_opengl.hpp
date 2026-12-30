@@ -164,16 +164,16 @@ private:
         if (!load_gl_functions()) return false;
 #endif
         static constexpr char vertex_source[] =
-            "#version 460 core\\n"
-            "out vec2 uv;\\n"
-            "void main(){\\n"
+            "#version 460 core\n"
+            "out vec2 uv;\n"
+            "void main(){\n"
             "vec2 p=vec2((gl_VertexID==1||gl_VertexID==2)?1.0:-1.0,"
-            "gl_VertexID>=2?1.0:-1.0);\\n"
+            "gl_VertexID>=2?1.0:-1.0);\n"
             "uv=vec2((p.x+1.0)*0.5,1.0-(p.y+1.0)*0.5);"
             "gl_Position=vec4(p,0.0,1.0);}";
         static constexpr char fragment_source[] =
-            "#version 460 core\\n"
-            "in vec2 uv; out vec4 color; uniform sampler2D frame_texture;\\n"
+            "#version 460 core\n"
+            "in vec2 uv; out vec4 color; uniform sampler2D frame_texture;\n"
             "void main(){color=texture(frame_texture,uv);}";
         const GLuint vertex = gl_create_shader_(GL_VERTEX_SHADER);
         const GLuint fragment = gl_create_shader_(GL_FRAGMENT_SHADER);
