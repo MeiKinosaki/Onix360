@@ -42,6 +42,10 @@ int main() {
     selected = select_renderer(RendererBackend::Direct3D12, all_native);
     check(selected.selected == RendererBackend::Direct3D12 && !selected.fallback,
           "explicit available backend is selected");
+    check(argb32_to_rgba8_word(0xFF112233U) == 0xFF332211U,
+          "Xenos ARGB framebuffer pixels are converted to RGBA upload byte order");
+    check(argb32_to_rgba8_word(0x80402010U) == 0x80102040U,
+          "RGBA upload conversion preserves alpha and green channels");
     check(renderer_name(RendererBackend::Software) == "Software Renderer",
           "backend exposes readable software renderer name");
     auto factory_software = create_renderer(RendererBackend::Software, 2, 2);
