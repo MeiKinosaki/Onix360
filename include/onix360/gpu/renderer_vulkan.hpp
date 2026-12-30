@@ -39,6 +39,15 @@ public:
     }
     [[nodiscard]] bool has_surface() const noexcept { return surface_ != VK_NULL_HANDLE; }
 
+    // Explicitly refresh the presentation chain after a host-window resize.
+    // The upload image, logical frame dimensions, and Vulkan device are retained.
+    [[nodiscard]] bool refresh_swapchain() {
+        if (!device_ || !surface_ || !swapchain_ || !window_ || !IsWindow(window_))
+            return false;
+        swapchain_recreate_pending_ = true;
+        return recreate_swapchain();
+    }
+
     // Rebuilds device-dependent resources and the WSI swapchain for a new
     // framebuffer size. The HWND remains caller-owned and is retained by cleanup().
     [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height) {
