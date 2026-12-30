@@ -3,6 +3,12 @@
 #include "onix360/gpu/renderer_interface.hpp"
 
 #if defined(ONIX360_HAS_VULKAN_BACKEND)
+#if defined(_WIN32)
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
+#include <windows.h>
+#endif
 #include <vulkan/vulkan.h>
 #include <cstring>
 #include <limits>
@@ -24,6 +30,17 @@ public:
         return RendererBackend::Vulkan;
     }
 
+#if defined(_WIN32)
+    // WSI bootstrap only: this creates a surface and verifies presentation support.
+    [[nodiscard]] bool initialize_for_window(HWND window, std::uint32_t width, std::uint32_t height) {
+        if (!window) return false;
+        window_ = window;
+        if (!initialize(width, height)) { window_ = nullptr; return false; }
+        return surface_ != VK_NULL_HANDLE;
+    }
+    [[nodiscard]] bool has_surface() const noexcept { return surface_ != VK_NULL_HANDLE; }
+#endif
+
     [[nodiscard]] bool initialize(std::uint32_t width,
                                   std::uint32_t height) override {
         cleanup();
@@ -34,10 +51,29 @@ public:
         const VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr,
             "Onix360", VK_MAKE_VERSION(1,0,0), "Onix360", VK_MAKE_VERSION(1,0,0),
             VK_API_VERSION_1_2};
+#if defined(_WIN32)
+        const char* instance_extensions[2]{};
+        std::uint32_t instance_extension_count = 0;
+        if (window_) {
+            instance_extensions[instance_extension_count++] = VK_KHR_SURFACE_EXTENSION_NAME;
+            instance_extensions[instance_extension_count++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+        }
+        const VkInstanceCreateInfo instance_info{
+            VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nullptr, 0, &app, 0, nullptr,
+            instance_extension_count, instance_extensions};
+#else
         const VkInstanceCreateInfo instance_info{
             VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nullptr, 0, &app, 0, nullptr, 0, nullptr};
-        if (vkCreateInstance(&instance_info, nullptr, &instance_) != VK_SUCCESS)
-            return fail();
+#endif
+        if (vkCreateInstance(&instance_info, nullptr, &instance_) != VK_SUCCESS) return fail();
+#if defined(_WIN32)
+        if (window_) {
+            const VkWin32SurfaceCreateInfoKHR surface_info{
+                VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, nullptr, 0,
+                GetModuleHandleW(nullptr), window_};
+            if (vkCreateWin32SurfaceKHR(instance_, &surface_info, nullptr, &surface_) != VK_SUCCESS) return fail();
+        }
+#endif
         std::uint32_t count = 0;
         if (vkEnumeratePhysicalDevices(instance_, &count, nullptr) != VK_SUCCESS ||
             count == 0) return fail();
@@ -77,13 +113,20 @@ public:
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, nullptr);
             std::vector<VkQueueFamilyProperties> queues(queue_count);
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, queues.data());
+#if defined(_WIN32)
+            if (surface_ && !supports_swapchain_extension(candidate)) continue;
+#endif
             std::uint32_t graphics_family = queue_count;
             for (std::uint32_t i = 0; i < queue_count; ++i) {
-                if (queues[i].queueCount > 0 &&
-                    (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
-                    graphics_family = i;
-                    break;
+                if (queues[i].queueCount == 0 || (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) continue;
+#if defined(_WIN32)
+                if (surface_) {
+                    VkBool32 can_present = VK_FALSE;
+                    if (vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface_, &can_present) != VK_SUCCESS || can_present != VK_TRUE) continue;
                 }
+#endif
+                graphics_family = i;
+                break;
             }
             if (graphics_family == queue_count) continue;
 
@@ -107,9 +150,17 @@ public:
         const VkDeviceQueueCreateInfo queue_info{
             VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0,
             queue_family_, 1, &priority};
+#if defined(_WIN32)
+        const char* device_extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        const std::uint32_t device_extension_count = surface_ ? 1U : 0U;
+        const char* const* enabled_device_extensions = surface_ ? device_extensions : nullptr;
+#else
+        constexpr std::uint32_t device_extension_count = 0;
+        const char* const* enabled_device_extensions = nullptr;
+#endif
         const VkDeviceCreateInfo device_info{
             VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &queue_info,
-            0, nullptr, 0, nullptr, nullptr};
+            0, nullptr, device_extension_count, enabled_device_extensions, nullptr};
         if (vkCreateDevice(physical_device_, &device_info, nullptr, &device_) != VK_SUCCESS)
             return fail();
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
@@ -228,6 +279,17 @@ public:
     [[nodiscard]] std::uint64_t present_count() const noexcept { return present_count_; }
 
 private:
+#if defined(_WIN32)
+    [[nodiscard]] bool supports_swapchain_extension(VkPhysicalDevice device) const {
+        std::uint32_t count = 0;
+        if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS) return false;
+        std::vector<VkExtensionProperties> extensions(count);
+        if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data()) != VK_SUCCESS) return false;
+        for (const auto& extension : extensions)
+            if (std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) return true;
+        return false;
+    }
+#endif
     [[nodiscard]] bool find_memory_type(std::uint32_t bits, VkMemoryPropertyFlags flags,
                                         std::uint32_t& result) const {
         VkPhysicalDeviceMemoryProperties properties{};
@@ -253,6 +315,11 @@ private:
         if (device_ && fence_) vkDestroyFence(device_, fence_, nullptr);
         if (device_ && command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
         if (device_) vkDestroyDevice(device_, nullptr);
+#if defined(_WIN32)
+        if (instance_ && surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
+        surface_ = VK_NULL_HANDLE;
+        window_ = nullptr;
+#endif
         if (instance_) vkDestroyInstance(instance_, nullptr);
         instance_ = VK_NULL_HANDLE; physical_device_ = VK_NULL_HANDLE; device_ = VK_NULL_HANDLE;
         queue_ = VK_NULL_HANDLE; command_pool_ = VK_NULL_HANDLE;
@@ -263,6 +330,10 @@ private:
     }
 
     VkInstance instance_{};
+#if defined(_WIN32)
+    HWND window_{};
+    VkSurfaceKHR surface_{};
+#endif
     VkPhysicalDevice physical_device_{};
     VkDevice device_{};
     VkQueue queue_{};
