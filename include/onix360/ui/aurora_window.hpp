@@ -490,7 +490,13 @@ private:
     }
     else if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
-    else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
+    else if (self->selected_nav_ == 1 &&
+             (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
+    self->move_library_selection(w == VK_LEFT ? -1 : (w == VK_RIGHT ? 1 : 0),
+                                 w == VK_UP ? -1 : (w == VK_DOWN ? 1 : 0));
+    InvalidateRect(h, nullptr, FALSE);
+   }
+   else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
      const auto direction = w == VK_LEFT ? SlotMove::Left :
          w == VK_RIGHT ? SlotMove::Right :
@@ -725,6 +731,7 @@ private:
   }
   if (move_up) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 10) % 11;
+   else if (selected_nav_ == 1) move_library_selection(0, -1);
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ +
         static_cast<int>(input::ControllerMapping::action_count) - 1) %
@@ -734,13 +741,18 @@ private:
   }
   if (move_down) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 1) % 11;
+   else if (selected_nav_ == 1) move_library_selection(0, 1);
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ + 1) %
         static_cast<int>(input::ControllerMapping::action_count);
    else { /* Page navigation is handled by the top menu bar. */ }
    InvalidateRect(h, nullptr, FALSE);
   }
-  if (!session_menu_open_ && selected_nav_ == 5 &&
+  if (!session_menu_open_ && selected_nav_ == 1 &&
+      (move_left || move_right)) {
+   move_library_selection(move_left ? -1 : 1, 0);
+   InvalidateRect(h, nullptr, FALSE);
+  } else if (!session_menu_open_ && selected_nav_ == 5 &&
       (move_left || move_right)) {
    const int delta = move_right ? 1 : kSettingsPageCount - 1;
    selected_settings_page_ = (selected_settings_page_ + delta) % kSettingsPageCount;
