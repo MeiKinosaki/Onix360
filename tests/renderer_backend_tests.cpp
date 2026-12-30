@@ -12,6 +12,16 @@ int main() {
     };
     const auto compiled = compiled_renderer_availability();
     check(compiled.software, "software renderer is always compiled");
+#ifdef ONIX360_HAS_VULKAN_BACKEND
+    check(compiled.vulkan, "Vulkan backend is advertised when its implementation is compiled");
+#else
+    check(!compiled.vulkan, "Vulkan backend is not advertised without its compiled implementation");
+#endif
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+    check(compiled.opengl, "OpenGL backend is advertised when its implementation is compiled");
+#else
+    check(!compiled.opengl, "OpenGL backend is not advertised without its compiled implementation");
+#endif
 #ifdef _WIN32
     check(compiled.direct3d11, "Direct3D 11 backend is compiled on Windows");
     check(compiled.direct3d12, "Direct3D 12 backend is compiled on Windows");
@@ -39,9 +49,26 @@ int main() {
     selected = select_renderer(RendererBackend::Automatic, all_native);
     check(selected.selected == RendererBackend::Vulkan && selected.available,
           "automatic policy prefers Vulkan when explicitly available");
+    selected = select_renderer(RendererBackend::Vulkan, all_native);
+    check(selected.selected == RendererBackend::Vulkan && !selected.fallback,
+          "explicit Vulkan backend is selected when available");
+    selected = select_renderer(RendererBackend::Direct3D11, all_native);
+    check(selected.selected == RendererBackend::Direct3D11 && !selected.fallback,
+          "explicit Direct3D 11 backend is selected when available");
     selected = select_renderer(RendererBackend::Direct3D12, all_native);
     check(selected.selected == RendererBackend::Direct3D12 && !selected.fallback,
-          "explicit available backend is selected");
+          "explicit Direct3D 12 backend is selected when available");
+    selected = select_renderer(RendererBackend::OpenGL, all_native);
+    check(selected.selected == RendererBackend::OpenGL && !selected.fallback,
+          "explicit OpenGL backend is selected when available");
+    check(renderer_name(RendererBackend::Vulkan) == "Vulkan",
+          "backend exposes readable Vulkan renderer name");
+    check(renderer_name(RendererBackend::Direct3D11) == "Direct3D 11",
+          "backend exposes readable Direct3D 11 renderer name");
+    check(renderer_name(RendererBackend::Direct3D12) == "Direct3D 12",
+          "backend exposes readable Direct3D 12 renderer name");
+    check(renderer_name(RendererBackend::OpenGL) == "OpenGL",
+          "backend exposes readable OpenGL renderer name");
     check(renderer_name(RendererBackend::Software) == "Software Renderer",
           "backend exposes readable software renderer name");
     auto factory_software = create_renderer(RendererBackend::Software, 2, 2);
