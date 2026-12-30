@@ -249,13 +249,20 @@ public:
         if (vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
             return false;
 #if defined(_WIN32)
+        if (swapchain_recreate_pending_ && !recreate_swapchain())
+            return false;
         std::uint32_t swapchain_image_index = 0;
         if (swapchain_) {
             const VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
                 image_available_, VK_NULL_HANDLE, &swapchain_image_index);
-            if (acquired == VK_ERROR_OUT_OF_DATE_KHR ||
-                (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR))
-                return false; // Frontend resets/recreates the backend on the next frame.
+            if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+                swapchain_recreate_pending_ = true;
+                return false;
+            }
+            if (acquired == VK_SUBOPTIMAL_KHR)
+                swapchain_recreate_pending_ = true;
+            else if (acquired != VK_SUCCESS)
+                return false;
         }
 #endif
         if (vkResetCommandBuffer(command_buffer_, 0) != VK_SUCCESS) return false;
@@ -371,8 +378,11 @@ public:
             // fence above protects reuse of image_available_; no queue-wide
             // idle is needed on the normal presentation path.
             if (presented == VK_ERROR_OUT_OF_DATE_KHR ||
-                presented == VK_SUBOPTIMAL_KHR || presented != VK_SUCCESS)
-                return false; // The frontend retries after rebuilding the surface/swapchain.
+                presented == VK_SUBOPTIMAL_KHR) {
+                swapchain_recreate_pending_ = true;
+                return false;
+            }
+            if (presented != VK_SUCCESS) return false;
         }
 #endif
         image_initialized_ = true;
@@ -384,6 +394,20 @@ public:
 
 private:
 #if defined(_WIN32)
+    [[nodiscard]] bool recreate_swapchain() {
+        if (!device_ || !surface_ || !window_ || !IsWindow(window_))
+            return false;
+        // Recreation is an exceptional path, so wait for outstanding graphics
+        // and presentation work before destroying image-owned semaphores.
+        if (vkDeviceWaitIdle(device_) != VK_SUCCESS)
+            return false;
+        destroy_swapchain();
+        if (!create_swapchain())
+            return false;
+        swapchain_recreate_pending_ = false;
+        return true;
+    }
+
     [[nodiscard]] bool create_swapchain() {
         VkSurfaceCapabilitiesKHR capabilities{};
         if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
@@ -551,6 +575,7 @@ private:
     VkSurfaceTransformFlagBitsKHR surface_transform_{VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR};
     VkSemaphore image_available_{};
     std::vector<VkSemaphore> render_finished_{};
+    bool swapchain_recreate_pending_{};
 #endif
     VkPhysicalDevice physical_device_{};
     VkDevice device_{};
