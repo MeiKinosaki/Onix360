@@ -412,7 +412,52 @@ private:
  static constexpr UINT_PTR kControllerTimerId = 0x3602;
  static constexpr UINT_PTR kGameTimerId = 0x3603;
  static constexpr int kNavCount = 7;
- static constexpr int kSettingsPageCount = 10;
+ static constexpr int kSettingsPageCount = 10;static LRESULT CALLBACK viewport_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  if (m == WM_NCCREATE) {
+   const auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
+   self = static_cast<Onix360Window*>(cs->lpCreateParams);
+   SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  }
+  if (!self) return DefWindowProcW(h, m, w, l);
+  if (m == WM_ERASEBKGND) return 1;
+  if (m == WM_PAINT) {
+   PAINTSTRUCT ps{};
+   HDC dc = BeginPaint(h, &ps);
+   RECT client{};
+   GetClientRect(h, &client);
+   HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
+   FillRect(dc, &client, bg);
+   DeleteObject(bg);
+   if (self->game_session_.status() == machine::GameSession::Status::Running) {
+    const auto& frame = self->game_session_.core().gpu.framebuffer();
+    const auto& pixels = frame.front_buffer();
+    if (!pixels.empty() && frame.width() && frame.height()) {
+     const int aw = (std::max)(1, client.right);
+     const int ah = (std::max)(1, client.bottom);
+     const double scale = (std::min)(static_cast<double>(aw) / frame.width(),
+                                     static_cast<double>(ah) / frame.height());
+     const int dw = (std::max)(1, static_cast<int>(frame.width() * scale));
+     const int dh = (std::max)(1, static_cast<int>(frame.height() * scale));
+     BITMAPINFO bitmap{};
+     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+     bitmap.bmiHeader.biWidth = static_cast<LONG>(frame.width());
+     bitmap.bmiHeader.biHeight = -static_cast<LONG>(frame.height());
+     bitmap.bmiHeader.biPlanes = 1;
+     bitmap.bmiHeader.biBitCount = 32;
+     bitmap.bmiHeader.biCompression = BI_RGB;
+     StretchDIBits(dc, (aw - dw) / 2, (ah - dh) / 2, dw, dh, 0, 0,
+         static_cast<int>(frame.width()), static_cast<int>(frame.height()),
+         pixels.data(), &bitmap, DIB_RGB_COLORS, SRCCOPY);
+    }
+   }
+   EndPaint(h, &ps);
+   return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
+ }
+
+ 
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
@@ -422,13 +467,33 @@ private:
   }
   if (!self) return DefWindowProcW(h, m, w, l);
   switch (m) {
-   case WM_CREATE:
-    self->update_clock();
+   case WM_CREATE: {
+     WNDCLASSEXW vc{};
+     vc.cbSize = sizeof(vc);
+     vc.lpfnWndProc = viewport_proc;
+     vc.hInstance = self->instance_;
+     vc.lpszClassName = L"Onix360GameViewport";
+     vc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+     RegisterClassExW(&vc);
+     self->viewport_hwnd_ = CreateWindowExW(0, vc.lpszClassName, L"",
+         WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 800, 560,
+         h, nullptr, self->instance_, self);
+     self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
     SetTimer(h, kControllerTimerId, 50, nullptr);
     SetTimer(h, kGameTimerId, 10, nullptr);
     return 0;
-   case WM_DEVICECHANGE:
+   case WM_SIZE:
+     if (self->viewport_hwnd_) {
+      RECT client{};
+      GetClientRect(h, &client);
+      SetWindowPos(self->viewport_hwnd_, nullptr, 230, 125,
+          (std::max)(1, static_cast<int>(client.right) - 250),
+          (std::max)(1, static_cast<int>(client.bottom) - 190),
+          SWP_NOZORDER | SWP_NOACTIVATE);
+     }
+     return 0;
+    case WM_DEVICECHANGE:
     if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
@@ -456,7 +521,8 @@ private:
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
-    KillTimer(h, kClockTimerId);
+     if (self->viewport_hwnd_) { DestroyWindow(self->viewport_hwnd_); self->viewport_hwnd_ = nullptr; }
+     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
     KillTimer(h, kGameTimerId);
     self->game_session_.stop();
@@ -1058,8 +1124,13 @@ private:
   const auto& guest_frame = game_session_.core().gpu.framebuffer();
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
-   if (game_session_.should_present_frame())
-    InvalidateRect(owner, nullptr, FALSE);
+   if (game_session_.should_present_frame()) {
+      if (viewport_hwnd_) {
+       ShowWindow(viewport_hwnd_, SW_SHOWNA);
+       InvalidateRect(viewport_hwnd_, nullptr, FALSE);
+      }
+      InvalidateRect(owner, nullptr, FALSE);
+     }
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.gpu_command_fault) {
@@ -1097,7 +1168,8 @@ private:
  void stop_emulation() {
   // Stop the guest first so no further timer tick can execute against its RAM.
   game_session_.stop();
-  active_game_path_.clear();
+   if (viewport_hwnd_) ShowWindow(viewport_hwnd_, SW_HIDE);
+   active_game_path_.clear();
   apply_settings(global_settings_);
   last_guest_present_count_ = 0;
   telemetry_instruction_count_ = 0;
@@ -1905,30 +1977,7 @@ private:
    draw_text(dc, 280, 650, L"Configuracoes sao salvas automaticamente. Recursos dependem do backend implementado.", RGB(245, 190, 125));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | F11 tela cheia | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
-  if (game_session_.status() == machine::GameSession::Status::Running) {
-   const auto& guest_frame = game_session_.core().gpu.framebuffer();
-   const auto& pixels = guest_frame.front_buffer();
-   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
-    BITMAPINFO bitmap{};
-    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
-    bitmap.bmiHeader.biHeight = -static_cast<LONG>(guest_frame.height());
-    bitmap.bmiHeader.biPlanes = 1;
-    bitmap.bmiHeader.biBitCount = 32;
-    bitmap.bmiHeader.biCompression = BI_RGB;
-    SetViewportOrgEx(dc, 0, 0, nullptr);
-    const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
-    const int target_width = (std::min)(
-        static_cast<int>(guest_frame.width()), available_width);
-    const int target_height = static_cast<int>(
-        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
-        guest_frame.width());
-    StretchDIBits(dc, 230, 125, target_width, target_height,
-        0, 0, static_cast<int>(guest_frame.width()),
-        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
-        DIB_RGB_COLORS, SRCCOPY);
-   }
-  }
+  // Guest frames are drawn by the isolated viewport child HWND.
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
    SetViewportOrgEx(dc, 0, 0, nullptr);
@@ -1967,6 +2016,7 @@ private:
   EndPaint(h, &ps);
  }
 
+ HWND viewport_hwnd_{};
  bool fullscreen_ = false;
  DWORD windowed_style_ = WS_OVERLAPPEDWINDOW;
  WINDOWPLACEMENT windowed_placement_{sizeof(WINDOWPLACEMENT)};
