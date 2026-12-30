@@ -515,8 +515,7 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_ESCAPE) {
-     self->session_menu_open_ = !self->session_menu_open_;
-     self->session_menu_index_ = 0;
+     self->set_session_menu_open(!self->session_menu_open_);
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->session_menu_open_ && (w == VK_UP || w == VK_DOWN)) {
      self->session_menu_index_ = (self->session_menu_index_ + (w == VK_DOWN ? 1 : 10)) % 11;
@@ -728,9 +727,10 @@ private:
                        (analog_up && !previous_analog_up_);
   const bool move_down = pressed(input::GameAction::MoveDown) ||
                          (analog_down && !previous_analog_down_);
-  if (pressed(input::GameAction::Cancel) && session_menu_open_) session_menu_open_ = false;
+  if (pressed(input::GameAction::Cancel) && session_menu_open_)
+   set_session_menu_open(false);
   if (pressed(input::GameAction::Menu) || pressed(input::GameAction::Pause)) {
-   session_menu_open_ = !session_menu_open_;
+   set_session_menu_open(!session_menu_open_);
    InvalidateRect(h, nullptr, FALSE);
   }
   if (move_up) {
@@ -781,17 +781,38 @@ private:
   previous_analog_down_ = analog_down;
  }
 
+ void set_session_menu_open(bool open) {
+  if (open == session_menu_open_) return;
+  if (open) {
+   session_menu_open_ = true;
+   session_menu_index_ = 0;
+   session_menu_paused_game_ = false;
+   if (game_session_.status() == machine::GameSession::Status::Running &&
+       !game_session_.is_paused()) {
+    game_session_.pause();
+    session_menu_paused_game_ = true;
+   }
+  } else {
+   session_menu_open_ = false;
+   if (session_menu_paused_game_ &&
+       game_session_.status() == machine::GameSession::Status::Running &&
+       game_session_.is_paused())
+    game_session_.resume();
+   session_menu_paused_game_ = false;
+  }
+ }
+
  void activate_session_menu(HWND h) {
   switch (session_menu_index_) {
    case 0:
-    session_menu_open_ = false;
+    set_session_menu_open(false);
     break;
    case 1:
     selected_nav_ = 3;
     if (selected_slot_ < 0) selected_slot_ = 0;
     refresh_slots();
     save_selected_state();
-    session_menu_open_ = false;
+    set_session_menu_open(false);
     break;
    case 2:
     selected_nav_ = 3;
@@ -799,16 +820,17 @@ private:
     if (selected_slot_ < 0) selected_slot_ = 0;
     refresh_slots();
     load_selected_state();
+    set_session_menu_open(false);
     break;
-   case 3: selected_settings_page_ = 4; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 4: selected_settings_page_ = 2; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 5: selected_settings_page_ = 1; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 6: selected_settings_page_ = 0; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 7: selected_settings_page_ = 5; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 8: selected_settings_page_ = 3; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 3: selected_settings_page_ = 4; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 4: selected_settings_page_ = 2; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 5: selected_settings_page_ = 1; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 6: selected_settings_page_ = 0; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 7: selected_settings_page_ = 5; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 8: selected_settings_page_ = 3; selected_nav_ = 5; set_session_menu_open(false); break;
    case 9:
     stop_emulation();
-    session_menu_open_ = false;
+    set_session_menu_open(false);
     break;
    case 10:
     DestroyWindow(h);
@@ -2031,6 +2053,7 @@ private:
  bool previous_analog_up_ = false;
  bool previous_analog_down_ = false;
  bool session_menu_open_ = false;
+ bool session_menu_paused_game_ = false;
  int session_menu_index_ = 0;
  int selected_nav_ = 0;
  int selected_settings_page_ = 0;
