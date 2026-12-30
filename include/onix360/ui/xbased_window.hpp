@@ -816,7 +816,6 @@ private:
     break;
    case 2:
     selected_nav_ = 3;
-    session_menu_open_ = false;
     if (selected_slot_ < 0) selected_slot_ = 0;
     refresh_slots();
     load_selected_state();
