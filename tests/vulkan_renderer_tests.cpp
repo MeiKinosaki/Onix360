@@ -7,7 +7,7 @@ int main() {
 #if defined(ONIX360_HAS_VULKAN_BACKEND)
     onix360::gpu::VulkanRendererBackend renderer;
     if (!renderer.initialize(2, 2)) {
-        std::cout << "SKIP: Vulkan 1.2 device unavailable in this runner\\n";
+        std::cout << "SKIP: Vulkan 1.2 device unavailable in this runner\n";
         return 77;
     }
     const std::array<std::uint32_t, 4> pixels{
@@ -18,25 +18,25 @@ int main() {
         if (!renderer.present({2, 2, frame_pixels}) ||
             renderer.present_count() != frame) {
             std::cerr << "Vulkan repeated offscreen upload failed at frame "
-                      << frame << '\\n';
+                      << frame << '\n';
             return EXIT_FAILURE;
         }
     }
     if (renderer.present({1, 2, pixels}) ||
         renderer.present({2, 2, std::span<const std::uint32_t>(pixels.data(), 3)}) ||
         renderer.present_count() != 8) {
-        std::cerr << "Vulkan rejected-frame validation failed\\n";
+        std::cerr << "Vulkan rejected-frame validation failed\n";
         return EXIT_FAILURE;
     }
     if (!renderer.initialize(4, 2) || renderer.present_count() != 0) {
-        std::cerr << "Vulkan reinitialization/reset failed\\n";
+        std::cerr << "Vulkan reinitialization/reset failed\n";
         return EXIT_FAILURE;
     }
     const std::array<std::uint32_t, 8> resized_pixels{
         0xFF000000U, 0xFF111111U, 0xFF222222U, 0xFF333333U,
         0xFF444444U, 0xFF555555U, 0xFF666666U, 0xFF777777U};
     if (!renderer.present({4, 2, resized_pixels}) || renderer.present_count() != 1) {
-        std::cerr << "Vulkan reinitialized image upload failed\\n";
+        std::cerr << "Vulkan reinitialized image upload failed\n";
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
