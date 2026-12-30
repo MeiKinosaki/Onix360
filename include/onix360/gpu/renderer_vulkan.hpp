@@ -320,10 +320,16 @@ public:
         if (vkEndCommandBuffer(command_buffer_) != VK_SUCCESS) return false;
 #if defined(_WIN32)
         const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSemaphore render_finished_for_frame = VK_NULL_HANDLE;
+        if (swapchain_) {
+            if (swapchain_image_index >= render_finished_.size()) return false;
+            render_finished_for_frame = render_finished_[swapchain_image_index];
+            if (render_finished_for_frame == VK_NULL_HANDLE) return false;
+        }
         const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr,
             swapchain_ ? 1U : 0U, swapchain_ ? &image_available_ : nullptr,
             swapchain_ ? &wait_stage : nullptr, 1, &command_buffer_,
-            swapchain_ ? 1U : 0U, swapchain_ ? &render_finished_ : nullptr};
+            swapchain_ ? 1U : 0U, swapchain_ ? &render_finished_for_frame : nullptr};
 #else
         const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr,
             0, nullptr, nullptr, 1, &command_buffer_, 0, nullptr};
