@@ -10,6 +10,9 @@
 #include "onix360/gpu/renderer_d3d11.hpp"
 #include "onix360/gpu/renderer_d3d12.hpp"
 #endif
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <memory>
 #include <utility>
 
@@ -105,5 +108,61 @@ struct RendererInstance {
             requested != RendererBackend::Automatic ||
             selection.selected != RendererBackend::Software || selection.fallback};
 }
+
+
+#ifdef _WIN32
+// Window-aware factory: native backends created here own a real presentation
+// target bound to the supplied HWND, rather than only an off-screen texture.
+[[nodiscard]] inline RendererInstance create_renderer_for_window(
+    RendererBackend requested, HWND window, std::uint32_t width,
+    std::uint32_t height) {
+    if (!window) return {};
+    const auto availability = compiled_renderer_availability();
+    const auto selection = select_renderer(requested, availability);
+
+    const auto try_software = [&]() -> RendererInstance {
+        auto software = std::make_unique<SoftwareRendererBackend>();
+        if (!software->initialize(width, height)) return {};
+        return {std::move(software), RendererBackend::Software,
+                requested != RendererBackend::Software};
+    };
+
+    const auto try_backend = [&](RendererBackend backend) -> RendererInstance {
+        if (backend == RendererBackend::Direct3D12) {
+            auto native = std::make_unique<Direct3D12RendererBackend>();
+            if (native->initialize_for_window(window, width, height))
+                return {std::move(native), backend, false};
+        }
+        if (backend == RendererBackend::Direct3D11) {
+            auto native = std::make_unique<Direct3D11RendererBackend>();
+            if (native->initialize_for_window(window, width, height))
+                return {std::move(native), backend, false};
+        }
+#ifdef ONIX360_HAS_OPENGL_BACKEND
+        if (backend == RendererBackend::OpenGL) {
+            auto native = std::make_unique<OpenGLRendererBackend>();
+            if (native->initialize_for_window(window, width, height))
+                return {std::move(native), backend, false};
+        }
+#endif
+        return {};
+    };
+
+    if (requested == RendererBackend::Automatic) {
+        for (const auto backend : {RendererBackend::Direct3D12,
+                                   RendererBackend::Direct3D11,
+                                   RendererBackend::OpenGL}) {
+            auto native = try_backend(backend);
+            if (native) return native;
+        }
+        return try_software();
+    }
+    if (selection.available && requested != RendererBackend::Vulkan) {
+        auto native = try_backend(selection.selected);
+        if (native) return native;
+    }
+    return try_software();
+}
+#endif
 
 } // namespace onix360::gpu
