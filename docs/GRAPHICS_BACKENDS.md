@@ -118,3 +118,11 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - This is host-frame presentation only. It does not implement Xenos shader translation, GPU command processing, or connect the main dashboard to the backend.
 - Vulkan still has off-screen upload only; native surface/swapchain presentation remains pending.
 - OpenGL compilation and runtime validation are pending the queued GitHub Actions run.
+
+
+## Window-aware renderer factory (2026-12-30)
+
+- Added `create_renderer_for_window(...)` for Win32 applications. It binds the requested D3D12, D3D11, or OpenGL backend to the supplied HWND and falls back to the software backend if native initialization fails.
+- Automatic window selection tries D3D12, then D3D11, then OpenGL, and finally software. Vulkan is deliberately not selected by this HWND factory until its surface/swapchain path exists.
+- Added a Windows factory test that creates a real HWND and verifies the returned D3D11 backend owns a swap chain.
+- The main Onix360 window has not yet switched to this factory; the dashboard still uses its existing GDI presentation path.
