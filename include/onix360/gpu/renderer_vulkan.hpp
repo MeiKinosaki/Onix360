@@ -30,7 +30,7 @@ public:
     }
 
 #if defined(_WIN32)
-    // WSI bootstrap only: this creates a surface and verifies presentation support.
+    // Win32 WSI path creates a surface/swapchain and presents uploaded host frames.
     [[nodiscard]] bool initialize_for_window(HWND window, std::uint32_t width, std::uint32_t height) {
         if (!window) return false;
         window_ = window;
