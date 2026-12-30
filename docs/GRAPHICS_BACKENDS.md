@@ -144,3 +144,9 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - Vulkan is intentionally not exposed as a windowed option yet because the HWND surface/swapchain implementation is still missing.
 - Settings persistence now accepts renderer IDs 0–4, and the settings test round-trips every available UI selection and rejects out-of-range values.
 - This menu/persistence work does not imply that all APIs have passed CI or runtime validation.
+
+## Viewport creation fallback (2026-12-30)
+
+- If the dedicated child HWND cannot be created, the dashboard paints guest framebuffer pixels through the legacy GDI path as a fallback. This avoids a blank game area when viewport creation fails.
+- The native child-window presentation path remains preferred when the child HWND exists. This fallback does not validate native renderer initialization or game compatibility.
+- Compilation and runtime verification remain pending the GitHub Actions result for the current branch head.
