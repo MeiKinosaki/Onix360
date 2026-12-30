@@ -27,7 +27,7 @@ Nenhum backend pode interpretar diretamente extensões privadas de teste como se
 
 A branch `gpu/win32-d3d11-swapchain` adiciona criação de dispositivo D3D11 com fallback WARP, uma swap chain DXGI em janela Win32, upload do frame para o backbuffer e redimensionamento por `ResizeBuffers`. O caminho anterior de textura off-screen continua disponível para diagnóstico.
 
-O teste Windows `direct3d11_renderer_device_tests` foi ampliado para criar uma janela de teste, inicializar a swap chain, enviar um frame e redimensionar a apresentação. A implementação ainda não está conectada ao loop gráfico do dashboard: a janela continua desenhando o framebuffer por GDI. Build e execução deste teste ainda dependem do resultado do GitHub Actions.
+O teste Windows `direct3d11_renderer_device_tests` foi ampliado para criar uma janela de teste, inicializar a swap chain, enviar um frame e redimensionar a apresentação. O loop gráfico da janela agora encaminha frames guest à fábrica HWND. A apresentação D3D11 nativa é usada quando o dispositivo/swapchain inicializa; o caminho Software mantém a pintura GDI. O resize do HWND reposiciona o viewport, enquanto a dimensão do frame guest continua controlando o recurso de upload. Build e execução deste teste ainda dependem do resultado do GitHub Actions.
 
 ## Requisitos do backend Vulkan 1.2
 
@@ -126,3 +126,13 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - Automatic window selection tries D3D12, then D3D11, then OpenGL, and finally software. Vulkan is deliberately not selected by this HWND factory until its surface/swapchain path exists.
 - Added a Windows factory test that creates a real HWND and verifies the returned D3D11 backend owns a swap chain.
 - The main Onix360 window has not yet switched to this factory; the dashboard still uses its existing GDI presentation path.
+
+
+## Dashboard integration and pixel format (2026-12-30)
+
+- The guest-frame loop now calls `create_renderer_for_window(...)` when a new framebuffer is ready. Automatic mode tries D3D12, D3D11, then OpenGL, with Software as fallback; the current UI also allows explicit D3D11 and Software selection.
+- The child viewport avoids GDI clearing when a native renderer is active. The dashboard remains GDI-rendered and the guest viewport remains a separate child HWND.
+- The performance OSD reports the backend actually selected by the factory, or N/D before the first frame/backend initialization.
+- Xenos framebuffer storage is packed ARGB32. Before passing pixels to native APIs expecting RGBA8 bytes, the frontend now swaps red/blue channels and includes unit assertions for the conversion.
+- Viewport class/window creation and parent resize failures now set a visible status message instead of silently assuming the child window exists.
+- The source integration is committed, but all claims of successful compilation, Windows runtime presentation, resize behavior, and visual correctness remain pending CI/hardware validation.
