@@ -1,10 +1,38 @@
 #include "onix360/gpu/renderer_vulkan.hpp"
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include <array>
 #include <cstdlib>
 #include <iostream>
 
 int main() {
 #if defined(ONIX360_HAS_VULKAN_BACKEND)
+#if defined(_WIN32)
+    // Exercise Win32 surface creation and verify the chosen queue can present.
+    const auto instance = GetModuleHandleW(nullptr);
+    WNDCLASSW window_class{};
+    window_class.lpfnWndProc = DefWindowProcW;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = L"Onix360VulkanSurfaceTest";
+    RegisterClassW(&window_class);
+    HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Vulkan WSI test",
+        WS_OVERLAPPED, 0, 0, 64, 64, nullptr, nullptr, instance, nullptr);
+    if (!window) {
+        std::cout << "SKIP: could not create a Win32 test window\\n";
+        return 77;
+    }
+    {
+        onix360::gpu::VulkanRendererBackend surface_renderer;
+        if (!surface_renderer.initialize_for_window(window, 2, 2) ||
+            !surface_renderer.has_surface()) {
+            DestroyWindow(window);
+            std::cout << "SKIP: Vulkan Win32 surface/presentation queue unavailable\\n";
+            return 77;
+        }
+    }
+    DestroyWindow(window);
+#endif
     onix360::gpu::VulkanRendererBackend renderer;
     if (!renderer.initialize(2, 2)) {
         std::cout << "SKIP: Vulkan 1.2 device unavailable in this runner\n";
