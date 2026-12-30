@@ -76,7 +76,7 @@ public:
   window_title += version::display;
   window_title += L" | Xbox 360 Dashboard";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
-      WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
+      WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1360, 820,
       nullptr, build_menu_bar(), instance, this);
   if (!window) { if (gdiplus_ready) Gdiplus::GdiplusShutdown(gdiplus_token_); gdiplus_token_ = 0; return 1; }
   ShowWindow(window, show);
@@ -470,7 +470,11 @@ private:
     }
     break;
    case WM_KEYDOWN:
-    if (w == VK_TAB && !self->session_menu_open_) {
+    if (w == VK_F11) {
+     self->toggle_fullscreen(h);
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (w == VK_TAB && !self->session_menu_open_) {
      const int delta = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
      self->selected_nav_ = (self->selected_nav_ + delta + 6) % 6;
      self->state_manager_open_ = (self->selected_nav_ == 3);
@@ -1531,6 +1535,30 @@ private:
   }
  }
 
+ void toggle_fullscreen(HWND window) {
+  if (!fullscreen_) {
+   windowed_style_ = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
+   windowed_placement_.length = sizeof(WINDOWPLACEMENT);
+   if (!GetWindowPlacement(window, &windowed_placement_)) return;
+   MONITORINFO monitor{};
+   monitor.cbSize = sizeof(monitor);
+   if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+    return;
+   SetWindowLongPtrW(window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+   SetWindowPos(window, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+    monitor.rcMonitor.right - monitor.rcMonitor.left,
+    monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+    SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+   fullscreen_ = true;
+  } else {
+   SetWindowLongPtrW(window, GWL_STYLE, windowed_style_);
+   SetWindowPlacement(window, &windowed_placement_);
+   SetWindowPos(window, nullptr, 0, 0, 0, 0,
+    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+   fullscreen_ = false;
+  }
+ }
+
  void draw_text(HDC dc, int x, int y, const wchar_t* value, COLORREF color) {
   SetTextColor(dc, color);
   TextOutW(dc, x, y, value, lstrlenW(value));
@@ -1939,6 +1967,9 @@ private:
   EndPaint(h, &ps);
  }
 
+ bool fullscreen_ = false;
+ DWORD windowed_style_ = WS_OVERLAPPEDWINDOW;
+ WINDOWPLACEMENT windowed_placement_{sizeof(WINDOWPLACEMENT)};
  machine::GameSession game_session_{};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
