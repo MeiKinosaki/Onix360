@@ -391,18 +391,29 @@ private:
             return false;
         VkSurfaceFormatKHR chosen{};
         bool found = false;
-        for (const auto& format : formats) {
-            if (format.format == VK_FORMAT_R8G8B8A8_UNORM &&
-                format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-                chosen = format; found = true; break;
+        // Prefer exact RGBA presentation, but allow the common BGRA swapchain
+        // format too: vkCmdBlitImage performs the channel-format conversion.
+        constexpr VkFormat preferred_formats[] = {
+            VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM};
+        for (const auto preferred : preferred_formats) {
+            for (const auto& format : formats) {
+                if (format.format == preferred &&
+                    format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                    VkFormatProperties properties{};
+                    vkGetPhysicalDeviceFormatProperties(
+                        physical_device_, format.format, &properties);
+                    if ((properties.optimalTilingFeatures &
+                         VK_FORMAT_FEATURE_BLIT_DST_BIT) == 0)
+                        continue;
+                    chosen = format;
+                    found = true;
+                    break;
+                }
             }
+            if (found) break;
         }
-        if (!found) return false; // Keep host RGBA channel ordering exact for this path.
-        VkFormatProperties swapchain_format_properties{};
-        vkGetPhysicalDeviceFormatProperties(physical_device_, chosen.format,
-                                             &swapchain_format_properties);
-        if ((swapchain_format_properties.optimalTilingFeatures &
-             VK_FORMAT_FEATURE_BLIT_DST_BIT) == 0) return false;
+        if (!found) return false;
+        swapchain_format_ = chosen.format;
         if ((capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0)
             surface_transform_ = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
         else surface_transform_ = capabilities.currentTransform;
@@ -465,6 +476,7 @@ private:
         swapchain_ = VK_NULL_HANDLE;
         swapchain_images_.clear();
         swapchain_extent_ = {};
+        swapchain_format_ = VK_FORMAT_UNDEFINED;
     }
 
     [[nodiscard]] bool supports_swapchain_extension(VkPhysicalDevice device) const {
@@ -526,6 +538,7 @@ private:
     VkSwapchainKHR swapchain_{};
     std::vector<VkImage> swapchain_images_{};
     VkExtent2D swapchain_extent_{};
+    VkFormat swapchain_format_{VK_FORMAT_UNDEFINED};
     VkSurfaceTransformFlagBitsKHR surface_transform_{VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR};
     VkSemaphore image_available_{};
     std::vector<VkSemaphore> render_finished_{};
