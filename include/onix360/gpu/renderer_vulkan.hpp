@@ -38,6 +38,15 @@ public:
         return surface_ != VK_NULL_HANDLE;
     }
     [[nodiscard]] bool has_surface() const noexcept { return surface_ != VK_NULL_HANDLE; }
+
+    // Rebuilds device-dependent resources and the WSI swapchain for a new
+    // framebuffer size. The HWND remains caller-owned and is retained by cleanup().
+    [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height) {
+        if (!window_ || !IsWindow(window_) || width == 0 || height == 0 ||
+            width > 1920 || height > 1080)
+            return false;
+        return initialize_for_window(window_, width, height);
+    }
 #endif
 
     [[nodiscard]] bool initialize(std::uint32_t width,
