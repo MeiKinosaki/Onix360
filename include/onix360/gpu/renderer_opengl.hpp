@@ -194,6 +194,7 @@ private:
 #if defined(_WIN32)
     using WglCreateContextAttribs = HGLRC (WINAPI*)(HDC, HGLRC, const int*);
     using GlGenVertexArrays = void (APIENTRY*)(GLsizei, GLuint*);
+    using GlDeleteVertexArrays = void (APIENTRY*)(GLsizei, const GLuint*);
     using GlBindVertexArray = void (APIENTRY*)(GLuint);
     using GlCreateShader = GLuint (APIENTRY*)(GLenum);
     using GlShaderSource = void (APIENTRY*)(GLuint, GLsizei, const char* const*, const GLint*);
@@ -304,7 +305,12 @@ private:
         if (context_ && wglGetCurrentContext() != context_ && device_context_)
             wglMakeCurrent(device_context_, context_);
 #endif
+#if defined(_WIN32)
+        if (vertex_array_ && gl_delete_vertex_arrays_)
+            gl_delete_vertex_arrays_(1, &vertex_array_);
+#else
         if (vertex_array_) glDeleteVertexArrays(1, &vertex_array_);
+#endif
         if (program_) gl_delete_program_(program_);
         vertex_array_ = 0;
         program_ = 0;
@@ -323,6 +329,7 @@ private:
     HDC device_context_{};
     HGLRC context_{};
     GlGenVertexArrays gl_gen_vertex_arrays_{};
+    GlDeleteVertexArrays gl_delete_vertex_arrays_{};
     GlBindVertexArray gl_bind_vertex_array_{};
     GlCreateShader gl_create_shader_{};
     GlShaderSource gl_shader_source_{};
