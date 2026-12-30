@@ -42,6 +42,7 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/gpu/renderer_factory.hpp"
 
 namespace onix360::ui {
 class Onix360Window {
@@ -429,7 +430,10 @@ private:
    HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
    FillRect(dc, &client, bg);
    DeleteObject(bg);
-   if (self->game_session_.status() == machine::GameSession::Status::Running) {
+   const bool native_presenter = self->renderer_instance_.implementation &&
+       self->renderer_instance_.selected != gpu::RendererBackend::Software;
+   if (!native_presenter &&
+       self->game_session_.status() == machine::GameSession::Status::Running) {
     const auto& frame = self->game_session_.core().gpu.framebuffer();
     const auto& pixels = frame.front_buffer();
     if (!pixels.empty() && frame.width() && frame.height()) {
@@ -522,6 +526,7 @@ private:
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
+     self->renderer_instance_.implementation.reset();
      if (self->viewport_hwnd_) { DestroyWindow(self->viewport_hwnd_); self->viewport_hwnd_ = nullptr; }
      KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
@@ -1105,6 +1110,41 @@ private:
        std::to_wstring(static_cast<unsigned>(result.package_error));
   }
  }
+ gpu::RendererBackend requested_renderer_backend() const noexcept {
+  switch (renderer_) {
+   case 1: return gpu::RendererBackend::Direct3D11;
+   case 2: return gpu::RendererBackend::Software;
+   default: return gpu::RendererBackend::Automatic;
+  }
+ }
+
+ void present_guest_frame(const gpu::XenosFramebuffer& frame) {
+  const auto width = frame.width();
+  const auto height = frame.height();
+  if (!viewport_hwnd_ || width == 0 || height == 0) return;
+  const auto requested = requested_renderer_backend();
+  if (!renderer_attempted_ || requested != renderer_request_ ||
+      width != renderer_width_ || height != renderer_height_) {
+   renderer_instance_.implementation.reset();
+   renderer_instance_ = gpu::create_renderer_for_window(
+       requested, viewport_hwnd_, width, height);
+   renderer_request_ = requested;
+   renderer_width_ = width;
+   renderer_height_ = height;
+   renderer_attempted_ = true;
+  }
+  if (!renderer_instance_.implementation) return;
+  const auto& pixels = frame.front_buffer();
+  const gpu::RendererFrameView view{
+      width, height, std::span<const std::uint32_t>(pixels.data(), pixels.size())};
+  if (!renderer_instance_.implementation->present(view)) {
+   // A failed native Present must not leave the UI claiming that the
+   // selected backend is active. Retry initialization on the next guest frame.
+   renderer_instance_.implementation.reset();
+   renderer_attempted_ = false;
+  }
+ }
+
  void run_game_frame(HWND owner) {
   if (game_session_.status() != machine::GameSession::Status::Running) return;
   const auto batch = game_session_.run_frame(4U, 20000U);
@@ -1126,12 +1166,13 @@ private:
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
    if (game_session_.should_present_frame()) {
-      if (viewport_hwnd_) {
-       ShowWindow(viewport_hwnd_, SW_SHOWNA);
-       InvalidateRect(viewport_hwnd_, nullptr, FALSE);
-      }
-      InvalidateRect(owner, nullptr, FALSE);
-     }
+    if (viewport_hwnd_) {
+     present_guest_frame(guest_frame);
+     ShowWindow(viewport_hwnd_, SW_SHOWNA);
+     InvalidateRect(viewport_hwnd_, nullptr, FALSE);
+    }
+    InvalidateRect(owner, nullptr, FALSE);
+   }
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.gpu_command_fault) {
@@ -1169,7 +1210,9 @@ private:
  void stop_emulation() {
   // Stop the guest first so no further timer tick can execute against its RAM.
   game_session_.stop();
-   if (viewport_hwnd_) ShowWindow(viewport_hwnd_, SW_HIDE);
+  renderer_instance_.implementation.reset();
+  renderer_attempted_ = false;
+  if (viewport_hwnd_) ShowWindow(viewport_hwnd_, SW_HIDE);
    active_game_path_.clear();
   apply_settings(global_settings_);
   last_guest_present_count_ = 0;
@@ -2017,6 +2060,11 @@ private:
   EndPaint(h, &ps);
  }
 
+ gpu::RendererInstance renderer_instance_{};
+ gpu::RendererBackend renderer_request_{gpu::RendererBackend::Automatic};
+ std::uint32_t renderer_width_{};
+ std::uint32_t renderer_height_{};
+ bool renderer_attempted_{};
  HWND viewport_hwnd_{};
  bool fullscreen_ = false;
  DWORD windowed_style_ = WS_OVERLAPPEDWINDOW;
