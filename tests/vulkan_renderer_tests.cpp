@@ -19,19 +19,20 @@ int main() {
     HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Vulkan WSI test",
         WS_OVERLAPPED, 0, 0, 64, 64, nullptr, nullptr, instance, nullptr);
     if (!window) {
-        std::cout << "SKIP: could not create a Win32 test window\\n";
+        std::cout << "SKIP: could not create a Win32 test window\n";
         return 77;
     }
+    bool surface_ready = false;
     {
         onix360::gpu::VulkanRendererBackend surface_renderer;
-        if (!surface_renderer.initialize_for_window(window, 2, 2) ||
-            !surface_renderer.has_surface()) {
-            DestroyWindow(window);
-            std::cout << "SKIP: Vulkan Win32 surface/presentation queue unavailable\\n";
-            return 77;
-        }
+        surface_ready = surface_renderer.initialize_for_window(window, 2, 2) &&
+                        surface_renderer.has_surface();
     }
     DestroyWindow(window);
+    if (!surface_ready) {
+        std::cout << "SKIP: Vulkan Win32 surface/presentation queue unavailable\n";
+        return 77;
+    }
 #endif
     onix360::gpu::VulkanRendererBackend renderer;
     if (!renderer.initialize(2, 2)) {
