@@ -1099,7 +1099,8 @@ private:
   }
  }
  void run_game_frame(HWND owner) {
-  if (game_session_.status() != machine::GameSession::Status::Running) return;
+  if (game_session_.status() != machine::GameSession::Status::Running ||
+      game_session_.is_paused()) return;
   const auto batch = game_session_.run_frame(4U, 20000U);
   // The frontend timer is nominally 10 ms; the session pacer enforces the
   // selected frame limit without changing deterministic guest virtual time.
