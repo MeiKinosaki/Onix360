@@ -108,3 +108,13 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - D3D11 and D3D12 window-presentation tests are registered in the existing Windows test suite. These tests are added but remain unverified until the corresponding GitHub Actions jobs execute.
 - Vulkan and OpenGL are still off-screen upload backends; their native window surface/context presentation paths are not complete.
 - The application dashboard is not yet connected to either native swap-chain backend. The Win32 UI still paints its dashboard and guest framebuffer through the existing GDI path.
+
+
+## OpenGL Win32 window presentation (2026-12-30)
+
+- The OpenGL backend can now create a native WGL OpenGL 4.6 Core context for an HWND.
+- It compiles a small textured-frame shader pipeline, uploads RGBA8 guest frames to a texture, draws a full-window textured quad, and presents with SwapBuffers.
+- The Win32 test now exercises context creation, frame presentation, resize, and a second frame; it reports a skip when OpenGL 4.6 is unavailable on the runner.
+- This is host-frame presentation only. It does not implement Xenos shader translation, GPU command processing, or connect the main dashboard to the backend.
+- Vulkan still has off-screen upload only; native surface/swapchain presentation remains pending.
+- OpenGL compilation and runtime validation are pending the queued GitHub Actions run.
