@@ -103,7 +103,7 @@ private:
   CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
   CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
   CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
-  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererD3D12, CmdRendererOpenGL, CmdRendererSoftware,
   CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
   CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
   CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
@@ -164,6 +164,8 @@ private:
   HMENU renderers = CreatePopupMenu();
   AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
   AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D12, L"Direct3D 12");
+  AppendMenuW(renderers, MF_STRING, CmdRendererOpenGL, L"OpenGL 4.6");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
@@ -361,7 +363,9 @@ private:
    case CmdPerfUnlimited: performance_preset_ = 3; save_settings(); break;
    case CmdRendererAuto: renderer_ = 0; save_settings(); break;
    case CmdRendererD3D11: renderer_ = 1; save_settings(); break;
-   case CmdRendererSoftware: renderer_ = 2; save_settings(); break;
+   case CmdRendererD3D12: renderer_ = 2; save_settings(); break;
+   case CmdRendererOpenGL: renderer_ = 3; save_settings(); break;
+   case CmdRendererSoftware: renderer_ = 4; save_settings(); break;
    case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
    case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
    case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
@@ -1124,7 +1128,9 @@ private:
  gpu::RendererBackend requested_renderer_backend() const noexcept {
   switch (renderer_) {
    case 1: return gpu::RendererBackend::Direct3D11;
-   case 2: return gpu::RendererBackend::Software;
+   case 2: return gpu::RendererBackend::Direct3D12;
+   case 3: return gpu::RendererBackend::OpenGL;
+   case 4: return gpu::RendererBackend::Software;
    default: return gpu::RendererBackend::Automatic;
   }
  }
@@ -1319,7 +1325,7 @@ private:
   switch (selected_settings_page_) {
    case 0: cycle(compatibility_profile_, 4); break;
    case 1: cycle(performance_preset_, 4); break;
-   case 2: cycle(renderer_, 3); break;
+   case 2: cycle(renderer_, 5); break;
    case 3: cycle(cpu_mode_, 3); break;
    case 4: cycle(controller_deadzone_, 5); break;
    case 5: cycle(audio_latency_, 4); break;
@@ -1343,7 +1349,7 @@ private:
   static const wchar_t* descriptions[] = {
    L"Perfil por jogo: seguro / padrao / experimental / personalizado",
    L"Perfil de desempenho: economia / equilibrado / rapido / ilimitado",
-   L"Renderer: automatico / Direct3D 11 / software",
+   L"Renderer: automatico / D3D11 / D3D12 / OpenGL / software",
    L"CPU: interpretador / interpretador instrumentado / experimental",
    L"Zona morta do controle: 0% a 40%",
    L"Latencia de audio: muito baixa / baixa / normal / alta",
@@ -1358,7 +1364,7 @@ private:
   switch (selected_settings_page_) {
    case 0: { const wchar_t* v[]={L"Seguro",L"Padrao",L"Experimental",L"Personalizado"}; return v[compatibility_profile_]; }
    case 1: { const wchar_t* v[]={L"Economia",L"Equilibrado",L"Rapido",L"Sem limite"}; return v[performance_preset_]; }
-   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software"}; return v[renderer_]; }
+   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Direct3D 12",L"OpenGL 4.6",L"Software"}; return v[renderer_]; }
    case 3: { const wchar_t* v[]={L"Interpretador",L"Instrumentado",L"Experimental"}; return v[cpu_mode_]; }
    case 4: return std::to_wstring(controller_deadzone_ * 10) + L"%";
    case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
