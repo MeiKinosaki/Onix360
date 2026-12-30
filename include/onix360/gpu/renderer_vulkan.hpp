@@ -113,7 +113,7 @@ public:
 
         const VkImageCreateInfo image_info{
             VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, nullptr, 0, VK_IMAGE_TYPE_2D,
-            VK_FORMAT_R8G8B8A8_UNORM, {width_, height_, 1}, 1, 1,
+            VK_FORMAT_B8G8R8A8_UNORM, {width_, height_, 1}, 1, 1,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
             VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE,
             0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
