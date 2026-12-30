@@ -36,6 +36,15 @@ int main() {
                 success = false;
             }
             if (success) {
+                // Reject invalid dimensions without losing the live GL texture/context.
+                if (renderer.resize(0, 16) ||
+                    !renderer.present({16, 16, pixels}) ||
+                    renderer.present_count() != 2) {
+                    std::cerr << "OpenGL rejected resize disturbed active presentation\\n";
+                    success = false;
+                }
+            }
+            if (success) {
                 std::array<std::uint32_t, 512> resized{};
                 resized.fill(0xFF336699U);
                 if (!renderer.resize(32, 16) || !renderer.present({32, 16, resized}) ||
