@@ -102,7 +102,13 @@ public:
         back_buffer_.Reset();
         const HRESULT hr = swap_chain_->ResizeBuffers(
             0, width, height, DXGI_FORMAT_UNKNOWN, 0);
-        if (FAILED(hr) || !acquire_back_buffer()) return false;
+        if (FAILED(hr)) {
+            // ResizeBuffers leaves the old buffers in place on failure.
+            // Reacquire the previous back buffer so the renderer remains usable.
+            (void)acquire_back_buffer();
+            return false;
+        }
+        if (!acquire_back_buffer()) return false;
         width_ = width;
         height_ = height;
         return true;
