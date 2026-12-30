@@ -533,6 +533,10 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_RETURN && self->selected_nav_ == 1) {
+     self->handle_menu_command(h, CmdBoot);
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_RETURN && self->selected_nav_ == 6) DestroyWindow(h);
     else if (w == 'F' && !self->selected_game_path_.empty()) {
      (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
