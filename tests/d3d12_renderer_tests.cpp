@@ -52,6 +52,12 @@ int main() {
             std::cerr << "D3D12 HWND swap-chain presentation failed\\n";
             return EXIT_FAILURE;
         }
+        if (window_renderer.resize(0, 24) ||
+            !window_renderer.present({16, 16, pixels}) ||
+            window_renderer.present_count() != 2) {
+            std::cerr << "D3D12 rejected window resize disturbed presentation\\n";
+            return EXIT_FAILURE;
+        }
         if (!window_renderer.resize(32, 24)) {
             std::cerr << "D3D12 swap-chain resize failed\\n";
             return EXIT_FAILURE;
