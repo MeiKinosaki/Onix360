@@ -38,10 +38,16 @@ int main() {
             if (frame_presented) {
                 SetWindowPos(window, nullptr, 0, 0, 96, 80,
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                // Exercise in-place WSI refresh independently of framebuffer
+                // reinitialization, then ensure presentation continues.
+                frame_presented = surface_renderer.refresh_swapchain() &&
+                                  surface_renderer.present({2, 2, surface_pixels}) &&
+                                  surface_renderer.present_count() == 3;
                 const std::array<std::uint32_t, 8> resized_pixels{
                     0xFF102030U, 0xFF405060U, 0xFF708090U, 0xFFA0B0C0U,
                     0xFF203040U, 0xFF506070U, 0xFF8090A0U, 0xFFB0C0D0U};
-                frame_presented = surface_renderer.resize(4, 2) &&
+                frame_presented = frame_presented &&
+                                  surface_renderer.resize(4, 2) &&
                                   surface_renderer.present({4, 2, resized_pixels}) &&
                                   surface_renderer.present_count() == 1;
             }
