@@ -128,6 +128,13 @@ struct RendererInstance {
     };
 
     const auto try_backend = [&](RendererBackend backend) -> RendererInstance {
+#ifdef ONIX360_HAS_VULKAN_BACKEND
+        if (backend == RendererBackend::Vulkan) {
+            auto native = std::make_unique<VulkanRendererBackend>();
+            if (native->initialize_for_window(window, width, height))
+                return {std::move(native), backend, false};
+        }
+#endif
         if (backend == RendererBackend::Direct3D12) {
             auto native = std::make_unique<Direct3D12RendererBackend>();
             if (native->initialize_for_window(window, width, height))
@@ -151,13 +158,14 @@ struct RendererInstance {
     if (requested == RendererBackend::Automatic) {
         for (const auto backend : {RendererBackend::Direct3D12,
                                    RendererBackend::Direct3D11,
-                                   RendererBackend::OpenGL}) {
+                                   RendererBackend::OpenGL,
+                                   RendererBackend::Vulkan}) {
             auto native = try_backend(backend);
             if (native) return native;
         }
         return try_software();
     }
-    if (selection.available && requested != RendererBackend::Vulkan) {
+    if (selection.available) {
         auto native = try_backend(selection.selected);
         if (native) return native;
     }
