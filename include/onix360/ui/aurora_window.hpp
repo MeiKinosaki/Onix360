@@ -483,6 +483,7 @@ private:
     SetTimer(h, kControllerTimerId, 50, nullptr);
     SetTimer(h, kGameTimerId, 10, nullptr);
     return 0;
+   }
    case WM_SIZE:
      if (self->viewport_hwnd_) {
       RECT client{};
