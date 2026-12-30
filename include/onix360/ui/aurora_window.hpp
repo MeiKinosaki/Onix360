@@ -103,7 +103,7 @@ private:
   CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
   CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
   CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
-  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererD3D12, CmdRendererOpenGL, CmdRendererSoftware,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererD3D12, CmdRendererOpenGL, CmdRendererSoftware, CmdRendererVulkan,
   CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
   CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
   CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
@@ -167,6 +167,7 @@ private:
   AppendMenuW(renderers, MF_STRING, CmdRendererD3D12, L"Direct3D 12");
   AppendMenuW(renderers, MF_STRING, CmdRendererOpenGL, L"OpenGL 4.6");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
+  AppendMenuW(renderers, MF_STRING, CmdRendererVulkan, L"Vulkan");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
   AppendMenuW(graphics, MF_STRING, CmdScale75, L"Escala 75%");
@@ -366,6 +367,7 @@ private:
    case CmdRendererD3D12: renderer_ = 2; save_settings(); break;
    case CmdRendererOpenGL: renderer_ = 3; save_settings(); break;
    case CmdRendererSoftware: renderer_ = 4; save_settings(); break;
+   case CmdRendererVulkan: renderer_ = 5; save_settings(); break;
    case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
    case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
    case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
@@ -1131,6 +1133,7 @@ private:
    case 2: return gpu::RendererBackend::Direct3D12;
    case 3: return gpu::RendererBackend::OpenGL;
    case 4: return gpu::RendererBackend::Software;
+   case 5: return gpu::RendererBackend::Vulkan;
    default: return gpu::RendererBackend::Automatic;
   }
  }
@@ -1364,7 +1367,7 @@ private:
   switch (selected_settings_page_) {
    case 0: { const wchar_t* v[]={L"Seguro",L"Padrao",L"Experimental",L"Personalizado"}; return v[compatibility_profile_]; }
    case 1: { const wchar_t* v[]={L"Economia",L"Equilibrado",L"Rapido",L"Sem limite"}; return v[performance_preset_]; }
-   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Direct3D 12",L"OpenGL 4.6",L"Software"}; return v[renderer_]; }
+   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Direct3D 12",L"OpenGL 4.6",L"Software",L"Vulkan"}; return v[renderer_]; }
    case 3: { const wchar_t* v[]={L"Interpretador",L"Instrumentado",L"Experimental"}; return v[cpu_mode_]; }
    case 4: return std::to_wstring(controller_deadzone_ * 10) + L"%";
    case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
