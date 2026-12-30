@@ -52,6 +52,20 @@ public:
                  VK_VERSION_MINOR(properties.apiVersion) < 2) ||
                 properties.limits.maxImageDimension2D < (std::max)(width_, height_))
                 continue;
+
+            // Validate the exact image configuration we create below. A format
+            // feature bit alone does not guarantee that this extent/usage/sample
+            // count is supported by the physical device.
+            VkImageFormatProperties image_properties{};
+            if (vkGetPhysicalDeviceImageFormatProperties(
+                    candidate, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                    0, &image_properties) != VK_SUCCESS ||
+                width_ > image_properties.maxExtent.width ||
+                height_ > image_properties.maxExtent.height ||
+                (image_properties.sampleCounts & VK_SAMPLE_COUNT_1_BIT) == 0)
+                continue;
+
             VkFormatProperties frame_format{};
             vkGetPhysicalDeviceFormatProperties(candidate,
                 VK_FORMAT_R8G8B8A8_UNORM, &frame_format);
@@ -63,7 +77,8 @@ public:
             std::vector<VkQueueFamilyProperties> queues(queue_count);
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, queues.data());
             for (std::uint32_t i = 0; i < queue_count; ++i) {
-                if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+                if (queues[i].queueCount > 0 &&
+                    (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
                     physical_device_ = candidate;
                     queue_family_ = i;
                     break;
