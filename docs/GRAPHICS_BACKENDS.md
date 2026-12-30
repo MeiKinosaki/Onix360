@@ -99,3 +99,12 @@ Um teste de framebuffer sintético ou a seleção de um enum não comprova execu
 - Os testes Vulkan/OpenGL ainda não substituem testes em hardware e não comprovam renderização de jogos Xenos. A integração dos menus gráficos com esses dispositivos também permanece pendente.
 
 Esses estados só avançam após builds e testes comprovados. Upload off-screen é uma etapa inicial, não um renderer completo nem compatibilidade com jogos.
+
+
+## Win32 presentation progress (2026-12-30)
+
+- Direct3D 11 now has an HWND-bound DXGI swap chain and RGBA8 back-buffer upload/present path.
+- Direct3D 12 now has an HWND-bound flip-discard swap chain, two back buffers, explicit resource-state transitions, GPU fence synchronization, presentation, and resize by recreating size-dependent resources.
+- D3D11 and D3D12 window-presentation tests are registered in the existing Windows test suite. These tests are added but remain unverified until the corresponding GitHub Actions jobs execute.
+- Vulkan and OpenGL are still off-screen upload backends; their native window surface/context presentation paths are not complete.
+- The application dashboard is not yet connected to either native swap-chain backend. The Win32 UI still paints its dashboard and guest framebuffer through the existing GDI path.
