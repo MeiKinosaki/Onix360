@@ -427,11 +427,13 @@ private:
    HDC dc = BeginPaint(h, &ps);
    RECT client{};
    GetClientRect(h, &client);
-   HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
-   FillRect(dc, &client, bg);
-   DeleteObject(bg);
    const bool native_presenter = self->renderer_instance_.implementation &&
        self->renderer_instance_.selected != gpu::RendererBackend::Software;
+   if (!native_presenter) {
+    HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
+    FillRect(dc, &client, bg);
+    DeleteObject(bg);
+   }
    if (!native_presenter &&
        self->game_session_.status() == machine::GameSession::Status::Running) {
     const auto& frame = self->game_session_.core().gpu.framebuffer();
