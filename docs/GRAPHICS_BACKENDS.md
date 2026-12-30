@@ -23,6 +23,12 @@ A implementação deve manter uma camada comum independente da API host:
 
 Nenhum backend pode interpretar diretamente extensões privadas de teste como se fossem comandos PM4 reais.
 
+## Estado de implementação — Direct3D 11 (30/12/2026)
+
+A branch `gpu/win32-d3d11-swapchain` adiciona criação de dispositivo D3D11 com fallback WARP, uma swap chain DXGI em janela Win32, upload do frame para o backbuffer e redimensionamento por `ResizeBuffers`. O caminho anterior de textura off-screen continua disponível para diagnóstico.
+
+O teste Windows `direct3d11_renderer_device_tests` foi ampliado para criar uma janela de teste, inicializar a swap chain, enviar um frame e redimensionar a apresentação. A implementação ainda não está conectada ao loop gráfico do dashboard: a janela continua desenhando o framebuffer por GDI. Build e execução deste teste ainda dependem do resultado do GitHub Actions.
+
 ## Requisitos do backend Vulkan 1.2
 
 - Verificar loader, versão de instância e versão da physical device; exigir suporte efetivo a Vulkan 1.2.
