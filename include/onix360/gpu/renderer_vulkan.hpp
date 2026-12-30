@@ -318,7 +318,7 @@ private:
 #if defined(_WIN32)
         if (instance_ && surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
         surface_ = VK_NULL_HANDLE;
-        window_ = nullptr;
+        // Keep the caller-owned HWND across reinitialization; the renderer never destroys it.
 #endif
         if (instance_) vkDestroyInstance(instance_, nullptr);
         instance_ = VK_NULL_HANDLE; physical_device_ = VK_NULL_HANDLE; device_ = VK_NULL_HANDLE;
