@@ -23,6 +23,26 @@
 #include <cstdint>
 #include <vector>
 
+#if !defined(_WIN32)
+#define gl_gen_vertex_arrays_ glGenVertexArrays
+#define gl_bind_vertex_array_ glBindVertexArray
+#define gl_create_shader_ glCreateShader
+#define gl_shader_source_ glShaderSource
+#define gl_compile_shader_ glCompileShader
+#define gl_get_shader_iv_ glGetShaderiv
+#define gl_delete_shader_ glDeleteShader
+#define gl_create_program_ glCreateProgram
+#define gl_attach_shader_ glAttachShader
+#define gl_link_program_ glLinkProgram
+#define gl_get_program_iv_ glGetProgramiv
+#define gl_delete_program_ glDeleteProgram
+#define gl_use_program_ glUseProgram
+#define gl_get_uniform_location_ glGetUniformLocation
+#define gl_uniform_1i_ glUniform1i
+#define gl_active_texture_ glActiveTexture
+#define gl_draw_arrays_ glDrawArrays
+#endif
+
 namespace onix360::gpu {
 
 // OpenGL 4.6 Core renderer with an optional native Win32 WGL context and
@@ -352,4 +372,23 @@ private:
 };
 
 } // namespace onix360::gpu
+#if !defined(_WIN32)
+#undef gl_gen_vertex_arrays_
+#undef gl_bind_vertex_array_
+#undef gl_create_shader_
+#undef gl_shader_source_
+#undef gl_compile_shader_
+#undef gl_get_shader_iv_
+#undef gl_delete_shader_
+#undef gl_create_program_
+#undef gl_attach_shader_
+#undef gl_link_program_
+#undef gl_get_program_iv_
+#undef gl_delete_program_
+#undef gl_use_program_
+#undef gl_get_uniform_location_
+#undef gl_uniform_1i_
+#undef gl_active_texture_
+#undef gl_draw_arrays_
+#endif
 #endif
