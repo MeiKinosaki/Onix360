@@ -238,6 +238,7 @@ private:
     }
     [[nodiscard]] bool load_gl_functions() {
         return load_proc(gl_gen_vertex_arrays_, "glGenVertexArrays") &&
+            load_proc(gl_delete_vertex_arrays_, "glDeleteVertexArrays") &&
             load_proc(gl_bind_vertex_array_, "glBindVertexArray") &&
             load_proc(gl_create_shader_, "glCreateShader") &&
             load_proc(gl_shader_source_, "glShaderSource") &&
