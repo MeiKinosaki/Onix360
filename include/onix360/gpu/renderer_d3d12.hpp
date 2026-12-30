@@ -27,6 +27,7 @@ public:
 
     ~Direct3D12RendererBackend() override {
         (void)wait_for_gpu();
+        release_swap_chain();
         if (fence_event_) CloseHandle(fence_event_);
     }
 
@@ -39,6 +40,7 @@ public:
         if (width == 0 || height == 0 || width > 1920 || height > 1080)
             return false;
         (void)wait_for_gpu();
+        release_swap_chain();
         if (fence_event_) {
             CloseHandle(fence_event_);
             fence_event_ = nullptr;
@@ -163,16 +165,11 @@ public:
     }
 
     [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height) {
-        if (!swap_chain_ || width == 0 || height == 0 || !wait_for_gpu())
-            return false;
-        for (auto& buffer : back_buffers_) buffer.Reset();
-        rtv_heap_.Reset();
-        if (FAILED(swap_chain_->ResizeBuffers(kSwapBufferCount, width, height,
-                DXGI_FORMAT_R8G8B8A8_UNORM, 0)) || !acquire_back_buffers())
-            return false;
-        width_ = width;
-        height_ = height;
-        return true;
+        if (!swap_chain_ || width == 0 || height == 0 || !window_ ||
+            !wait_for_gpu()) return false;
+        // Recreate the upload texture and swap chain together so their
+        // dimensions can never diverge after a window resize.
+        return initialize_for_window(window_, width, height);
     }
 
     [[nodiscard]] bool has_swap_chain() const noexcept {
