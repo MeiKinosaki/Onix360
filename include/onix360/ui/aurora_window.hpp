@@ -1569,6 +1569,16 @@ private:
   SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
+  const bool session_running = game_session_.status() == machine::GameSession::Status::Running;
+  const wchar_t* session_label = session_running
+      ? (game_session_.is_paused() ? L"SESSAO PAUSADA" : L"JOGO EM EXECUCAO")
+      : L"NENHUM JOGO ATIVO";
+  const COLORREF session_color = session_running
+      ? (game_session_.is_paused() ? RGB(245, 190, 90) : RGB(105, 225, 145))
+      : RGB(150, 170, 160);
+  SelectObject(dc, small_font);
+  draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 360), 66,
+      session_label, session_color);
   SelectObject(dc, normal);
 
   panel(dc, 250, 82, r.right - 280, 92, RGB(25, 34, 30));
