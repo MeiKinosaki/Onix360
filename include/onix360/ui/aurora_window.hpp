@@ -506,12 +506,25 @@ private:
    case WM_SIZE:
      if (self->viewport_hwnd_) {
       RECT client{};
+      RECT previous_viewport{};
       GetClientRect(h, &client);
+      GetClientRect(self->viewport_hwnd_, &previous_viewport);
+      const int viewport_width =
+          (std::max)(1, static_cast<int>(client.right) - 250);
+      const int viewport_height =
+          (std::max)(1, static_cast<int>(client.bottom) - 190);
       if (!SetWindowPos(self->viewport_hwnd_, nullptr, 230, 125,
-          (std::max)(1, static_cast<int>(client.right) - 250),
-          (std::max)(1, static_cast<int>(client.bottom) - 190),
-          SWP_NOZORDER | SWP_NOACTIVATE)) {
+          viewport_width, viewport_height, SWP_NOZORDER | SWP_NOACTIVATE)) {
        self->emulation_status_ = L"Nao foi possivel redimensionar a janela de video.";
+      } else if (previous_viewport.right - previous_viewport.left != viewport_width ||
+                 previous_viewport.bottom - previous_viewport.top != viewport_height) {
+       // Native swapchains are tied to the viewport client extent. Recreate
+       // the backend on the next guest frame so Vulkan gets the new surface
+       // extent and D3D/OpenGL rebuild their size-dependent presentation state.
+       self->renderer_instance_.implementation.reset();
+       self->renderer_attempted_ = false;
+       self->renderer_width_ = 0;
+       self->renderer_height_ = 0;
       }
      }
      return 0;
