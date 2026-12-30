@@ -150,3 +150,9 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - If the dedicated child HWND cannot be created, the dashboard paints guest framebuffer pixels through the legacy GDI path as a fallback. This avoids a blank game area when viewport creation fails.
 - The native child-window presentation path remains preferred when the child HWND exists. This fallback does not validate native renderer initialization or game compatibility.
 - Compilation and runtime verification remain pending the GitHub Actions result for the current branch head.
+
+## OpenGL shader source correction (2026-12-30)
+
+- Corrected the GLSL source string line endings so shader directives and declarations are separated by actual newline characters when passed to the OpenGL compiler. The previous escaped form could send literal `\\n` sequences and cause shader compilation to fail.
+- Corrected the OpenGL test diagnostics to emit normal line breaks.
+- This is a source-level correction; successful GLSL compilation and window presentation still require the Windows CI job and runtime verification.
