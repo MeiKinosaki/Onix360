@@ -553,6 +553,7 @@ private:
 #if defined(_WIN32)
         if (instance_ && surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
         surface_ = VK_NULL_HANDLE;
+        swapchain_recreate_pending_ = false;
         // Keep the caller-owned HWND across reinitialization; the renderer never destroys it.
 #endif
         if (instance_) vkDestroyInstance(instance_, nullptr);
