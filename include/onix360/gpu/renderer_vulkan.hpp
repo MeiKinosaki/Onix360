@@ -105,8 +105,11 @@ public:
             VkFormatProperties frame_format{};
             vkGetPhysicalDeviceFormatProperties(candidate,
                 VK_FORMAT_R8G8B8A8_UNORM, &frame_format);
-            if ((frame_format.optimalTilingFeatures &
-                 VK_FORMAT_FEATURE_TRANSFER_DST_BIT) == 0)
+            constexpr VkFormatFeatureFlags required_frame_features =
+                VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+                VK_FORMAT_FEATURE_BLIT_SRC_BIT;
+            if ((frame_format.optimalTilingFeatures & required_frame_features) !=
+                required_frame_features)
                 continue;
             std::uint32_t queue_count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, nullptr);
@@ -266,6 +269,17 @@ public:
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 #if defined(_WIN32)
         if (swapchain_) {
+            const VkImageMemoryBarrier source_for_blit{
+                VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image_,
+                {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+            vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                &source_for_blit);
+        }
+        if (swapchain_) {
             const VkImage swap_image = swapchain_images_[swapchain_image_index];
             const VkImageMemoryBarrier to_transfer{
                 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0,
@@ -367,6 +381,11 @@ private:
             }
         }
         if (!found) return false; // Keep host RGBA channel ordering exact for this path.
+        VkFormatProperties swapchain_format_properties{};
+        vkGetPhysicalDeviceFormatProperties(physical_device_, chosen.format,
+                                             &swapchain_format_properties);
+        if ((swapchain_format_properties.optimalTilingFeatures &
+             VK_FORMAT_FEATURE_BLIT_DST_BIT) == 0) return false;
         if ((capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0)
             surface_transform_ = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
         else surface_transform_ = capabilities.currentTransform;
