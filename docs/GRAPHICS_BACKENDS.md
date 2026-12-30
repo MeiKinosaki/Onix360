@@ -156,3 +156,9 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - Corrected the GLSL source string line endings so shader directives and declarations are separated by actual newline characters when passed to the OpenGL compiler. The previous escaped form could send literal `\\n` sequences and cause shader compilation to fail.
 - Corrected the OpenGL test diagnostics to emit normal line breaks.
 - This is a source-level correction; successful GLSL compilation and window presentation still require the Windows CI job and runtime verification.
+
+## Vulkan device capability checks and regression coverage (2026-12-30)
+
+- Vulkan physical-device selection now rejects devices whose 2D image limit is smaller than the requested frame or whose optimal-tiled RGBA8 format does not advertise transfer-destination support.
+- The Vulkan upload test now covers repeated submissions, rejects mismatched dimensions and undersized frame spans, and reinitializes the renderer at a new frame size before another upload.
+- These checks improve capability selection and lifecycle regression coverage. They do not add a Win32 surface/swapchain or prove rendered pixels on screen; CI remains the validation gate.
