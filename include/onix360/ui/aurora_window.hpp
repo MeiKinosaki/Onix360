@@ -1137,8 +1137,19 @@ private:
   }
   if (!renderer_instance_.implementation) return;
   const auto& pixels = frame.front_buffer();
+  if (pixels.size() != static_cast<std::size_t>(width) * height) return;
+  try {
+   renderer_rgba_buffer_.resize(pixels.size());
+  } catch (...) {
+   renderer_instance_.implementation.reset();
+   renderer_attempted_ = false;
+   return;
+  }
+  std::transform(pixels.begin(), pixels.end(), renderer_rgba_buffer_.begin(),
+      gpu::argb32_to_rgba8_word);
   const gpu::RendererFrameView view{
-      width, height, std::span<const std::uint32_t>(pixels.data(), pixels.size())};
+      width, height, std::span<const std::uint32_t>(
+          renderer_rgba_buffer_.data(), renderer_rgba_buffer_.size())};
   if (!renderer_instance_.implementation->present(view)) {
    // A failed native Present must not leave the UI claiming that the
    // selected backend is active. Retry initialization on the next guest frame.
@@ -2063,6 +2074,7 @@ private:
  }
 
  gpu::RendererInstance renderer_instance_{};
+ std::vector<std::uint32_t> renderer_rgba_buffer_{};
  gpu::RendererBackend renderer_request_{gpu::RendererBackend::Automatic};
  std::uint32_t renderer_width_{};
  std::uint32_t renderer_height_{};
