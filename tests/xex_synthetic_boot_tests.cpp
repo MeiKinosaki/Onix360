@@ -491,6 +491,19 @@ int main() {
                   << "\\n";
         return EXIT_FAILURE;
     }
+    // The session exposes the actual Xenos scanout to frontend renderer
+    // adapters. Startup allocates the documented bootstrap mode; presentation
+    // remains separate until the guest submits a present command.
+    if (session.framebuffer().width() != machine::GameSession::kBootstrapFramebufferWidth ||
+        session.framebuffer().height() != machine::GameSession::kBootstrapFramebufferHeight ||
+        !session.framebuffer().front_buffer().empty() ||
+        session.framebuffer().pixels().size() !=
+            static_cast<std::size_t>(machine::GameSession::kBootstrapFramebufferWidth) *
+            machine::GameSession::kBootstrapFramebufferHeight) {
+        std::cerr << "GameSession did not expose its initialized Xenos scanout surface\\n";
+        return EXIT_FAILURE;
+    }
+
     const auto session_batch = session.run_batch(5);
     if (session_batch.instructions_executed != 5 ||
         !session_batch.instruction_limit_reached ||

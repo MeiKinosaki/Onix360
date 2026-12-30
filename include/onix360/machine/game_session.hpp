@@ -1270,6 +1270,14 @@ public:
     [[nodiscard]] XenonCore& core() noexcept { return core_; }
     [[nodiscard]] const XenonCore& core() const noexcept { return core_; }
 
+    // Stable read-only scanout access for frontend renderer adapters. The
+    // returned surface belongs to this session and is valid until the next
+    // frame update, title restart, or stop(); callers must not retain it
+    // across those operations. The front buffer is the last completed present.
+    [[nodiscard]] const gpu::XenosFramebuffer& framebuffer() const noexcept {
+        return core_.gpu.framebuffer();
+    }
+
 private:
     kernel::KernelRuntime kernel_runtime_{};
     std::unique_ptr<kernel::KernelHeap> kernel_heap_{};
