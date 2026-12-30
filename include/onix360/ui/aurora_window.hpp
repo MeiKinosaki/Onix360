@@ -413,7 +413,9 @@ private:
  static constexpr UINT_PTR kControllerTimerId = 0x3602;
  static constexpr UINT_PTR kGameTimerId = 0x3603;
  static constexpr int kNavCount = 7;
- static constexpr int kSettingsPageCount = 10;static LRESULT CALLBACK viewport_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+ static constexpr int kSettingsPageCount = 10;
+
+ static LRESULT CALLBACK viewport_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
    const auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
@@ -479,11 +481,16 @@ private:
      vc.lpfnWndProc = viewport_proc;
      vc.hInstance = self->instance_;
      vc.lpszClassName = L"Onix360GameViewport";
-     vc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-     RegisterClassExW(&vc);
-     self->viewport_hwnd_ = CreateWindowExW(0, vc.lpszClassName, L"",
-         WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 800, 560,
-         h, nullptr, self->instance_, self);
+     vc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+     if (!RegisterClassExW(&vc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+      self->emulation_status_ = L"Nao foi possivel registrar a janela de video.";
+     } else {
+      self->viewport_hwnd_ = CreateWindowExW(0, vc.lpszClassName, L"",
+          WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 800, 560,
+          h, nullptr, self->instance_, self);
+      if (!self->viewport_hwnd_)
+       self->emulation_status_ = L"Nao foi possivel criar a janela de video.";
+     }
      self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
     SetTimer(h, kControllerTimerId, 50, nullptr);
@@ -494,10 +501,12 @@ private:
      if (self->viewport_hwnd_) {
       RECT client{};
       GetClientRect(h, &client);
-      SetWindowPos(self->viewport_hwnd_, nullptr, 230, 125,
+      if (!SetWindowPos(self->viewport_hwnd_, nullptr, 230, 125,
           (std::max)(1, static_cast<int>(client.right) - 250),
           (std::max)(1, static_cast<int>(client.bottom) - 190),
-          SWP_NOZORDER | SWP_NOACTIVATE);
+          SWP_NOZORDER | SWP_NOACTIVATE)) {
+       self->emulation_status_ = L"Nao foi possivel redimensionar a janela de video.";
+      }
      }
      return 0;
     case WM_DEVICECHANGE:
