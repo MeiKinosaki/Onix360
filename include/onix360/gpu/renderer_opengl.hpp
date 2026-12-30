@@ -6,11 +6,9 @@
 #if defined(_WIN32)
 #include <windows.h>
 #endif
-#if defined(_WIN32)
-#include <GL/glext.h>
-#endif
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
+#include <GL/glext.h>
 #ifndef GL_MAJOR_VERSION
 #define GL_MAJOR_VERSION 0x821B
 #endif
