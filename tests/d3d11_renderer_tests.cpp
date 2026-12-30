@@ -47,6 +47,15 @@ int main() {
                 success = false;
             }
             if (success) {
+                // Invalid dimensions must not disturb the existing swap chain.
+                if (renderer.resize(0, 16) ||
+                    !renderer.present({16, 16, pixels}) ||
+                    renderer.present_count() != 2) {
+                    std::cerr << "D3D11 rejected resize disturbed active presentation\\n";
+                    success = false;
+                }
+            }
+            if (success) {
                 std::array<std::uint32_t, 512> resized_pixels{};
                 resized_pixels.fill(0xFF336699U);
                 if (!renderer.resize(32, 16) ||
