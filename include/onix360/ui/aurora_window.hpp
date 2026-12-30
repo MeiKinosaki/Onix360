@@ -1295,9 +1295,30 @@ private:
  }
  void change_library_page(int direction) {
   const auto count = visible_games().size();
-  const std::size_t pages = std::max<std::size_t>(1, (count + 9U) / 10U);
+  const std::size_t pages = std::max<std::size_t>(1, (count + 7U) / 8U);
   if (direction < 0) { if (library_page_ > 0) --library_page_; }
   else if (library_page_ + 1U < pages) ++library_page_;
+ }
+ void move_library_selection(int dx, int dy) {
+  const auto entries = visible_games();
+  if (entries.empty()) return;
+  constexpr std::size_t columns = 4;
+  constexpr std::size_t page_size = 8;
+  const auto current = std::find_if(entries.begin(), entries.end(), [&](const auto& game) {
+   return game.path == selected_game_path_;
+  });
+  std::size_t index = current == entries.end() ? library_page_ * page_size :
+      static_cast<std::size_t>(std::distance(entries.begin(), current));
+  if (dx < 0 && index % columns > 0) --index;
+  else if (dx > 0 && index % columns + 1 < columns && index + 1 < entries.size()) ++index;
+  else if (dy < 0 && index >= columns) index -= columns;
+  else if (dy > 0 && index + columns < entries.size()) index += columns;
+  library_page_ = index / page_size;
+  selected_game_path_ = entries[index].path;
+  select_game_state_directory(selected_game_path_);
+  const auto& selected = entries[index];
+  xex_message_ = selected.format == "XEX" ? xex_diagnostic_message(selected.path) :
+      L"Jogo selecionado; pressione A/ENTER para iniciar.";
  }
  std::vector<storage::GameFile> visible_games() const {
   auto result = games_;
@@ -1743,7 +1764,7 @@ private:
     for (int i = 0; i < visible; ++i) {
 
      const auto& game_entry = filtered_games[page_begin + static_cast<std::size_t>(i)];
-     const int col = i % 5, row = i / 5;
+     const int col = i % 4, row = i / 4;
      const int x = 250 + col * 158, y = 300 + row * 180;
      const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
      panel(dc, x, y, 146, 170, selected ? RGB(24, 105, 66) : RGB(28, 39, 35));
@@ -1790,7 +1811,7 @@ private:
      if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
       draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
-    if (filtered_games.size() > 10) {
+    if (filtered_games.size() > 8) {
      const auto page_label = L"Pagina " + std::to_wstring(library_page_ + 1U) +
          L" de " + std::to_wstring(page_count) + L" | PgUp/PgDn ou roda do mouse";
      draw_text(dc, 252, 666, page_label.c_str(), RGB(140, 165, 188));
