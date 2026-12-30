@@ -32,7 +32,9 @@ int main() {
             const std::array<std::uint32_t, 4> surface_pixels{
                 0xFF102030U, 0xFF405060U, 0xFF708090U, 0xFFA0B0C0U};
             frame_presented = surface_renderer.present({2, 2, surface_pixels}) &&
-                              surface_renderer.present_count() == 1;
+                              surface_renderer.present_count() == 1 &&
+                              surface_renderer.present({2, 2, surface_pixels}) &&
+                              surface_renderer.present_count() == 2;
         }
     }
     DestroyWindow(window);
@@ -41,7 +43,7 @@ int main() {
         return 77;
     }
     if (!frame_presented) {
-        std::cerr << "Vulkan Win32 swapchain frame presentation failed\n";
+        std::cerr << "Vulkan Win32 repeated swapchain frame presentation failed\n";
         return EXIT_FAILURE;
     }
 #endif
