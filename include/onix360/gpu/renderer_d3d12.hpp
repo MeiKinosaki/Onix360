@@ -16,9 +16,10 @@
 
 namespace onix360::gpu {
 
-// D3D12 off-screen upload backend. It owns a native device, direct queue,
-// command allocator/list, fence and a GPU texture. Window/swapchain presentation
-// and Xenos shader/pipeline translation are deliberately separate stages.
+// D3D12 frame-upload backend with optional Win32 DXGI swap-chain presentation.
+// It owns a native device, direct queue, command allocator/list, fence, upload
+// texture, and (when requested) a flip-discard window swap chain. Xenos shader
+// and pipeline translation remain separate implementation stages.
 class Direct3D12RendererBackend final : public IRendererBackend {
 public:
     Direct3D12RendererBackend() = default;
