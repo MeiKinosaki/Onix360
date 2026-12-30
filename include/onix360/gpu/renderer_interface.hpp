@@ -8,6 +8,8 @@
 
 namespace onix360::gpu {
 
+// Frame pixels are packed as 0xAARRGGBB words (BGRA byte order on little-endian hosts).
+// Native upload backends must preserve that channel order when creating textures.
 struct RendererFrameView {
     std::uint32_t width{};
     std::uint32_t height{};
