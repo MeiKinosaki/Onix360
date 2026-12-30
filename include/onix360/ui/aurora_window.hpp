@@ -2049,7 +2049,33 @@ private:
    draw_text(dc, 280, 650, L"Configuracoes sao salvas automaticamente. Recursos dependem do backend implementado.", RGB(245, 190, 125));
   }
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | F11 tela cheia | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
-  // Guest frames are drawn by the isolated viewport child HWND.
+  // The child viewport is the normal presentation target. If Win32 could not
+  // create it, keep a visible GDI fallback in the dashboard instead of showing
+  // a permanently blank game area.
+  if (!viewport_hwnd_ && game_session_.status() == machine::GameSession::Status::Running) {
+   const auto& guest_frame = game_session_.core().gpu.framebuffer();
+   const auto& pixels = guest_frame.front_buffer();
+   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
+    bitmap.bmiHeader.biHeight = -static_cast<LONG>(guest_frame.height());
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
+    const int target_width = (std::min)(
+        static_cast<int>(guest_frame.width()), available_width);
+    const int target_height = static_cast<int>(
+        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
+        guest_frame.width());
+    StretchDIBits(dc, 230, 125, target_width, target_height,
+        0, 0, static_cast<int>(guest_frame.width()),
+        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
+        DIB_RGB_COLORS, SRCCOPY);
+   }
+  }
+  // When available, guest frames are drawn by the isolated viewport child HWND.
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
    SetViewportOrgEx(dc, 0, 0, nullptr);
