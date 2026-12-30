@@ -1904,7 +1904,7 @@ private:
    draw_text(dc, 280, 620, L"Esquerda/direita: trocar categoria | + / - / espaco: alterar valor", RGB(190, 205, 220));
    draw_text(dc, 280, 650, L"Configuracoes sao salvas automaticamente. Recursos dependem do backend implementado.", RGB(245, 190, 125));
   }
-  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
+  draw_text(dc, 252, r.bottom - 38, L"Onix360 | F11 tela cheia | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (game_session_.status() == machine::GameSession::Status::Running) {
    const auto& guest_frame = game_session_.core().gpu.framebuffer();
    const auto& pixels = guest_frame.front_buffer();
