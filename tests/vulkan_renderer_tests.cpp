@@ -23,15 +23,26 @@ int main() {
         return 77;
     }
     bool surface_ready = false;
+    bool frame_presented = false;
     {
         onix360::gpu::VulkanRendererBackend surface_renderer;
         surface_ready = surface_renderer.initialize_for_window(window, 2, 2) &&
                         surface_renderer.has_surface();
+        if (surface_ready) {
+            const std::array<std::uint32_t, 4> surface_pixels{
+                0xFF102030U, 0xFF405060U, 0xFF708090U, 0xFFA0B0C0U};
+            frame_presented = surface_renderer.present({2, 2, surface_pixels}) &&
+                              surface_renderer.present_count() == 1;
+        }
     }
     DestroyWindow(window);
     if (!surface_ready) {
         std::cout << "SKIP: Vulkan Win32 surface/presentation queue unavailable\n";
         return 77;
+    }
+    if (!frame_presented) {
+        std::cerr << "Vulkan Win32 swapchain frame presentation failed\n";
+        return EXIT_FAILURE;
     }
 #endif
     onix360::gpu::VulkanRendererBackend renderer;
