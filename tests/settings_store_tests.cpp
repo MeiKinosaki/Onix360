@@ -28,7 +28,7 @@ int main() {
     if (!SettingsStore::load(file, loaded) || !(loaded == expected)) return EXIT_FAILURE;
 
     // All UI renderer choices must survive settings persistence.
-    for (int renderer = 0; renderer < 5; ++renderer) {
+    for (int renderer = 0; renderer < 6; ++renderer) {
         Settings choice;
         choice.renderer = renderer;
         Settings restored;
@@ -49,7 +49,7 @@ int main() {
         return EXIT_FAILURE;
 
     Settings out_of_range;
-    out_of_range.renderer = 5;
+    out_of_range.renderer = 6;
     if (SettingsStore::save(file, out_of_range)) return EXIT_FAILURE;
 
     std::filesystem::remove_all(root, ec);
