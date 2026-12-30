@@ -16,9 +16,8 @@
 
 namespace onix360::gpu {
 
-// Vulkan 1.2 off-screen upload backend. This validates device/resource
-// management and transfers Xenos host frames to a Vulkan image. Window
-// surface/swapchain presentation and Xenos shader execution remain separate work.
+// Vulkan 1.2 frame-upload backend with optional Win32 swapchain presentation.
+// Xenos shader execution remains separate work.
 class VulkanRendererBackend final : public IRendererBackend {
 public:
     VulkanRendererBackend() = default;
@@ -96,7 +95,7 @@ public:
             VkImageFormatProperties image_properties{};
             if (vkGetPhysicalDeviceImageFormatProperties(
                     candidate, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_2D,
-                    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                     0, &image_properties) != VK_SUCCESS ||
                 width_ > image_properties.maxExtent.width ||
                 height_ > image_properties.maxExtent.height ||
@@ -205,7 +204,7 @@ public:
             VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, nullptr, 0, VK_IMAGE_TYPE_2D,
             VK_FORMAT_R8G8B8A8_UNORM, {width_, height_, 1}, 1, 1,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
-            VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE,
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE,
             0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
         if (vkCreateImage(device_, &image_info, nullptr, &image_) != VK_SUCCESS)
             return fail();
@@ -221,6 +220,9 @@ public:
         if (vkAllocateMemory(device_, &image_alloc, nullptr, &image_memory_) != VK_SUCCESS ||
             vkBindImageMemory(device_, image_, image_memory_, 0) != VK_SUCCESS)
             return fail();
+#if defined(_WIN32)
+        if (surface_ && !create_swapchain()) return fail();
+#endif
         return true;
     }
 
@@ -232,8 +234,17 @@ public:
         // Keep the fence signaled while recording. If command-buffer
         // recording fails, the next frame must not wait forever on a fence
         // that was reset but never submitted.
-        if (vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS ||
-            vkResetCommandBuffer(command_buffer_, 0) != VK_SUCCESS) return false;
+        if (vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            return false;
+#if defined(_WIN32)
+        std::uint32_t swapchain_image_index = 0;
+        if (swapchain_) {
+            const VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
+                image_available_, VK_NULL_HANDLE, &swapchain_image_index);
+            if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) return false;
+        }
+#endif
+        if (vkResetCommandBuffer(command_buffer_, 0) != VK_SUCCESS) return false;
         const VkCommandBufferBeginInfo begin{
             VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
             VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
@@ -253,9 +264,47 @@ public:
             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0,0,0}, {width_,height_,1}};
         vkCmdCopyBufferToImage(command_buffer_, staging_buffer_, image_,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+#if defined(_WIN32)
+        if (swapchain_) {
+            const VkImage swap_image = swapchain_images_[swapchain_image_index];
+            const VkImageMemoryBarrier to_transfer{
+                VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
+                VK_QUEUE_FAMILY_IGNORED, swap_image,
+                {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+            vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_transfer);
+            const VkImageBlit blit{
+                {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                {{0, 0, 0}, {static_cast<std::int32_t>(width_),
+                             static_cast<std::int32_t>(height_), 1}},
+                {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                {{0, 0, 0}, {static_cast<std::int32_t>(swapchain_extent_.width),
+                             static_cast<std::int32_t>(swapchain_extent_.height), 1}}};
+            vkCmdBlitImage(command_buffer_, image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                swap_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+            const VkImageMemoryBarrier to_present{
+                VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+                VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_QUEUE_FAMILY_IGNORED,
+                VK_QUEUE_FAMILY_IGNORED, swap_image,
+                {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+            vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_present);
+        }
+#endif
         if (vkEndCommandBuffer(command_buffer_) != VK_SUCCESS) return false;
+#if defined(_WIN32)
+        const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr,
+            swapchain_ ? 1U : 0U, swapchain_ ? &image_available_ : nullptr,
+            swapchain_ ? &wait_stage : nullptr, 1, &command_buffer_,
+            swapchain_ ? 1U : 0U, swapchain_ ? &render_finished_ : nullptr};
+#else
         const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr,
             0, nullptr, nullptr, 1, &command_buffer_, 0, nullptr};
+#endif
         if (vkResetFences(device_, 1, &fence_) != VK_SUCCESS) return false;
         if (vkQueueSubmit(queue_, 1, &submit, fence_) != VK_SUCCESS) {
             // Restore a signaled fence after a rejected submission so a later
@@ -271,6 +320,21 @@ public:
         }
         if (vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
             return false;
+#if defined(_WIN32)
+        if (swapchain_) {
+            const VkPresentInfoKHR present_info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                nullptr, 1, &render_finished_, 1, &swapchain_, &swapchain_image_index,
+                nullptr};
+            const VkResult presented = vkQueuePresentKHR(queue_, &present_info);
+            // Wait until the presentation engine has consumed the binary semaphore
+            // before reusing it on the next frame. This conservative first path
+            // favors correctness; a per-frame semaphore/fence ring can remove
+            // the queue-idle stall in a later optimization.
+            if (vkQueueWaitIdle(queue_) != VK_SUCCESS ||
+                (presented != VK_SUCCESS && presented != VK_SUBOPTIMAL_KHR))
+                return false;
+        }
+#endif
         image_initialized_ = true;
         ++present_count_;
         return true;
@@ -280,6 +344,88 @@ public:
 
 private:
 #if defined(_WIN32)
+    [[nodiscard]] bool create_swapchain() {
+        VkSurfaceCapabilitiesKHR capabilities{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                physical_device_, surface_, &capabilities) != VK_SUCCESS ||
+            (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)
+            return false;
+        std::uint32_t format_count = 0;
+        if (vkGetPhysicalDeviceSurfaceFormatsKHR(
+                physical_device_, surface_, &format_count, nullptr) != VK_SUCCESS ||
+            format_count == 0) return false;
+        std::vector<VkSurfaceFormatKHR> formats(format_count);
+        if (vkGetPhysicalDeviceSurfaceFormatsKHR(
+                physical_device_, surface_, &format_count, formats.data()) != VK_SUCCESS)
+            return false;
+        VkSurfaceFormatKHR chosen{};
+        bool found = false;
+        for (const auto& format : formats) {
+            if (format.format == VK_FORMAT_R8G8B8A8_UNORM &&
+                format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                chosen = format; found = true; break;
+            }
+        }
+        if (!found) return false; // Keep host RGBA channel ordering exact for this path.
+        if ((capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0)
+            surface_transform_ = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        else surface_transform_ = capabilities.currentTransform;
+        VkCompositeAlphaFlagBitsKHR composite = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if ((capabilities.supportedCompositeAlpha & composite) == 0) {
+            const VkCompositeAlphaFlagBitsKHR choices[] = {
+                VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+                VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+                VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR};
+            bool selected = false;
+            for (const auto candidate : choices)
+                if ((capabilities.supportedCompositeAlpha & candidate) != 0) {
+                    composite = candidate; selected = true; break;
+                }
+            if (!selected) return false;
+        }
+        swapchain_extent_ = capabilities.currentExtent;
+        if (swapchain_extent_.width == UINT32_MAX) {
+            swapchain_extent_.width = (std::max)(capabilities.minImageExtent.width,
+                (std::min)(width_, capabilities.maxImageExtent.width));
+            swapchain_extent_.height = (std::max)(capabilities.minImageExtent.height,
+                (std::min)(height_, capabilities.maxImageExtent.height));
+        }
+        if (swapchain_extent_.width == 0 || swapchain_extent_.height == 0) return false;
+        std::uint32_t image_count = capabilities.minImageCount + 1;
+        if (capabilities.maxImageCount && image_count > capabilities.maxImageCount)
+            image_count = capabilities.maxImageCount;
+        const VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            nullptr, 0, surface_, image_count, chosen.format, chosen.colorSpace,
+            swapchain_extent_, 1, VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, surface_transform_, composite,
+            VK_PRESENT_MODE_FIFO_KHR, VK_TRUE, VK_NULL_HANDLE};
+        if (vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_) != VK_SUCCESS)
+            return false;
+        std::uint32_t actual_count = 0;
+        if (vkGetSwapchainImagesKHR(device_, swapchain_, &actual_count, nullptr) != VK_SUCCESS ||
+            actual_count == 0) return false;
+        swapchain_images_.resize(actual_count);
+        if (vkGetSwapchainImagesKHR(device_, swapchain_, &actual_count,
+                                    swapchain_images_.data()) != VK_SUCCESS) return false;
+        const VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            nullptr, 0};
+        if (vkCreateSemaphore(device_, &semaphore_info, nullptr, &image_available_) != VK_SUCCESS ||
+            vkCreateSemaphore(device_, &semaphore_info, nullptr, &render_finished_) != VK_SUCCESS)
+            return false;
+        return true;
+    }
+
+    void destroy_swapchain() noexcept {
+        if (device_ && image_available_) vkDestroySemaphore(device_, image_available_, nullptr);
+        if (device_ && render_finished_) vkDestroySemaphore(device_, render_finished_, nullptr);
+        image_available_ = VK_NULL_HANDLE;
+        render_finished_ = VK_NULL_HANDLE;
+        if (device_ && swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+        swapchain_ = VK_NULL_HANDLE;
+        swapchain_images_.clear();
+        swapchain_extent_ = {};
+    }
+
     [[nodiscard]] bool supports_swapchain_extension(VkPhysicalDevice device) const {
         std::uint32_t count = 0;
         if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS) return false;
@@ -306,6 +452,9 @@ private:
     [[nodiscard]] bool fail() { cleanup(); return false; }
     void cleanup() noexcept {
         if (device_) vkDeviceWaitIdle(device_);
+#if defined(_WIN32)
+        destroy_swapchain();
+#endif
         if (device_ && mapped_) vkUnmapMemory(device_, staging_memory_);
         mapped_ = nullptr;
         if (device_ && image_) vkDestroyImage(device_, image_, nullptr);
@@ -333,6 +482,12 @@ private:
 #if defined(_WIN32)
     HWND window_{};
     VkSurfaceKHR surface_{};
+    VkSwapchainKHR swapchain_{};
+    std::vector<VkImage> swapchain_images_{};
+    VkExtent2D swapchain_extent_{};
+    VkSurfaceTransformFlagBitsKHR surface_transform_{VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR};
+    VkSemaphore image_available_{};
+    VkSemaphore render_finished_{};
 #endif
     VkPhysicalDevice physical_device_{};
     VkDevice device_{};
