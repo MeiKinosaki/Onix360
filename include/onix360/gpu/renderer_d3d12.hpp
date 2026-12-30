@@ -7,8 +7,10 @@
 #endif
 #include <windows.h>
 #include <d3d12.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -129,6 +131,54 @@ public:
         return true;
     }
 
+    // The HWND must remain alive until this renderer is destroyed.
+    [[nodiscard]] bool initialize_for_window(HWND window, std::uint32_t width,
+                                             std::uint32_t height) {
+        if (!window || !initialize(width, height)) return false;
+        window_ = window;
+        if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)))) {
+            release_swap_chain();
+            return false;
+        }
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = width;
+        desc.Height = height;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = kSwapBufferCount;
+        desc.Scaling = DXGI_SCALING_STRETCH;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_chain;
+        if (FAILED(factory_->CreateSwapChainForHwnd(
+                queue_.Get(), window, &desc, nullptr, nullptr, &swap_chain)) ||
+            FAILED(swap_chain.As(&swap_chain_)) ||
+            FAILED(factory_->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER)) ||
+            !acquire_back_buffers()) {
+            release_swap_chain();
+            return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height) {
+        if (!swap_chain_ || width == 0 || height == 0 || !wait_for_gpu())
+            return false;
+        for (auto& buffer : back_buffers_) buffer.Reset();
+        rtv_heap_.Reset();
+        if (FAILED(swap_chain_->ResizeBuffers(kSwapBufferCount, width, height,
+                DXGI_FORMAT_R8G8B8A8_UNORM, 0)) || !acquire_back_buffers())
+            return false;
+        width_ = width;
+        height_ = height;
+        return true;
+    }
+
+    [[nodiscard]] bool has_swap_chain() const noexcept {
+        return static_cast<bool>(swap_chain_);
+    }
+
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (!device_ || !queue_ || !command_list_ || !allocator_ ||
             !texture_ || !upload_ || frame.width != width_ ||
@@ -169,10 +219,39 @@ public:
         source_location.PlacedFootprint = footprint_;
         command_list_->CopyTextureRegion(&destination_location, 0, 0, 0,
                                          &source_location, nullptr);
+        if (swap_chain_) {
+            const UINT index = swap_chain_->GetCurrentBackBufferIndex();
+            if (index >= back_buffers_.size() || !back_buffers_[index])
+                return false;
+            D3D12_RESOURCE_BARRIER to_source{};
+            to_source.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            to_source.Transition.pResource = texture_.Get();
+            to_source.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            to_source.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            to_source.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            D3D12_RESOURCE_BARRIER back_to_copy{};
+            back_to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            back_to_copy.Transition.pResource = back_buffers_[index].Get();
+            back_to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            back_to_copy.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+            back_to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            command_list_->ResourceBarrier(1, &to_source);
+            command_list_->ResourceBarrier(1, &back_to_copy);
+            command_list_->CopyResource(back_buffers_[index].Get(), texture_.Get());
+            D3D12_RESOURCE_BARRIER restore[2]{};
+            restore[0] = to_source;
+            restore[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            restore[0].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            restore[1] = back_to_copy;
+            restore[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            restore[1].Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+            command_list_->ResourceBarrier(2, restore);
+        }
         if (FAILED(command_list_->Close())) return false;
         ID3D12CommandList* lists[] = {command_list_.Get()};
         queue_->ExecuteCommandLists(1, lists);
         if (!signal_and_wait()) return false;
+        if (swap_chain_ && FAILED(swap_chain_->Present(1, 0))) return false;
         ++present_count_;
         return true;
     }
@@ -182,6 +261,36 @@ public:
     }
 
 private:
+    static constexpr UINT kSwapBufferCount = 2;
+
+    [[nodiscard]] bool acquire_back_buffers() {
+        if (!swap_chain_ || !device_) return false;
+        D3D12_DESCRIPTOR_HEAP_DESC heap_desc{};
+        heap_desc.NumDescriptors = kSwapBufferCount;
+        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        if (FAILED(device_->CreateDescriptorHeap(&heap_desc,
+                                                  IID_PPV_ARGS(&rtv_heap_))))
+            return false;
+        const UINT increment = device_->GetDescriptorHandleIncrementSize(
+            D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        auto handle = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+        for (UINT i = 0; i < kSwapBufferCount; ++i) {
+            if (FAILED(swap_chain_->GetBuffer(i, IID_PPV_ARGS(&back_buffers_[i]))))
+                return false;
+            device_->CreateRenderTargetView(back_buffers_[i].Get(), nullptr, handle);
+            handle.ptr += increment;
+        }
+        return true;
+    }
+
+    void release_swap_chain() noexcept {
+        for (auto& buffer : back_buffers_) buffer.Reset();
+        rtv_heap_.Reset();
+        swap_chain_.Reset();
+        factory_.Reset();
+        window_ = nullptr;
+    }
+
     [[nodiscard]] bool wait_for_gpu() noexcept {
         if (!queue_ || !fence_ || !fence_event_ || fence_value_ == 0)
             return true;
@@ -211,6 +320,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Fence> fence_{};
     Microsoft::WRL::ComPtr<ID3D12Resource> texture_{};
     Microsoft::WRL::ComPtr<ID3D12Resource> upload_{};
+    Microsoft::WRL::ComPtr<IDXGIFactory4> factory_{};
+    Microsoft::WRL::ComPtr<IDXGISwapChain3> swap_chain_{};
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtv_heap_{};
+    std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kSwapBufferCount> back_buffers_{};
+    HWND window_{};
     HANDLE fence_event_{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint_{};
     UINT64 upload_size_{};
