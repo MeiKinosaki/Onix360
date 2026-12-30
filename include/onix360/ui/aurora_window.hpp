@@ -565,6 +565,22 @@ private:
       InvalidateRect(h, nullptr, FALSE);
      }
     }
+    else if (self->selected_nav_ == 0 && !self->games_.empty() &&
+             y >= 225 && y < 510 && x >= 270 && x < 1030) {
+     // The XBased-style featured tile is a real shortcut into the library.
+     // Select the same featured entry shown on the home screen so ENTER can
+     // launch it from the library without requiring a second manual search.
+     self->selected_game_path_ = self->games_.front().path;
+     self->select_game_state_directory(self->selected_game_path_);
+     self->library_page_ = 0;
+     self->selected_nav_ = 1;
+     const auto& featured = self->games_.front();
+     if (featured.format == "XEX")
+      self->xex_message_ = xex_diagnostic_message(featured.path);
+     else
+      self->xex_message_ = L"Jogo em destaque selecionado; pressione ENTER na biblioteca para iniciar.";
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
      const int row = (y - 270) / 95;
