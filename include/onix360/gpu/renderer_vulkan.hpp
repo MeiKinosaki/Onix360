@@ -252,11 +252,18 @@ public:
             VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
             VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         if (vkBeginCommandBuffer(command_buffer_, &begin) != VK_SUCCESS) return false;
+#if defined(_WIN32)
+        const bool image_is_blit_source = swapchain_ != VK_NULL_HANDLE && image_initialized_;
+#else
+        constexpr bool image_is_blit_source = false;
+#endif
         const VkImageMemoryBarrier barrier{
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
-            image_initialized_ ? VK_ACCESS_TRANSFER_WRITE_BIT : 0,
+            image_initialized_ ? (image_is_blit_source ? VK_ACCESS_TRANSFER_READ_BIT :
+                                  VK_ACCESS_TRANSFER_WRITE_BIT) : 0,
             VK_ACCESS_TRANSFER_WRITE_BIT,
-            image_initialized_ ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+            image_initialized_ ? (image_is_blit_source ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL :
+                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) : VK_IMAGE_LAYOUT_UNDEFINED,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image_,
             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
