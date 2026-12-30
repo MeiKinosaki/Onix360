@@ -488,15 +488,15 @@ private:
      if (self->state_manager_open_) self->refresh_slots();
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
-    else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
-    else if (self->selected_nav_ == 1 &&
+    else if (!self->session_menu_open_ && w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (!self->session_menu_open_ && w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (!self->session_menu_open_ && self->selected_nav_ == 1 &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
     self->move_library_selection(w == VK_LEFT ? -1 : (w == VK_RIGHT ? 1 : 0),
                                  w == VK_UP ? -1 : (w == VK_DOWN ? 1 : 0));
     InvalidateRect(h, nullptr, FALSE);
    }
-   else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
+   else if (!self->session_menu_open_ && self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
      const auto direction = w == VK_LEFT ? SlotMove::Left :
          w == VK_RIGHT ? SlotMove::Right :
@@ -505,11 +505,11 @@ private:
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (self->selected_nav_ == 3 && self->state_manager_open_ && (w == 'R' || w == 'r')) {
+    else if (!self->session_menu_open_ && self->selected_nav_ == 3 && self->state_manager_open_ && (w == 'R' || w == 'r')) {
      self->recover_selected_state();
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
+    else if (!self->session_menu_open_ && self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
      if (self->selected_slot_ < 0) self->selected_slot_ = 0;
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
@@ -554,17 +554,17 @@ private:
      self->refresh_library(); self->library_page_ = 0;
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
+    else if (!self->session_menu_open_ && self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
      self->selected_settings_page_ = (self->selected_settings_page_ +
          (w == VK_RIGHT ? 1 : kSettingsPageCount - 1)) % kSettingsPageCount;
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && self->selected_settings_page_ == 9 &&
+    } else if (!self->session_menu_open_ && self->selected_nav_ == 5 && self->selected_settings_page_ == 9 &&
                (w == VK_UP || w == VK_DOWN)) {
      self->selected_controller_action_ = (self->selected_controller_action_ +
          (w == VK_DOWN ? 1 : static_cast<int>(input::ControllerMapping::action_count) - 1)) %
          static_cast<int>(input::ControllerMapping::action_count);
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
+    } else if (!self->session_menu_open_ && self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
      self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
