@@ -345,15 +345,16 @@ public:
             return false;
 #if defined(_WIN32)
         if (swapchain_) {
+            if (swapchain_image_index >= render_finished_.size()) return false;
+            const VkSemaphore present_ready = render_finished_[swapchain_image_index];
             const VkPresentInfoKHR present_info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-                nullptr, 1, &render_finished_, 1, &swapchain_, &swapchain_image_index,
+                nullptr, 1, &present_ready, 1, &swapchain_, &swapchain_image_index,
                 nullptr};
             const VkResult presented = vkQueuePresentKHR(queue_, &present_info);
-            // Wait until the presentation engine has consumed the binary semaphore
-            // before reusing it on the next frame. This conservative first path
-            // favors correctness; a per-frame semaphore/fence ring can remove
-            // the queue-idle stall in a later optimization.
-            if (vkQueueWaitIdle(queue_) != VK_SUCCESS) return false;
+            // A render-finished semaphore is owned by its swapchain image and
+            // is reused only after that image is acquired again. The submit
+            // fence above protects reuse of image_available_; no queue-wide
+            // idle is needed on the normal presentation path.
             if (presented == VK_ERROR_OUT_OF_DATE_KHR ||
                 presented == VK_SUBOPTIMAL_KHR || presented != VK_SUCCESS)
                 return false; // The frontend retries after rebuilding the surface/swapchain.
@@ -438,17 +439,22 @@ private:
                                     swapchain_images_.data()) != VK_SUCCESS) return false;
         const VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
             nullptr, 0};
-        if (vkCreateSemaphore(device_, &semaphore_info, nullptr, &image_available_) != VK_SUCCESS ||
-            vkCreateSemaphore(device_, &semaphore_info, nullptr, &render_finished_) != VK_SUCCESS)
+        if (vkCreateSemaphore(device_, &semaphore_info, nullptr, &image_available_) != VK_SUCCESS)
             return false;
+        render_finished_.resize(actual_count, VK_NULL_HANDLE);
+        for (auto& semaphore : render_finished_) {
+            if (vkCreateSemaphore(device_, &semaphore_info, nullptr, &semaphore) != VK_SUCCESS)
+                return false;
+        }
         return true;
     }
 
     void destroy_swapchain() noexcept {
         if (device_ && image_available_) vkDestroySemaphore(device_, image_available_, nullptr);
-        if (device_ && render_finished_) vkDestroySemaphore(device_, render_finished_, nullptr);
+        for (const auto semaphore : render_finished_)
+            if (device_ && semaphore) vkDestroySemaphore(device_, semaphore, nullptr);
         image_available_ = VK_NULL_HANDLE;
-        render_finished_ = VK_NULL_HANDLE;
+        render_finished_.clear();
         if (device_ && swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
         swapchain_ = VK_NULL_HANDLE;
         swapchain_images_.clear();
@@ -516,7 +522,7 @@ private:
     VkExtent2D swapchain_extent_{};
     VkSurfaceTransformFlagBitsKHR surface_transform_{VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR};
     VkSemaphore image_available_{};
-    VkSemaphore render_finished_{};
+    std::vector<VkSemaphore> render_finished_{};
 #endif
     VkPhysicalDevice physical_device_{};
     VkDevice device_{};
