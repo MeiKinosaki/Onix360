@@ -49,7 +49,15 @@ public:
             vkGetPhysicalDeviceProperties(candidate, &properties);
             if (VK_VERSION_MAJOR(properties.apiVersion) < 1 ||
                 (VK_VERSION_MAJOR(properties.apiVersion) == 1 &&
-                 VK_VERSION_MINOR(properties.apiVersion) < 2)) continue;
+                 VK_VERSION_MINOR(properties.apiVersion) < 2) ||
+                properties.limits.maxImageDimension2D < (std::max)(width_, height_))
+                continue;
+            VkFormatProperties frame_format{};
+            vkGetPhysicalDeviceFormatProperties(candidate,
+                VK_FORMAT_R8G8B8A8_UNORM, &frame_format);
+            if ((frame_format.optimalTilingFeatures &
+                 VK_FORMAT_FEATURE_TRANSFER_DST_BIT) == 0)
+                continue;
             std::uint32_t queue_count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, nullptr);
             std::vector<VkQueueFamilyProperties> queues(queue_count);
