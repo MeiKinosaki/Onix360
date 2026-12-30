@@ -136,3 +136,11 @@ Esses estados só avançam após builds e testes comprovados. Upload off-screen 
 - Xenos framebuffer storage is packed ARGB32. Before passing pixels to native APIs expecting RGBA8 bytes, the frontend now swaps red/blue channels and includes unit assertions for the conversion.
 - Viewport class/window creation and parent resize failures now set a visible status message instead of silently assuming the child window exists.
 - The source integration is committed, but all claims of successful compilation, Windows runtime presentation, resize behavior, and visual correctness remain pending CI/hardware validation.
+
+## Renderer selection exposed in the UI (2026-12-30)
+
+- The graphics menu and settings page now expose Automatic, Direct3D 11, Direct3D 12, OpenGL 4.6, and Software.
+- Explicit D3D12 and OpenGL selections are passed to the HWND-aware factory; unavailable or failed native initialization falls back to Software and is marked in the performance OSD.
+- Vulkan is intentionally not exposed as a windowed option yet because the HWND surface/swapchain implementation is still missing.
+- Settings persistence now accepts renderer IDs 0–4, and the settings test round-trips every available UI selection and rejects out-of-range values.
+- This menu/persistence work does not imply that all APIs have passed CI or runtime validation.
