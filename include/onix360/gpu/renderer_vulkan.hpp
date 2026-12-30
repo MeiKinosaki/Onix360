@@ -44,6 +44,7 @@ public:
         std::vector<VkPhysicalDevice> devices(count);
         if (vkEnumeratePhysicalDevices(instance_, &count, devices.data()) != VK_SUCCESS)
             return fail();
+        std::uint32_t best_device_score = 0;
         for (const auto candidate : devices) {
             VkPhysicalDeviceProperties properties{};
             vkGetPhysicalDeviceProperties(candidate, &properties);
@@ -76,15 +77,30 @@ public:
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, nullptr);
             std::vector<VkQueueFamilyProperties> queues(queue_count);
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queue_count, queues.data());
+            std::uint32_t graphics_family = queue_count;
             for (std::uint32_t i = 0; i < queue_count; ++i) {
                 if (queues[i].queueCount > 0 &&
                     (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
-                    physical_device_ = candidate;
-                    queue_family_ = i;
+                    graphics_family = i;
                     break;
                 }
             }
-            if (physical_device_) break;
+            if (graphics_family == queue_count) continue;
+
+            // Prefer discrete GPUs, then integrated GPUs, while retaining a
+            // valid fallback for virtual/CPU Vulkan implementations.
+            std::uint32_t score = 1;
+            if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+                score = 300;
+            else if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+                score = 200;
+            else if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU)
+                score = 100;
+            if (!physical_device_ || score > best_device_score) {
+                physical_device_ = candidate;
+                queue_family_ = graphics_family;
+                best_device_score = score;
+            }
         }
         if (!physical_device_) return fail();
         float priority = 1.0F;
