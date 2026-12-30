@@ -2033,8 +2033,18 @@ private:
     if (i == session_menu_index_) panel(dc, 290, y - 5, 555, 31, RGB(0, 105, 145));
     draw_text(dc, 315, y, session_items[i], RGB(238, 245, 255));
    }
-   const wchar_t* note = L"Sem sessao de jogo ativa: salvar/carregar e encerrar jogo ficam indisponiveis.";
-   draw_text(dc, 300, r.bottom - 105, note, RGB(245, 190, 125));
+   std::wstring session_state = L"SEM JOGO ATIVO";
+   if (game_session_.status() == machine::GameSession::Status::Running) {
+    session_state = game_session_.is_paused() ? L"SESSAO PAUSADA" : L"JOGO EM EXECUCAO";
+    if (!active_game_path_.empty())
+     session_state += L" | " + active_game_path_.stem().wstring();
+   }
+   draw_text(dc, 300, r.bottom - 105, session_state.c_str(),
+       game_session_.status() == machine::GameSession::Status::Running
+           ? RGB(105, 220, 155) : RGB(245, 190, 125));
+   draw_text(dc, 300, r.bottom - 78,
+       L"Salvar/carregar estado e encerrar jogo dependem de uma sessao ativa.",
+       RGB(175, 195, 215));
   }
   SelectObject(dc, old);
   DeleteObject(title);
