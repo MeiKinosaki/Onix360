@@ -2040,8 +2040,9 @@ private:
      session_state += L" | " + active_game_path_.stem().wstring();
    }
    draw_text(dc, 300, r.bottom - 105, session_state.c_str(),
-       game_session_.status() == machine::GameSession::Status::Running
-           ? RGB(105, 220, 155) : RGB(245, 190, 125));
+       game_session_.status() != machine::GameSession::Status::Running
+           ? RGB(245, 190, 125)
+           : (game_session_.is_paused() ? RGB(245, 190, 95) : RGB(105, 220, 155)));
    draw_text(dc, 300, r.bottom - 78,
        L"Salvar/carregar estado e encerrar jogo dependem de uma sessao ativa.",
        RGB(175, 195, 215));
