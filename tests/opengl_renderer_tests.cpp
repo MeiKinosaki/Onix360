@@ -21,11 +21,13 @@ int main() {
         return EXIT_FAILURE;
     }
     bool success = true;
+    bool unavailable = false;
     {
         onix360::gpu::OpenGLRendererBackend renderer;
         if (!renderer.initialize_for_window(window, 16, 16)) {
             std::cout << "SKIP: OpenGL 4.6 Core WGL context unavailable\\n";
             success = false;
+            unavailable = true;
         } else {
             std::array<std::uint32_t, 256> pixels{};
             pixels.fill(0xFF336699U);
@@ -46,7 +48,7 @@ int main() {
     }
     DestroyWindow(window);
     UnregisterClassW(class_name, instance);
-    return success ? EXIT_SUCCESS : EXIT_FAILURE;
+    return unavailable ? 77 : (success ? EXIT_SUCCESS : EXIT_FAILURE);
 #else
     onix360::gpu::OpenGLRendererBackend renderer;
     if (!renderer.initialize(2, 2)) {
