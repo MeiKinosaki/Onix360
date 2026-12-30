@@ -1306,10 +1306,18 @@ private:
   previous_controller_actions_.fill(false);
  }
  void change_library_page(int direction) {
-  const auto count = visible_games().size();
-  const std::size_t pages = std::max<std::size_t>(1, (count + 7U) / 8U);
+  const auto entries = visible_games();
+  const std::size_t pages = std::max<std::size_t>(1, (entries.size() + 7U) / 8U);
   if (direction < 0) { if (library_page_ > 0) --library_page_; }
   else if (library_page_ + 1U < pages) ++library_page_;
+  if (entries.empty()) return;
+  const std::size_t first = library_page_ * 8U;
+  const std::size_t index = std::min(first, entries.size() - 1U);
+  selected_game_path_ = entries[index].path;
+  select_game_state_directory(selected_game_path_);
+  const auto& selected = entries[index];
+  xex_message_ = selected.format == "XEX" ? xex_diagnostic_message(selected.path) :
+      L"Jogo selecionado; pressione ENTER para iniciar.";
  }
  void move_library_selection(int dx, int dy) {
   const auto entries = visible_games();
