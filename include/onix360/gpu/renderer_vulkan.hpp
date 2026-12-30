@@ -244,7 +244,9 @@ public:
         if (swapchain_) {
             const VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
                 image_available_, VK_NULL_HANDLE, &swapchain_image_index);
-            if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) return false;
+            if (acquired == VK_ERROR_OUT_OF_DATE_KHR ||
+                (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR))
+                return false; // Frontend resets/recreates the backend on the next frame.
         }
 #endif
         if (vkResetCommandBuffer(command_buffer_, 0) != VK_SUCCESS) return false;
@@ -351,9 +353,10 @@ public:
             // before reusing it on the next frame. This conservative first path
             // favors correctness; a per-frame semaphore/fence ring can remove
             // the queue-idle stall in a later optimization.
-            if (vkQueueWaitIdle(queue_) != VK_SUCCESS ||
-                (presented != VK_SUCCESS && presented != VK_SUBOPTIMAL_KHR))
-                return false;
+            if (vkQueueWaitIdle(queue_) != VK_SUCCESS) return false;
+            if (presented == VK_ERROR_OUT_OF_DATE_KHR ||
+                presented == VK_SUBOPTIMAL_KHR || presented != VK_SUCCESS)
+                return false; // The frontend retries after rebuilding the surface/swapchain.
         }
 #endif
         image_initialized_ = true;
