@@ -50,12 +50,10 @@ int main() {
             !window_renderer.present({16, 16, pixels}) ||
             window_renderer.present_count() != 1) {
             std::cerr << "D3D12 HWND swap-chain presentation failed\\n";
-            DestroyWindow(window);
             return EXIT_FAILURE;
         }
         if (!window_renderer.resize(32, 24)) {
             std::cerr << "D3D12 swap-chain resize failed\\n";
-            DestroyWindow(window);
             return EXIT_FAILURE;
         }
         std::array<std::uint32_t, 32 * 24> resized_pixels{};
@@ -63,7 +61,6 @@ int main() {
         if (!window_renderer.present({32, 24, resized_pixels}) ||
             window_renderer.present_count() != 2) {
             std::cerr << "D3D12 resized swap-chain presentation failed\\n";
-            DestroyWindow(window);
             return EXIT_FAILURE;
         }
     }
