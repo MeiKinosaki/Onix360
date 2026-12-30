@@ -2043,9 +2043,20 @@ private:
    const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
    draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
    draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
-   const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
-   const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
-   draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
+   const wchar_t* active_renderer_name = L"N/D (aguardando frame)";
+   switch (renderer_instance_.selected) {
+    case gpu::RendererBackend::Direct3D11: active_renderer_name = L"Direct3D 11"; break;
+    case gpu::RendererBackend::Direct3D12: active_renderer_name = L"Direct3D 12"; break;
+    case gpu::RendererBackend::OpenGL: active_renderer_name = L"OpenGL"; break;
+    case gpu::RendererBackend::Vulkan: active_renderer_name = L"Vulkan"; break;
+    case gpu::RendererBackend::Software: active_renderer_name = L"Software"; break;
+    case gpu::RendererBackend::Automatic: break;
+   }
+   std::wstring renderer_label = L"Renderer: ";
+   renderer_label += renderer_instance_.implementation
+       ? active_renderer_name : L"N/D (aguardando frame)";
+   if (renderer_instance_.fallback) renderer_label += L" (fallback)";
+   draw_text(dc, ox, 74, renderer_label.c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 124, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
    draw_text(dc, ox, 149, L"FPS / velocidade / frame time: N/D", RGB(245, 190, 125));
