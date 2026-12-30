@@ -48,7 +48,7 @@ public:
                 candidate.compatibility_profile = number;
             else if (key == "performance_preset" && parse_int(raw, number) && number >= 0 && number < 4)
                 candidate.performance_preset = number;
-            else if (key == "renderer" && parse_int(raw, number) && number >= 0 && number < 5)
+            else if (key == "renderer" && parse_int(raw, number) && number >= 0 && number < 6)
                 candidate.renderer = number;
             else if (key == "cpu_mode" && parse_int(raw, number) && number >= 0 && number < 3)
                 candidate.cpu_mode = number;
@@ -146,7 +146,7 @@ public:
     [[nodiscard]] static constexpr bool valid(const Settings& value) noexcept {
         return value.compatibility_profile >= 0 && value.compatibility_profile < 4 &&
                value.performance_preset >= 0 && value.performance_preset < 4 &&
-               value.renderer >= 0 && value.renderer < 5 &&
+               value.renderer >= 0 && value.renderer < 6 &&
                value.cpu_mode >= 0 && value.cpu_mode < 3 &&
                value.controller_deadzone >= 0 && value.controller_deadzone < 5 &&
                value.audio_latency >= 0 && value.audio_latency < 4 &&
