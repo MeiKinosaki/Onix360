@@ -23,6 +23,12 @@ A implementação deve manter uma camada comum independente da API host:
 
 Nenhum backend pode interpretar diretamente extensões privadas de teste como se fossem comandos PM4 reais.
 
+## Estado de implementação — Direct3D 11 (30/12/2026)
+
+A branch `gpu/win32-d3d11-swapchain` adiciona criação de dispositivo D3D11 com fallback WARP, uma swap chain DXGI em janela Win32, upload do frame para o backbuffer e redimensionamento por `ResizeBuffers`. O caminho anterior de textura off-screen continua disponível para diagnóstico.
+
+O teste Windows `direct3d11_renderer_device_tests` foi ampliado para criar uma janela de teste, inicializar a swap chain, enviar um frame e redimensionar a apresentação. O loop gráfico da janela agora encaminha frames guest à fábrica HWND. A apresentação D3D11 nativa é usada quando o dispositivo/swapchain inicializa; o caminho Software mantém a pintura GDI. O resize do HWND reposiciona o viewport, enquanto a dimensão do frame guest continua controlando o recurso de upload. Build e execução deste teste ainda dependem do resultado do GitHub Actions.
+
 ## Requisitos do backend Vulkan 1.2
 
 - Verificar loader, versão de instância e versão da physical device; exigir suporte efetivo a Vulkan 1.2.
@@ -93,3 +99,66 @@ Um teste de framebuffer sintético ou a seleção de um enum não comprova execu
 - Os testes Vulkan/OpenGL ainda não substituem testes em hardware e não comprovam renderização de jogos Xenos. A integração dos menus gráficos com esses dispositivos também permanece pendente.
 
 Esses estados só avançam após builds e testes comprovados. Upload off-screen é uma etapa inicial, não um renderer completo nem compatibilidade com jogos.
+
+
+## Win32 presentation progress (2026-12-30)
+
+- Direct3D 11 now has an HWND-bound DXGI swap chain and RGBA8 back-buffer upload/present path.
+- Direct3D 12 now has an HWND-bound flip-discard swap chain, two back buffers, explicit resource-state transitions, GPU fence synchronization, presentation, and resize by recreating size-dependent resources.
+- D3D11 and D3D12 window-presentation tests are registered in the existing Windows test suite. These tests are added but remain unverified until the corresponding GitHub Actions jobs execute.
+- Vulkan and OpenGL are still off-screen upload backends; their native window surface/context presentation paths are not complete.
+- The application dashboard is not yet connected to either native swap-chain backend. The Win32 UI still paints its dashboard and guest framebuffer through the existing GDI path.
+
+
+## OpenGL Win32 window presentation (2026-12-30)
+
+- The OpenGL backend can now create a native WGL OpenGL 4.6 Core context for an HWND.
+- It compiles a small textured-frame shader pipeline, uploads RGBA8 guest frames to a texture, draws a full-window textured quad, and presents with SwapBuffers.
+- The Win32 test now exercises context creation, frame presentation, resize, and a second frame; it reports a skip when OpenGL 4.6 is unavailable on the runner.
+- This is host-frame presentation only. It does not implement Xenos shader translation, GPU command processing, or connect the main dashboard to the backend.
+- Vulkan still has off-screen upload only; native surface/swapchain presentation remains pending.
+- OpenGL compilation and runtime validation are pending the queued GitHub Actions run.
+
+
+## Window-aware renderer factory (2026-12-30)
+
+- Added `create_renderer_for_window(...)` for Win32 applications. It binds the requested D3D12, D3D11, or OpenGL backend to the supplied HWND and falls back to the software backend if native initialization fails.
+- Automatic window selection tries D3D12, then D3D11, then OpenGL, and finally software. Vulkan is deliberately not selected by this HWND factory until its surface/swapchain path exists.
+- Added a Windows factory test that creates a real HWND and verifies the returned D3D11 backend owns a swap chain.
+- The main Onix360 window has not yet switched to this factory; the dashboard still uses its existing GDI presentation path.
+
+
+## Dashboard integration and pixel format (2026-12-30)
+
+- The guest-frame loop now calls `create_renderer_for_window(...)` when a new framebuffer is ready. Automatic mode tries D3D12, D3D11, then OpenGL, with Software as fallback; the current UI also allows explicit D3D11 and Software selection.
+- The child viewport avoids GDI clearing when a native renderer is active. The dashboard remains GDI-rendered and the guest viewport remains a separate child HWND.
+- The performance OSD reports the backend actually selected by the factory, or N/D before the first frame/backend initialization.
+- Xenos framebuffer storage is packed ARGB32. Before passing pixels to native APIs expecting RGBA8 bytes, the frontend now swaps red/blue channels and includes unit assertions for the conversion.
+- Viewport class/window creation and parent resize failures now set a visible status message instead of silently assuming the child window exists.
+- The source integration is committed, but all claims of successful compilation, Windows runtime presentation, resize behavior, and visual correctness remain pending CI/hardware validation.
+
+## Renderer selection exposed in the UI (2026-12-30)
+
+- The graphics menu and settings page now expose Automatic, Direct3D 11, Direct3D 12, OpenGL 4.6, and Software.
+- Explicit D3D12 and OpenGL selections are passed to the HWND-aware factory; unavailable or failed native initialization falls back to Software and is marked in the performance OSD.
+- Vulkan is intentionally not exposed as a windowed option yet because the HWND surface/swapchain implementation is still missing.
+- Settings persistence now accepts renderer IDs 0–4, and the settings test round-trips every available UI selection and rejects out-of-range values.
+- This menu/persistence work does not imply that all APIs have passed CI or runtime validation.
+
+## Viewport creation fallback (2026-12-30)
+
+- If the dedicated child HWND cannot be created, the dashboard paints guest framebuffer pixels through the legacy GDI path as a fallback. This avoids a blank game area when viewport creation fails.
+- The native child-window presentation path remains preferred when the child HWND exists. This fallback does not validate native renderer initialization or game compatibility.
+- Compilation and runtime verification remain pending the GitHub Actions result for the current branch head.
+
+## OpenGL shader source correction (2026-12-30)
+
+- Corrected the GLSL source string line endings so shader directives and declarations are separated by actual newline characters when passed to the OpenGL compiler. The previous escaped form could send literal `\\n` sequences and cause shader compilation to fail.
+- Corrected the OpenGL test diagnostics to emit normal line breaks.
+- This is a source-level correction; successful GLSL compilation and window presentation still require the Windows CI job and runtime verification.
+
+## Vulkan device capability checks and regression coverage (2026-12-30)
+
+- Vulkan physical-device selection now rejects devices whose 2D image limit is smaller than the requested frame or whose optimal-tiled RGBA8 format does not advertise transfer-destination support.
+- The Vulkan upload test now covers repeated submissions, rejects mismatched dimensions and undersized frame spans, and reinitializes the renderer at a new frame size before another upload.
+- These checks improve capability selection and lifecycle regression coverage. They do not add a Win32 surface/swapchain or prove rendered pixels on screen; CI remains the validation gate.

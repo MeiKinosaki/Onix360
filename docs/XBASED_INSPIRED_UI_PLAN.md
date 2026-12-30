@@ -56,3 +56,12 @@ An action is enabled only when its backend capability exists. Do not show a work
 - Remaining: dedicated game details, recent list, responsive scaling, complete controller focus model, capability-aware settings pages, and in-game overlay polish.
 - Build/test status for the latest UI commit: pending; no GitHub Actions run has been reported for the commit yet.
 - Manual Windows runtime screenshot: not yet captured.
+
+
+## Full-screen dashboard update (2026-12-30)
+
+- The Windows dashboard now opens with a larger 1360x820 client layout.
+- F11 toggles a borderless full-screen mode on the active monitor and restores the previous window style and placement when pressed again.
+- This is a window-host improvement, not yet a replacement for the current GDI dashboard renderer.
+- Keyboard/controller navigation, library cards, favorites, content discovery, settings and save-state pages remain on the existing UI path.
+- Build and manual visual verification are pending the Windows Actions run and a real Windows launch.

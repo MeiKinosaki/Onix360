@@ -42,6 +42,7 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/gpu/renderer_factory.hpp"
 
 namespace onix360::ui {
 class Onix360Window {
@@ -76,7 +77,7 @@ public:
   window_title += version::display;
   window_title += L" | Xbox 360 Dashboard";
   HWND window = CreateWindowExW(0, wc.lpszClassName, window_title.c_str(),
-      WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
+      WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1360, 820,
       nullptr, build_menu_bar(), instance, this);
   if (!window) { if (gdiplus_ready) Gdiplus::GdiplusShutdown(gdiplus_token_); gdiplus_token_ = 0; return 1; }
   ShowWindow(window, show);
@@ -102,7 +103,7 @@ private:
   CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
   CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
   CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
-  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererD3D12, CmdRendererOpenGL, CmdRendererSoftware, CmdRendererVulkan,
   CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
   CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
   CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
@@ -163,7 +164,10 @@ private:
   HMENU renderers = CreatePopupMenu();
   AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
   AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D12, L"Direct3D 12");
+  AppendMenuW(renderers, MF_STRING, CmdRendererOpenGL, L"OpenGL 4.6");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
+  AppendMenuW(renderers, MF_STRING, CmdRendererVulkan, L"Vulkan");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
   AppendMenuW(graphics, MF_STRING, CmdScale75, L"Escala 75%");
@@ -266,7 +270,7 @@ private:
  void update_menu_checks(HWND h) {
   check_radio_command(h, CmdCompatSafe, CmdCompatCustom, CmdCompatSafe + static_cast<UINT>(compatibility_profile_));
   check_radio_command(h, CmdPerfEco, CmdPerfUnlimited, CmdPerfEco + static_cast<UINT>(performance_preset_));
-  check_radio_command(h, CmdRendererAuto, CmdRendererSoftware, CmdRendererAuto + static_cast<UINT>(renderer_));
+  check_radio_command(h, CmdRendererAuto, CmdRendererVulkan, CmdRendererAuto + static_cast<UINT>(renderer_));
   check_radio_command(h, CmdCpuInterpreter, CmdCpuExperimental, CmdCpuInterpreter + static_cast<UINT>(cpu_mode_));
   check_radio_command(h, CmdDeadzone0, CmdDeadzone40, CmdDeadzone0 + static_cast<UINT>(controller_deadzone_));
   check_radio_command(h, CmdAudioVeryLow, CmdAudioHigh, CmdAudioVeryLow + static_cast<UINT>(audio_latency_));
@@ -360,7 +364,10 @@ private:
    case CmdPerfUnlimited: performance_preset_ = 3; save_settings(); break;
    case CmdRendererAuto: renderer_ = 0; save_settings(); break;
    case CmdRendererD3D11: renderer_ = 1; save_settings(); break;
-   case CmdRendererSoftware: renderer_ = 2; save_settings(); break;
+   case CmdRendererD3D12: renderer_ = 2; save_settings(); break;
+   case CmdRendererOpenGL: renderer_ = 3; save_settings(); break;
+   case CmdRendererSoftware: renderer_ = 4; save_settings(); break;
+   case CmdRendererVulkan: renderer_ = 5; save_settings(); break;
    case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
    case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
    case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
@@ -413,6 +420,58 @@ private:
  static constexpr UINT_PTR kGameTimerId = 0x3603;
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 10;
+
+ static LRESULT CALLBACK viewport_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  if (m == WM_NCCREATE) {
+   const auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
+   self = static_cast<Onix360Window*>(cs->lpCreateParams);
+   SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  }
+  if (!self) return DefWindowProcW(h, m, w, l);
+  if (m == WM_ERASEBKGND) return 1;
+  if (m == WM_PAINT) {
+   PAINTSTRUCT ps{};
+   HDC dc = BeginPaint(h, &ps);
+   RECT client{};
+   GetClientRect(h, &client);
+   const bool native_presenter = self->renderer_instance_.implementation &&
+       self->renderer_instance_.selected != gpu::RendererBackend::Software;
+   if (!native_presenter) {
+    HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
+    FillRect(dc, &client, bg);
+    DeleteObject(bg);
+   }
+   if (!native_presenter &&
+       self->game_session_.status() == machine::GameSession::Status::Running) {
+    const auto& frame = self->game_session_.core().gpu.framebuffer();
+    const auto& pixels = frame.front_buffer();
+    if (!pixels.empty() && frame.width() && frame.height()) {
+     const int aw = (std::max)(1, client.right);
+     const int ah = (std::max)(1, client.bottom);
+     const double scale = (std::min)(static_cast<double>(aw) / frame.width(),
+                                     static_cast<double>(ah) / frame.height());
+     const int dw = (std::max)(1, static_cast<int>(frame.width() * scale));
+     const int dh = (std::max)(1, static_cast<int>(frame.height() * scale));
+     BITMAPINFO bitmap{};
+     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+     bitmap.bmiHeader.biWidth = static_cast<LONG>(frame.width());
+     bitmap.bmiHeader.biHeight = -static_cast<LONG>(frame.height());
+     bitmap.bmiHeader.biPlanes = 1;
+     bitmap.bmiHeader.biBitCount = 32;
+     bitmap.bmiHeader.biCompression = BI_RGB;
+     StretchDIBits(dc, (aw - dw) / 2, (ah - dh) / 2, dw, dh, 0, 0,
+         static_cast<int>(frame.width()), static_cast<int>(frame.height()),
+         pixels.data(), &bitmap, DIB_RGB_COLORS, SRCCOPY);
+    }
+   }
+   EndPaint(h, &ps);
+   return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
+ }
+
+ 
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
@@ -422,13 +481,54 @@ private:
   }
   if (!self) return DefWindowProcW(h, m, w, l);
   switch (m) {
-   case WM_CREATE:
-    self->update_clock();
+   case WM_CREATE: {
+     WNDCLASSEXW vc{};
+     vc.cbSize = sizeof(vc);
+     vc.lpfnWndProc = viewport_proc;
+     vc.hInstance = self->instance_;
+     vc.lpszClassName = L"Onix360GameViewport";
+     vc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+     if (!RegisterClassExW(&vc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+      self->emulation_status_ = L"Nao foi possivel registrar a janela de video.";
+     } else {
+      self->viewport_hwnd_ = CreateWindowExW(0, vc.lpszClassName, L"",
+          WS_CHILD | WS_CLIPSIBLINGS, 230, 125, 800, 560,
+          h, nullptr, self->instance_, self);
+      if (!self->viewport_hwnd_)
+       self->emulation_status_ = L"Nao foi possivel criar a janela de video.";
+     }
+     self->update_clock();
     SetTimer(h, kClockTimerId, 1000, nullptr);
     SetTimer(h, kControllerTimerId, 50, nullptr);
     SetTimer(h, kGameTimerId, 10, nullptr);
     return 0;
-   case WM_DEVICECHANGE:
+   }
+   case WM_SIZE:
+     if (self->viewport_hwnd_) {
+      RECT client{};
+      RECT previous_viewport{};
+      GetClientRect(h, &client);
+      GetClientRect(self->viewport_hwnd_, &previous_viewport);
+      const int viewport_width =
+          (std::max)(1, static_cast<int>(client.right) - 250);
+      const int viewport_height =
+          (std::max)(1, static_cast<int>(client.bottom) - 190);
+      if (!SetWindowPos(self->viewport_hwnd_, nullptr, 230, 125,
+          viewport_width, viewport_height, SWP_NOZORDER | SWP_NOACTIVATE)) {
+       self->emulation_status_ = L"Nao foi possivel redimensionar a janela de video.";
+      } else if (previous_viewport.right - previous_viewport.left != viewport_width ||
+                 previous_viewport.bottom - previous_viewport.top != viewport_height) {
+       // Native swapchains are tied to the viewport client extent. Recreate
+       // the backend on the next guest frame so Vulkan gets the new surface
+       // extent and D3D/OpenGL rebuild their size-dependent presentation state.
+       self->renderer_instance_.implementation.reset();
+       self->renderer_attempted_ = false;
+       self->renderer_width_ = 0;
+       self->renderer_height_ = 0;
+      }
+     }
+     return 0;
+    case WM_DEVICECHANGE:
     if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
      self->refresh_library();
      InvalidateRect(h, nullptr, FALSE);
@@ -456,7 +556,9 @@ private:
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
-    KillTimer(h, kClockTimerId);
+     self->renderer_instance_.implementation.reset();
+     if (self->viewport_hwnd_) { DestroyWindow(self->viewport_hwnd_); self->viewport_hwnd_ = nullptr; }
+     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
     KillTimer(h, kGameTimerId);
     self->game_session_.stop();
@@ -470,7 +572,11 @@ private:
     }
     break;
    case WM_KEYDOWN:
-    if (w == VK_TAB && !self->session_menu_open_) {
+    if (w == VK_F11) {
+     self->toggle_fullscreen(h);
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (w == VK_TAB && !self->session_menu_open_) {
      const int delta = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
      self->selected_nav_ = (self->selected_nav_ + delta + 6) % 6;
      self->state_manager_open_ = (self->selected_nav_ == 3);
@@ -1034,6 +1140,55 @@ private:
        std::to_wstring(static_cast<unsigned>(result.package_error));
   }
  }
+ gpu::RendererBackend requested_renderer_backend() const noexcept {
+  switch (renderer_) {
+   case 1: return gpu::RendererBackend::Direct3D11;
+   case 2: return gpu::RendererBackend::Direct3D12;
+   case 3: return gpu::RendererBackend::OpenGL;
+   case 4: return gpu::RendererBackend::Software;
+   case 5: return gpu::RendererBackend::Vulkan;
+   default: return gpu::RendererBackend::Automatic;
+  }
+ }
+
+ void present_guest_frame(const gpu::XenosFramebuffer& frame) {
+  const auto width = frame.width();
+  const auto height = frame.height();
+  if (!viewport_hwnd_ || width == 0 || height == 0) return;
+  const auto requested = requested_renderer_backend();
+  if (!renderer_attempted_ || requested != renderer_request_ ||
+      width != renderer_width_ || height != renderer_height_) {
+   renderer_instance_.implementation.reset();
+   renderer_instance_ = gpu::create_renderer_for_window(
+       requested, viewport_hwnd_, width, height);
+   renderer_request_ = requested;
+   renderer_width_ = width;
+   renderer_height_ = height;
+   renderer_attempted_ = true;
+  }
+  if (!renderer_instance_.implementation) return;
+  const auto& pixels = frame.front_buffer();
+  if (pixels.size() != static_cast<std::size_t>(width) * height) return;
+  try {
+   renderer_rgba_buffer_.resize(pixels.size());
+  } catch (...) {
+   renderer_instance_.implementation.reset();
+   renderer_attempted_ = false;
+   return;
+  }
+  std::transform(pixels.begin(), pixels.end(), renderer_rgba_buffer_.begin(),
+      gpu::argb32_to_rgba8_word);
+  const gpu::RendererFrameView view{
+      width, height, std::span<const std::uint32_t>(
+          renderer_rgba_buffer_.data(), renderer_rgba_buffer_.size())};
+  if (!renderer_instance_.implementation->present(view)) {
+   // A failed native Present must not leave the UI claiming that the
+   // selected backend is active. Retry initialization on the next guest frame.
+   renderer_instance_.implementation.reset();
+   renderer_attempted_ = false;
+  }
+ }
+
  void run_game_frame(HWND owner) {
   if (game_session_.status() != machine::GameSession::Status::Running) return;
   const auto batch = game_session_.run_frame(4U, 20000U);
@@ -1054,8 +1209,14 @@ private:
   const auto& guest_frame = game_session_.core().gpu.framebuffer();
   if (guest_frame.present_count() != last_guest_present_count_) {
    last_guest_present_count_ = guest_frame.present_count();
-   if (game_session_.should_present_frame())
+   if (game_session_.should_present_frame()) {
+    if (viewport_hwnd_) {
+     present_guest_frame(guest_frame);
+     ShowWindow(viewport_hwnd_, SW_SHOWNA);
+     InvalidateRect(viewport_hwnd_, nullptr, FALSE);
+    }
     InvalidateRect(owner, nullptr, FALSE);
+   }
   }
   if (osd_enabled_ && telemetry_updated) InvalidateRect(owner, nullptr, FALSE);
   if (batch.gpu_command_fault) {
@@ -1093,7 +1254,10 @@ private:
  void stop_emulation() {
   // Stop the guest first so no further timer tick can execute against its RAM.
   game_session_.stop();
-  active_game_path_.clear();
+  renderer_instance_.implementation.reset();
+  renderer_attempted_ = false;
+  if (viewport_hwnd_) ShowWindow(viewport_hwnd_, SW_HIDE);
+   active_game_path_.clear();
   apply_settings(global_settings_);
   last_guest_present_count_ = 0;
   telemetry_instruction_count_ = 0;
@@ -1177,7 +1341,7 @@ private:
   switch (selected_settings_page_) {
    case 0: cycle(compatibility_profile_, 4); break;
    case 1: cycle(performance_preset_, 4); break;
-   case 2: cycle(renderer_, 3); break;
+   case 2: cycle(renderer_, 5); break;
    case 3: cycle(cpu_mode_, 3); break;
    case 4: cycle(controller_deadzone_, 5); break;
    case 5: cycle(audio_latency_, 4); break;
@@ -1201,7 +1365,7 @@ private:
   static const wchar_t* descriptions[] = {
    L"Perfil por jogo: seguro / padrao / experimental / personalizado",
    L"Perfil de desempenho: economia / equilibrado / rapido / ilimitado",
-   L"Renderer: automatico / Direct3D 11 / software",
+   L"Renderer: automatico / D3D11 / D3D12 / OpenGL / software",
    L"CPU: interpretador / interpretador instrumentado / experimental",
    L"Zona morta do controle: 0% a 40%",
    L"Latencia de audio: muito baixa / baixa / normal / alta",
@@ -1216,7 +1380,7 @@ private:
   switch (selected_settings_page_) {
    case 0: { const wchar_t* v[]={L"Seguro",L"Padrao",L"Experimental",L"Personalizado"}; return v[compatibility_profile_]; }
    case 1: { const wchar_t* v[]={L"Economia",L"Equilibrado",L"Rapido",L"Sem limite"}; return v[performance_preset_]; }
-   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software"}; return v[renderer_]; }
+   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Direct3D 12",L"OpenGL 4.6",L"Software",L"Vulkan"}; return v[renderer_]; }
    case 3: { const wchar_t* v[]={L"Interpretador",L"Instrumentado",L"Experimental"}; return v[cpu_mode_]; }
    case 4: return std::to_wstring(controller_deadzone_ * 10) + L"%";
    case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
@@ -1528,6 +1692,30 @@ private:
    refresh_slots();
   } else {
    slot_message_ = L"Nao foi possivel apagar: " + std::wstring(error.begin(), error.end());
+  }
+ }
+
+ void toggle_fullscreen(HWND window) {
+  if (!fullscreen_) {
+   windowed_style_ = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
+   windowed_placement_.length = sizeof(WINDOWPLACEMENT);
+   if (!GetWindowPlacement(window, &windowed_placement_)) return;
+   MONITORINFO monitor{};
+   monitor.cbSize = sizeof(monitor);
+   if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+    return;
+   SetWindowLongPtrW(window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+   SetWindowPos(window, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+    monitor.rcMonitor.right - monitor.rcMonitor.left,
+    monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+    SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+   fullscreen_ = true;
+  } else {
+   SetWindowLongPtrW(window, GWL_STYLE, windowed_style_);
+   SetWindowPlacement(window, &windowed_placement_);
+   SetWindowPos(window, nullptr, 0, 0, 0, 0,
+    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+   fullscreen_ = false;
   }
  }
 
@@ -1876,8 +2064,11 @@ private:
    draw_text(dc, 280, 620, L"Esquerda/direita: trocar categoria | + / - / espaco: alterar valor", RGB(190, 205, 220));
    draw_text(dc, 280, 650, L"Configuracoes sao salvas automaticamente. Recursos dependem do backend implementado.", RGB(245, 190, 125));
   }
-  draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
-  if (game_session_.status() == machine::GameSession::Status::Running) {
+  draw_text(dc, 252, r.bottom - 38, L"Onix360 | F11 tela cheia | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
+  // The child viewport is the normal presentation target. If Win32 could not
+  // create it, keep a visible GDI fallback in the dashboard instead of showing
+  // a permanently blank game area.
+  if (!viewport_hwnd_ && game_session_.status() == machine::GameSession::Status::Running) {
    const auto& guest_frame = game_session_.core().gpu.framebuffer();
    const auto& pixels = guest_frame.front_buffer();
    if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
@@ -1888,7 +2079,6 @@ private:
     bitmap.bmiHeader.biPlanes = 1;
     bitmap.bmiHeader.biBitCount = 32;
     bitmap.bmiHeader.biCompression = BI_RGB;
-    SetViewportOrgEx(dc, 0, 0, nullptr);
     const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
     const int target_width = (std::min)(
         static_cast<int>(guest_frame.width()), available_width);
@@ -1901,6 +2091,7 @@ private:
         DIB_RGB_COLORS, SRCCOPY);
    }
   }
+  // When available, guest frames are drawn by the isolated viewport child HWND.
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
    SetViewportOrgEx(dc, 0, 0, nullptr);
@@ -1909,9 +2100,20 @@ private:
    const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
    draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
    draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
-   const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
-   const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
-   draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
+   const wchar_t* active_renderer_name = L"N/D (aguardando frame)";
+   switch (renderer_instance_.selected) {
+    case gpu::RendererBackend::Direct3D11: active_renderer_name = L"Direct3D 11"; break;
+    case gpu::RendererBackend::Direct3D12: active_renderer_name = L"Direct3D 12"; break;
+    case gpu::RendererBackend::OpenGL: active_renderer_name = L"OpenGL"; break;
+    case gpu::RendererBackend::Vulkan: active_renderer_name = L"Vulkan"; break;
+    case gpu::RendererBackend::Software: active_renderer_name = L"Software"; break;
+    case gpu::RendererBackend::Automatic: break;
+   }
+   std::wstring renderer_label = L"Renderer: ";
+   renderer_label += renderer_instance_.implementation
+       ? active_renderer_name : L"N/D (aguardando frame)";
+   if (renderer_instance_.fallback) renderer_label += L" (fallback)";
+   draw_text(dc, ox, 74, renderer_label.c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 124, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
    draw_text(dc, ox, 149, L"FPS / velocidade / frame time: N/D", RGB(245, 190, 125));
@@ -1939,6 +2141,16 @@ private:
   EndPaint(h, &ps);
  }
 
+ gpu::RendererInstance renderer_instance_{};
+ std::vector<std::uint32_t> renderer_rgba_buffer_{};
+ gpu::RendererBackend renderer_request_{gpu::RendererBackend::Automatic};
+ std::uint32_t renderer_width_{};
+ std::uint32_t renderer_height_{};
+ bool renderer_attempted_{};
+ HWND viewport_hwnd_{};
+ bool fullscreen_ = false;
+ DWORD windowed_style_ = WS_OVERLAPPEDWINDOW;
+ WINDOWPLACEMENT windowed_placement_{sizeof(WINDOWPLACEMENT)};
  machine::GameSession game_session_{};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};

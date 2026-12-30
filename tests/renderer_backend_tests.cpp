@@ -42,6 +42,10 @@ int main() {
     selected = select_renderer(RendererBackend::Direct3D12, all_native);
     check(selected.selected == RendererBackend::Direct3D12 && !selected.fallback,
           "explicit available backend is selected");
+    check(argb32_to_rgba8_word(0xFF112233U) == 0xFF332211U,
+          "Xenos ARGB framebuffer pixels are converted to RGBA upload byte order");
+    check(argb32_to_rgba8_word(0x80402010U) == 0x80102040U,
+          "RGBA upload conversion preserves alpha and green channels");
     check(renderer_name(RendererBackend::Software) == "Software Renderer",
           "backend exposes readable software renderer name");
     auto factory_software = create_renderer(RendererBackend::Software, 2, 2);
@@ -130,5 +134,35 @@ int main() {
           budgeted.initialize(2U, 4U) &&
           budgeted.allocated_bytes() == 32U,
           "software renderer accepts a larger budget and bounded resize");
+#ifdef _WIN32
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    constexpr wchar_t class_name[] = L"Onix360RendererFactoryWindowTest";
+    WNDCLASSW window_class{};
+    window_class.lpfnWndProc = DefWindowProcW;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = class_name;
+    if (RegisterClassW(&window_class) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        HWND window = CreateWindowExW(0, class_name, L"Onix360 renderer factory",
+            WS_OVERLAPPEDWINDOW, 0, 0, 96, 96, nullptr, nullptr, instance, nullptr);
+        if (window) {
+            auto window_renderer = create_renderer_for_window(
+                RendererBackend::Direct3D11, window, 16, 16);
+            check(window_renderer && window_renderer.selected == RendererBackend::Direct3D11 &&
+                  !window_renderer.fallback,
+                  "window-aware factory creates Direct3D 11 presentation backend");
+            auto* d3d11 = dynamic_cast<Direct3D11RendererBackend*>(
+                window_renderer.implementation.get());
+            check(d3d11 && d3d11->has_swap_chain(),
+                  "window-aware factory binds D3D11 renderer to the supplied HWND");
+            window_renderer.implementation.reset();
+            DestroyWindow(window);
+        } else {
+            check(false, "renderer factory test HWND creation");
+        }
+        UnregisterClassW(class_name, instance);
+    } else {
+        check(false, "renderer factory test window class registration");
+    }
+#endif
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
