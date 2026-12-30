@@ -477,6 +477,17 @@ private:
      if (self->state_manager_open_) self->refresh_slots();
      InvalidateRect(h, nullptr, FALSE);
     }
+    else if (!self->session_menu_open_ &&
+             (GetKeyState(VK_CONTROL) & 0x8000) &&
+             (w == VK_LEFT || w == VK_RIGHT)) {
+     // Ctrl+Left/Right switches XBased tabs without stealing arrows from
+     // library grids, save slots or settings controls.
+     const int delta = w == VK_RIGHT ? 1 : -1;
+     self->selected_nav_ = (self->selected_nav_ + delta + 6) % 6;
+     self->state_manager_open_ = (self->selected_nav_ == 3);
+     if (self->state_manager_open_) self->refresh_slots();
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
     else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
