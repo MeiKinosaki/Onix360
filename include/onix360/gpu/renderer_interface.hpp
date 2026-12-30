@@ -8,6 +8,15 @@
 
 namespace onix360::gpu {
 
+// XenosFramebuffer stores pixels as 0xAARRGGBB. Native upload APIs consume
+// RGBA byte order, so on little-endian hosts the packed word must be swapped.
+[[nodiscard]] constexpr std::uint32_t argb32_to_rgba8_word(
+    std::uint32_t argb) noexcept {
+    return (argb & 0xFF00FF00U) |
+           ((argb & 0x000000FFU) << 16U) |
+           ((argb & 0x00FF0000U) >> 16U);
+}
+
 struct RendererFrameView {
     std::uint32_t width{};
     std::uint32_t height{};
