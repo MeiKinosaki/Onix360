@@ -31,7 +31,7 @@ public:
     }
 
     [[nodiscard]] bool reset() noexcept {
-        if (!wait_for_gpu()) return false;
+        if (synchronization_failed_ || !wait_for_gpu()) return false;
         release_swap_chain_resources();
         texture_.Reset();
         upload_.Reset();
@@ -380,6 +380,28 @@ public:
     }
 
 private:
+    void release_swap_chain_resources() noexcept {
+        for (auto& buffer : back_buffers_) buffer.Reset();
+        swap_chain_.Reset();
+        rtv_heap_.Reset();
+        presentation_window_ = nullptr;
+        presentation_width_ = presentation_height_ = 0;
+    }
+
+    [[nodiscard]] bool create_back_buffer_views() {
+        if (!device_ || !swap_chain_ || !rtv_heap_) return false;
+        auto handle = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+        const UINT stride =
+            device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        for (UINT i = 0; i < static_cast<UINT>(back_buffers_.size()); ++i) {
+            if (FAILED(swap_chain_->GetBuffer(i, IID_PPV_ARGS(&back_buffers_[i]))))
+                return false;
+            device_->CreateRenderTargetView(back_buffers_[i].Get(), nullptr, handle);
+            handle.ptr += stride;
+        }
+        return true;
+    }
+
     [[nodiscard]] bool create_frame_resources(
         std::uint32_t width, std::uint32_t height,
         Microsoft::WRL::ComPtr<ID3D12Resource>& texture,
