@@ -164,7 +164,7 @@ private:
   HMENU graphics = CreatePopupMenu();
   HMENU renderers = CreatePopupMenu();
   AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
-  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11 (experimental; apresentacao nao integrada)");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11 (experimental; viewport DXGI nativo)");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
@@ -2035,7 +2035,8 @@ private:
     // for the dashboard, but never paints over the native game viewport.
     bool native_d3d11_presented = false;
     if (renderer_ == 1 && !session_menu_open_) {
-     const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
+     const int reserved_width = osd_enabled_ ? 320 : 250;
+     const int available_width = (std::max)(1, static_cast<int>(r.right) - reserved_width);
      const int target_width = (std::min)(static_cast<int>(guest_frame.width()), available_width);
      const int target_height = static_cast<int>(
          static_cast<std::uint64_t>(guest_frame.height()) * target_width /
@@ -2086,6 +2087,11 @@ private:
          DIB_RGB_COLORS, SRCCOPY);
     }
    }
+  }
+  if ((renderer_ != 1 || session_menu_open_ ||
+       game_session_.status() != machine::GameSession::Status::Running) &&
+      d3d11_viewport_window_) {
+   release_d3d11_viewport();
   }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
