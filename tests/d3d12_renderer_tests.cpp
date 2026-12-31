@@ -74,28 +74,21 @@ int main() {
         std::cerr << "D3D12 test viewport HWND creation failed\\n";
         return EXIT_FAILURE;
     }
+    bool window_test_passed = false;
     {
         onix360::gpu::Direct3D12RendererBackend window_renderer;
-        if (!window_renderer.initialize_for_window(viewport, 16, 16)) {
-            DestroyWindow(parent);
-            std::cerr << "D3D12 HWND swap-chain initialization failed\\n";
-            return EXIT_FAILURE;
-        }
-        if (!window_renderer.present({16, 16, pixels}) ||
-            window_renderer.present_count() != 1) {
-            DestroyWindow(parent);
-            std::cerr << "D3D12 HWND frame copy/presentation failed\\n";
-            return EXIT_FAILURE;
-        }
-        if (!window_renderer.resize_for_window(viewport, 16, 16) ||
-            !window_renderer.present({16, 16, pixels}) ||
-            window_renderer.present_count() != 2) {
-            DestroyWindow(parent);
-            std::cerr << "D3D12 HWND resize/presentation regression\\n";
-            return EXIT_FAILURE;
-        }
+        window_test_passed = window_renderer.initialize_for_window(viewport, 16, 16) &&
+            window_renderer.present({16, 16, pixels}) &&
+            window_renderer.present_count() == 1 &&
+            window_renderer.resize_for_window(viewport, 16, 16) &&
+            window_renderer.present({16, 16, pixels}) &&
+            window_renderer.present_count() == 2;
     }
     DestroyWindow(parent);
+    if (!window_test_passed) {
+        std::cerr << "D3D12 HWND swap-chain initialization/resize/presentation failed\\n";
+        return EXIT_FAILURE;
+    }
 #endif
     return EXIT_SUCCESS;
 }
