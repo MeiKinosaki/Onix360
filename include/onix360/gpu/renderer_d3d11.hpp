@@ -120,6 +120,7 @@ public:
             reset_swap_chain();
             return false;
         }
+        presentation_window_ = window;
         return true;
     }
 
@@ -131,13 +132,18 @@ public:
                                          std::uint32_t height) {
         if (window == nullptr || !IsWindow(window) ||
             width == 0 || height == 0 || width > 1920 || height > 1080 ||
-            !device_ || !context_ || !swap_chain_)
+            !device_ || !context_ || !swap_chain_ ||
+            window != presentation_window_)
             return false;
         if (width == width_ && height == height_ && swap_chain_buffer_ && texture_)
             return true;
 
         // DXGI ResizeBuffers requires every reference to the old backbuffer
         // to be released before resizing the swap chain.
+        // The immediate context is private to this backend. Unbind any views
+        // and flush deferred references before asking DXGI to release buffers.
+        context_->ClearState();
+        context_->Flush();
         swap_chain_buffer_.Reset();
         texture_.Reset();
         const HRESULT resize_result = swap_chain_->ResizeBuffers(
@@ -198,6 +204,7 @@ private:
     void reset_swap_chain() noexcept {
         swap_chain_buffer_.Reset();
         swap_chain_.Reset();
+        presentation_window_ = nullptr;
     }
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
@@ -208,6 +215,7 @@ private:
     std::uint32_t width_{};
     std::uint32_t height_{};
     std::uint64_t present_count_{};
+    HWND presentation_window_{};
 };
 } // namespace onix360::gpu
 #endif
