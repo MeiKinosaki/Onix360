@@ -7,8 +7,10 @@
 #endif
 #include <windows.h>
 #include <d3d12.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -49,6 +51,10 @@ public:
             CloseHandle(fence_event_);
             fence_event_ = nullptr;
         }
+        for (auto& buffer : back_buffers_) buffer.Reset();
+        swap_chain_.Reset();
+        rtv_heap_.Reset();
+        presentation_window_ = nullptr;
         texture_.Reset();
         upload_.Reset();
         fence_.Reset();
@@ -136,6 +142,72 @@ public:
         height_ = height;
         footprint_ = footprint;
         upload_size_ = upload_size;
+        return true;
+    }
+
+    // Creates the DXGI flip-model swap chain for the viewport child HWND.
+    // Frame submission remains off-screen until the copy/present path is added.
+    [[nodiscard]] bool initialize_for_window(HWND window,
+                                             std::uint32_t width,
+                                             std::uint32_t height) {
+        if (window == nullptr || !IsWindow(window) || !initialize(width, height))
+            return false;
+
+        Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
+        if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))))
+            return false;
+
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = width;
+        desc.Height = height;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = static_cast<UINT>(back_buffers_.size());
+        desc.Scaling = DXGI_SCALING_STRETCH;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+
+        Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_chain;
+        if (FAILED(factory->CreateSwapChainForHwnd(
+                queue_.Get(), window, &desc, nullptr, nullptr, &swap_chain)) ||
+            FAILED(swap_chain.As(&swap_chain_))) {
+            swap_chain_.Reset();
+            return false;
+        }
+        (void)factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
+
+        D3D12_DESCRIPTOR_HEAP_DESC heap_desc{};
+        heap_desc.NumDescriptors = static_cast<UINT>(back_buffers_.size());
+        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        if (FAILED(device_->CreateDescriptorHeap(&heap_desc,
+                                                  IID_PPV_ARGS(&rtv_heap_))) ||
+            !create_back_buffer_views()) {
+            release_swap_chain_resources();
+            return false;
+        }
+        presentation_window_ = window;
+        return true;
+    }
+
+    [[nodiscard]] bool resize_for_window(HWND window,
+                                         std::uint32_t width,
+                                         std::uint32_t height) {
+        if (window == nullptr || !IsWindow(window) ||
+            window != presentation_window_ || !swap_chain_ ||
+            width == 0 || height == 0 || width > 1920 || height > 1080 ||
+            synchronization_failed_ || !wait_for_gpu())
+            return false;
+        if (width == width_ && height == height_) return true;
+
+        for (auto& buffer : back_buffers_) buffer.Reset();
+        const HRESULT resized = swap_chain_->ResizeBuffers(
+            static_cast<UINT>(back_buffers_.size()), width, height,
+            DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+        if (FAILED(resized)) return false;
+        if (!create_back_buffer_views()) return false;
+        width_ = width;
+        height_ = height;
         return true;
     }
 
@@ -232,6 +304,10 @@ private:
         return true;
     }
 
+    Microsoft::WRL::ComPtr<IDXGISwapChain3> swap_chain_{};
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtv_heap_{};
+    std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 2> back_buffers_{};
+    HWND presentation_window_{};
     Microsoft::WRL::ComPtr<ID3D12Device> device_{};
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_{};
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator_{};
