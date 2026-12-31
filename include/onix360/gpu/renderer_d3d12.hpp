@@ -147,7 +147,7 @@ public:
     }
 
     // Creates the DXGI flip-model swap chain for the viewport child HWND.
-    // Frame submission remains off-screen until the copy/present path is added.
+    // The frame upload is copied into the current back buffer before Present.
     [[nodiscard]] bool initialize_for_window(HWND window,
                                              std::uint32_t width,
                                              std::uint32_t height) {
