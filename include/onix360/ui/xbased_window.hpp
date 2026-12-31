@@ -1656,23 +1656,42 @@ private:
  bool present_d3d11_viewport(HWND parent, int x, int y, int width, int height,
                              std::uint32_t frame_width, std::uint32_t frame_height,
                              const std::vector<std::uint32_t>& pixels) {
-  if (width <= 0 || height <= 0 || frame_width == 0 || frame_height == 0)
+  if (!parent || !IsWindow(parent) || width <= 0 || height <= 0 ||
+      frame_width == 0 || frame_height == 0)
    return false;
+
+  // A child HWND and its DXGI swap chain are bound to one parent/window
+  // lifetime. Recreate both together if the host window was replaced.
+  if (d3d11_viewport_window_ &&
+      (!IsWindow(d3d11_viewport_window_) ||
+       GetParent(d3d11_viewport_window_) != parent))
+   release_d3d11_viewport();
+
   if (!d3d11_viewport_window_) {
    d3d11_viewport_window_ = CreateWindowExW(0, L"STATIC", L"",
        WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
        x, y, width, height, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
    if (!d3d11_viewport_window_) return false;
   }
-  SetWindowPos(d3d11_viewport_window_, HWND_TOP, x, y, width, height,
-      SWP_NOACTIVATE | SWP_SHOWWINDOW);
-  if (!d3d11_upload_ready_ || d3d11_upload_width_ != frame_width ||
-      d3d11_upload_height_ != frame_height) {
+  if (!SetWindowPos(d3d11_viewport_window_, HWND_TOP, x, y, width, height,
+      SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+   release_d3d11_viewport();
+   return false;
+  }
+
+  if (!d3d11_upload_ready_) {
    d3d11_upload_ready_ = d3d11_upload_renderer_.initialize_for_window(
        d3d11_viewport_window_, frame_width, frame_height);
-   d3d11_upload_width_ = d3d11_upload_ready_ ? frame_width : 0;
-   d3d11_upload_height_ = d3d11_upload_ready_ ? frame_height : 0;
+  } else if (d3d11_upload_width_ != frame_width ||
+             d3d11_upload_height_ != frame_height) {
+   // Preserve the device/context on guest resolution changes; the backend
+   // handles ResizeBuffers and falls back to swap-chain recreation if needed.
+   d3d11_upload_ready_ = d3d11_upload_renderer_.resize_for_window(
+       d3d11_viewport_window_, frame_width, frame_height);
   }
+
+  d3d11_upload_width_ = d3d11_upload_ready_ ? frame_width : 0;
+  d3d11_upload_height_ = d3d11_upload_ready_ ? frame_height : 0;
   if (!d3d11_upload_ready_ ||
       !d3d11_upload_renderer_.has_window_presentation() ||
       !d3d11_upload_renderer_.present({frame_width, frame_height,
