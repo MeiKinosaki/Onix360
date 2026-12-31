@@ -453,7 +453,7 @@ private:
         if (FAILED(device_->CreateCommittedResource(
                 &upload_heap, D3D12_HEAP_FLAG_NONE, &buffer_desc,
                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                IID_PPV_ARGS(&upload)))
+                IID_PPV_ARGS(&upload))))
             return false;
         return true;
     }
