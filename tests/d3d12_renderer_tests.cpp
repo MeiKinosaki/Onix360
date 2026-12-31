@@ -26,6 +26,13 @@ int main() {
         std::cerr << "D3D12 accepted a frame with mismatched dimensions\n";
         return EXIT_FAILURE;
     }
+    const std::span<const std::uint32_t> truncated_pixels(
+        pixels.data(), pixels.size() - 1);
+    if (renderer.present({16, 16, truncated_pixels}) ||
+        renderer.present_count() != 2) {
+        std::cerr << "D3D12 accepted a frame with a truncated pixel buffer\n";
+        return EXIT_FAILURE;
+    }
     if (renderer.initialize(0, 16) || renderer.present_count() != 2) {
         std::cerr << "D3D12 rejected dimensions changed active renderer state\n";
         return EXIT_FAILURE;
