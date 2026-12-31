@@ -2001,6 +2001,8 @@ private:
      presented_pixels = software_preview_renderer_.front_buffer();
     } else {
      software_preview_ready_ = false;
+     software_preview_width_ = 0;
+     software_preview_height_ = 0;
     }
     BITMAPINFO bitmap{};
     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
