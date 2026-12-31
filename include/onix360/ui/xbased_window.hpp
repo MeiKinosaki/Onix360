@@ -163,7 +163,7 @@ private:
   HMENU graphics = CreatePopupMenu();
   HMENU renderers = CreatePopupMenu();
   AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
-  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11 (experimental; apresentacao nao integrada)");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
