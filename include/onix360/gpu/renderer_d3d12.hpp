@@ -133,7 +133,7 @@ public:
         if (!device_ || !queue_ || !command_list_ || !allocator_ ||
             !texture_ || !upload_ || frame.width != width_ ||
             frame.height != height_ ||
-            frame.rgba8.size() != static_cast<std::size_t>(width_) * height_)
+            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_)
             return false;
         if (!wait_for_gpu()) return false;
 
@@ -143,7 +143,7 @@ public:
             return false;
         auto* destination = static_cast<std::uint8_t*>(mapped);
         const auto* source = reinterpret_cast<const std::uint8_t*>(
-            frame.rgba8.data());
+            frame.pixels_argb32.data());
         const std::size_t source_pitch = static_cast<std::size_t>(width_) * 4U;
         for (std::uint32_t y = 0; y < height_; ++y) {
             std::copy_n(source + static_cast<std::size_t>(y) * source_pitch,
