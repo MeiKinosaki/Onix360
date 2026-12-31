@@ -36,13 +36,35 @@ public:
         flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
         D3D_FEATURE_LEVEL obtained{};
-        HRESULT hr = D3D11CreateDevice(
-            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
-            D3D11_SDK_VERSION, &device_, &obtained, &context_);
-        if (FAILED(hr)) {
-            hr = D3D11CreateDevice(
-                nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0,
+        const auto create_device = [&](D3D_DRIVER_TYPE driver, UINT creation_flags) {
+            return D3D11CreateDevice(
+                nullptr, driver, nullptr, creation_flags, nullptr, 0,
                 D3D11_SDK_VERSION, &device_, &obtained, &context_);
+        };
+        HRESULT hr = create_device(D3D_DRIVER_TYPE_HARDWARE, flags);
+#if defined(_DEBUG)
+        // Developer machines and CI images do not always have the optional
+        // Direct3D debug layer installed. Retry without it before falling back
+        // to WARP so a debug build can still initialize the real renderer.
+        if (FAILED(hr) && (flags & D3D11_CREATE_DEVICE_DEBUG) != 0) {
+            context_.Reset();
+            device_.Reset();
+            flags &= ~D3D11_CREATE_DEVICE_DEBUG;
+            hr = create_device(D3D_DRIVER_TYPE_HARDWARE, flags);
+        }
+#endif
+        if (FAILED(hr)) {
+            context_.Reset();
+            device_.Reset();
+            hr = create_device(D3D_DRIVER_TYPE_WARP, flags);
+#if defined(_DEBUG)
+            if (FAILED(hr) && (flags & D3D11_CREATE_DEVICE_DEBUG) != 0) {
+                context_.Reset();
+                device_.Reset();
+                flags &= ~D3D11_CREATE_DEVICE_DEBUG;
+                hr = create_device(D3D_DRIVER_TYPE_WARP, flags);
+            }
+#endif
             if (FAILED(hr)) return false;
         }
         D3D11_TEXTURE2D_DESC desc{};
