@@ -63,6 +63,17 @@ int main() {
     bool presented = false;
     bool resized = false;
     bool same_size_resize = false;
+    bool rejects_foreign_window = false;
+    HWND other_child = CreateWindowExW(0, L"STATIC", L"",
+        WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+        0, 0, 16, 16, parent, nullptr, window_class.hInstance, nullptr);
+    if (!other_child) {
+        DestroyWindow(child);
+        DestroyWindow(parent);
+        UnregisterClassW(kTestWindowClass, window_class.hInstance);
+        std::cerr << "Win32 secondary child window creation failed\\n";
+        return EXIT_FAILURE;
+    }
     {
         // Keep both HWNDs alive until the renderer releases its DXGI swap chain.
         onix360::gpu::Direct3D11RendererBackend window_renderer;
@@ -85,12 +96,17 @@ int main() {
         same_size_resize = resized &&
             window_renderer.resize_for_window(child, 32, 16) &&
             window_renderer.present_count() == 1;
+        rejects_foreign_window =
+            !window_renderer.resize_for_window(other_child, 16, 16) &&
+            window_renderer.has_window_presentation() &&
+            window_renderer.present({32, 16, resized_pixels});
     }
+    DestroyWindow(other_child);
     DestroyWindow(parent);
     UnregisterClassW(kTestWindowClass, window_class.hInstance);
 
     if (!initialized || !has_presentation || !presented || !resized ||
-        !same_size_resize) {
+        !same_size_resize || !rejects_foreign_window) {
         std::cerr << "D3D11 child-window presentation or resize failed\n";
         return EXIT_FAILURE;
     }
