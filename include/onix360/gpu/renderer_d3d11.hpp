@@ -26,6 +26,7 @@ public:
             return false;
         swap_chain_.Reset();
         swap_chain_buffer_.Reset();
+        presentation_window_ = nullptr;
         device_.Reset();
         context_.Reset();
         texture_.Reset();
@@ -187,6 +188,9 @@ public:
             if (!swap_chain_buffer_) return false;
             context_->CopyResource(swap_chain_buffer_.Get(), texture_.Get());
             HRESULT present_result = swap_chain_->Present(1, 0);
+            // Occluded is a successful DXGI status, but this frame was not
+            // displayed. Keep the renderer alive and leave present_count_
+            // unchanged so the counter reflects frames actually presented.
             if (present_result == DXGI_STATUS_OCCLUDED)
                 return true;
             if (present_result == DXGI_ERROR_DEVICE_REMOVED ||
@@ -206,6 +210,8 @@ public:
                     frame_width * sizeof(std::uint32_t), 0);
                 context_->CopyResource(swap_chain_buffer_.Get(), texture_.Get());
                 present_result = swap_chain_->Present(1, 0);
+                // The retry can also be occluded; preserve the same
+                // non-fatal behavior and do not count an undisplayed frame.
                 if (present_result == DXGI_STATUS_OCCLUDED)
                     return true;
             }
