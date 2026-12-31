@@ -36,7 +36,10 @@ public:
                                   std::uint32_t height) override {
         if (width == 0 || height == 0 || width > 1920 || height > 1080)
             return false;
-        (void)wait_for_gpu();
+        // Never release command resources while the queue may still be using
+        // them. If synchronization fails (including device removal), preserve
+        // the current objects and let the caller report initialization failure.
+        if (!wait_for_gpu()) return false;
         if (fence_event_) {
             CloseHandle(fence_event_);
             fence_event_ = nullptr;
@@ -50,6 +53,8 @@ public:
         device_.Reset();
         width_ = height_ = 0;
         fence_value_ = 0;
+        upload_size_ = 0;
+        footprint_ = {};
         present_count_ = 0;
 
         if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0,
@@ -199,8 +204,12 @@ private:
     }
 
     [[nodiscard]] bool signal_and_wait() noexcept {
-        ++fence_value_;
-        if (FAILED(queue_->Signal(fence_.Get(), fence_value_))) return false;
+        if (fence_value_ == UINT64_MAX) return false;
+        const UINT64 next_value = fence_value_ + 1;
+        // Commit the tracked value only after Signal succeeds. Otherwise a
+        // later wait could block forever on a fence value never submitted.
+        if (FAILED(queue_->Signal(fence_.Get(), next_value))) return false;
+        fence_value_ = next_value;
         return wait_for_gpu();
     }
 
