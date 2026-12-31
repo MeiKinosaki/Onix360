@@ -123,12 +123,50 @@ public:
         return true;
     }
 
-    // Recreates the windowed resources for a new client size. Reinitializing
-    // the device and swap chain avoids retaining references to stale backbuffers
-    // and keeps the off-screen initialization path available on failure.
+    // Resize only the window presentation resources. Keep the D3D11 device
+    // and immediate context alive; recreating them for every guest resolution
+    // change is expensive and can invalidate unrelated device-side state.
     [[nodiscard]] bool resize_for_window(HWND window,
                                          std::uint32_t width,
                                          std::uint32_t height) {
+        if (window == nullptr || !IsWindow(window) ||
+            width == 0 || height == 0 || width > 1920 || height > 1080 ||
+            !device_ || !context_ || !swap_chain_)
+            return false;
+        if (width == width_ && height == height_ && swap_chain_buffer_ && texture_)
+            return true;
+
+        // DXGI ResizeBuffers requires every reference to the old backbuffer
+        // to be released before resizing the swap chain.
+        swap_chain_buffer_.Reset();
+        texture_.Reset();
+        const HRESULT resize_result = swap_chain_->ResizeBuffers(
+            0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+        if (SUCCEEDED(resize_result) &&
+            SUCCEEDED(swap_chain_->GetBuffer(0, IID_PPV_ARGS(&swap_chain_buffer_)))) {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = width;
+            desc.Height = height;
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &texture_))) {
+                width_ = width;
+                height_ = height;
+                present_count_ = 0;
+                return true;
+            }
+        }
+
+        // If the existing swap chain cannot be resized/rebuilt, fall back to
+        // full initialization on the same HWND. This preserves the prior
+        // recovery behavior while keeping the common resize path lightweight.
+        reset_swap_chain();
+        texture_.Reset();
+        width_ = height_ = 0;
         return initialize_for_window(window, width, height);
     }
 
