@@ -2174,11 +2174,6 @@ void paint(HWND h) {
       d3d11_viewport_window_) {
    release_d3d11_viewport();
   }
-  if ((renderer_ != 1 || session_menu_open_ ||
-       game_session_.status() != machine::GameSession::Status::Running) &&
-      d3d11_viewport_window_) {
-   release_d3d11_viewport();
-  }
   if ((renderer_ != 3 || session_menu_open_ ||
        game_session_.status() != machine::GameSession::Status::Running) &&
       d3d12_viewport_window_) {
