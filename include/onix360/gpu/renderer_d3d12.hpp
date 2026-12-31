@@ -39,7 +39,12 @@ public:
         // Never release command resources while the queue may still be using
         // them. If synchronization fails (including device removal), preserve
         // the current objects and let the caller report initialization failure.
-        if (!wait_for_gpu()) return false;
+        if (synchronization_failed_ || !wait_for_gpu()) {
+            // Once queue completion can no longer be proven, do not reset or
+            // release resources that may still be referenced by submitted work.
+            synchronization_failed_ = true;
+            return false;
+        }
         if (fence_event_) {
             CloseHandle(fence_event_);
             fence_event_ = nullptr;
@@ -135,12 +140,16 @@ public:
     }
 
     [[nodiscard]] bool present(RendererFrameView frame) override {
-        if (!device_ || !queue_ || !command_list_ || !allocator_ ||
-            !texture_ || !upload_ || frame.width != width_ ||
+        if (synchronization_failed_ || !device_ || !queue_ ||
+            !command_list_ || !allocator_ || !texture_ || !upload_ ||
+            frame.width != width_ ||
             frame.height != height_ ||
             frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_)
             return false;
-        if (!wait_for_gpu()) return false;
+        if (!wait_for_gpu()) {
+            synchronization_failed_ = true;
+            return false;
+        }
 
         void* mapped = nullptr;
         const D3D12_RANGE read_range{0, 0};
@@ -208,9 +217,19 @@ private:
         const UINT64 next_value = fence_value_ + 1;
         // Commit the tracked value only after Signal succeeds. Otherwise a
         // later wait could block forever on a fence value never submitted.
-        if (FAILED(queue_->Signal(fence_.Get(), next_value))) return false;
+        if (FAILED(queue_->Signal(fence_.Get(), next_value))) {
+            // ExecuteCommandLists has already submitted work. If Signal fails,
+            // there is no reliable fence value with which to prove completion;
+            // permanently stop reusing this allocator/list until destruction.
+            synchronization_failed_ = true;
+            return false;
+        }
         fence_value_ = next_value;
-        return wait_for_gpu();
+        if (!wait_for_gpu()) {
+            synchronization_failed_ = true;
+            return false;
+        }
+        return true;
     }
 
     Microsoft::WRL::ComPtr<ID3D12Device> device_{};
@@ -224,6 +243,7 @@ private:
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint_{};
     UINT64 upload_size_{};
     UINT64 fence_value_{};
+    bool synchronization_failed_{};
     std::uint32_t width_{};
     std::uint32_t height_{};
     std::uint64_t present_count_{};
