@@ -123,6 +123,15 @@ public:
         return true;
     }
 
+    // Recreates the windowed resources for a new client size. Reinitializing
+    // the device and swap chain avoids retaining references to stale backbuffers
+    // and keeps the off-screen initialization path available on failure.
+    [[nodiscard]] bool resize_for_window(HWND window,
+                                         std::uint32_t width,
+                                         std::uint32_t height) {
+        return initialize_for_window(window, width, height);
+    }
+
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (!device_ || !context_ || !texture_ ||
             frame.width != width_ || frame.height != height_ ||
