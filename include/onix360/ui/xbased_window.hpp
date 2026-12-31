@@ -2013,7 +2013,7 @@ private:
    const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
    draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
    draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
-   const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
+   const wchar_t* renderer_names[] = {L"Automatico (preview GDI; backend N/D)", L"Direct3D 11 (upload off-screen; sem apresentacao)", L"Software (preview GDI)"};
    const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
    draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
