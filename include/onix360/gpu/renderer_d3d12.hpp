@@ -217,9 +217,10 @@ public:
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (synchronization_failed_ || !device_ || !queue_ ||
             !command_list_ || !allocator_ || !texture_ || !upload_ ||
-            frame.width != width_ ||
-            frame.height != height_ ||
-            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_)
+            frame.width != width_ || frame.height != height_ ||
+            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_ ||
+            (swap_chain_ && (frame.width != presentation_width_ ||
+                             frame.height != presentation_height_)))
             return false;
         if (!wait_for_gpu()) {
             synchronization_failed_ = true;
@@ -258,10 +259,56 @@ public:
         source_location.PlacedFootprint = footprint_;
         command_list_->CopyTextureRegion(&destination_location, 0, 0, 0,
                                          &source_location, nullptr);
+
+        if (swap_chain_) {
+            const UINT back_buffer_index = swap_chain_->GetCurrentBackBufferIndex();
+            if (back_buffer_index >= back_buffers_.size() ||
+                !back_buffers_[back_buffer_index])
+                return false;
+
+            D3D12_RESOURCE_BARRIER barriers[2]{};
+            barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barriers[0].Transition.pResource = texture_.Get();
+            barriers[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            barriers[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            barriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barriers[1].Transition.pResource = back_buffers_[back_buffer_index].Get();
+            barriers[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            barriers[1].Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+            barriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            command_list_->ResourceBarrier(2, barriers);
+            command_list_->CopyResource(back_buffers_[back_buffer_index].Get(),
+                                        texture_.Get());
+
+            D3D12_RESOURCE_BARRIER restore[2]{};
+            restore[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            restore[0].Transition.pResource = back_buffers_[back_buffer_index].Get();
+            restore[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            restore[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            restore[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+            restore[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            restore[1].Transition.pResource = texture_.Get();
+            restore[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            restore[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            restore[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            command_list_->ResourceBarrier(2, restore);
+        }
+
         if (FAILED(command_list_->Close())) return false;
         ID3D12CommandList* lists[] = {command_list_.Get()};
         queue_->ExecuteCommandLists(1, lists);
-        if (!signal_and_wait()) return false;
+
+        if (swap_chain_) {
+            const HRESULT presented = swap_chain_->Present(1, 0);
+            // The command list has already been submitted; always fence it even
+            // when DXGI reports an occluded window or a presentation failure.
+            if (!signal_and_wait()) return false;
+            if (presented == DXGI_STATUS_OCCLUDED) return true;
+            if (FAILED(presented)) return false;
+        } else if (!signal_and_wait()) {
+            return false;
+        }
         ++present_count_;
         return true;
     }
