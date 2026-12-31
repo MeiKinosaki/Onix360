@@ -201,14 +201,46 @@ public:
             width == 0 || height == 0 || width > 1920 || height > 1080 ||
             synchronization_failed_ || !wait_for_gpu())
             return false;
-        if (width == presentation_width_ && height == presentation_height_) return true;
+        if (width == presentation_width_ && height == presentation_height_)
+            return width == width_ && height == height_;
+
+        // Build the new upload resources first. This keeps the active frame
+        // resources intact if allocation fails before DXGI is resized.
+        Microsoft::WRL::ComPtr<ID3D12Resource> next_texture;
+        Microsoft::WRL::ComPtr<ID3D12Resource> next_upload;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT next_footprint{};
+        UINT64 next_upload_size = 0;
+        if (!create_frame_resources(width, height, next_texture, next_upload,
+                                    next_footprint, next_upload_size))
+            return false;
 
         for (auto& buffer : back_buffers_) buffer.Reset();
         const HRESULT resized = swap_chain_->ResizeBuffers(
             static_cast<UINT>(back_buffers_.size()), width, height,
             DXGI_FORMAT_B8G8R8A8_UNORM, 0);
-        if (FAILED(resized)) return false;
-        if (!create_back_buffer_views()) return false;
+        if (FAILED(resized)) {
+            // ResizeBuffers failure leaves the old swap chain dimensions in
+            // place. Reacquire its buffers so the previous renderer remains usable.
+            if (!create_back_buffer_views()) {
+                synchronization_failed_ = true;
+                release_swap_chain_resources();
+            }
+            return false;
+        }
+        if (!create_back_buffer_views()) {
+            // DXGI has changed dimensions but its new buffers could not be
+            // attached. Fail closed rather than expose mismatched resources.
+            synchronization_failed_ = true;
+            release_swap_chain_resources();
+            return false;
+        }
+
+        texture_ = std::move(next_texture);
+        upload_ = std::move(next_upload);
+        footprint_ = next_footprint;
+        upload_size_ = next_upload_size;
+        width_ = width;
+        height_ = height;
         presentation_width_ = width;
         presentation_height_ = height;
         return true;
@@ -318,6 +350,62 @@ public:
     }
 
 private:
+    [[nodiscard]] bool create_frame_resources(
+        std::uint32_t width, std::uint32_t height,
+        Microsoft::WRL::ComPtr<ID3D12Resource>& texture,
+        Microsoft::WRL::ComPtr<ID3D12Resource>& upload,
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint,
+        UINT64& upload_size) {
+        if (!device_ || width == 0 || height == 0) return false;
+
+        D3D12_HEAP_PROPERTIES default_heap{};
+        default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        default_heap.CreationNodeMask = 1;
+        default_heap.VisibleNodeMask = 1;
+        D3D12_RESOURCE_DESC texture_desc{};
+        texture_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        texture_desc.Width = width;
+        texture_desc.Height = height;
+        texture_desc.DepthOrArraySize = 1;
+        texture_desc.MipLevels = 1;
+        texture_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        texture_desc.SampleDesc.Count = 1;
+        texture_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        if (FAILED(device_->CreateCommittedResource(
+                &default_heap, D3D12_HEAP_FLAG_NONE, &texture_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                IID_PPV_ARGS(&texture))))
+            return false;
+
+        UINT rows = 0;
+        UINT64 row_size = 0;
+        device_->GetCopyableFootprints(&texture_desc, 0, 1, 0,
+                                       &footprint, &rows, &row_size,
+                                       &upload_size);
+        if (rows != height || footprint.Footprint.RowPitch < width * 4U ||
+            upload_size == 0)
+            return false;
+
+        D3D12_HEAP_PROPERTIES upload_heap{};
+        upload_heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+        upload_heap.CreationNodeMask = 1;
+        upload_heap.VisibleNodeMask = 1;
+        D3D12_RESOURCE_DESC buffer_desc{};
+        buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer_desc.Width = upload_size;
+        buffer_desc.Height = 1;
+        buffer_desc.DepthOrArraySize = 1;
+        buffer_desc.MipLevels = 1;
+        buffer_desc.SampleDesc.Count = 1;
+        buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(device_->CreateCommittedResource(
+                &upload_heap, D3D12_HEAP_FLAG_NONE, &buffer_desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                IID_PPV_ARGS(&upload)))
+            return false;
+        return true;
+    }
+
     [[nodiscard]] bool wait_for_gpu() noexcept {
         if (!queue_ || !fence_ || !fence_event_ || fence_value_ == 0)
             return true;
