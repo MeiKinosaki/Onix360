@@ -43,6 +43,7 @@
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
 #include "onix360/gpu/renderer_interface.hpp"
+#include "onix360/gpu/renderer_d3d11.hpp"
 
 namespace onix360::ui {
 class XBasedWindow {
@@ -1986,6 +1987,25 @@ private:
    const auto& guest_frame = game_session_.core().gpu.framebuffer();
    const auto& source_pixels = guest_frame.front_buffer();
    if (!source_pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+    // D3D11 currently performs a real off-screen upload only. The XBased
+    // dashboard remains GDI-composed until a dedicated native viewport exists.
+    if (renderer_ == 1) {
+     if (!d3d11_upload_ready_ ||
+         d3d11_upload_width_ != guest_frame.width() ||
+         d3d11_upload_height_ != guest_frame.height()) {
+      d3d11_upload_ready_ = d3d11_upload_renderer_.initialize(
+          guest_frame.width(), guest_frame.height());
+      d3d11_upload_width_ = d3d11_upload_ready_ ? guest_frame.width() : 0;
+      d3d11_upload_height_ = d3d11_upload_ready_ ? guest_frame.height() : 0;
+     }
+     if (d3d11_upload_ready_ &&
+         !d3d11_upload_renderer_.present({guest_frame.width(), guest_frame.height(),
+             std::span<const std::uint32_t>(source_pixels.data(), source_pixels.size())})) {
+      d3d11_upload_ready_ = false;
+      d3d11_upload_width_ = 0;
+      d3d11_upload_height_ = 0;
+     }
+    }
     if (software_preview_width_ != guest_frame.width() ||
         software_preview_height_ != guest_frame.height()) {
      software_preview_ready_ = software_preview_renderer_.initialize(
@@ -2032,7 +2052,13 @@ private:
    const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
    draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
    draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
-   const wchar_t* renderer_names[] = {L"Automatico (preview GDI; backend N/D)", L"Direct3D 11 (upload off-screen; sem apresentacao)", L"Software (preview GDI)"};
+   const wchar_t* renderer_names[] = {
+    L"Automatico (preview GDI; backend N/D)",
+    d3d11_upload_ready_
+        ? L"Direct3D 11 (upload off-screen ativo; preview GDI)"
+        : L"Direct3D 11 (upload off-screen indisponivel; preview GDI)",
+    L"Software (preview GDI)"
+   };
    const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
    draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
@@ -2075,6 +2101,10 @@ private:
 
  machine::GameSession game_session_{};
  gpu::SoftwareRendererBackend software_preview_renderer_{};
+ gpu::Direct3D11RendererBackend d3d11_upload_renderer_{};
+ std::uint32_t d3d11_upload_width_{0};
+ std::uint32_t d3d11_upload_height_{0};
+ bool d3d11_upload_ready_{false};
  std::uint32_t software_preview_width_{0};
  std::uint32_t software_preview_height_{0};
  bool software_preview_ready_{false};
