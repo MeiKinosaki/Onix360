@@ -2035,14 +2035,16 @@ private:
     // for the dashboard, but never paints over the native game viewport.
     bool native_d3d11_presented = false;
     if (renderer_ == 1 && !session_menu_open_) {
-     const int reserved_width = osd_enabled_ ? 320 : 250;
+     // Keep the game viewport clear of the right-side performance OSD.
+     // The child HWND uses the same origin as the GDI fallback below.
+     const int reserved_width = osd_enabled_ ? 540 : 250;
      const int available_width = (std::max)(1, static_cast<int>(r.right) - reserved_width);
      const int target_width = (std::min)(static_cast<int>(guest_frame.width()), available_width);
      const int target_height = static_cast<int>(
          static_cast<std::uint64_t>(guest_frame.height()) * target_width /
          guest_frame.width());
      native_d3d11_presented = present_d3d11_viewport(
-         h, 20, 125, target_width, target_height, guest_frame.width(),
+         h, 230, 125, target_width, target_height, guest_frame.width(),
          guest_frame.height(), source_pixels);
     } else if (d3d11_viewport_window_) {
      release_d3d11_viewport();
@@ -2073,7 +2075,8 @@ private:
     bitmap.bmiHeader.biBitCount = 32;
     bitmap.bmiHeader.biCompression = BI_RGB;
     SetViewportOrgEx(dc, 0, 0, nullptr);
-    const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
+    const int reserved_width = osd_enabled_ ? 540 : 250;
+    const int available_width = (std::max)(1, static_cast<int>(r.right) - reserved_width);
     const int target_width = (std::min)(
         static_cast<int>(guest_frame.width()), available_width);
     const int target_height = static_cast<int>(
