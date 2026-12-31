@@ -1724,8 +1724,10 @@ private:
     return false;
    if (d3d12_viewport_window_ &&
        (!IsWindow(d3d12_viewport_window_) ||
-        GetParent(d3d12_viewport_window_) != parent))
+        GetParent(d3d12_viewport_window_) != parent)) {
     release_d3d12_viewport();
+    if (d3d12_viewport_window_) return false;
+   }
    if (!d3d12_viewport_window_) {
     d3d12_viewport_window_ = CreateWindowExW(0, L"STATIC", L"",
         WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
