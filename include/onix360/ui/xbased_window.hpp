@@ -1705,7 +1705,9 @@ private:
   return true;
  }
 
-   void release_d3d12_viewport() {
+  void release_d3d12_viewport() {
+   if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
+    ShowWindow(d3d12_viewport_window_, SW_HIDE);
    if (!d3d12_upload_renderer_.reset()) return;
    if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
     DestroyWindow(d3d12_viewport_window_);
