@@ -90,6 +90,7 @@ int main() {
             window_renderer.present_count() <= 3 &&
             window_renderer.reset() &&
             !window_renderer.has_window_presentation() &&
+            window_renderer.present_count() == 0 &&
             window_renderer.initialize_for_window(viewport, 32, 32) &&
             window_renderer.present({32, 32, resized_pixels}) &&
             window_renderer.present_count() <= 1;
