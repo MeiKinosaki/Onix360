@@ -219,7 +219,7 @@ public:
     }
 
     [[nodiscard]] bool has_window_presentation() const noexcept {
-        return swap_chain_ != nullptr && rtv_heap_ != nullptr &&
+        return swap_chain_.Get() != nullptr && rtv_heap_.Get() != nullptr &&
                presentation_window_ != nullptr;
     }
 
