@@ -41,6 +41,20 @@ int main() {
         std::cerr << "D3D12 renderer unusable after rejected reinitialization\n";
         return EXIT_FAILURE;
     }
+    // Invalid target sizes must be rejected without disturbing the active
+    // 16x16 renderer or its completed-upload counter.
+    if (renderer.initialize(16, 0) || renderer.present_count() != 2) {
+        std::cerr << "D3D12 accepted a zero-height target or changed active state\\n";
+        return EXIT_FAILURE;
+    }
+    if (renderer.initialize(1921, 16) || renderer.present_count() != 2) {
+        std::cerr << "D3D12 accepted a target wider than the supported limit\\n";
+        return EXIT_FAILURE;
+    }
+    if (renderer.initialize(16, 1081) || renderer.present_count() != 2) {
+        std::cerr << "D3D12 accepted a target taller than the supported limit\\n";
+        return EXIT_FAILURE;
+    }
 #endif
     return EXIT_SUCCESS;
 }
