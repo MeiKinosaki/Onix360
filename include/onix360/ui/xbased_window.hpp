@@ -270,7 +270,7 @@ private:
  void update_menu_checks(HWND h) {
   check_radio_command(h, CmdCompatSafe, CmdCompatCustom, CmdCompatSafe + static_cast<UINT>(compatibility_profile_));
   check_radio_command(h, CmdPerfEco, CmdPerfUnlimited, CmdPerfEco + static_cast<UINT>(performance_preset_));
-  check_radio_command(h, CmdRendererAuto, CmdRendererSoftware, CmdRendererAuto + static_cast<UINT>(renderer_));
+  check_radio_command(h, CmdRendererAuto, CmdRendererD3D12, CmdRendererAuto + static_cast<UINT>(renderer_));
   check_radio_command(h, CmdCpuInterpreter, CmdCpuExperimental, CmdCpuInterpreter + static_cast<UINT>(cpu_mode_));
   check_radio_command(h, CmdDeadzone0, CmdDeadzone40, CmdDeadzone0 + static_cast<UINT>(controller_deadzone_));
   check_radio_command(h, CmdAudioVeryLow, CmdAudioHigh, CmdAudioVeryLow + static_cast<UINT>(audio_latency_));
@@ -1251,7 +1251,7 @@ private:
   switch (selected_settings_page_) {
    case 0: cycle(compatibility_profile_, 4); break;
    case 1: cycle(performance_preset_, 4); break;
-   case 2: cycle(renderer_, 3); break;
+   case 2: cycle(renderer_, 4); break;
    case 3: cycle(cpu_mode_, 3); break;
    case 4: cycle(controller_deadzone_, 5); break;
    case 5: cycle(audio_latency_, 4); break;
@@ -1290,7 +1290,7 @@ private:
   switch (selected_settings_page_) {
    case 0: { const wchar_t* v[]={L"Seguro",L"Padrao",L"Experimental",L"Personalizado"}; return v[compatibility_profile_]; }
    case 1: { const wchar_t* v[]={L"Economia",L"Equilibrado",L"Rapido",L"Sem limite"}; return v[performance_preset_]; }
-   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software"}; return v[renderer_]; }
+   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software",L"Direct3D 12"}; return v[renderer_]; }
    case 3: { const wchar_t* v[]={L"Interpretador",L"Instrumentado",L"Experimental"}; return v[cpu_mode_]; }
    case 4: return std::to_wstring(controller_deadzone_ * 10) + L"%";
    case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
@@ -2105,21 +2105,26 @@ void paint(HWND h) {
    if (!source_pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
     // A dedicated child HWND owns the DXGI swap chain. GDI remains responsible
     // for the dashboard, but never paints over the native game viewport.
-    bool native_d3d11_presented = false;
-    if (renderer_ == 1 && !session_menu_open_) {
-     // Keep the game viewport clear of the right-side performance OSD.
-     // The child HWND uses the same origin as the GDI fallback below.
-     const int reserved_width = osd_enabled_ ? 540 : 250;
-     const int available_width = (std::max)(1, static_cast<int>(r.right) - reserved_width);
-     const int target_width = (std::min)(static_cast<int>(guest_frame.width()), available_width);
-     const int target_height = static_cast<int>(
-         static_cast<std::uint64_t>(guest_frame.height()) * target_width /
-         guest_frame.width());
-     native_d3d11_presented = present_d3d11_viewport(
+    bool native_viewport_presented = false;
+    const int reserved_width = osd_enabled_ ? 540 : 250;
+    const int available_width = (std::max)(1, static_cast<int>(r.right) - reserved_width);
+    const int target_width = (std::min)(static_cast<int>(guest_frame.width()), available_width);
+    const int target_height = static_cast<int>(
+        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
+        guest_frame.width());
+    if (!session_menu_open_ && renderer_ == 1) {
+     release_d3d12_viewport();
+     native_viewport_presented = present_d3d11_viewport(
          h, 230, 125, target_width, target_height, guest_frame.width(),
          guest_frame.height(), source_pixels);
-    } else if (d3d11_viewport_window_) {
+    } else if (!session_menu_open_ && renderer_ == 3) {
      release_d3d11_viewport();
+     native_viewport_presented = present_d3d12_viewport(
+         h, 230, 125, target_width, target_height, guest_frame.width(),
+         guest_frame.height(), source_pixels);
+    } else {
+     release_d3d11_viewport();
+     release_d3d12_viewport();
     }
     if (software_preview_width_ != guest_frame.width() ||
         software_preview_height_ != guest_frame.height()) {
@@ -2154,8 +2159,9 @@ void paint(HWND h) {
     const int target_height = static_cast<int>(
         static_cast<std::uint64_t>(guest_frame.height()) * target_width /
         guest_frame.width());
-    if (!native_d3d11_presented) {
+    if (!native_viewport_presented) {
      if (d3d11_viewport_window_) ShowWindow(d3d11_viewport_window_, SW_HIDE);
+     if (d3d12_viewport_window_) ShowWindow(d3d12_viewport_window_, SW_HIDE);
      StretchDIBits(dc, 230, 125, target_width, target_height,
          0, 0, static_cast<int>(guest_frame.width()),
          static_cast<int>(guest_frame.height()), presented_pixels.data(), &bitmap,
@@ -2167,6 +2173,16 @@ void paint(HWND h) {
        game_session_.status() != machine::GameSession::Status::Running) &&
       d3d11_viewport_window_) {
    release_d3d11_viewport();
+  }
+  if ((renderer_ != 1 || session_menu_open_ ||
+       game_session_.status() != machine::GameSession::Status::Running) &&
+      d3d11_viewport_window_) {
+   release_d3d11_viewport();
+  }
+  if ((renderer_ != 3 || session_menu_open_ ||
+       game_session_.status() != machine::GameSession::Status::Running) &&
+      d3d12_viewport_window_) {
+   release_d3d12_viewport();
   }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
@@ -2181,9 +2197,12 @@ void paint(HWND h) {
     d3d11_upload_ready_
         ? L"Direct3D 11 (DXGI nativo na XBasedWindow)"
         : L"Direct3D 11 (DXGI indisponivel; fallback GDI)",
-    L"Software (preview GDI)"
+    L"Software (preview GDI)",
+    d3d12_upload_ready_
+        ? L"Direct3D 12 (DXGI nativo na XBasedWindow)"
+        : L"Direct3D 12 (DXGI indisponivel; fallback GDI)"
    };
-   const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
+   const int safe_renderer = (renderer_ >= 0 && renderer_ < 4) ? renderer_ : 0;
    draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 124, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
