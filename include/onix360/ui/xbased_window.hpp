@@ -44,6 +44,7 @@
 #include "onix360/machine/game_session.hpp"
 #include "onix360/gpu/renderer_interface.hpp"
 #include "onix360/gpu/renderer_d3d11.hpp"
+#include "onix360/gpu/renderer_d3d12.hpp"
 
 namespace onix360::ui {
 class XBasedWindow {
@@ -104,7 +105,7 @@ private:
   CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
   CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
   CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
-  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware, CmdRendererD3D12,
   CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
   CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
   CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
@@ -166,6 +167,7 @@ private:
   AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
   AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11 (experimental; viewport DXGI nativo)");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D12, L"Direct3D 12 (experimental; viewport DXGI nativo)");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
   AppendMenuW(graphics, MF_STRING, CmdScale75, L"Escala 75%");
@@ -360,9 +362,10 @@ private:
    case CmdPerfBalanced: performance_preset_ = 1; save_settings(); break;
    case CmdPerfFast: performance_preset_ = 2; save_settings(); break;
    case CmdPerfUnlimited: performance_preset_ = 3; save_settings(); break;
-   case CmdRendererAuto: renderer_ = 0; release_d3d11_viewport(); save_settings(); break;
-   case CmdRendererD3D11: renderer_ = 1; save_settings(); break;
-   case CmdRendererSoftware: renderer_ = 2; release_d3d11_viewport(); save_settings(); break;
+   case CmdRendererAuto: renderer_ = 0; release_d3d11_viewport(); release_d3d12_viewport(); save_settings(); break;
+   case CmdRendererD3D11: renderer_ = 1; release_d3d12_viewport(); save_settings(); break;
+   case CmdRendererSoftware: renderer_ = 2; release_d3d11_viewport(); release_d3d12_viewport(); save_settings(); break;
+   case CmdRendererD3D12: renderer_ = 3; release_d3d11_viewport(); save_settings(); break;
    case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
    case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
    case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
@@ -1702,7 +1705,57 @@ private:
   return true;
  }
 
- void paint(HWND h) {
+   void release_d3d12_viewport() {
+   d3d12_upload_renderer_ = gpu::Direct3D12RendererBackend{};
+   if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
+    DestroyWindow(d3d12_viewport_window_);
+   d3d12_viewport_window_ = nullptr;
+   d3d12_upload_width_ = d3d12_upload_height_ = 0;
+   d3d12_upload_ready_ = false;
+  }
+
+  bool present_d3d12_viewport(HWND parent, int x, int y, int width, int height,
+                              std::uint32_t frame_width, std::uint32_t frame_height,
+                              const std::vector<std::uint32_t>& pixels) {
+   if (!parent || !IsWindow(parent) || width <= 0 || height <= 0 ||
+       frame_width == 0 || frame_height == 0)
+    return false;
+   if (d3d12_viewport_window_ &&
+       (!IsWindow(d3d12_viewport_window_) ||
+        GetParent(d3d12_viewport_window_) != parent))
+    release_d3d12_viewport();
+   if (!d3d12_viewport_window_) {
+    d3d12_viewport_window_ = CreateWindowExW(0, L"STATIC", L"",
+        WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+        x, y, width, height, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!d3d12_viewport_window_) return false;
+   }
+   if (!SetWindowPos(d3d12_viewport_window_, HWND_TOP, x, y, width, height,
+       SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+    release_d3d12_viewport();
+    return false;
+   }
+   if (!d3d12_upload_ready_) {
+    d3d12_upload_ready_ = d3d12_upload_renderer_.initialize_for_window(
+        d3d12_viewport_window_, frame_width, frame_height);
+   } else if (d3d12_upload_width_ != frame_width ||
+              d3d12_upload_height_ != frame_height) {
+    d3d12_upload_ready_ = d3d12_upload_renderer_.resize_for_window(
+        d3d12_viewport_window_, frame_width, frame_height);
+   }
+   d3d12_upload_width_ = d3d12_upload_ready_ ? frame_width : 0;
+   d3d12_upload_height_ = d3d12_upload_ready_ ? frame_height : 0;
+   if (!d3d12_upload_ready_ ||
+       !d3d12_upload_renderer_.has_window_presentation() ||
+       !d3d12_upload_renderer_.present({frame_width, frame_height,
+           std::span<const std::uint32_t>(pixels.data(), pixels.size())})) {
+    release_d3d12_viewport();
+    return false;
+   }
+   return true;
+  }
+
+void paint(HWND h) {
   PAINTSTRUCT ps{};
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
@@ -2173,10 +2226,15 @@ private:
  machine::GameSession game_session_{};
  gpu::SoftwareRendererBackend software_preview_renderer_{};
  gpu::Direct3D11RendererBackend d3d11_upload_renderer_{};
+  gpu::Direct3D12RendererBackend d3d12_upload_renderer_{};
  HWND d3d11_viewport_window_{nullptr};
+  HWND d3d12_viewport_window_{nullptr};
  std::uint32_t d3d11_upload_width_{0};
  std::uint32_t d3d11_upload_height_{0};
  bool d3d11_upload_ready_{false};
+  std::uint32_t d3d12_upload_width_{0};
+  std::uint32_t d3d12_upload_height_{0};
+  bool d3d12_upload_ready_{false};
  std::uint32_t software_preview_width_{0};
  std::uint32_t software_preview_height_{0};
  bool software_preview_ready_{false};
