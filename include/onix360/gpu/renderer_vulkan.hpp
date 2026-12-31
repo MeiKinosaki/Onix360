@@ -136,9 +136,9 @@ public:
 
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (!device_ || !mapped_ || frame.width != width_ || frame.height != height_ ||
-            frame.rgba8.size() != static_cast<std::size_t>(width_) * height_)
+            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_)
             return false;
-        std::memcpy(mapped_, frame.rgba8.data(), frame.rgba8.size_bytes());
+        std::memcpy(mapped_, frame.pixels_argb32.data(), frame.pixels_argb32.size_bytes());
         // Keep the fence signaled while recording. If command-buffer
         // recording fails, the next frame must not wait forever on a fence
         // that was reset but never submitted.
