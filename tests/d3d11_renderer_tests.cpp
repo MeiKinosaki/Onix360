@@ -49,18 +49,31 @@ int main() {
         return EXIT_FAILURE;
     }
 
-    onix360::gpu::Direct3D11RendererBackend window_renderer;
-    const bool initialized = window_renderer.initialize_for_window(window, 16, 16);
-    const bool has_presentation = initialized &&
-        window_renderer.has_window_presentation();
-    const bool presented = has_presentation &&
-        window_renderer.present({16, 16, pixels}) &&
-        window_renderer.present_count() == 1;
+    bool initialized = false;
+    bool has_presentation = false;
+    bool presented = false;
+    bool resized = false;
+    {
+        // Keep the HWND alive until the renderer releases its DXGI swap chain.
+        onix360::gpu::Direct3D11RendererBackend window_renderer;
+        initialized = window_renderer.initialize_for_window(window, 16, 16);
+        has_presentation = initialized && window_renderer.has_window_presentation();
+        presented = has_presentation &&
+            window_renderer.present({16, 16, pixels}) &&
+            window_renderer.present_count() == 1;
+
+        std::array<std::uint32_t, 512> resized_pixels{};
+        resized_pixels.fill(0xFF996633U);
+        resized = window_renderer.resize_for_window(window, 32, 16) &&
+            window_renderer.has_window_presentation() &&
+            window_renderer.present({32, 16, resized_pixels}) &&
+            window_renderer.present_count() == 1;
+    }
     DestroyWindow(window);
     UnregisterClassW(kTestWindowClass, window_class.hInstance);
 
-    if (!initialized || !has_presentation || !presented) {
-        std::cerr << "D3D11 windowed swap-chain presentation failed\n";
+    if (!initialized || !has_presentation || !presented || !resized) {
+        std::cerr << "D3D11 windowed presentation or resize failed\n";
         return EXIT_FAILURE;
     }
 #endif
