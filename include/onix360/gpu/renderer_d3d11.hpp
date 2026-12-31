@@ -3,13 +3,13 @@
 
 #ifdef _WIN32
 #include <d3d11.h>
+#include <dxgi.h>
 #include <wrl/client.h>
 
 namespace onix360::gpu {
 
-// Native D3D11 device and GPU texture upload backend.
-// The texture is an off-screen target; swap-chain presentation and Xenos shaders
-// remain separate, unfinished integration work.
+// D3D11 frame upload backend. initialize_for_window enables native DXGI
+// presentation; initialize alone remains an off-screen upload path.
 class Direct3D11RendererBackend final : public IRendererBackend {
 public:
     [[nodiscard]] RendererBackend backend() const noexcept override {
@@ -20,6 +20,8 @@ public:
                                   std::uint32_t height) override {
         if (width == 0 || height == 0 || width > 1920 || height > 1080)
             return false;
+        swap_chain_.Reset();
+        swap_chain_buffer_.Reset();
         device_.Reset();
         context_.Reset();
         texture_.Reset();
@@ -58,6 +60,43 @@ public:
         return true;
     }
 
+    // Creates a windowed swap chain for the supplied Win32 host window.
+    // The caller must keep the HWND alive until this backend is reinitialized
+    // or destroyed. The off-screen initialize path remains available as fallback.
+    [[nodiscard]] bool initialize_for_window(HWND window,
+                                             std::uint32_t width,
+                                             std::uint32_t height) {
+        if (window == nullptr || !IsWindow(window) || !initialize(width, height))
+            return false;
+
+        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+        Microsoft::WRL::ComPtr<IDXGIFactory> factory;
+        if (FAILED(device_.As(&dxgi_device)) ||
+            FAILED(dxgi_device->GetAdapter(&adapter)) ||
+            FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
+            reset_swap_chain();
+            return false;
+        }
+
+        DXGI_SWAP_CHAIN_DESC desc{};
+        desc.BufferDesc.Width = width;
+        desc.BufferDesc.Height = height;
+        desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.OutputWindow = window;
+        desc.Windowed = TRUE;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        if (FAILED(factory->CreateSwapChain(device_.Get(), &desc, &swap_chain_)) ||
+            FAILED(swap_chain_->GetBuffer(0, IID_PPV_ARGS(&swap_chain_buffer_)))) {
+            reset_swap_chain();
+            return false;
+        }
+        return true;
+    }
+
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (!device_ || !context_ || !texture_ ||
             frame.width != width_ || frame.height != height_ ||
@@ -65,8 +104,17 @@ public:
             return false;
         context_->UpdateSubresource(texture_.Get(), 0, nullptr,
             frame.pixels_argb32.data(), width_ * sizeof(std::uint32_t), 0);
+        if (swap_chain_) {
+            if (!swap_chain_buffer_) return false;
+            context_->CopyResource(swap_chain_buffer_.Get(), texture_.Get());
+            if (FAILED(swap_chain_->Present(1, 0))) return false;
+        }
         ++present_count_;
         return true;
+    }
+
+    [[nodiscard]] bool has_window_presentation() const noexcept {
+        return swap_chain_ != nullptr && swap_chain_buffer_ != nullptr;
     }
 
     [[nodiscard]] std::uint64_t present_count() const noexcept {
@@ -74,9 +122,16 @@ public:
     }
 
 private:
+    void reset_swap_chain() noexcept {
+        swap_chain_buffer_.Reset();
+        swap_chain_.Reset();
+    }
+
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
+    Microsoft::WRL::ComPtr<IDXGISwapChain> swap_chain_;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> swap_chain_buffer_;
     std::uint32_t width_{};
     std::uint32_t height_{};
     std::uint64_t present_count_{};
