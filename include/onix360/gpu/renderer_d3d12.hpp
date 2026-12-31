@@ -55,6 +55,7 @@ public:
         swap_chain_.Reset();
         rtv_heap_.Reset();
         presentation_window_ = nullptr;
+        presentation_width_ = presentation_height_ = 0;
         texture_.Reset();
         upload_.Reset();
         fence_.Reset();
@@ -187,6 +188,8 @@ public:
             return false;
         }
         presentation_window_ = window;
+        presentation_width_ = width;
+        presentation_height_ = height;
         return true;
     }
 
@@ -198,7 +201,7 @@ public:
             width == 0 || height == 0 || width > 1920 || height > 1080 ||
             synchronization_failed_ || !wait_for_gpu())
             return false;
-        if (width == width_ && height == height_) return true;
+        if (width == presentation_width_ && height == presentation_height_) return true;
 
         for (auto& buffer : back_buffers_) buffer.Reset();
         const HRESULT resized = swap_chain_->ResizeBuffers(
@@ -206,8 +209,8 @@ public:
             DXGI_FORMAT_B8G8R8A8_UNORM, 0);
         if (FAILED(resized)) return false;
         if (!create_back_buffer_views()) return false;
-        width_ = width;
-        height_ = height;
+        presentation_width_ = width;
+        presentation_height_ = height;
         return true;
     }
 
@@ -308,6 +311,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtv_heap_{};
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 2> back_buffers_{};
     HWND presentation_window_{};
+    std::uint32_t presentation_width_{};
+    std::uint32_t presentation_height_{};
     Microsoft::WRL::ComPtr<ID3D12Device> device_{};
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_{};
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator_{};
