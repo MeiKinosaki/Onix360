@@ -186,7 +186,30 @@ public:
         if (swap_chain_) {
             if (!swap_chain_buffer_) return false;
             context_->CopyResource(swap_chain_buffer_.Get(), texture_.Get());
-            if (FAILED(swap_chain_->Present(1, 0))) return false;
+            HRESULT present_result = swap_chain_->Present(1, 0);
+            if (present_result == DXGI_STATUS_OCCLUDED)
+                return true;
+            if (present_result == DXGI_ERROR_DEVICE_REMOVED ||
+                present_result == DXGI_ERROR_DEVICE_RESET) {
+                // A removed/reset adapter invalidates the device and all
+                // resources. Recreate once on the same still-live HWND, then
+                // retry this frame; never spin indefinitely on device loss.
+                const HWND window = presentation_window_;
+                const std::uint32_t frame_width = width_;
+                const std::uint32_t frame_height = height_;
+                if (window == nullptr || !IsWindow(window) ||
+                    !initialize_for_window(window, frame_width, frame_height))
+                    return false;
+
+                context_->UpdateSubresource(texture_.Get(), 0, nullptr,
+                    frame.pixels_argb32.data(),
+                    frame_width * sizeof(std::uint32_t), 0);
+                context_->CopyResource(swap_chain_buffer_.Get(), texture_.Get());
+                present_result = swap_chain_->Present(1, 0);
+                if (present_result == DXGI_STATUS_OCCLUDED)
+                    return true;
+            }
+            if (FAILED(present_result)) return false;
         }
         ++present_count_;
         return true;
