@@ -61,10 +61,10 @@ public:
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (!device_ || !context_ || !texture_ ||
             frame.width != width_ || frame.height != height_ ||
-            frame.rgba8.size() != static_cast<std::size_t>(width_) * height_)
+            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_)
             return false;
         context_->UpdateSubresource(texture_.Get(), 0, nullptr,
-            frame.rgba8.data(), width_ * sizeof(std::uint32_t), 0);
+            frame.pixels_argb32.data(), width_ * sizeof(std::uint32_t), 0);
         ++present_count_;
         return true;
     }
