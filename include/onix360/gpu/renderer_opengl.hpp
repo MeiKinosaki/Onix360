@@ -82,7 +82,7 @@ public:
         glBindTexture(GL_TEXTURE_2D, texture_);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width_),
-                        static_cast<GLsizei>(height_), GL_RGBA, GL_UNSIGNED_BYTE,
+                        static_cast<GLsizei>(height_), GL_BGRA, GL_UNSIGNED_BYTE,
                         frame.rgba8.data());
         const GLenum upload_error = glGetError();
         glPixelStorei(GL_UNPACK_ALIGNMENT, previous_unpack_alignment);

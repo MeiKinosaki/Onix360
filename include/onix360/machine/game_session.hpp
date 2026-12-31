@@ -684,7 +684,7 @@ private:
 public:
     [[nodiscard]] XenonCore::RunBatchResult run_batch(
         std::size_t instruction_budget = kDefaultInstructionBudget) noexcept {
-        if (status_ != Status::Running || !ram_) {
+        if (status_ != Status::Running || !ram_ || core_.is_paused()) {
             XenonCore::RunBatchResult result{};
             result.stop_reason = RunResult::Paused;
             return result;
@@ -764,7 +764,7 @@ public:
         std::size_t max_batches = 4U,
         std::size_t instruction_budget_per_batch = kDefaultInstructionBudget) noexcept {
         XenonCore::RunBatchResult frame{};
-        if(status_!=Status::Running||!ram_||max_batches==0U||
+        if(status_!=Status::Running||!ram_||core_.is_paused()||max_batches==0U||
            max_batches>256U||instruction_budget_per_batch==0U){
             frame.stop_reason=RunResult::Paused;
             return frame;

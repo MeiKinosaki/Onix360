@@ -44,7 +44,7 @@
 #include "onix360/machine/game_session.hpp"
 
 namespace onix360::ui {
-class Onix360Window {
+class XBasedWindow {
 public:
  int run(HINSTANCE instance, int show, std::filesystem::path rom_root = {}) {
   rom_root_ = std::move(rom_root);
@@ -64,7 +64,7 @@ public:
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = L"Onix360Onix360Window";
+  wc.lpszClassName = L"Onix360XBasedWindow";
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
   constexpr WORD kOnix360ApplicationIcon = 101;
   wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(kOnix360ApplicationIcon));
@@ -414,10 +414,10 @@ private:
  static constexpr int kNavCount = 7;
  static constexpr int kSettingsPageCount = 10;
  static LRESULT CALLBACK window_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-  Onix360Window* self = reinterpret_cast<Onix360Window*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  XBasedWindow* self = reinterpret_cast<XBasedWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (m == WM_NCCREATE) {
    auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
-   self = static_cast<Onix360Window*>(cs->lpCreateParams);
+   self = static_cast<XBasedWindow*>(cs->lpCreateParams);
    SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   }
   if (!self) return DefWindowProcW(h, m, w, l);
@@ -477,9 +477,26 @@ private:
      if (self->state_manager_open_) self->refresh_slots();
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
-    else if (w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
-    else if (self->selected_nav_ == 3 && self->state_manager_open_ &&
+    else if (!self->session_menu_open_ &&
+             (GetKeyState(VK_CONTROL) & 0x8000) &&
+             (w == VK_LEFT || w == VK_RIGHT)) {
+     // Ctrl+Left/Right switches XBased tabs without stealing arrows from
+     // library grids, save slots or settings controls.
+     const int delta = w == VK_RIGHT ? 1 : -1;
+     self->selected_nav_ = (self->selected_nav_ + delta + 6) % 6;
+     self->state_manager_open_ = (self->selected_nav_ == 3);
+     if (self->state_manager_open_) self->refresh_slots();
+     InvalidateRect(h, nullptr, FALSE);
+    }
+    else if (!self->session_menu_open_ && w == VK_F7) { self->save_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (!self->session_menu_open_ && w == VK_F8) { self->load_selected_state(); InvalidateRect(h, nullptr, FALSE); }
+    else if (!self->session_menu_open_ && self->selected_nav_ == 1 &&
+             (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
+    self->move_library_selection(w == VK_LEFT ? -1 : (w == VK_RIGHT ? 1 : 0),
+                                 w == VK_UP ? -1 : (w == VK_DOWN ? 1 : 0));
+    InvalidateRect(h, nullptr, FALSE);
+   }
+   else if (!self->session_menu_open_ && self->selected_nav_ == 3 && self->state_manager_open_ &&
              (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN)) {
      const auto direction = w == VK_LEFT ? SlotMove::Left :
          w == VK_RIGHT ? SlotMove::Right :
@@ -488,18 +505,17 @@ private:
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (self->selected_nav_ == 3 && self->state_manager_open_ && (w == 'R' || w == 'r')) {
+    else if (!self->session_menu_open_ && self->selected_nav_ == 3 && self->state_manager_open_ && (w == 'R' || w == 'r')) {
      self->recover_selected_state();
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
+    else if (!self->session_menu_open_ && self->selected_nav_ == 3 && self->state_manager_open_ && w == VK_RETURN) {
      if (self->selected_slot_ < 0) self->selected_slot_ = 0;
      self->inspect_slot(static_cast<unsigned>(self->selected_slot_));
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_ESCAPE) {
-     self->session_menu_open_ = !self->session_menu_open_;
-     self->session_menu_index_ = 0;
+     self->set_session_menu_open(!self->session_menu_open_);
      InvalidateRect(h, nullptr, FALSE);
     } else if (self->session_menu_open_ && (w == VK_UP || w == VK_DOWN)) {
      self->session_menu_index_ = (self->session_menu_index_ + (w == VK_DOWN ? 1 : 10)) % 11;
@@ -516,6 +532,10 @@ private:
      InvalidateRect(h, nullptr, FALSE);
     }
     else if (w == VK_F6) { self->stop_emulation(); InvalidateRect(h, nullptr, FALSE); }
+    else if (w == VK_RETURN && self->selected_nav_ == 1) {
+     self->handle_menu_command(h, CmdBoot);
+     InvalidateRect(h, nullptr, FALSE);
+    }
     else if (w == VK_RETURN && self->selected_nav_ == 6) DestroyWindow(h);
     else if (w == 'F' && !self->selected_game_path_.empty()) {
      (void)FavoritesStore::toggle(self->favorites_, self->selected_game_path_);
@@ -534,17 +554,17 @@ private:
      self->refresh_library(); self->library_page_ = 0;
      InvalidateRect(h, nullptr, FALSE);
     }
-    else if (self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
+    else if (!self->session_menu_open_ && self->selected_nav_ == 5 && (w == VK_LEFT || w == VK_RIGHT)) {
      self->selected_settings_page_ = (self->selected_settings_page_ +
          (w == VK_RIGHT ? 1 : kSettingsPageCount - 1)) % kSettingsPageCount;
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && self->selected_settings_page_ == 9 &&
+    } else if (!self->session_menu_open_ && self->selected_nav_ == 5 && self->selected_settings_page_ == 9 &&
                (w == VK_UP || w == VK_DOWN)) {
      self->selected_controller_action_ = (self->selected_controller_action_ +
          (w == VK_DOWN ? 1 : static_cast<int>(input::ControllerMapping::action_count) - 1)) %
          static_cast<int>(input::ControllerMapping::action_count);
      InvalidateRect(h, nullptr, FALSE);
-    } else if (self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
+    } else if (!self->session_menu_open_ && self->selected_nav_ == 5 && (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS || w == VK_SPACE)) {
      self->adjust_setting(w == VK_SUBTRACT || w == VK_OEM_MINUS ? -1 : 1);
      self->save_settings();
      InvalidateRect(h, nullptr, FALSE);
@@ -564,6 +584,22 @@ private:
       if (index == 3) self->refresh_slots();
       InvalidateRect(h, nullptr, FALSE);
      }
+    }
+    else if (self->selected_nav_ == 0 && !self->games_.empty() &&
+             y >= 225 && y < 510 && x >= 270 && x < 1030) {
+     // The XBased-style featured tile is a real shortcut into the library.
+     // Select the same featured entry shown on the home screen so ENTER can
+     // launch it from the library without requiring a second manual search.
+     self->selected_game_path_ = self->games_.front().path;
+     self->select_game_state_directory(self->selected_game_path_);
+     self->library_page_ = 0;
+     self->selected_nav_ = 1;
+     const auto& featured = self->games_.front();
+     if (featured.format == "XEX")
+      self->xex_message_ = xex_diagnostic_message(featured.path);
+     else
+      self->xex_message_ = L"Jogo em destaque selecionado; pressione ENTER na biblioteca para iniciar.";
+     InvalidateRect(h, nullptr, FALSE);
     }
     else if (false && self->selected_nav_ == 0 && y >= 270 && y < 540 && x >= 245 && x < 925) {
      const int col = (x - 245) / 220;
@@ -691,13 +727,15 @@ private:
                        (analog_up && !previous_analog_up_);
   const bool move_down = pressed(input::GameAction::MoveDown) ||
                          (analog_down && !previous_analog_down_);
-  if (pressed(input::GameAction::Cancel) && session_menu_open_) session_menu_open_ = false;
+  if (pressed(input::GameAction::Cancel) && session_menu_open_)
+   set_session_menu_open(false);
   if (pressed(input::GameAction::Menu) || pressed(input::GameAction::Pause)) {
-   session_menu_open_ = !session_menu_open_;
+   set_session_menu_open(!session_menu_open_);
    InvalidateRect(h, nullptr, FALSE);
   }
   if (move_up) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 10) % 11;
+   else if (selected_nav_ == 1) move_library_selection(0, -1);
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ +
         static_cast<int>(input::ControllerMapping::action_count) - 1) %
@@ -707,13 +745,18 @@ private:
   }
   if (move_down) {
    if (session_menu_open_) session_menu_index_ = (session_menu_index_ + 1) % 11;
+   else if (selected_nav_ == 1) move_library_selection(0, 1);
    else if (selected_nav_ == 5 && selected_settings_page_ == 9)
     selected_controller_action_ = (selected_controller_action_ + 1) %
         static_cast<int>(input::ControllerMapping::action_count);
    else { /* Page navigation is handled by the top menu bar. */ }
    InvalidateRect(h, nullptr, FALSE);
   }
-  if (!session_menu_open_ && selected_nav_ == 5 &&
+  if (!session_menu_open_ && selected_nav_ == 1 &&
+      (move_left || move_right)) {
+   move_library_selection(move_left ? -1 : 1, 0);
+   InvalidateRect(h, nullptr, FALSE);
+  } else if (!session_menu_open_ && selected_nav_ == 5 &&
       (move_left || move_right)) {
    const int delta = move_right ? 1 : kSettingsPageCount - 1;
    selected_settings_page_ = (selected_settings_page_ + delta) % kSettingsPageCount;
@@ -728,7 +771,7 @@ private:
   if (pressed(input::GameAction::Confirm)) {
    if (session_menu_open_) activate_session_menu(h);
    else if (selected_nav_ == 6) DestroyWindow(h);
-   else if (selected_nav_ == 1) open_iso_dialog(h);
+   else if (selected_nav_ == 1) handle_menu_command(h, CmdBoot);
    InvalidateRect(h, nullptr, FALSE);
   }
   previous_controller_actions_ = current;
@@ -738,34 +781,55 @@ private:
   previous_analog_down_ = analog_down;
  }
 
+ void set_session_menu_open(bool open) {
+  if (open == session_menu_open_) return;
+  if (open) {
+   session_menu_open_ = true;
+   session_menu_index_ = 0;
+   session_menu_paused_game_ = false;
+   if (game_session_.status() == machine::GameSession::Status::Running &&
+       !game_session_.is_paused()) {
+    game_session_.pause();
+    session_menu_paused_game_ = true;
+   }
+  } else {
+   session_menu_open_ = false;
+   if (session_menu_paused_game_ &&
+       game_session_.status() == machine::GameSession::Status::Running &&
+       game_session_.is_paused())
+    game_session_.resume();
+   session_menu_paused_game_ = false;
+  }
+ }
+
  void activate_session_menu(HWND h) {
   switch (session_menu_index_) {
    case 0:
-    session_menu_open_ = false;
+    set_session_menu_open(false);
     break;
    case 1:
     selected_nav_ = 3;
     if (selected_slot_ < 0) selected_slot_ = 0;
     refresh_slots();
     save_selected_state();
-    session_menu_open_ = false;
+    set_session_menu_open(false);
     break;
    case 2:
     selected_nav_ = 3;
-    session_menu_open_ = false;
     if (selected_slot_ < 0) selected_slot_ = 0;
     refresh_slots();
     load_selected_state();
+    set_session_menu_open(false);
     break;
-   case 3: selected_settings_page_ = 4; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 4: selected_settings_page_ = 2; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 5: selected_settings_page_ = 1; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 6: selected_settings_page_ = 0; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 7: selected_settings_page_ = 5; selected_nav_ = 5; session_menu_open_ = false; break;
-   case 8: selected_settings_page_ = 3; selected_nav_ = 5; session_menu_open_ = false; break;
+   case 3: selected_settings_page_ = 4; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 4: selected_settings_page_ = 2; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 5: selected_settings_page_ = 1; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 6: selected_settings_page_ = 0; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 7: selected_settings_page_ = 5; selected_nav_ = 5; set_session_menu_open(false); break;
+   case 8: selected_settings_page_ = 3; selected_nav_ = 5; set_session_menu_open(false); break;
    case 9:
     stop_emulation();
-    session_menu_open_ = false;
+    set_session_menu_open(false);
     break;
    case 10:
     DestroyWindow(h);
@@ -1035,7 +1099,8 @@ private:
   }
  }
  void run_game_frame(HWND owner) {
-  if (game_session_.status() != machine::GameSession::Status::Running) return;
+  if (game_session_.status() != machine::GameSession::Status::Running ||
+      game_session_.is_paused()) return;
   const auto batch = game_session_.run_frame(4U, 20000U);
   // The frontend timer is nominally 10 ms; the session pacer enforces the
   // selected frame limit without changing deterministic guest virtual time.
@@ -1267,10 +1332,39 @@ private:
   previous_controller_actions_.fill(false);
  }
  void change_library_page(int direction) {
-  const auto count = visible_games().size();
-  const std::size_t pages = std::max<std::size_t>(1, (count + 9U) / 10U);
+  const auto entries = visible_games();
+  const std::size_t pages = std::max<std::size_t>(1, (entries.size() + 7U) / 8U);
   if (direction < 0) { if (library_page_ > 0) --library_page_; }
   else if (library_page_ + 1U < pages) ++library_page_;
+  if (entries.empty()) return;
+  const std::size_t first = library_page_ * 8U;
+  const std::size_t index = std::min(first, entries.size() - 1U);
+  selected_game_path_ = entries[index].path;
+  select_game_state_directory(selected_game_path_);
+  const auto& selected = entries[index];
+  xex_message_ = selected.format == "XEX" ? xex_diagnostic_message(selected.path) :
+      L"Jogo selecionado; pressione ENTER para iniciar.";
+ }
+ void move_library_selection(int dx, int dy) {
+  const auto entries = visible_games();
+  if (entries.empty()) return;
+  constexpr std::size_t columns = 4;
+  constexpr std::size_t page_size = 8;
+  const auto current = std::find_if(entries.begin(), entries.end(), [&](const auto& game) {
+   return game.path == selected_game_path_;
+  });
+  std::size_t index = current == entries.end() ? library_page_ * page_size :
+      static_cast<std::size_t>(std::distance(entries.begin(), current));
+  if (dx < 0 && index % columns > 0) --index;
+  else if (dx > 0 && index % columns + 1 < columns && index + 1 < entries.size()) ++index;
+  else if (dy < 0 && index >= columns) index -= columns;
+  else if (dy > 0 && index + columns < entries.size()) index += columns;
+  library_page_ = index / page_size;
+  selected_game_path_ = entries[index].path;
+  select_game_state_directory(selected_game_path_);
+  const auto& selected = entries[index];
+  xex_message_ = selected.format == "XEX" ? xex_diagnostic_message(selected.path) :
+      L"Jogo selecionado; pressione A/ENTER para iniciar.";
  }
  std::vector<storage::GameFile> visible_games() const {
   auto result = games_;
@@ -1569,6 +1663,16 @@ private:
   SelectObject(dc, small_font);
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 20, clock_time_.c_str(), RGB(105, 225, 245));
   draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 190), 43, clock_date_.c_str(), RGB(170, 195, 215));
+  const bool session_running = game_session_.status() == machine::GameSession::Status::Running;
+  const wchar_t* session_label = session_running
+      ? (game_session_.is_paused() ? L"SESSAO PAUSADA" : L"JOGO EM EXECUCAO")
+      : L"NENHUM JOGO ATIVO";
+  const COLORREF session_color = session_running
+      ? (game_session_.is_paused() ? RGB(245, 190, 90) : RGB(105, 225, 145))
+      : RGB(150, 170, 160);
+  SelectObject(dc, small_font);
+  draw_text(dc, (std::max)(260, static_cast<int>(r.right) - 360), 66,
+      session_label, session_color);
   SelectObject(dc, normal);
 
   panel(dc, 250, 82, r.right - 280, 92, RGB(25, 34, 30));
@@ -1706,7 +1810,7 @@ private:
     for (int i = 0; i < visible; ++i) {
 
      const auto& game_entry = filtered_games[page_begin + static_cast<std::size_t>(i)];
-     const int col = i % 5, row = i / 5;
+     const int col = i % 4, row = i / 4;
      const int x = 250 + col * 158, y = 300 + row * 180;
      const bool selected = !selected_game_path_.empty() && game_entry.path == selected_game_path_;
      panel(dc, x, y, 146, 170, selected ? RGB(24, 105, 66) : RGB(28, 39, 35));
@@ -1753,7 +1857,7 @@ private:
      if (std::find(favorites_.begin(), favorites_.end(), game_entry.path) != favorites_.end())
       draw_text(dc, x + 112, y + 148, L"*", RGB(255, 205, 90));
     }
-    if (filtered_games.size() > 10) {
+    if (filtered_games.size() > 8) {
      const auto page_label = L"Pagina " + std::to_wstring(library_page_ + 1U) +
          L" de " + std::to_wstring(page_count) + L" | PgUp/PgDn ou roda do mouse";
      draw_text(dc, 252, 666, page_label.c_str(), RGB(140, 165, 188));
@@ -1909,7 +2013,7 @@ private:
    const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
    draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
    draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
-   const wchar_t* renderer_names[] = {L"Automatico (backend ativo N/D)", L"Direct3D 11 (ativo N/D)", L"Software"};
+   const wchar_t* renderer_names[] = {L"Automatico (preview GDI; backend N/D)", L"Direct3D 11 (upload off-screen; sem apresentacao)", L"Software (preview GDI)"};
    const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
    draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
@@ -1929,8 +2033,19 @@ private:
     if (i == session_menu_index_) panel(dc, 290, y - 5, 555, 31, RGB(0, 105, 145));
     draw_text(dc, 315, y, session_items[i], RGB(238, 245, 255));
    }
-   const wchar_t* note = L"Sem sessao de jogo ativa: salvar/carregar e encerrar jogo ficam indisponiveis.";
-   draw_text(dc, 300, r.bottom - 105, note, RGB(245, 190, 125));
+   std::wstring session_state = L"SEM JOGO ATIVO";
+   if (game_session_.status() == machine::GameSession::Status::Running) {
+    session_state = game_session_.is_paused() ? L"SESSAO PAUSADA" : L"JOGO EM EXECUCAO";
+    if (!active_game_path_.empty())
+     session_state += L" | " + active_game_path_.stem().wstring();
+   }
+   draw_text(dc, 300, r.bottom - 105, session_state.c_str(),
+       game_session_.status() != machine::GameSession::Status::Running
+           ? RGB(245, 190, 125)
+           : (game_session_.is_paused() ? RGB(245, 190, 95) : RGB(105, 220, 155)));
+   draw_text(dc, 300, r.bottom - 78,
+       L"Salvar/carregar estado e encerrar jogo dependem de uma sessao ativa.",
+       RGB(175, 195, 215));
   }
   SelectObject(dc, old);
   DeleteObject(title);
@@ -1949,6 +2064,7 @@ private:
  bool previous_analog_up_ = false;
  bool previous_analog_down_ = false;
  bool session_menu_open_ = false;
+ bool session_menu_paused_game_ = false;
  int session_menu_index_ = 0;
  int selected_nav_ = 0;
  int selected_settings_page_ = 0;
