@@ -2,6 +2,10 @@
 #include "onix360/gpu/renderer_interface.hpp"
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <wrl/client.h>
