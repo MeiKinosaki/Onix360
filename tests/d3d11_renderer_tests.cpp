@@ -71,7 +71,7 @@ int main() {
         DestroyWindow(child);
         DestroyWindow(parent);
         UnregisterClassW(kTestWindowClass, window_class.hInstance);
-        std::cerr << "Win32 secondary child window creation failed\\n";
+        std::cerr << "Win32 secondary child window creation failed\n";
         return EXIT_FAILURE;
     }
     {
