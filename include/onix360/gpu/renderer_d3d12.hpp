@@ -218,6 +218,11 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool has_window_presentation() const noexcept {
+        return swap_chain_ != nullptr && rtv_heap_ != nullptr &&
+               presentation_window_ != nullptr;
+    }
+
     [[nodiscard]] bool resize_for_window(HWND window,
                                          std::uint32_t width,
                                          std::uint32_t height) {
