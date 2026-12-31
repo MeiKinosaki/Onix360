@@ -23,15 +23,15 @@ int main() {
     // A mismatched frame must be rejected before GPU submission and must
     // not change the count of successfully uploaded frames.
     if (renderer.present({8, 16, pixels}) || renderer.present_count() != 2) {
-        std::cerr << "D3D12 accepted a frame with mismatched dimensions\\n";
+        std::cerr << "D3D12 accepted a frame with mismatched dimensions\n";
         return EXIT_FAILURE;
     }
     if (renderer.initialize(0, 16) || renderer.present_count() != 2) {
-        std::cerr << "D3D12 rejected dimensions changed active renderer state\\n";
+        std::cerr << "D3D12 rejected dimensions changed active renderer state\n";
         return EXIT_FAILURE;
     }
     if (!renderer.present({16, 16, pixels}) || renderer.present_count() != 3) {
-        std::cerr << "D3D12 renderer unusable after rejected reinitialization\\n";
+        std::cerr << "D3D12 renderer unusable after rejected reinitialization\n";
         return EXIT_FAILURE;
     }
 #endif
