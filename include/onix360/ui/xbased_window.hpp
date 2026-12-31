@@ -1706,7 +1706,7 @@ private:
  }
 
    void release_d3d12_viewport() {
-   d3d12_upload_renderer_ = gpu::Direct3D12RendererBackend{};
+   if (!d3d12_upload_renderer_.reset()) return;
    if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
     DestroyWindow(d3d12_viewport_window_);
    d3d12_viewport_window_ = nullptr;
