@@ -27,8 +27,32 @@ public:
     Direct3D12RendererBackend& operator=(const Direct3D12RendererBackend&) = delete;
 
     ~Direct3D12RendererBackend() override {
-        (void)wait_for_gpu();
-        if (fence_event_) CloseHandle(fence_event_);
+        (void)reset();
+    }
+
+    [[nodiscard]] bool reset() noexcept {
+        if (!wait_for_gpu()) return false;
+        release_swap_chain_resources();
+        texture_.Reset();
+        upload_.Reset();
+        fence_.Reset();
+        command_list_.Reset();
+        allocator_.Reset();
+        queue_.Reset();
+        device_.Reset();
+        if (fence_event_) {
+            CloseHandle(fence_event_);
+            fence_event_ = nullptr;
+        }
+        presentation_window_ = nullptr;
+        presentation_width_ = presentation_height_ = 0;
+        width_ = height_ = 0;
+        fence_value_ = 0;
+        upload_size_ = 0;
+        footprint_ = {};
+        present_count_ = 0;
+        synchronization_failed_ = false;
+        return true;
     }
 
     [[nodiscard]] RendererBackend backend() const noexcept override {
