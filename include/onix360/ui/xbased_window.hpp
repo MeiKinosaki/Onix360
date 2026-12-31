@@ -42,6 +42,7 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/gpu/renderer_interface.hpp"
 
 namespace onix360::ui {
 class XBasedWindow {
@@ -1983,8 +1984,24 @@ private:
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (game_session_.status() == machine::GameSession::Status::Running) {
    const auto& guest_frame = game_session_.core().gpu.framebuffer();
-   const auto& pixels = guest_frame.front_buffer();
-   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+   const auto& source_pixels = guest_frame.front_buffer();
+   if (!source_pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+    if (software_preview_width_ != guest_frame.width() ||
+        software_preview_height_ != guest_frame.height()) {
+     software_preview_ready_ = software_preview_renderer_.initialize(
+         guest_frame.width(), guest_frame.height());
+     software_preview_width_ = software_preview_ready_ ? guest_frame.width() : 0;
+     software_preview_height_ = software_preview_ready_ ? guest_frame.height() : 0;
+    }
+    std::span<const std::uint32_t> presented_pixels(
+        source_pixels.data(), source_pixels.size());
+    if (software_preview_ready_ &&
+        software_preview_renderer_.present({guest_frame.width(), guest_frame.height(),
+                                            presented_pixels})) {
+     presented_pixels = software_preview_renderer_.front_buffer();
+    } else {
+     software_preview_ready_ = false;
+    }
     BITMAPINFO bitmap{};
     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
@@ -2001,7 +2018,7 @@ private:
         guest_frame.width());
     StretchDIBits(dc, 230, 125, target_width, target_height,
         0, 0, static_cast<int>(guest_frame.width()),
-        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
+        static_cast<int>(guest_frame.height()), presented_pixels.data(), &bitmap,
         DIB_RGB_COLORS, SRCCOPY);
    }
   }
@@ -2055,6 +2072,10 @@ private:
  }
 
  machine::GameSession game_session_{};
+ gpu::SoftwareRendererBackend software_preview_renderer_{};
+ std::uint32_t software_preview_width_{0};
+ std::uint32_t software_preview_height_{0};
+ bool software_preview_ready_{false};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};
