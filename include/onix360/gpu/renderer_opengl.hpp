@@ -72,7 +72,7 @@ public:
 
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (!texture_ || frame.width != width_ || frame.height != height_ ||
-            frame.rgba8.size() != static_cast<std::size_t>(width_) * height_)
+            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_)
             return false;
         while (glGetError() != GL_NO_ERROR) {}
         GLint previous_texture = 0;
@@ -83,7 +83,7 @@ public:
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width_),
                         static_cast<GLsizei>(height_), GL_BGRA, GL_UNSIGNED_BYTE,
-                        frame.rgba8.data());
+                        frame.pixels_argb32.data());
         const GLenum upload_error = glGetError();
         glPixelStorei(GL_UNPACK_ALIGNMENT, previous_unpack_alignment);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
