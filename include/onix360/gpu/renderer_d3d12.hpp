@@ -530,11 +530,11 @@ private:
         const UINT64 next_value = fence_value_ + 1;
         // Commit the tracked value only after Signal succeeds. Otherwise a
         // later wait could block forever on a fence value never submitted.
-        if (FAILED(queue_->Signal(fence_.Get(), next_value))) {
+        const HRESULT signal_result = queue_->Signal(fence_.Get(), next_value);
+        if (!synchronization_guard_.observe_signal(SUCCEEDED(signal_result))) {
             // ExecuteCommandLists has already submitted work. If Signal fails,
             // there is no reliable fence value with which to prove completion;
             // permanently stop reusing this allocator/list until destruction.
-            synchronization_guard_.latch_failure();
             return false;
         }
         fence_value_ = next_value;
