@@ -514,11 +514,11 @@ private:
         // an empty synchronization setup is therefore safe during first init
         // and reset. Once work is pending, every synchronization resource is
         // mandatory or queue completion cannot be proven.
-        if (fence_value_ == 0) return true;
-        if (!synchronization_guard_.observe_wait_resources(
-                queue_.Get() != nullptr, fence_.Get() != nullptr,
-                fence_event_ != nullptr))
+        if (!synchronization_guard_.observe_wait_state(
+                fence_value_ != 0, queue_.Get() != nullptr,
+                fence_.Get() != nullptr, fence_event_ != nullptr))
             return false;
+        if (fence_value_ == 0) return true;
         const UINT64 completed = fence_->GetCompletedValue();
         // D3D12 uses UINT64_MAX as the fence value when the device has been
         // removed. Treat it as a hard synchronization failure; otherwise the
