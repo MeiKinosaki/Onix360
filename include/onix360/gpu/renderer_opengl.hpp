@@ -17,6 +17,10 @@
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
 #endif
+// Windows SDK's legacy GL/gl.h may omit this OpenGL 1.2 pixel format token.
+#ifndef GL_BGRA
+#define GL_BGRA 0x80E1
+#endif
 #include <cstdint>
 #include <vector>
 
