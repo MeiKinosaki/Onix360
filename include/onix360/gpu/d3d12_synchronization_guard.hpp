@@ -38,6 +38,18 @@ public:
                                             event_available);
     }
 
+    // A wait is unnecessary before the first submission. Once work is pending,
+    // missing synchronization objects make completion impossible to prove.
+    [[nodiscard]] bool observe_wait_state(bool work_pending,
+                                          bool queue_available,
+                                          bool fence_available,
+                                          bool event_available) noexcept {
+        if (failed_) return false;
+        if (!work_pending) return true;
+        return observe_wait_resources(queue_available, fence_available,
+                                      event_available);
+    }
+
     void latch_failure() noexcept { failed_ = true; }
 
 private:
