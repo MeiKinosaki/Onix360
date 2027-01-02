@@ -20,6 +20,17 @@ public:
         return succeeded;
     }
 
+    [[nodiscard]] bool observe_submission_resources(bool queue_available,
+                                                       bool fence_available,
+                                                       bool event_available) noexcept {
+        if (failed_) return false;
+        if (!queue_available || !fence_available || !event_available) {
+            failed_ = true;
+            return false;
+        }
+        return true;
+    }
+
     void latch_failure() noexcept { failed_ = true; }
 
 private:
