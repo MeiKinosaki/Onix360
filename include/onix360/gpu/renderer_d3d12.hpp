@@ -526,14 +526,17 @@ private:
         if (initial_state == D3D12FenceWaitState::DeviceRemoved) return false;
         if (initial_state == D3D12FenceWaitState::Complete) return true;
 
-        const HRESULT registration_result =
-            fence_->SetEventOnCompletion(fence_value_, fence_event_);
-        const DWORD wait_result = SUCCEEDED(registration_result)
-            ? WaitForSingleObject(fence_event_, INFINITE)
-            : WAIT_FAILED;
-        const auto final_state = classify_fence_wait_result(
-            SUCCEEDED(registration_result), wait_result == WAIT_OBJECT_0,
-            fence_->GetCompletedValue(), fence_value_);
+        const auto final_state = execute_fence_event_wait(
+            fence_value_,
+            [this] {
+                return SUCCEEDED(
+                    fence_->SetEventOnCompletion(fence_value_, fence_event_));
+            },
+            [this] {
+                return WaitForSingleObject(fence_event_, INFINITE) ==
+                       WAIT_OBJECT_0;
+            },
+            [this] { return fence_->GetCompletedValue(); });
         return final_state == D3D12FenceWaitState::Complete;
     }
 
