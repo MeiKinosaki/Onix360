@@ -65,7 +65,6 @@ public:
         upload_size_ = 0;
         footprint_ = {};
         present_count_ = 0;
-        
         return true;
     }
 
@@ -526,13 +525,16 @@ private:
         // particular, never reset the allocator/list based on UINT64_MAX.
         if (initial_state == D3D12FenceWaitState::DeviceRemoved) return false;
         if (initial_state == D3D12FenceWaitState::Complete) return true;
-        if (FAILED(fence_->SetEventOnCompletion(fence_value_, fence_event_)))
-            return false;
-        if (WaitForSingleObject(fence_event_, INFINITE) != WAIT_OBJECT_0)
-            return false;
-        return classify_fence_completion(
-            fence_->GetCompletedValue(), fence_value_) ==
-            D3D12FenceWaitState::Complete;
+
+        const HRESULT registration_result =
+            fence_->SetEventOnCompletion(fence_value_, fence_event_);
+        const DWORD wait_result = registration_result == S_OK
+            ? WaitForSingleObject(fence_event_, INFINITE)
+            : WAIT_FAILED;
+        const auto final_state = classify_fence_wait_result(
+            SUCCEEDED(registration_result), wait_result == WAIT_OBJECT_0,
+            fence_->GetCompletedValue(), fence_value_);
+        return final_state == D3D12FenceWaitState::Complete;
     }
 
     [[nodiscard]] bool signal_and_wait() noexcept {
