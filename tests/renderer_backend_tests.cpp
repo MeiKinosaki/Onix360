@@ -80,7 +80,7 @@ int main() {
     check(software.initialize(2, 2), "software presentation target initializes bounded frame");
     const std::array<std::uint32_t,4> pixels{
         0xFF000001U, 0xFF000002U, 0xFF000003U, 0xFF000004U};
-    check(software.present({2, 2, pixels}), "software backend presents RGBA8 frame");
+    check(software.present({2, 2, pixels}), "software backend presents packed ARGB32 frame");
     check(software.front_buffer().size() == 4 &&
           software.front_buffer()[2] == 0xFF000003U &&
           software.present_count() == 1,

@@ -42,6 +42,9 @@
 #include "onix360/xex/xex_pe_mapper.hpp"
 #include "onix360/disc/iso_image.hpp"
 #include "onix360/machine/game_session.hpp"
+#include "onix360/gpu/renderer_interface.hpp"
+#include "onix360/gpu/renderer_d3d11.hpp"
+#include "onix360/gpu/renderer_d3d12.hpp"
 
 namespace onix360::ui {
 class XBasedWindow {
@@ -102,7 +105,7 @@ private:
   CmdLibrarySort = 41040, CmdLibraryFormat, CmdFavoritesOnly, CmdImportCover, CmdToggleFavorite,
   CmdCompatSafe = 41100, CmdCompatDefault, CmdCompatExperimental, CmdCompatCustom,
   CmdPerfEco = 41110, CmdPerfBalanced, CmdPerfFast, CmdPerfUnlimited,
-  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware,
+  CmdRendererAuto = 41120, CmdRendererD3D11, CmdRendererSoftware, CmdRendererD3D12,
   CmdCpuInterpreter = 41130, CmdCpuInstrumented, CmdCpuExperimental,
   CmdDeadzone0 = 41140, CmdDeadzone10, CmdDeadzone20, CmdDeadzone30, CmdDeadzone40,
   CmdAudioVeryLow = 41150, CmdAudioLow, CmdAudioNormal, CmdAudioHigh,
@@ -162,8 +165,9 @@ private:
   HMENU graphics = CreatePopupMenu();
   HMENU renderers = CreatePopupMenu();
   AppendMenuW(renderers, MF_STRING, CmdRendererAuto, L"Automatico");
-  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D11, L"Direct3D 11 (experimental; viewport DXGI nativo)");
   AppendMenuW(renderers, MF_STRING, CmdRendererSoftware, L"Software");
+  AppendMenuW(renderers, MF_STRING, CmdRendererD3D12, L"Direct3D 12 (experimental; viewport DXGI nativo)");
   AppendMenuW(graphics, MF_POPUP, reinterpret_cast<UINT_PTR>(renderers), L"Renderer");
   AppendMenuW(graphics, MF_STRING, CmdScale50, L"Escala 50%");
   AppendMenuW(graphics, MF_STRING, CmdScale75, L"Escala 75%");
@@ -266,7 +270,7 @@ private:
  void update_menu_checks(HWND h) {
   check_radio_command(h, CmdCompatSafe, CmdCompatCustom, CmdCompatSafe + static_cast<UINT>(compatibility_profile_));
   check_radio_command(h, CmdPerfEco, CmdPerfUnlimited, CmdPerfEco + static_cast<UINT>(performance_preset_));
-  check_radio_command(h, CmdRendererAuto, CmdRendererSoftware, CmdRendererAuto + static_cast<UINT>(renderer_));
+  check_radio_command(h, CmdRendererAuto, CmdRendererD3D12, CmdRendererAuto + static_cast<UINT>(renderer_));
   check_radio_command(h, CmdCpuInterpreter, CmdCpuExperimental, CmdCpuInterpreter + static_cast<UINT>(cpu_mode_));
   check_radio_command(h, CmdDeadzone0, CmdDeadzone40, CmdDeadzone0 + static_cast<UINT>(controller_deadzone_));
   check_radio_command(h, CmdAudioVeryLow, CmdAudioHigh, CmdAudioVeryLow + static_cast<UINT>(audio_latency_));
@@ -358,9 +362,10 @@ private:
    case CmdPerfBalanced: performance_preset_ = 1; save_settings(); break;
    case CmdPerfFast: performance_preset_ = 2; save_settings(); break;
    case CmdPerfUnlimited: performance_preset_ = 3; save_settings(); break;
-   case CmdRendererAuto: renderer_ = 0; save_settings(); break;
-   case CmdRendererD3D11: renderer_ = 1; save_settings(); break;
-   case CmdRendererSoftware: renderer_ = 2; save_settings(); break;
+   case CmdRendererAuto: renderer_ = 0; release_d3d11_viewport(); release_d3d12_viewport(); save_settings(); break;
+   case CmdRendererD3D11: renderer_ = 1; release_d3d12_viewport(); save_settings(); break;
+   case CmdRendererSoftware: renderer_ = 2; release_d3d11_viewport(); release_d3d12_viewport(); save_settings(); break;
+   case CmdRendererD3D12: renderer_ = 3; release_d3d11_viewport(); save_settings(); break;
    case CmdCpuInterpreter: cpu_mode_ = 0; save_settings(); break;
    case CmdCpuInstrumented: cpu_mode_ = 1; save_settings(); break;
    case CmdCpuExperimental: cpu_mode_ = 2; save_settings(); break;
@@ -453,9 +458,16 @@ private:
      InvalidateRect(h, nullptr, FALSE); return 0;
     }
     break;
+   case WM_SIZE:
+    InvalidateRect(h, nullptr, FALSE);
+    return 0;
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
+    // Release both native viewport backends before the parent HWND is destroyed.
+    // Their DXGI swap chains are bound to child HWNDs owned by this window.
+    self->release_d3d11_viewport();
+    self->release_d3d12_viewport(true);
     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
     KillTimer(h, kGameTimerId);
@@ -1242,7 +1254,7 @@ private:
   switch (selected_settings_page_) {
    case 0: cycle(compatibility_profile_, 4); break;
    case 1: cycle(performance_preset_, 4); break;
-   case 2: cycle(renderer_, 3); break;
+   case 2: cycle(renderer_, 4); break;
    case 3: cycle(cpu_mode_, 3); break;
    case 4: cycle(controller_deadzone_, 5); break;
    case 5: cycle(audio_latency_, 4); break;
@@ -1281,7 +1293,7 @@ private:
   switch (selected_settings_page_) {
    case 0: { const wchar_t* v[]={L"Seguro",L"Padrao",L"Experimental",L"Personalizado"}; return v[compatibility_profile_]; }
    case 1: { const wchar_t* v[]={L"Economia",L"Equilibrado",L"Rapido",L"Sem limite"}; return v[performance_preset_]; }
-   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software"}; return v[renderer_]; }
+   case 2: { const wchar_t* v[]={L"Automatico",L"Direct3D 11",L"Software",L"Direct3D 12"}; return v[renderer_]; }
    case 3: { const wchar_t* v[]={L"Interpretador",L"Instrumentado",L"Experimental"}; return v[cpu_mode_]; }
    case 4: return std::to_wstring(controller_deadzone_ * 10) + L"%";
    case 5: { const wchar_t* v[]={L"Muito baixa",L"Baixa",L"Normal",L"Alta"}; return v[audio_latency_]; }
@@ -1637,7 +1649,125 @@ private:
   DeleteObject(brush);
  }
 
- void paint(HWND h) {
+ void release_d3d11_viewport() {
+  // Release DXGI references before destroying the HWND used by the swap chain.
+  d3d11_upload_renderer_ = gpu::Direct3D11RendererBackend{};
+  if (d3d11_viewport_window_ && IsWindow(d3d11_viewport_window_))
+   DestroyWindow(d3d11_viewport_window_);
+  d3d11_viewport_window_ = nullptr;
+  d3d11_upload_width_ = d3d11_upload_height_ = 0;
+  d3d11_upload_ready_ = false;
+ }
+
+ bool present_d3d11_viewport(HWND parent, int x, int y, int width, int height,
+                             std::uint32_t frame_width, std::uint32_t frame_height,
+                             const std::vector<std::uint32_t>& pixels) {
+  if (!parent || !IsWindow(parent) || width <= 0 || height <= 0 ||
+      frame_width == 0 || frame_height == 0)
+   return false;
+
+  // A child HWND and its DXGI swap chain are bound to one parent/window
+  // lifetime. Recreate both together if the host window was replaced.
+  if (d3d11_viewport_window_ &&
+      (!IsWindow(d3d11_viewport_window_) ||
+       GetParent(d3d11_viewport_window_) != parent))
+   release_d3d11_viewport();
+
+  if (!d3d11_viewport_window_) {
+   d3d11_viewport_window_ = CreateWindowExW(0, L"STATIC", L"",
+       WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+       x, y, width, height, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+   if (!d3d11_viewport_window_) return false;
+  }
+  if (!SetWindowPos(d3d11_viewport_window_, HWND_TOP, x, y, width, height,
+      SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+   release_d3d11_viewport();
+   return false;
+  }
+
+  if (!d3d11_upload_ready_) {
+   d3d11_upload_ready_ = d3d11_upload_renderer_.initialize_for_window(
+       d3d11_viewport_window_, frame_width, frame_height);
+  } else if (d3d11_upload_width_ != frame_width ||
+             d3d11_upload_height_ != frame_height) {
+   // Preserve the device/context on guest resolution changes; the backend
+   // handles ResizeBuffers and falls back to swap-chain recreation if needed.
+   d3d11_upload_ready_ = d3d11_upload_renderer_.resize_for_window(
+       d3d11_viewport_window_, frame_width, frame_height);
+  }
+
+  d3d11_upload_width_ = d3d11_upload_ready_ ? frame_width : 0;
+  d3d11_upload_height_ = d3d11_upload_ready_ ? frame_height : 0;
+  if (!d3d11_upload_ready_ ||
+      !d3d11_upload_renderer_.has_window_presentation() ||
+      !d3d11_upload_renderer_.present({frame_width, frame_height,
+          std::span<const std::uint32_t>(pixels.data(), pixels.size())})) {
+   release_d3d11_viewport();
+   return false;
+  }
+  return true;
+ }
+
+  void release_d3d12_viewport(bool parent_destroying = false) {
+   if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
+    ShowWindow(d3d12_viewport_window_, SW_HIDE);
+   const bool renderer_reset = d3d12_upload_renderer_.reset();
+   // During WM_DESTROY the OS owns child-window teardown. Even if GPU
+   // synchronization fails and backend resources must be retained, do not
+   // keep a child HWND that is about to become invalid in the window state.
+   if (!renderer_reset && !parent_destroying) return;
+   if (!parent_destroying && d3d12_viewport_window_ &&
+       IsWindow(d3d12_viewport_window_))
+    DestroyWindow(d3d12_viewport_window_);
+   d3d12_viewport_window_ = nullptr;
+   d3d12_upload_width_ = d3d12_upload_height_ = 0;
+   d3d12_upload_ready_ = false;
+  }
+
+  bool present_d3d12_viewport(HWND parent, int x, int y, int width, int height,
+                              std::uint32_t frame_width, std::uint32_t frame_height,
+                              const std::vector<std::uint32_t>& pixels) {
+   if (!parent || !IsWindow(parent) || width <= 0 || height <= 0 ||
+       frame_width == 0 || frame_height == 0)
+    return false;
+   if (d3d12_viewport_window_ &&
+       (!IsWindow(d3d12_viewport_window_) ||
+        GetParent(d3d12_viewport_window_) != parent)) {
+    release_d3d12_viewport();
+    if (d3d12_viewport_window_) return false;
+   }
+   if (!d3d12_viewport_window_) {
+    d3d12_viewport_window_ = CreateWindowExW(0, L"STATIC", L"",
+        WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+        x, y, width, height, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!d3d12_viewport_window_) return false;
+   }
+   if (!SetWindowPos(d3d12_viewport_window_, HWND_TOP, x, y, width, height,
+       SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+    release_d3d12_viewport();
+    return false;
+   }
+   if (!d3d12_upload_ready_) {
+    d3d12_upload_ready_ = d3d12_upload_renderer_.initialize_for_window(
+        d3d12_viewport_window_, frame_width, frame_height);
+   } else if (d3d12_upload_width_ != frame_width ||
+              d3d12_upload_height_ != frame_height) {
+    d3d12_upload_ready_ = d3d12_upload_renderer_.resize_for_window(
+        d3d12_viewport_window_, frame_width, frame_height);
+   }
+   d3d12_upload_width_ = d3d12_upload_ready_ ? frame_width : 0;
+   d3d12_upload_height_ = d3d12_upload_ready_ ? frame_height : 0;
+   if (!d3d12_upload_ready_ ||
+       !d3d12_upload_renderer_.has_window_presentation() ||
+       !d3d12_upload_renderer_.present({frame_width, frame_height,
+           std::span<const std::uint32_t>(pixels.data(), pixels.size())})) {
+    release_d3d12_viewport();
+    return false;
+   }
+   return true;
+  }
+
+void paint(HWND h) {
   PAINTSTRUCT ps{};
   HDC dc = BeginPaint(h, &ps);
   RECT r{};
@@ -1983,8 +2113,49 @@ private:
   draw_text(dc, 252, r.bottom - 38, L"Onix360 | Ctrl+O abrir ISO | Ctrl+Shift+O abrir XEX | F6 encerrar emulacao", RGB(110, 135, 158));
   if (game_session_.status() == machine::GameSession::Status::Running) {
    const auto& guest_frame = game_session_.core().gpu.framebuffer();
-   const auto& pixels = guest_frame.front_buffer();
-   if (!pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+   const auto& source_pixels = guest_frame.front_buffer();
+   if (!source_pixels.empty() && guest_frame.width() != 0 && guest_frame.height() != 0) {
+    // A dedicated child HWND owns the DXGI swap chain. GDI remains responsible
+    // for the dashboard, but never paints over the native game viewport.
+    bool native_viewport_presented = false;
+    const int reserved_width = osd_enabled_ ? 540 : 250;
+    const int available_width = (std::max)(1, static_cast<int>(r.right) - reserved_width);
+    const int target_width = (std::min)(static_cast<int>(guest_frame.width()), available_width);
+    const int target_height = static_cast<int>(
+        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
+        guest_frame.width());
+    if (!session_menu_open_ && renderer_ == 1) {
+     release_d3d12_viewport();
+     native_viewport_presented = present_d3d11_viewport(
+         h, 230, 125, target_width, target_height, guest_frame.width(),
+         guest_frame.height(), source_pixels);
+    } else if (!session_menu_open_ && renderer_ == 3) {
+     release_d3d11_viewport();
+     native_viewport_presented = present_d3d12_viewport(
+         h, 230, 125, target_width, target_height, guest_frame.width(),
+         guest_frame.height(), source_pixels);
+    } else {
+     release_d3d11_viewport();
+     release_d3d12_viewport();
+    }
+    if (software_preview_width_ != guest_frame.width() ||
+        software_preview_height_ != guest_frame.height()) {
+     software_preview_ready_ = software_preview_renderer_.initialize(
+         guest_frame.width(), guest_frame.height());
+     software_preview_width_ = software_preview_ready_ ? guest_frame.width() : 0;
+     software_preview_height_ = software_preview_ready_ ? guest_frame.height() : 0;
+    }
+    std::span<const std::uint32_t> presented_pixels(
+        source_pixels.data(), source_pixels.size());
+    if (software_preview_ready_ &&
+        software_preview_renderer_.present({guest_frame.width(), guest_frame.height(),
+                                            presented_pixels})) {
+     presented_pixels = software_preview_renderer_.front_buffer();
+    } else {
+     software_preview_ready_ = false;
+     software_preview_width_ = 0;
+     software_preview_height_ = 0;
+    }
     BITMAPINFO bitmap{};
     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bitmap.bmiHeader.biWidth = static_cast<LONG>(guest_frame.width());
@@ -1993,17 +2164,25 @@ private:
     bitmap.bmiHeader.biBitCount = 32;
     bitmap.bmiHeader.biCompression = BI_RGB;
     SetViewportOrgEx(dc, 0, 0, nullptr);
-    const int available_width = (std::max)(1, static_cast<int>(r.right) - 250);
-    const int target_width = (std::min)(
-        static_cast<int>(guest_frame.width()), available_width);
-    const int target_height = static_cast<int>(
-        static_cast<std::uint64_t>(guest_frame.height()) * target_width /
-        guest_frame.width());
-    StretchDIBits(dc, 230, 125, target_width, target_height,
-        0, 0, static_cast<int>(guest_frame.width()),
-        static_cast<int>(guest_frame.height()), pixels.data(), &bitmap,
-        DIB_RGB_COLORS, SRCCOPY);
+    if (!native_viewport_presented) {
+     if (d3d11_viewport_window_) ShowWindow(d3d11_viewport_window_, SW_HIDE);
+     if (d3d12_viewport_window_) ShowWindow(d3d12_viewport_window_, SW_HIDE);
+     StretchDIBits(dc, 230, 125, target_width, target_height,
+         0, 0, static_cast<int>(guest_frame.width()),
+         static_cast<int>(guest_frame.height()), presented_pixels.data(), &bitmap,
+         DIB_RGB_COLORS, SRCCOPY);
+    }
    }
+  }
+  if ((renderer_ != 1 || session_menu_open_ ||
+       game_session_.status() != machine::GameSession::Status::Running) &&
+      d3d11_viewport_window_) {
+   release_d3d11_viewport();
+  }
+  if ((renderer_ != 3 || session_menu_open_ ||
+       game_session_.status() != machine::GameSession::Status::Running) &&
+      d3d12_viewport_window_) {
+   release_d3d12_viewport();
   }
   if (osd_enabled_ && game_session_.status() == machine::GameSession::Status::Running) {
    const int saved_dc = SaveDC(dc);
@@ -2013,8 +2192,17 @@ private:
    const int ox = (std::max)(22, static_cast<int>(r.right) - 278);
    draw_text(dc, ox, 24, L"ONIX360 | DESEMPENHO", RGB(105, 225, 245));
    draw_text(dc, ox, 49, L"FPS: N/D  |  Velocidade: N/D", RGB(238, 245, 255));
-   const wchar_t* renderer_names[] = {L"Automatico (preview GDI; backend N/D)", L"Direct3D 11 (upload off-screen; sem apresentacao)", L"Software (preview GDI)"};
-   const int safe_renderer = (renderer_ >= 0 && renderer_ < 3) ? renderer_ : 0;
+   const wchar_t* renderer_names[] = {
+    L"Automatico (preview GDI; backend N/D)",
+    d3d11_upload_ready_
+        ? L"Direct3D 11 (DXGI nativo na XBasedWindow)"
+        : L"Direct3D 11 (DXGI indisponivel; fallback GDI)",
+    L"Software (preview GDI)",
+    d3d12_upload_ready_
+        ? L"Direct3D 12 (DXGI nativo na XBasedWindow)"
+        : L"Direct3D 12 (DXGI indisponivel; fallback GDI)"
+   };
+   const int safe_renderer = (renderer_ >= 0 && renderer_ < 4) ? renderer_ : 0;
    draw_text(dc, ox, 74, (std::wstring(L"Renderer: ") + renderer_names[safe_renderer]).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 99, (L"Instr/s convidadas: " + (guest_instructions_per_second_ == 0 ? std::wstring(L"N/D") : std::to_wstring(guest_instructions_per_second_))).c_str(), RGB(190, 205, 220));
    draw_text(dc, ox, 124, L"CPU host: N/D  |  GPU: N/D", RGB(190, 205, 220));
@@ -2055,6 +2243,20 @@ private:
  }
 
  machine::GameSession game_session_{};
+ gpu::SoftwareRendererBackend software_preview_renderer_{};
+ gpu::Direct3D11RendererBackend d3d11_upload_renderer_{};
+  gpu::Direct3D12RendererBackend d3d12_upload_renderer_{};
+ HWND d3d11_viewport_window_{nullptr};
+  HWND d3d12_viewport_window_{nullptr};
+ std::uint32_t d3d11_upload_width_{0};
+ std::uint32_t d3d11_upload_height_{0};
+ bool d3d11_upload_ready_{false};
+  std::uint32_t d3d12_upload_width_{0};
+  std::uint32_t d3d12_upload_height_{0};
+  bool d3d12_upload_ready_{false};
+ std::uint32_t software_preview_width_{0};
+ std::uint32_t software_preview_height_{0};
+ bool software_preview_ready_{false};
  std::uint64_t last_guest_present_count_{0};
   input::XInputBackend controller_backend_{};
  input::ControllerMapping controller_mapping_{};

@@ -13,7 +13,7 @@ namespace onix360::gpu {
 struct RendererFrameView {
     std::uint32_t width{};
     std::uint32_t height{};
-    std::span<const std::uint32_t> rgba8{};
+    std::span<const std::uint32_t> pixels_argb32{};
 };
 
 class IRendererBackend {
@@ -68,9 +68,9 @@ public:
 
     [[nodiscard]] bool present(RendererFrameView frame) override {
         if (frame.width != width_ || frame.height != height_ ||
-            frame.rgba8.size() != static_cast<std::size_t>(width_) * height_ ||
+            frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_ ||
             front_buffer_.empty()) return false;
-        std::copy(frame.rgba8.begin(), frame.rgba8.end(), front_buffer_.begin());
+        std::copy(frame.pixels_argb32.begin(), frame.pixels_argb32.end(), front_buffer_.begin());
         ++present_count_;
         return true;
     }
