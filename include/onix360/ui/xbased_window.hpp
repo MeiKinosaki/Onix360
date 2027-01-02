@@ -467,7 +467,7 @@ private:
     // Release both native viewport backends before the parent HWND is destroyed.
     // Their DXGI swap chains are bound to child HWNDs owned by this window.
     self->release_d3d11_viewport();
-    self->release_d3d12_viewport();
+    self->release_d3d12_viewport(true);
     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
     KillTimer(h, kGameTimerId);
@@ -1708,11 +1708,16 @@ private:
   return true;
  }
 
-  void release_d3d12_viewport() {
+  void release_d3d12_viewport(bool parent_destroying = false) {
    if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
     ShowWindow(d3d12_viewport_window_, SW_HIDE);
-   if (!d3d12_upload_renderer_.reset()) return;
-   if (d3d12_viewport_window_ && IsWindow(d3d12_viewport_window_))
+   const bool renderer_reset = d3d12_upload_renderer_.reset();
+   // During WM_DESTROY the OS owns child-window teardown. Even if GPU
+   // synchronization fails and backend resources must be retained, do not
+   // keep a child HWND that is about to become invalid in the window state.
+   if (!renderer_reset && !parent_destroying) return;
+   if (!parent_destroying && d3d12_viewport_window_ &&
+       IsWindow(d3d12_viewport_window_))
     DestroyWindow(d3d12_viewport_window_);
    d3d12_viewport_window_ = nullptr;
    d3d12_upload_width_ = d3d12_upload_height_ = 0;
