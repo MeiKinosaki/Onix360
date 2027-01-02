@@ -1,5 +1,6 @@
 #pragma once
 #include "onix360/gpu/renderer_interface.hpp"
+#include "onix360/gpu/d3d12_synchronization_guard.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -37,11 +38,11 @@ public:
     }
 
     [[nodiscard]] bool reset() noexcept {
-        if (synchronization_failed_) return false;
-        if (!wait_for_gpu()) {
+        if (synchronization_guard_.failed()) return false;
+        if (!synchronization_guard_.observe_wait(wait_for_gpu())) {
             // Reset would release resources that may still be referenced by
             // submitted work. Latch the failure and preserve every GPU object.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         release_swap_chain_resources();
@@ -63,7 +64,7 @@ public:
         upload_size_ = 0;
         footprint_ = {};
         present_count_ = 0;
-        synchronization_failed_ = false;
+        
         return true;
     }
 
@@ -78,10 +79,10 @@ public:
         // Never release command resources while the queue may still be using
         // them. If synchronization fails (including device removal), preserve
         // the current objects and let the caller report initialization failure.
-        if (synchronization_failed_ || !wait_for_gpu()) {
+        if (synchronization_guard_.failed() || !synchronization_guard_.observe_wait(wait_for_gpu())) {
             // Once queue completion can no longer be proven, do not reset or
             // release resources that may still be referenced by submitted work.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         if (fence_event_) {
@@ -122,7 +123,7 @@ public:
                 IID_PPV_ARGS(&command_list_))))
             return false;
         if (FAILED(command_list_->Close())) {
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         if (FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE,
@@ -244,12 +245,12 @@ public:
         if (window == nullptr || !IsWindow(window) ||
             window != presentation_window_ || !swap_chain_ ||
             width == 0 || height == 0 || width > 1920 || height > 1080 ||
-            synchronization_failed_)
+            synchronization_guard_.failed())
             return false;
         if (!wait_for_gpu()) {
             // The queue may still reference the current swap-chain buffers.
             // Preserve them and prevent later resize/present attempts.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         if (width == presentation_width_ && height == presentation_height_)
@@ -273,7 +274,7 @@ public:
             // ResizeBuffers failure leaves the old swap chain dimensions in
             // place. Reacquire its buffers so the previous renderer remains usable.
             if (!create_back_buffer_views()) {
-                synchronization_failed_ = true;
+                synchronization_guard_.latch_failure();
                 release_swap_chain_resources();
             }
             return false;
@@ -281,7 +282,7 @@ public:
         if (!create_back_buffer_views()) {
             // DXGI has changed dimensions but its new buffers could not be
             // attached. Fail closed rather than expose mismatched resources.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             release_swap_chain_resources();
             return false;
         }
@@ -298,7 +299,7 @@ public:
     }
 
     [[nodiscard]] bool present(RendererFrameView frame) override {
-        if (synchronization_failed_ || !device_ || !queue_ ||
+        if (synchronization_guard_.failed() || !device_ || !queue_ ||
             !command_list_ || !allocator_ || !texture_ || !upload_ ||
             frame.width != width_ || frame.height != height_ ||
             frame.pixels_argb32.size() != static_cast<std::size_t>(width_) * height_ ||
@@ -306,7 +307,7 @@ public:
                              frame.height != presentation_height_)))
             return false;
         if (!wait_for_gpu()) {
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
 
@@ -333,7 +334,7 @@ public:
             // The command recording state can no longer be trusted. Stop
             // reusing this allocator/list rather than retrying with uncertain
             // D3D12 state after a device or driver failure.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
 
@@ -352,7 +353,7 @@ public:
             const UINT back_buffer_index = swap_chain_->GetCurrentBackBufferIndex();
             if (back_buffer_index >= back_buffers_.size() ||
                 !back_buffers_[back_buffer_index]) {
-                synchronization_failed_ = true;
+                synchronization_guard_.latch_failure();
                 return false;
             }
 
@@ -389,7 +390,7 @@ public:
             // Command recording did not produce a submit-ready list. Do not
             // attempt to reuse this allocator/list after an uncertain driver
             // failure; reset will preserve resources if GPU completion is unknown.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         ID3D12CommandList* lists[] = {command_list_.Get()};
@@ -533,12 +534,12 @@ private:
             // ExecuteCommandLists has already submitted work. If Signal fails,
             // there is no reliable fence value with which to prove completion;
             // permanently stop reusing this allocator/list until destruction.
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         fence_value_ = next_value;
         if (!wait_for_gpu()) {
-            synchronization_failed_ = true;
+            synchronization_guard_.latch_failure();
             return false;
         }
         return true;
@@ -561,7 +562,7 @@ private:
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint_{};
     UINT64 upload_size_{};
     UINT64 fence_value_{};
-    bool synchronization_failed_{};
+    D3D12SynchronizationGuard synchronization_guard_{};
     std::uint32_t width_{};
     std::uint32_t height_{};
     std::uint64_t present_count_{};
