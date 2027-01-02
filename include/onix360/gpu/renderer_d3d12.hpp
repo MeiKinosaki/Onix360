@@ -526,7 +526,14 @@ private:
     }
 
     [[nodiscard]] bool signal_and_wait() noexcept {
-        if (fence_value_ == UINT64_MAX) return false;
+        // This is called after ExecuteCommandLists. Even the practically
+        // unreachable fence-counter exhaustion case must latch failure: the
+        // submitted work has no new completion value to wait for, so the
+        // allocator/list must never be reused.
+        if (fence_value_ == UINT64_MAX) {
+            synchronization_guard_.latch_failure();
+            return false;
+        }
         const UINT64 next_value = fence_value_ + 1;
         // Commit the tracked value only after Signal succeeds. Otherwise a
         // later wait could block forever on a fence value never submitted.
