@@ -57,6 +57,38 @@ int main() {
         }
     }
 
+    // Waiting before any submission is a safe no-op even when no native
+    // synchronization objects have been created yet.
+    onix360::gpu::D3D12SynchronizationGuard idle_wait_guard;
+    if (!idle_wait_guard.observe_wait_state(false, false, false, false) ||
+        idle_wait_guard.failed()) {
+        std::cerr << "D3D12 synchronization guard rejected an idle wait\\n";
+        return EXIT_FAILURE;
+    }
+
+    // Pending work requires all three resources. Each missing resource must
+    // latch failure, and restoring it later must not permit unsafe reuse.
+    for (int missing = 0; missing < 3; ++missing) {
+        onix360::gpu::D3D12SynchronizationGuard pending_wait_guard;
+        const bool queue_available = missing != 0;
+        const bool fence_available = missing != 1;
+        const bool event_available = missing != 2;
+        if (pending_wait_guard.observe_wait_state(true, queue_available,
+                                                  fence_available, event_available) ||
+            !pending_wait_guard.failed() ||
+            pending_wait_guard.observe_wait_state(true, true, true, true)) {
+            std::cerr << "D3D12 synchronization guard allowed pending work without required resources\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    onix360::gpu::D3D12SynchronizationGuard ready_wait_guard;
+    if (!ready_wait_guard.observe_wait_state(true, true, true, true) ||
+        ready_wait_guard.failed()) {
+        std::cerr << "D3D12 synchronization guard rejected a fully provisioned pending wait\\n";
+        return EXIT_FAILURE;
+    }
+
     onix360::gpu::D3D12SynchronizationGuard signal_guard;
     if (signal_guard.observe_signal(false) || !signal_guard.failed()) {
         std::cerr << "D3D12 synchronization guard did not latch a failed queue signal\n";
