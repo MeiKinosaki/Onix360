@@ -528,7 +528,7 @@ private:
 
         const HRESULT registration_result =
             fence_->SetEventOnCompletion(fence_value_, fence_event_);
-        const DWORD wait_result = registration_result == S_OK
+        const DWORD wait_result = SUCCEEDED(registration_result)
             ? WaitForSingleObject(fence_event_, INFINITE)
             : WAIT_FAILED;
         const auto final_state = classify_fence_wait_result(
