@@ -8,6 +8,12 @@ class D3D12SynchronizationGuard final {
 public:
     [[nodiscard]] bool failed() const noexcept { return failed_; }
 
+    [[nodiscard]] bool observe_signal(bool succeeded) noexcept {
+        if (failed_) return false;
+        if (!succeeded) failed_ = true;
+        return succeeded;
+    }
+
     [[nodiscard]] bool observe_wait(bool succeeded) noexcept {
         if (failed_) return false;
         if (!succeeded) failed_ = true;
