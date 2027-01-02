@@ -31,6 +31,13 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool observe_wait_resources(bool queue_available,
+                                                bool fence_available,
+                                                bool event_available) noexcept {
+        return observe_submission_resources(queue_available, fence_available,
+                                            event_available);
+    }
+
     void latch_failure() noexcept { failed_ = true; }
 
 private:
