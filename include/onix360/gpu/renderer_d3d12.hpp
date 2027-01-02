@@ -238,8 +238,14 @@ public:
         if (window == nullptr || !IsWindow(window) ||
             window != presentation_window_ || !swap_chain_ ||
             width == 0 || height == 0 || width > 1920 || height > 1080 ||
-            synchronization_failed_ || !wait_for_gpu())
+            synchronization_failed_)
             return false;
+        if (!wait_for_gpu()) {
+            // The queue may still reference the current swap-chain buffers.
+            // Preserve them and prevent later resize/present attempts.
+            synchronization_failed_ = true;
+            return false;
+        }
         if (width == presentation_width_ && height == presentation_height_)
             return width == width_ && height == height_;
 
