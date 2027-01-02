@@ -36,4 +36,20 @@ enum class D3D12FenceWaitState {
     return classify_fence_completion(completed_value, target_value);
 }
 
+ 
+// Executes the event synchronization sequence through injected operations.
+// This keeps Win32/COM calls at the renderer boundary while allowing tests to
+// prove that failed registration never waits and failed waits never read a
+// completion value as if the event had signaled.
+template <typename RegisterEvent, typename WaitEvent, typename ReadCompleted>
+[[nodiscard]] D3D12FenceWaitState execute_fence_event_wait(
+    std::uint64_t target_value, RegisterEvent register_event,
+    WaitEvent wait_event, ReadCompleted read_completed) {
+    if (!register_event())
+        return D3D12FenceWaitState::EventRegistrationFailed;
+    if (!wait_event())
+        return D3D12FenceWaitState::WaitFailed;
+    return classify_fence_completion(read_completed(), target_value);
+}
+
 } // namespace onix360::gpu
