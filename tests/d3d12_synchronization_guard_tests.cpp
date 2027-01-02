@@ -42,6 +42,21 @@ int main() {
         }
     }
 
+    for (int missing = 0; missing < 3; ++missing) {
+        onix360::gpu::D3D12SynchronizationGuard wait_resources_guard;
+        const bool queue_available = missing != 0;
+        const bool fence_available = missing != 1;
+        const bool event_available = missing != 2;
+        if (wait_resources_guard.observe_wait_resources(queue_available,
+                                                         fence_available,
+                                                         event_available) ||
+            !wait_resources_guard.failed() ||
+            wait_resources_guard.observe_wait_resources(true, true, true)) {
+            std::cerr << "D3D12 synchronization guard allowed a wait without required resources\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     onix360::gpu::D3D12SynchronizationGuard signal_guard;
     if (signal_guard.observe_signal(false) || !signal_guard.failed()) {
         std::cerr << "D3D12 synchronization guard did not latch a failed queue signal\n";
