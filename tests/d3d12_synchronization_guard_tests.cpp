@@ -21,6 +21,27 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    onix360::gpu::D3D12SynchronizationGuard resources_guard;
+    if (!resources_guard.observe_submission_resources(true, true, true) ||
+        resources_guard.failed()) {
+        std::cerr << "D3D12 synchronization guard rejected available submission resources\\n";
+        return EXIT_FAILURE;
+    }
+    for (int missing = 0; missing < 3; ++missing) {
+        onix360::gpu::D3D12SynchronizationGuard missing_guard;
+        const bool queue_available = missing != 0;
+        const bool fence_available = missing != 1;
+        const bool event_available = missing != 2;
+        if (missing_guard.observe_submission_resources(queue_available,
+                                                       fence_available,
+                                                       event_available) ||
+            !missing_guard.failed() ||
+            missing_guard.observe_submission_resources(true, true, true)) {
+            std::cerr << "D3D12 synchronization guard allowed submission without a required resource\\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     onix360::gpu::D3D12SynchronizationGuard signal_guard;
     if (signal_guard.observe_signal(false) || !signal_guard.failed()) {
         std::cerr << "D3D12 synchronization guard did not latch a failed queue signal\n";
