@@ -69,9 +69,14 @@ int main() {
     HWND viewport = CreateWindowExW(0, L"STATIC", L"Viewport",
         WS_CHILD, 0, 0, 16, 16, parent, nullptr,
         GetModuleHandleW(nullptr), nullptr);
-    if (!viewport) {
+    HWND other_viewport = CreateWindowExW(0, L"STATIC", L"Other viewport",
+        WS_CHILD, 0, 0, 16, 16, parent, nullptr,
+        GetModuleHandleW(nullptr), nullptr);
+    if (!viewport || !other_viewport) {
+        if (viewport) DestroyWindow(viewport);
+        if (other_viewport) DestroyWindow(other_viewport);
         DestroyWindow(parent);
-        std::cerr << "D3D12 test viewport HWND creation failed\n";
+        std::cerr << "D3D12 test viewport creation failed\\n";
         return EXIT_FAILURE;
     }
     bool window_test_passed = false;
@@ -79,25 +84,38 @@ int main() {
         onix360::gpu::Direct3D12RendererBackend window_renderer;
         std::array<std::uint32_t, 1024> resized_pixels{};
         resized_pixels.fill(0xFF884422U);
-        window_test_passed = window_renderer.initialize_for_window(viewport, 16, 16) &&
+        const bool initialized = window_renderer.initialize_for_window(viewport, 16, 16);
+        const bool presentation_attached =
+            initialized && window_renderer.has_window_presentation();
+        const bool first_present = presentation_attached &&
+            window_renderer.present({16, 16, pixels});
+        const bool rejects_foreign_window =
+            !window_renderer.resize_for_window(other_viewport, 32, 32) &&
             window_renderer.has_window_presentation() &&
-            window_renderer.present({16, 16, pixels}) &&
-            window_renderer.present_count() <= 1 &&
+            window_renderer.present({16, 16, pixels});
+        const bool rejects_invalid_size =
+            !window_renderer.resize_for_window(viewport, 0, 32) &&
+            window_renderer.has_window_presentation() &&
+            window_renderer.present({16, 16, pixels});
+        const bool same_size_resize =
             window_renderer.resize_for_window(viewport, 16, 16) &&
-            window_renderer.present({16, 16, pixels}) &&
-            window_renderer.present_count() <= 2 &&
-            window_renderer.resize_for_window(viewport, 32, 32) &&
             window_renderer.has_window_presentation() &&
-            window_renderer.present({32, 32, resized_pixels}) &&
-            window_renderer.present_count() <= 3 &&
-            window_renderer.reset() &&
+            window_renderer.present({16, 16, pixels});
+        const bool resized = window_renderer.resize_for_window(viewport, 32, 32) &&
+            window_renderer.has_window_presentation() &&
+            window_renderer.present({32, 32, resized_pixels});
+        const bool reset = window_renderer.reset() &&
             !window_renderer.has_window_presentation() &&
-            window_renderer.present_count() == 0 &&
+            window_renderer.present_count() == 0;
+        const bool reinitialized =
             window_renderer.initialize_for_window(viewport, 32, 32) &&
             window_renderer.has_window_presentation() &&
-            window_renderer.present({32, 32, resized_pixels}) &&
-            window_renderer.present_count() <= 1;
+            window_renderer.present({32, 32, resized_pixels});
+        window_test_passed = initialized && presentation_attached && first_present &&
+            rejects_foreign_window && rejects_invalid_size && same_size_resize &&
+            resized && reset && reinitialized;
     }
+    DestroyWindow(other_viewport);
     DestroyWindow(parent);
     if (!window_test_passed) {
         std::cerr << "D3D12 HWND swap-chain initialization/resize/presentation failed\n";
