@@ -519,15 +519,12 @@ private:
                 fence_.Get() != nullptr, fence_event_ != nullptr))
             return false;
         if (fence_value_ == 0) return true;
-        const auto initial_state = classify_fence_completion(
-            fence_->GetCompletedValue(), fence_value_);
-        // A removed device is not equivalent to a completed fence. In
-        // particular, never reset the allocator/list based on UINT64_MAX.
-        if (initial_state == D3D12FenceWaitState::DeviceRemoved) return false;
-        if (initial_state == D3D12FenceWaitState::Complete) return true;
-
-        const auto final_state = execute_fence_event_wait(
+        // The policy owns both the completed-fence fast path and the
+        // pending-fence event path. Device removal is terminal and never
+        // reaches SetEventOnCompletion or command-resource reuse.
+        const auto final_state = execute_fence_wait(
             fence_value_,
+            [this] { return fence_->GetCompletedValue(); },
             [this] {
                 return SUCCEEDED(
                     fence_->SetEventOnCompletion(fence_value_, fence_event_));
@@ -535,8 +532,7 @@ private:
             [this] {
                 return WaitForSingleObject(fence_event_, INFINITE) ==
                        WAIT_OBJECT_0;
-            },
-            [this] { return fence_->GetCompletedValue(); });
+            });
         return final_state == D3D12FenceWaitState::Complete;
     }
 
