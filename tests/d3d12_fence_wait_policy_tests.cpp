@@ -9,6 +9,7 @@ using onix360::gpu::D3D12FenceWaitState;
 using onix360::gpu::classify_fence_completion;
 using onix360::gpu::classify_fence_wait_result;
 using onix360::gpu::execute_fence_event_wait;
+using onix360::gpu::execute_fence_wait;
 
 int main() {
     constexpr std::uint64_t target = 42;
@@ -39,6 +40,50 @@ int main() {
     if (classify_fence_wait_result(true, false, target, target) !=
         D3D12FenceWaitState::WaitFailed) {
         std::cerr << "D3D12 fence policy misclassified a failed event wait\\n";
+        return EXIT_FAILURE;
+    }
+
+    int initial_reads = 0;
+    int fast_path_registration_calls = 0;
+    int fast_path_wait_calls = 0;
+    auto already_complete = execute_fence_wait(
+        target,
+        [&] { ++initial_reads; return target; },
+        [&] { ++fast_path_registration_calls; return true; },
+        [&] { ++fast_path_wait_calls; return true; });
+    if (already_complete != D3D12FenceWaitState::Complete ||
+        initial_reads != 1 || fast_path_registration_calls != 0 ||
+        fast_path_wait_calls != 0) {
+        std::cerr << "D3D12 fence policy did not bypass event wait for completed fence\\n";
+        return EXIT_FAILURE;
+    }
+
+    initial_reads = 0;
+    fast_path_registration_calls = fast_path_wait_calls = 0;
+    auto initially_removed = execute_fence_wait(
+        target,
+        [&] { ++initial_reads; return std::numeric_limits<std::uint64_t>::max(); },
+        [&] { ++fast_path_registration_calls; return true; },
+        [&] { ++fast_path_wait_calls; return true; });
+    if (initially_removed != D3D12FenceWaitState::DeviceRemoved ||
+        initial_reads != 1 || fast_path_registration_calls != 0 ||
+        fast_path_wait_calls != 0) {
+        std::cerr << "D3D12 fence policy attempted event wait after device removal\\n";
+        return EXIT_FAILURE;
+    }
+
+    initial_reads = 0;
+    fast_path_registration_calls = fast_path_wait_calls = 0;
+    int final_reads = 0;
+    auto full_wait = execute_fence_wait(
+        target,
+        [&] { return ++initial_reads == 1 ? target - 1 : ( ++final_reads, target ); },
+        [&] { ++fast_path_registration_calls; return true; },
+        [&] { ++fast_path_wait_calls; return true; });
+    if (full_wait != D3D12FenceWaitState::Complete ||
+        initial_reads != 2 || final_reads != 1 ||
+        fast_path_registration_calls != 1 || fast_path_wait_calls != 1) {
+        std::cerr << "D3D12 fence policy did not complete the pending-fence wait sequence\\n";
         return EXIT_FAILURE;
     }
 
