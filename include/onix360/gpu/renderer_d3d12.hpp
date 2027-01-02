@@ -37,7 +37,13 @@ public:
     }
 
     [[nodiscard]] bool reset() noexcept {
-        if (synchronization_failed_ || !wait_for_gpu()) return false;
+        if (synchronization_failed_) return false;
+        if (!wait_for_gpu()) {
+            // Reset would release resources that may still be referenced by
+            // submitted work. Latch the failure and preserve every GPU object.
+            synchronization_failed_ = true;
+            return false;
+        }
         release_swap_chain_resources();
         texture_.Reset();
         upload_.Reset();
