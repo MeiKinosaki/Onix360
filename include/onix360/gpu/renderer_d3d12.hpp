@@ -526,7 +526,15 @@ private:
     }
 
     [[nodiscard]] bool signal_and_wait() noexcept {
-        // This is called after ExecuteCommandLists. Even the practically
+        // This is called after ExecuteCommandLists. Missing synchronization
+        // objects mean submitted work cannot be tracked to completion; fail
+        // closed before dereferencing any COM pointer or reusing the list.
+        if (!queue_ || !fence_ || !fence_event_) {
+            synchronization_guard_.latch_failure();
+            return false;
+        }
+
+        // Even the practically
         // unreachable fence-counter exhaustion case must latch failure: the
         // submitted work has no new completion value to wait for, so the
         // allocator/list must never be reused.
