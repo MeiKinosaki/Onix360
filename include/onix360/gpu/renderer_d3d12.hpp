@@ -247,7 +247,7 @@ public:
             width == 0 || height == 0 || width > 1920 || height > 1080 ||
             synchronization_guard_.failed())
             return false;
-        if (!wait_for_gpu()) {
+        if (!synchronization_guard_.observe_wait(wait_for_gpu())) {
             // The queue may still reference the current swap-chain buffers.
             // Preserve them and prevent later resize/present attempts.
             synchronization_guard_.latch_failure();
@@ -306,7 +306,7 @@ public:
             (swap_chain_ && (frame.width != presentation_width_ ||
                              frame.height != presentation_height_)))
             return false;
-        if (!wait_for_gpu()) {
+        if (!synchronization_guard_.observe_wait(wait_for_gpu())) {
             synchronization_guard_.latch_failure();
             return false;
         }
@@ -538,7 +538,7 @@ private:
             return false;
         }
         fence_value_ = next_value;
-        if (!wait_for_gpu()) {
+        if (!synchronization_guard_.observe_wait(wait_for_gpu())) {
             synchronization_guard_.latch_failure();
             return false;
         }
