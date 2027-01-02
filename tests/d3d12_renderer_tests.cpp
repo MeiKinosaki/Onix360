@@ -80,18 +80,21 @@ int main() {
         std::array<std::uint32_t, 1024> resized_pixels{};
         resized_pixels.fill(0xFF884422U);
         window_test_passed = window_renderer.initialize_for_window(viewport, 16, 16) &&
+            window_renderer.has_window_presentation() &&
             window_renderer.present({16, 16, pixels}) &&
             window_renderer.present_count() <= 1 &&
             window_renderer.resize_for_window(viewport, 16, 16) &&
             window_renderer.present({16, 16, pixels}) &&
             window_renderer.present_count() <= 2 &&
             window_renderer.resize_for_window(viewport, 32, 32) &&
+            window_renderer.has_window_presentation() &&
             window_renderer.present({32, 32, resized_pixels}) &&
             window_renderer.present_count() <= 3 &&
             window_renderer.reset() &&
             !window_renderer.has_window_presentation() &&
             window_renderer.present_count() == 0 &&
             window_renderer.initialize_for_window(viewport, 32, 32) &&
+            window_renderer.has_window_presentation() &&
             window_renderer.present({32, 32, resized_pixels}) &&
             window_renderer.present_count() <= 1;
     }
