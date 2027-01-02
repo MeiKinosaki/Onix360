@@ -27,7 +27,13 @@ public:
     Direct3D12RendererBackend& operator=(const Direct3D12RendererBackend&) = delete;
 
     ~Direct3D12RendererBackend() override {
-        (void)reset();
+        if (!reset()) {
+            // If the queue cannot be proven idle, releasing command resources
+            // from member destructors could free objects still referenced by
+            // submitted GPU work. Deliberately detach them as a last-resort
+            // safety measure; this exceptional device-loss path may leak.
+            abandon_unreleasable_resources();
+        }
     }
 
     [[nodiscard]] bool reset() noexcept {
@@ -380,6 +386,22 @@ public:
     }
 
 private:
+    void abandon_unreleasable_resources() noexcept {
+        (void)swap_chain_.Detach();
+        (void)rtv_heap_.Detach();
+        for (auto& buffer : back_buffers_) (void)buffer.Detach();
+        (void)device_.Detach();
+        (void)queue_.Detach();
+        (void)allocator_.Detach();
+        (void)command_list_.Detach();
+        (void)fence_.Detach();
+        (void)texture_.Detach();
+        (void)upload_.Detach();
+        // Keep the event handle alive too: a failed wait may still have an
+        // outstanding SetEventOnCompletion registration.
+        fence_event_ = nullptr;
+    }
+
     void release_swap_chain_resources() noexcept {
         for (auto& buffer : back_buffers_) buffer.Reset();
         swap_chain_.Reset();
