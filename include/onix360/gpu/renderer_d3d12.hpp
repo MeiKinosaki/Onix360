@@ -1,6 +1,7 @@
 #pragma once
 #include "onix360/gpu/renderer_interface.hpp"
 #include "onix360/gpu/d3d12_synchronization_guard.hpp"
+#include "onix360/gpu/d3d12_fence_wait_policy.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -519,17 +520,19 @@ private:
                 fence_.Get() != nullptr, fence_event_ != nullptr))
             return false;
         if (fence_value_ == 0) return true;
-        const UINT64 completed = fence_->GetCompletedValue();
-        // D3D12 uses UINT64_MAX as the fence value when the device has been
-        // removed. Treat it as a hard synchronization failure; otherwise the
-        // allocator could be reset while the GPU is no longer executing work.
-        if (completed == UINT64_MAX) return false;
-        if (completed >= fence_value_) return true;
+        const auto initial_state = classify_fence_completion(
+            fence_->GetCompletedValue(), fence_value_);
+        // A removed device is not equivalent to a completed fence. In
+        // particular, never reset the allocator/list based on UINT64_MAX.
+        if (initial_state == D3D12FenceWaitState::DeviceRemoved) return false;
+        if (initial_state == D3D12FenceWaitState::Complete) return true;
         if (FAILED(fence_->SetEventOnCompletion(fence_value_, fence_event_)))
             return false;
         if (WaitForSingleObject(fence_event_, INFINITE) != WAIT_OBJECT_0)
             return false;
-        return fence_->GetCompletedValue() != UINT64_MAX;
+        return classify_fence_completion(
+            fence_->GetCompletedValue(), fence_value_) ==
+            D3D12FenceWaitState::Complete;
     }
 
     [[nodiscard]] bool signal_and_wait() noexcept {
