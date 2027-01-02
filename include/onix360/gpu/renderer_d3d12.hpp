@@ -373,7 +373,13 @@ public:
             command_list_->ResourceBarrier(2, restore);
         }
 
-        if (FAILED(command_list_->Close())) return false;
+        if (FAILED(command_list_->Close())) {
+            // Command recording did not produce a submit-ready list. Do not
+            // attempt to reuse this allocator/list after an uncertain driver
+            // failure; reset will preserve resources if GPU completion is unknown.
+            synchronization_failed_ = true;
+            return false;
+        }
         ID3D12CommandList* lists[] = {command_list_.Get()};
         queue_->ExecuteCommandLists(1, lists);
 
