@@ -115,7 +115,10 @@ public:
                 0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator_.Get(), nullptr,
                 IID_PPV_ARGS(&command_list_))))
             return false;
-        if (FAILED(command_list_->Close())) return false;
+        if (FAILED(command_list_->Close())) {
+            synchronization_failed_ = true;
+            return false;
+        }
         if (FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE,
                                         IID_PPV_ARGS(&fence_))))
             return false;
@@ -314,8 +317,13 @@ public:
         upload_->Unmap(0, &written_range);
 
         if (FAILED(allocator_->Reset()) ||
-            FAILED(command_list_->Reset(allocator_.Get(), nullptr)))
+            FAILED(command_list_->Reset(allocator_.Get(), nullptr))) {
+            // The command recording state can no longer be trusted. Stop
+            // reusing this allocator/list rather than retrying with uncertain
+            // D3D12 state after a device or driver failure.
+            synchronization_failed_ = true;
             return false;
+        }
 
         D3D12_TEXTURE_COPY_LOCATION destination_location{};
         destination_location.pResource = texture_.Get();
@@ -331,8 +339,10 @@ public:
         if (swap_chain_) {
             const UINT back_buffer_index = swap_chain_->GetCurrentBackBufferIndex();
             if (back_buffer_index >= back_buffers_.size() ||
-                !back_buffers_[back_buffer_index])
+                !back_buffers_[back_buffer_index]) {
+                synchronization_failed_ = true;
                 return false;
+            }
 
             D3D12_RESOURCE_BARRIER barriers[2]{};
             barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
