@@ -464,7 +464,10 @@ private:
    case WM_PAINT: self->paint(h); return 0;
    case WM_ERASEBKGND: return 1;
    case WM_DESTROY:
+    // Release both native viewport backends before the parent HWND is destroyed.
+    // Their DXGI swap chains are bound to child HWNDs owned by this window.
     self->release_d3d11_viewport();
+    self->release_d3d12_viewport();
     KillTimer(h, kClockTimerId);
     KillTimer(h, kControllerTimerId);
     KillTimer(h, kGameTimerId);
