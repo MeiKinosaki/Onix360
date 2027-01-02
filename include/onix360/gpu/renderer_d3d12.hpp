@@ -529,10 +529,10 @@ private:
         // This is called after ExecuteCommandLists. Missing synchronization
         // objects mean submitted work cannot be tracked to completion; fail
         // closed before dereferencing any COM pointer or reusing the list.
-        if (!queue_ || !fence_ || !fence_event_) {
-            synchronization_guard_.latch_failure();
+        if (!synchronization_guard_.observe_submission_resources(
+                queue_.Get() != nullptr, fence_.Get() != nullptr,
+                fence_event_ != nullptr))
             return false;
-        }
 
         // Even the practically
         // unreachable fence-counter exhaustion case must latch failure: the
